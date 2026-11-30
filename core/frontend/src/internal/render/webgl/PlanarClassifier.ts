@@ -469,7 +469,7 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     } else if (this._planarClipMask?.usingViewportOverrides && !this._removeMe) {
       this._removeMe = context.viewport.onFeatureOverridesChanged.addListener(() => {
         this._overridesDirty = true;
-        context.viewport.requestRedraw();
+        context.viewport.invalidateScene();
       });
     }
 
