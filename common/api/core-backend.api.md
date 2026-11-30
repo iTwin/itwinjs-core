@@ -1199,6 +1199,8 @@ export namespace ChangeUnifierCache {
 export interface ChannelControl {
     // @internal (undocumented)
     readonly [_implementationProhibited]: unknown;
+    // @internal
+    [_invalidateChannelCache]: () => void;
     // @internal (undocumented)
     [_verifyChannel]: (modelId: Id64String) => void;
     addAllowedChannel(channelKey: ChannelKey): void;
