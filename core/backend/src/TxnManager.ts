@@ -1436,6 +1436,7 @@ export class TxnManager {
    */
   public reverseTxns(numOperations: number): IModelStatus {
     if (this._nativeDb.hasUnsavedChanges()) {
+      this._iModel.clearCaches({ instanceCachesOnly: true });
       this._nativeDb.abandonChanges();
       this._iModel[_refreshGeographicCoordinateSystem]();
     }

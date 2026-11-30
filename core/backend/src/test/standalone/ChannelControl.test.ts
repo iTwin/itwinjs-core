@@ -3,6 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "chai";
+import { IModelStatus } from "@itwin/core-bentley";
 import { IModel } from "@itwin/core-common";
 import { EditTxn, withEditTxn } from "../../EditTxn";
 import { ChannelControl, DefinitionModel, IModelJsFs, SpatialCategory, StandaloneDb } from "../../core-backend";
@@ -62,5 +63,21 @@ describe("ChannelControl", () => {
 
     iModel.txns.reinstateTxn();
     expect(verifyChannel).to.throw(notAllowedMessage);
+  });
+
+  it("re-evaluates a model's channel after unsaved changes are reversed with no undo history", () => {
+    const modelId = withEditTxn(iModel, (txn) => DefinitionModel.insert(txn, IModel.rootSubjectId, "Definitions"));
+    iModel.txns.deleteAllTxns();
+    const verifyChannel = () => iModel.channels[_verifyChannel](modelId);
+
+    const unsavedTxn = new EditTxn(iModel, "make channel root");
+    unsavedTxn.start();
+    iModel.channels.makeChannelRoot({ elementId: modelId, channelKey: protectedChannelKey, txn: unsavedTxn });
+    expect(verifyChannel).to.throw(notAllowedMessage);
+
+    expect(iModel.txns.reverseSingleTxn()).to.equal(IModelStatus.NothingToUndo);
+    expect(iModel.channels.getChannelKey(modelId)).to.equal(ChannelControl.sharedChannelName);
+    expect(verifyChannel).to.not.throw();
+    unsavedTxn.end("abandon");
   });
 });
