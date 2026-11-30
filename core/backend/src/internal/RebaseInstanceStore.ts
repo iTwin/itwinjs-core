@@ -814,7 +814,7 @@ export class RebaseInstanceStore implements Disposable {
     assert(source.inserted !== undefined, "seedBaselineIfNeeded only applies to Updates, which should have an inserted instance");
     assert(source.deleted !== undefined, "seedBaselineIfNeeded only applies to Updates, which should have a deleted instance");
 
-    const baseline = this._sourceDb[_nativeDb].readInstance({ id: source.inserted.id, classFullName: source.inserted.classFullName }, { useJsNames: true }) as ECSqlRow;
+    const baseline = this._sourceDb[_nativeDb].readInstance({ id: source.inserted.id, classFullName: source.inserted.classFullName }, { useJsNames: true, wantGeometry: true }) as ECSqlRow;
     change.old = { ...baseline, $meta: { ...source.deleted.$meta } };
     change.new = { ...baseline, $meta: { ...source.inserted.$meta } };
   }

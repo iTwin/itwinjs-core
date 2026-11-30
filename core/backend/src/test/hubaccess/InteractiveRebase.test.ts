@@ -9,12 +9,12 @@ import { HubMock } from "../../internal/HubMock";
 import { KnownTestLocations } from "../KnownTestLocations";
 import { HubWrappers, IModelTestUtils } from "../IModelTestUtils";
 import { withEditTxn } from "../TestEditTxn";
-import { Code, CodeScopeSpec, ElementAspectProps, ElementProps, GeometricElement2dProps, IModel, QueryBinder, RelatedElementProps, SubCategoryAppearance, TypeDefinitionElementProps } from "@itwin/core-common";
+import { Base64EncodedString, Code, CodeScopeSpec, ElementAspectProps, ElementProps, GeometricElement2dProps, GeometryStreamBuilder, IModel, QueryBinder, RelatedElementProps, SubCategoryAppearance, TypeDefinitionElementProps } from "@itwin/core-common";
 import { BriefcaseDb, ChannelControl, DocumentListModel, Drawing, DrawingCategory, DrawingModel, EditTxn, ElementOwnsChildElements, GenericGraphicalType2d } from "../../core-backend";
 import type { RebaseConflict } from "../../InteractiveRebase";
 import { InteractiveRebaseError } from "../../InteractiveRebase";
 import { _nativeDb } from "../../internal/Symbols";
-import { Point2d, XYProps } from "@itwin/core-geometry";
+import { LineSegment3d, Point2d, Point3d, XYProps } from "@itwin/core-geometry";
 import { Guid, GuidString, Id64String } from "@itwin/core-bentley";
 
 chai.use(chaiAsPromised);
@@ -31,6 +31,8 @@ describe("InteractiveRebase", () => {
   interface SomeGraphicalElementProps extends GeometricElement2dProps {
     foo: string;
     somePoint: XYProps;
+    someValues?: number[] | null;
+    someBinary?: Base64EncodedString;
     peer?: RelatedElementProps;
   }
 
@@ -45,6 +47,12 @@ describe("InteractiveRebase", () => {
     const aspects = iModel.elements.getAspects(elementId, uniqueAspectClassFullName);
     chai.expect(aspects.length).to.equal(1);
     return aspects[0].toJSON() as SomeUniqueAspectProps;
+  };
+
+  const geometry = (length: number) => {
+    const builder = new GeometryStreamBuilder();
+    builder.appendGeometry(LineSegment3d.create(Point3d.createZero(), Point3d.create(length, 0, 0)));
+    return builder.geometryStream;
   };
 
   before(async () => {
@@ -73,6 +81,8 @@ describe("InteractiveRebase", () => {
               <BaseClass>bis:GraphicalElement2d</BaseClass>
               <ECProperty propertyName="Foo" typeName="string" />
               <ECProperty propertyName="SomePoint" typeName="point2d" />
+              <ECArrayProperty propertyName="SomeValues" typeName="int" minOccurs="0" maxOccurs="unbounded"/>
+              <ECProperty propertyName="SomeBinary" typeName="binary"/>
               <ECNavigationProperty propertyName="Peer" relationshipName="SomeGraphicalElementRefersToPeer" direction="forward" />
           </ECEntityClass>
           <ECEntityClass typeName="SomeUniqueAspect">
@@ -256,6 +266,184 @@ describe("InteractiveRebase", () => {
     chai.expect(briefcase2.elements.tryGetElementProps(insertedId)).to.be.undefined;
   });
 
+  it("reports identical edits but ignores object member order and unrelated incoming edits", async () => {
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({
+      id, foo: "Same", userLabel: "Theirs",
+    }));
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({
+      id, foo: "Same", somePoint: new Point2d(3, 4), someValues: [5],
+    }));
+    await briefcase1.pushChanges({ description: "Identical and unrelated edits" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+
+    const nativeDb = briefcase2[_nativeDb];
+    const read = nativeDb.readInstance.bind(nativeDb);
+    Object.defineProperty(nativeDb, "readInstance", {
+      configurable: true,
+      value: (...args: Parameters<typeof nativeDb.readInstance>) => {
+        const row = read(...args);
+        if (row.id === id && row.somePoint) {
+          row.somePoint = { y: row.somePoint.y, x: row.somePoint.x };
+          row.someValues = null;
+        }
+        return row;
+      },
+    });
+    try {
+      chai.expect(interactive.nextGroup()).to.be.true;
+    } finally {
+      Reflect.deleteProperty(nativeDb, "readInstance");
+    }
+
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.conflictingProperties).to.include("foo");
+    chai.expect(conflict.conflictingProperties).not.to.include("somePoint");
+    chai.expect(conflict.conflictingProperties).not.to.include("someValues");
+    chai.expect(conflict.conflictingProperties).not.to.include("userLabel");
+    chai.expect(conflict.theirModifiedProperties).not.to.include("somePoint");
+    chai.expect(conflict.differentProperties).not.to.include("foo");
+    const result = briefcase2.elements.getElementProps<SomeGraphicalElementProps>(id);
+    chai.expect(result.foo).to.equal("Same");
+    chai.expect(result.userLabel).to.equal("Theirs");
+    chai.expect(result.somePoint).to.deep.equal({ x: 3, y: 4 });
+    chai.expect(result.someValues).to.deep.equal([5]);
+  });
+
+  it("compares and replays changed array properties", async () => {
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someValues: [1, 2] }));
+    await briefcase1.pushChanges({ description: "Set initial array" });
+    await briefcase2.pullChanges();
+
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someValues: [2, 1] }));
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someValues: [3, 4] }));
+    await briefcase1.pushChanges({ description: "Reorder array" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.conflictingProperties).to.include("someValues");
+    chai.expect(conflict.original?.someValues).to.deep.equal([1, 2]);
+    chai.expect(conflict.theirs?.someValues).to.deep.equal([2, 1]);
+    chai.expect(conflict.ours?.someValues).to.deep.equal([3, 4]);
+    chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>(id).someValues).to.deep.equal([3, 4]);
+    conflict.acceptTheirs(["someValues"]);
+    chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>(id).someValues).to.deep.equal([2, 1]);
+    conflict.acceptOurs(["someValues"]);
+    chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>(id).someValues).to.deep.equal([3, 4]);
+  });
+
+  it("detects and replays an array cleared against an incoming update", async () => {
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someValues: [1, 2] }));
+    await briefcase1.pushChanges({ description: "Set initial array" });
+    await briefcase2.pullChanges();
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someValues: [2, 1] }));
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someValues: null }));
+    await briefcase1.pushChanges({ description: "Update array" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.conflictingProperties).to.include("someValues");
+    chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>(id).someValues).to.be.oneOf([null, undefined]);
+  });
+
+  it("compares binary property contents across snapshots", async () => {
+    const binary = (values: number[]) => Base64EncodedString.fromUint8Array(new Uint8Array(values));
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, someBinary: binary([1, 2, 3]) }));
+    await briefcase1.pushChanges({ description: "Set initial binary property" });
+    await briefcase2.pullChanges();
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, foo: "Theirs" }));
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, foo: "Ours", someBinary: binary([3, 2, 1]) }));
+    await briefcase1.pushChanges({ description: "Update foo" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.conflictingProperties).to.include("foo");
+    chai.expect(conflict.conflictingProperties).not.to.include("someBinary");
+    chai.expect(conflict.theirModifiedProperties).not.to.include("someBinary");
+    chai.expect(conflict.ourModifiedProperties).to.include("someBinary");
+  });
+
+  it("compares geometry against the full current instance", async () => {
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, geom: geometry(1) }));
+    await briefcase1.pushChanges({ description: "Set initial geometry" });
+    await briefcase2.pullChanges();
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, foo: "Theirs" }));
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, foo: "Ours", geom: geometry(2) }));
+    const nativeDb = briefcase2[_nativeDb];
+    const localGeometry = nativeDb.readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true }).geometryStream;
+    await briefcase1.pushChanges({ description: "Update foo" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.conflictingProperties).to.include("foo");
+    chai.expect(conflict.conflictingProperties).not.to.include("geom");
+    chai.expect(conflict.theirModifiedProperties).not.to.include("geom");
+    chai.expect(conflict.ourModifiedProperties).to.include("geom");
+    chai.expect(conflict.replayErrors).to.be.empty;
+    const written = nativeDb.readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true });
+    chai.expect(written.geometryStream).to.deep.equal(localGeometry);
+    chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>({ id, wantGeometry: true }).geom).not.to.be.undefined;
+  });
+
+  it("detects and resolves concurrent geometry changes", async () => {
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, geom: geometry(1) }));
+    await briefcase1.pushChanges({ description: "Set initial geometry" });
+    await briefcase2.pullChanges();
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, geom: geometry(2) }));
+    const theirs = briefcase1[_nativeDb].readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true }).geometryStream;
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, geom: geometry(3) }));
+    const nativeDb = briefcase2[_nativeDb];
+    const ours = nativeDb.readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true }).geometryStream;
+    await briefcase1.pushChanges({ description: "Update geometry" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.conflictingProperties).to.include("geom");
+    const readGeometry = () => nativeDb.readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true }).geometryStream;
+    chai.expect(readGeometry()).to.deep.equal(ours);
+    conflict.acceptTheirs(["geom"]);
+    chai.expect(readGeometry()).to.deep.equal(theirs);
+    conflict.acceptOurs(["geom"]);
+    chai.expect(readGeometry()).to.deep.equal(ours);
+  });
+
+  it("preserves untouched incoming geometry while replaying another property", async () => {
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, geom: geometry(1) }));
+    await briefcase1.pushChanges({ description: "Set initial geometry" });
+    await briefcase2.pullChanges();
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, geom: geometry(2), foo: "Theirs" }));
+    const theirs = briefcase1[_nativeDb].readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true }).geometryStream;
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement<SomeGraphicalElementProps>({ id, foo: "Ours" }));
+    await briefcase1.pushChanges({ description: "Update geometry and foo" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((candidate) => candidate.id === id)!;
+    chai.expect(conflict.theirModifiedProperties).to.include("geom");
+    chai.expect(conflict.conflictingProperties).not.to.include("geom");
+    const written = briefcase2[_nativeDb].readInstance({ id, classFullName: "irt:SomeGraphicalElement" }, { useJsNames: true, wantGeometry: true });
+    chai.expect(written.geometryStream).to.deep.equal(theirs);
+  });
+
   it("Update-Update", async () => {
     // Create a conflict on foo and somePoint between the two briefcases.
     // Also add a non-conflicting userLabel.
@@ -266,7 +454,6 @@ describe("InteractiveRebase", () => {
         somePoint: new Point2d(1.0, 2.0),
       });
     });
-
     await withEditTxn(briefcase2, async (txn) => {
       txn.updateElement<SomeGraphicalElementProps>({
         id,
@@ -1284,7 +1471,7 @@ describe("InteractiveRebase", () => {
         if (typeof instanceId === "string" && ids.includes(instanceId)) {
           const count = (attempts.get(instanceId) ?? 0) + 1;
           attempts.set(instanceId, count);
-          if (count === 3) {
+          if (count === 2) {
             failedId = instanceId;
             throw failure;
           }

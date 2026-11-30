@@ -19,6 +19,7 @@ import { Entity } from "./Entity";
 import { ClassRegistry } from "./ClassRegistry";
 import { ChangesetReader } from "./ChangesetReader";
 import { TxnIdString } from "./TxnManager";
+import { isDeepStrictEqual } from "node:util";
 
 /** Errors originating from the server-based implementation of the [LockControl]($backend) interface.
  * @beta
@@ -133,6 +134,8 @@ export interface RebaseConflict {
    * These are properties touched by our Update whose incoming value differs from {@link original}.
    * A property is reported even if both sides changed it to the same value. This includes timestamp
    * properties such as `lastMod`, even when the other edits are disjoint.
+   * Missing and null root property values compare equal. Objects compare recursively without regard to
+   * member order, and arrays compare in order. A structured property is compared as a whole.
    *
    * If one side or the other deleted the instance, this array will be empty. Look at
    * {@link theirModifiedProperties} or {@link ourModifiedProperties} to see which properties were
@@ -1551,7 +1554,7 @@ export class InteractiveRebase {
       try {
         this.applyOrRecordConstraintConflict(instanceKey, node.id, node.classFullName, oldProps, newProps, () => {
           const result = nativeDb.updateInstance(propsToWrite, { useJsNames: true });
-          if (result === false || typeof result === "object" && !result.updated)
+          if (!result)
             throw new IModelError(IModelStatus.BadRequest, `Failed to apply deferred correction to ${node.classFullName} ${node.id}`);
         }, propsToWrite);
       } catch (error) {
@@ -1592,7 +1595,7 @@ export class InteractiveRebase {
         this._deferredBaselines.set(change.instanceKey, theirs);
       try {
         if (oldProps !== undefined)
-          this.applyInteractiveUpdate(change.instanceKey, oldProps, newProps, change.changedProperties);
+          this.applyInteractiveUpdate(change.instanceKey, oldProps, newProps, change.changedProperties, theirs);
         else
           this.applyInteractiveInsert(change.instanceKey, newProps);
       } catch (error) {
@@ -1608,9 +1611,18 @@ export class InteractiveRebase {
     }
   }
 
-  private applyInteractiveUpdate(instanceKey: string, oldProps: RebaseConflictProperties, newProps: RebaseConflictProperties, changedProperties: string[] | undefined): void {
+  private applyInteractiveUpdate(instanceKey: string, oldProps: RebaseConflictProperties, newProps: RebaseConflictProperties, changedProperties: string[] | undefined, theirs: RebaseConflictProperties | undefined): void {
     const nativeDb = this._db[_nativeDb];
-    const expectedOldValues = pickProperties(withoutIdentityProperties(withMissingAsNull(oldProps, newProps)), changedProperties);
+    if (theirs === undefined) {
+      RebaseConflictImpl.recordTheirDeleteOurUpdate(this, this._conflicts, instanceKey, oldProps, newProps);
+      return;
+    }
+
+    const touched = new Set(changedProperties ?? [...Object.keys(oldProps), ...Object.keys(newProps)]);
+    const conflictingProperties = computeChangedProperties(oldProps, theirs).filter((property) => touched.has(property));
+    if (conflictingProperties.length > 0)
+      RebaseConflictImpl.recordUpdate(this, this._conflicts, instanceKey, oldProps, theirs, newProps, conflictingProperties);
+
     // Native always applies `updateInstance` incrementally (properties omitted from the write are left
     // as-is), so restricting the write to just the touched properties avoids clobbering any upstream
     // change to a property our local change never touched.
@@ -1618,23 +1630,10 @@ export class InteractiveRebase {
     const propsToWrite = changedProperties === undefined
       ? newProps
       : { id: newProps.id, classFullName: newProps.classFullName, ...pickProperties(withMissingAsNull(newProps, oldProps), changedProperties) };
-    const result = this.applyOrRecordConstraintConflict(instanceKey, propsToWrite.id, propsToWrite.classFullName, oldProps, newProps, () =>
-      nativeDb.updateInstance(propsToWrite, { useJsNames: true, expectedOldValues }) as { updated: boolean, conflictingProperties: string[] }, propsToWrite);
-    if (result === undefined) {
-      // A constraint conflict occurred and was already recorded.
-      return;
-    }
-    if (result.updated) {
-      return;
-    }
-
-    const theirs = this.tryReadCurrentInstance(oldProps.id, oldProps.classFullName);
-    if (theirs === undefined) {
-      RebaseConflictImpl.recordTheirDeleteOurUpdate(this, this._conflicts, instanceKey, oldProps, newProps);
-    } else {
-      RebaseConflictImpl.recordUpdate(this, this._conflicts, instanceKey, oldProps, theirs, newProps, result.conflictingProperties);
-      this.applyOrRecordConstraintConflict(instanceKey, propsToWrite.id, propsToWrite.classFullName, oldProps, newProps, () => nativeDb.updateInstance(propsToWrite, { useJsNames: true }), propsToWrite);
-    }
+    this.applyOrRecordConstraintConflict(instanceKey, propsToWrite.id, propsToWrite.classFullName, oldProps, newProps, () => {
+      if (!nativeDb.updateInstance(propsToWrite, { useJsNames: true }))
+        throw new IModelError(IModelStatus.BadRequest, `Failed to update ${propsToWrite.classFullName} ${propsToWrite.id}`);
+    }, propsToWrite);
   }
 
   /** Replays our deletion of one instance, or of several together that form a cycle of planned deletions
@@ -1815,7 +1814,7 @@ export class InteractiveRebase {
         setPropertyValue(props, classDef.toInstanceAccessString(reference.navigationProperty), null);
       try {
         const result = nativeDb.updateInstance(props, { useJsNames: true, useIncrementalUpdate: true });
-        if (result === false || typeof result === "object" && !result.updated)
+        if (!result)
           throw new IModelError(IModelStatus.BadRequest, `Failed to clear references on ${effect.affectedClassFullName} ${effect.affectedId}`);
         effect.outcome = { applied: true };
       } catch (error) {
@@ -1831,7 +1830,7 @@ export class InteractiveRebase {
         if (step.length === 1) {
           const [instance] = step;
           const result = nativeDb.deleteInstance({ id: instance.id, classFullName: instance.classFullName }, { useJsNames: true });
-          if (result === false || typeof result === "object" && !result.deleted)
+          if (!result)
             throw new IModelError(IModelStatus.BadRequest, `Failed to delete ${instance.classFullName} ${instance.id}`);
         } else {
           const { status } = nativeDb.deleteInstancesDeferringForeignKeys(
@@ -1987,7 +1986,7 @@ export class InteractiveRebase {
       this._db[_nativeDb].insertInstance(props, { forceUseId: true, useJsNames: true });
     else {
       const result = this._db[_nativeDb].updateInstance(props, { useJsNames: true });
-      if (result === false || typeof result === "object" && !result.updated)
+      if (!result)
         throw new IModelError(IModelStatus.BadRequest, `Failed to update ${props.classFullName} ${props.id} while resolving constraints`);
     }
   }
@@ -2163,7 +2162,7 @@ export class InteractiveRebase {
   }
 
   private readCurrentInstance(id: Id64String, classFullName: string): RebaseConflictProperties {
-    return this._db[_nativeDb].readInstance({ id, classFullName }, { useJsNames: true }) as RebaseConflictProperties;
+    return this._db[_nativeDb].readInstance({ id, classFullName }, { useJsNames: true, wantGeometry: true }) as RebaseConflictProperties;
   }
 
   private tryReadCurrentInstance(id: Id64String, classFullName: string): RebaseConflictProperties | undefined {
@@ -2424,31 +2423,15 @@ function stronglyConnectedComponents<T>(vertices: T[], successors: Map<T, T[]>):
 
 /** Computes which properties differ between two snapshots, excluding identity properties. */
 function computeChangedProperties(baseline: RebaseConflictProperties, compare: RebaseConflictProperties): string[] {
-  const valuesDiffer = (a: any, b: any): boolean => {
-    if ((a === undefined || a === null) && (b === undefined || b === null))
-      return false;
-    return typeof a === "object" || typeof b === "object"
-      ? JSON.stringify(a) !== JSON.stringify(b)
-      : a !== b;
-  }
-
-  return [...new Set([...Object.keys(baseline), ...Object.keys(compare)])].filter((prop) => prop !== "id" && prop !== "classFullName" && valuesDiffer(baseline[prop], compare[prop]));
+  return [...new Set([...Object.keys(baseline), ...Object.keys(compare)])].filter((prop) =>
+    prop !== "id" && prop !== "classFullName" && !isDeepStrictEqual(baseline[prop] ?? null, compare[prop] ?? null));
 }
 
-/** Strips the identity properties (`id`/`classFullName`) from a captured instance snapshot, since they aren't
- * regular properties and can't be used for `CompareBeforeUpdate`/`CompareBeforeDelete`. The class's
- * TimeStampProperty (e.g. `lastMod`), if any, is left in so native can detect timestamp-only conflicts.
- */
-function withoutIdentityProperties(props: RebaseConflictProperties): RebaseConflictProperties {
-  const { id: _id, classFullName: _classFullName, ...rest } = props;
-  return rest;
-}
-
-/** Returns a copy of `props` with an explicit `null` for each (non-array) property of `other` that `props` lacks. */
+/** Returns a copy of `props` with an explicit `null` for each property of `other` that `props` lacks. */
 function withMissingAsNull(props: RebaseConflictProperties, other: RebaseConflictProperties): RebaseConflictProperties {
   const result = { ...props };
-  for (const [key, value] of Object.entries(other)) {
-    if (!(key in result) && !Array.isArray(value))
+  for (const key of Object.keys(other)) {
+    if (!(key in result))
       result[key] = null;
   }
   return result;
