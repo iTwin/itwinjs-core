@@ -78,8 +78,6 @@ A [SheetPrototype](./BisCore.ecschema.md#sheetprototype) is a `DefinitionElement
 
 A `Sheet` created from a prototype records its origin via the _SheetPrototype_ navigation property (`SheetHasSheetPrototype`). `SheetPrototype` supersedes the legacy `SheetTemplate` class, which has no sub-model and therefore cannot carry template graphics.
 
-Both `SheetPrototype` and `SheetBorderPrototype` require BisCore 01.00.27 or newer and must reside in a `DefinitionModel`. Use `SheetPrototype.insert` or `SheetBorderPrototype.insert` to insert the corresponding definition element together with its required sub-model.
-
 ### SheetBorderPrototype
 
 A [SheetBorderPrototype](./BisCore.ecschema.md#sheetborderprototype) is a `DefinitionElement` that holds the reusable border and title-block graphics of a sheet. It records the _Height_ and _Width_ of the sheet it is designed for and is sub-modeled by a `DrawingModel` (via `DrawingModelBreaksDownSheetBorderPrototype`) containing the border graphics. It supersedes the legacy `SheetBorderTemplate` class.
