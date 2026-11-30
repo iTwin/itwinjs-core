@@ -100,14 +100,12 @@ describe("Legacy display compatibility", () => {
     expect(provider.toJSON(vp).alwaysDrawn).toEqual(["0x456"]);
   });
 
-  it("renders color overrides through an overridden emphasis accessor", () => {
+  it("renders color overrides through an overridden emphasis property", () => {
     using vp = openBlankViewport();
-    class AccessorProvider extends EmphasizeElements {
-      private _emphasis = false;
-      public override get wantEmphasis() { return this._emphasis; }
-      public override set wantEmphasis(value: boolean) { this._emphasis = value; }
+    class PropertyProvider extends EmphasizeElements {
+      public override wantEmphasis = false;
     }
-    const provider = new AccessorProvider();
+    const provider = new PropertyProvider();
     provider.fromJSON({ wantEmphasis: true }, vp);
     provider.overrideElements(["0x123"], vp, ColorDef.red);
     const overrides = new FeatureSymbology.Overrides();
@@ -174,13 +172,15 @@ describe("Legacy display compatibility", () => {
   it("uses subclass appearance hooks when building overrides", () => {
     using vp = openBlankViewport();
     class CustomAppearance extends EmphasizeElements {
-      public override createAppearanceFromKey() { return FeatureAppearance.fromJSON({ transparency: 0.9 }); }
+      public override wantEmphasis = true;
+      protected override createAppearanceFromKey() { return FeatureAppearance.fromJSON({ transparency: 0.9, emphasized: this.wantEmphasis || undefined }); }
     }
     const provider = new CustomAppearance();
     provider.overrideElements(["0x123"], vp, ColorDef.red);
     const overrides = new FeatureSymbology.Overrides();
     provider.addFeatureOverrides(overrides, vp);
     expect(overrides.getElementOverridesById("0x123")?.transparency).toBe(0.9);
+    expect(overrides.getElementOverridesById("0x123")?.emphasized).toBe(true);
   });
 
   it("targets the supplied reference in EmphasizeIModelElements.isolateSelectedElements", () => {
@@ -231,7 +231,11 @@ describe("Legacy display compatibility", () => {
 
   it("retains nested clearing, ID-set, and serialization hooks", () => {
     using vp = openBlankViewport();
-    const provider = new EmphasizeElements();
+    const update = vi.fn().mockReturnValue(undefined);
+    class CustomIdSet extends EmphasizeElements {
+      protected override updateIdSet(...args: Parameters<EmphasizeElements["updateIdSet"]>) { return update(...args); }
+    }
+    const provider = new CustomIdSet();
     const clearHidden = vi.spyOn(provider, "clearNeverDrawnElements").mockReturnValue(false);
     expect(provider.clearHiddenElements(vp)).toBe(false);
     expect(clearHidden).toHaveBeenCalledWith(vp);
@@ -244,7 +248,6 @@ describe("Legacy display compatibility", () => {
     vi.spyOn(provider, "getEmphasizedElements").mockReturnValue(new Set(["0x123"]));
     expect(provider.clearEmphasizedElements(vp)).toBe(false);
     expect(clearEmphasis).toHaveBeenCalledWith(vp, false);
-    const update = vi.spyOn(provider, "updateIdSet").mockReturnValue(undefined);
     expect(provider.setNeverDrawnElements(["0x123"], vp)).toBe(false);
     expect(provider.setAlwaysDrawnElements(["0x123"], vp)).toBe(false);
     expect(update).toHaveBeenCalledTimes(2);
@@ -256,11 +259,13 @@ describe("Legacy display compatibility", () => {
 
   it("preserves existing visibility sets returned by an overridden ID-set hook", () => {
     using vp = openBlankViewport();
-    const provider = new EmphasizeElements();
+    class ExistingIdSet extends EmphasizeElements {
+      protected override updateIdSet(_ids: Parameters<EmphasizeElements["updateIdSet"]>[0], _replace: boolean, existing?: Set<string>) { return existing; }
+    }
+    const provider = new ExistingIdSet();
     const ref = vp.primaryIModelRef;
     ref.neverDrawnElements.add("0x123");
     ref.alwaysDrawnElements.add("0x456");
-    vi.spyOn(provider, "updateIdSet").mockImplementation((_ids, _replace, existing) => existing);
     expect(provider.hideElements(["0x123"], vp)).toBe(true);
     expect(provider.isolateElements(["0x456"], vp)).toBe(true);
     expect([...ref.neverDrawnElements]).toEqual(["0x123"]);

@@ -985,4 +985,32 @@ describe("Viewed content loading", () => {
       });
     });
   }
+
+  it("dispatches Viewport.onViewedCategoriesChanged again when primary subcategories finish loading", async () => {
+    using vp = openBlankViewport();
+    const ref = vp.primaryIModelRef;
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    vp.renderFrame();
+
+    const gate = deferred();
+    vi.spyOn(vp.iModel, "isClosed", "get").mockReturnValue(false);
+    vi.spyOn(vp.iModel, "querySubCategories").mockImplementationOnce(async () => {
+      await gate.promise;
+      return [{ parentId: "0x20", id: "0x21", appearance: {} }];
+    });
+
+    const observedVisibility: boolean[] = [];
+    vp.onViewedCategoriesChanged.addListener(() => observedVisibility.push(vp.view.isSubCategoryVisible("0x21")));
+    const createScene = vi.spyOn(vp.view, "createScene");
+
+    vp.changeCategoryDisplay(["0x20"], true, false);
+    vp.renderFrame();
+    expect(observedVisibility).toEqual([false]);
+
+    gate.resolve();
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    vp.renderFrame();
+    expect(observedVisibility).toEqual([false, true]);
+    expect(createScene).not.toHaveBeenCalled();
+  });
 });

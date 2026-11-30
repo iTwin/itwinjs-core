@@ -488,8 +488,7 @@ export class EmphasizeElements implements FeatureOverrideProvider {
   public static get defaultAppearance() { return defaultEmphasizeAppearance; }
 
   /** If true, all overridden and emphasized elements will also have the "emphasis" effect applied to them. This causes them to be hilited using the current [[Viewport.emphasisSettings]]. */
-  public get wantEmphasis(): boolean { return this.#state.wantEmphasis; }
-  public set wantEmphasis(value: boolean) { this.#state.wantEmphasis = value; }
+  public wantEmphasis = false;
 
   /** Establish active feature overrides to emphasize elements and apply color/transparency overrides.
    * @see [[Viewport.addFeatureOverrideProvider]]
@@ -533,7 +532,7 @@ export class EmphasizeElements implements FeatureOverrideProvider {
   }
 
   /** @internal */
-  public createAppearanceFromKey(key: number): FeatureAppearance {
+  protected createAppearanceFromKey(key: number): FeatureAppearance {
     const { color, overrideType } = this.getOverrideFromKey(key);
     return FeatureAppearance.fromJSON({
       rgb: overrideType === FeatureOverrideType.AlphaOnly ? undefined : RgbColor.fromColorDef(color),
@@ -716,7 +715,7 @@ export class EmphasizeElements implements FeatureOverrideProvider {
   }
 
   /** @internal */
-  public updateIdSet(ids: Id64Arg, replace: boolean, existingIds?: Id64Set): Id64Set | undefined {
+  protected updateIdSet(ids: Id64Arg, replace: boolean, existingIds?: Id64Set): Id64Set | undefined {
     return updateIdSet(ids, replace, existingIds);
   }
 

@@ -1393,7 +1393,14 @@ export abstract class Viewport implements Disposable, TileUser {
     const isPrimary = ref === this.iModelRefs.primary;
 
     // Metadata completion can change appearance without changing the selector.
-    const categoriesChanged = () => isPrimary ? this.maybeInvalidateScene() : this.invalidateScene();
+    const categoriesChanged = () => {
+      if (isPrimary) {
+        this._changeFlags.setViewedCategories();
+        this.maybeInvalidateScene();
+      } else {
+        this.invalidateScene();
+      }
+    };
 
     removals.push(ref.onViewedCategoriesLoaded.addListener(categoriesChanged));
     if (!isPrimary)
