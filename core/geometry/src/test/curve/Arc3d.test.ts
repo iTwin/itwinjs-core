@@ -1277,7 +1277,7 @@ describe("ApproximateArc3d", () => {
     expect(ck.getNumErrors()).toBe(0);
   });
 
-  it.only("SubdivisionSampler", { timeout: 20000 /* only needed with enableLongTests */ }, () => {
+  it("SubdivisionSampler", { timeout: 20000 /* only needed with enableLongTests */ }, () => {
 
     const ck = new Checker();
     const allGeometry: GeometryQuery[] = [];
