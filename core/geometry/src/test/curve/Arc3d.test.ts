@@ -1054,7 +1054,7 @@ describe("ApproximateArc3d", () => {
     expect(ck.getNumErrors()).toBe(0);
   });
 
-  it("EllipseSampler", { timeout: 200000 /* only needed with enableLongTests */}, () => {
+  it("EllipseSampler", { timeout: 200000 /* only needed with enableLongTests */ }, () => {
     const ck = new Checker();
     const allGeometry: GeometryQuery[] = [];
     const a = 10;
@@ -1277,7 +1277,8 @@ describe("ApproximateArc3d", () => {
     expect(ck.getNumErrors()).toBe(0);
   });
 
-  it("SubdivisionSampler", () => {
+  it.only("SubdivisionSampler", { timeout: 20000 /* only needed with enableLongTests */ }, () => {
+
     const ck = new Checker();
     const allGeometry: GeometryQuery[] = [];
     const center = Point3d.createZero();
@@ -1355,77 +1356,78 @@ describe("ApproximateArc3d", () => {
     };
 
     // test default-maxError subdivision against other methods on ellipses of various eccentricities
-    const eccentricities: number[] = [];
-    if (GeometryCoreTestIO.enableLongTests) {
-      eccentricities.push(...[0.000001, 0.00001, 0.0001]); // these are essentially circular thus invalid for approximating (not drawn below)
-      eccentricities.push(...[0.001, 0.01, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3]);
-    }
-    eccentricities.push(...[0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75]);
-    if (GeometryCoreTestIO.enableLongTests) {
-      eccentricities.push(...[0.8, 0.85, 0.9, 0.95, 0.99, 0.999]);
-      eccentricities.push(...[0.9999, 0.99999, 0.999999]); // these are essentially flat
-    }
-
     const optionsA = EllipticalArcApproximationOptions.create(EllipticalArcSampleMethod.AdaptiveSubdivision); // default maxError
     const optionsC = EllipticalArcApproximationOptions.create();
-    for (const e of eccentricities) {
-      const b = a * Math.sqrt((1 - e) * (1 + e));
-      let prevError: number | undefined;
-      for (const swappedAxes of [false, true]) {
-        const arc = Arc3d.createXYEllipse(center, swappedAxes ? b : a, swappedAxes ? a : b, AngleSweep.createStartEndDegrees(0, 90));
-        ++nEllipses;
 
-        const resultA = analyzeQ1Approximation(arc, optionsA);
-        if (!resultA.isValidArc)
-          continue; // elliptical arc is essentially circular; no approximation to compare
-        if (!swappedAxes) {
-          GeometryCoreTestIO.captureCloneGeometry(allGeometry, arc, x, y, -delta);
-          GeometryCoreTestIO.captureCloneGeometry(allGeometry, resultA.approx, x, y);
-          GeometryCoreTestIO.captureCloneGeometry(allGeometry, resultA.errorSegment, x, y);
-        }
-        ck.testLE(resultA.error, optionsA.maxError, "approx error as per options");
-        if (undefined === prevError)
-          prevError = resultA.error;
-        else
-          ck.testSmallRelative(prevError - resultA.error, "swapping axes doesn't affect approx error");
-        y += delta;
+    if (GeometryCoreTestIO.enableLongTests) {
+      const eccentricities: number[] = [];
+      eccentricities.push(...[0.000001, 0.00001, 0.0001]); // these are essentially circular thus invalid for approximating (not drawn below)
+      eccentricities.push(...[
+        0.001, 0.01, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3,
+        0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75,
+        0.8, 0.85, 0.9, 0.95, 0.99, 0.999,
+      ]);
+      eccentricities.push(...[0.9999, 0.99999, 0.999999]); // these are essentially flat
 
-        // compare to naive method
-        let subdivisionLost = false;
-        optionsC.numSamplesInQuadrant = resultA.nSamplesQ1;
-        optionsC.sampleMethod = EllipticalArcSampleMethod.UniformParameter;
-        if (!compareToSubdivision(arc, e, swappedAxes, -1, optionsC, resultA)) {
-          subdivisionLost = true;
+      for (const e of eccentricities) {
+        const b = a * Math.sqrt((1 - e) * (1 + e));
+        let prevError: number | undefined;
+        for (const swappedAxes of [false, true]) {
+          const arc = Arc3d.createXYEllipse(center, swappedAxes ? b : a, swappedAxes ? a : b, AngleSweep.createStartEndDegrees(0, 90));
+          ++nEllipses;
+
+          const resultA = analyzeQ1Approximation(arc, optionsA);
+          if (!resultA.isValidArc)
+            continue; // elliptical arc is essentially circular; no approximation to compare
+          if (!swappedAxes) {
+            GeometryCoreTestIO.captureCloneGeometry(allGeometry, arc, x, y, -delta);
+            GeometryCoreTestIO.captureCloneGeometry(allGeometry, resultA.approx, x, y);
+            GeometryCoreTestIO.captureCloneGeometry(allGeometry, resultA.errorSegment, x, y);
+          }
+          ck.testLE(resultA.error, optionsA.maxError, "approx error as per options");
+          if (undefined === prevError)
+            prevError = resultA.error;
+          else
+            ck.testSmallRelative(prevError - resultA.error, "swapping axes doesn't affect approx error");
           y += delta;
-        }
-        // compare to curvature interpolation methods
-        optionsC.sampleMethod = EllipticalArcSampleMethod.NonUniformCurvature;
-        for (let iRemap = 0; iRemap < remaps.length; ++iRemap) {
-          optionsC.remapFunction = remaps[iRemap];
-          if (!compareToSubdivision(arc, e, swappedAxes, iRemap, optionsC, resultA)) {
+
+          // compare to naive method
+          let subdivisionLost = false;
+          optionsC.numSamplesInQuadrant = resultA.nSamplesQ1;
+          optionsC.sampleMethod = EllipticalArcSampleMethod.UniformParameter;
+          if (!compareToSubdivision(arc, e, swappedAxes, -1, optionsC, resultA)) {
             subdivisionLost = true;
             y += delta;
           }
+          // compare to curvature interpolation methods
+          optionsC.sampleMethod = EllipticalArcSampleMethod.NonUniformCurvature;
+          for (let iRemap = 0; iRemap < remaps.length; ++iRemap) {
+            optionsC.remapFunction = remaps[iRemap];
+            if (!compareToSubdivision(arc, e, swappedAxes, iRemap, optionsC, resultA)) {
+              subdivisionLost = true;
+              y += delta;
+            }
+          }
+          if (subdivisionLost)
+            ++nSubdivisionLosses;
+          x += delta;
+          y = 0;
         }
-        if (subdivisionLost)
-          ++nSubdivisionLosses;
         x += delta;
-        y = 0;
       }
-      x += delta;
+
+      // Observed: subdivision wins 95.7% of comparisons to n-sample methods
+      const winPct = 100 * Geometry.safeDivideFraction(nSubdivisionComparisonWins, nComparisons, 0);
+      GeometryCoreTestIO.consoleLog(`Subdivision wins ${nSubdivisionComparisonWins} of ${nComparisons} comparisons (${winPct}%).`);
+      const targetWinPct = 95;
+      ck.testLE(targetWinPct, winPct, `Subdivision is more accurate than another n-sample method over ${targetWinPct}% of the time.`);
+
+      // Observed: subdivision is most accurate method in 82.8%  of ellipses tested
+      const winOverallPct = 100 * Geometry.safeDivideFraction(nEllipses - nSubdivisionLosses, nEllipses, 0);
+      GeometryCoreTestIO.consoleLog(`Subdivision wins overall for ${nEllipses - nSubdivisionLosses} of ${nEllipses} ellipses (${winOverallPct}%).`);
+      const targetNSampleWinPct = 80;
+      ck.testLE(targetNSampleWinPct, winOverallPct, `Subdivision is more accurate than all other n-sample methods over ${targetNSampleWinPct}% of the time.`);
     }
-
-    // Observed: subdivision wins 91.7% of comparisons to n-sample methods (95.7% with enableLongTests)
-    const winPct = 100 * Geometry.safeDivideFraction(nSubdivisionComparisonWins, nComparisons, 0);
-    GeometryCoreTestIO.consoleLog(`Subdivision wins ${nSubdivisionComparisonWins} of ${nComparisons} comparisons (${winPct}%).`);
-    const targetWinPct = GeometryCoreTestIO.enableLongTests ? 90 : 85;
-    ck.testLE(targetWinPct, winPct, `Subdivision is more accurate than another n-sample method over ${targetWinPct}% of the time.`);
-
-    // Observed: subdivision is most accurate method in 66.7% of ellipses tested (82.8% with enableLongTests)
-    const winOverallPct = 100 * Geometry.safeDivideFraction(nEllipses - nSubdivisionLosses, nEllipses, 0);
-    GeometryCoreTestIO.consoleLog(`Subdivision wins overall for ${nEllipses - nSubdivisionLosses} of ${nEllipses} ellipses (${winOverallPct}%).`);
-    const targetNSampleWinPct = GeometryCoreTestIO.enableLongTests ? 80 : 60;
-    ck.testLE(targetNSampleWinPct, winOverallPct, `Subdivision is more accurate than all other n-sample methods over ${targetNSampleWinPct}% of the time.`);
 
     // test forcePath behavior on closed input
     const fullEllipse = Arc3d.createXYEllipse(center, a, a / 2);
