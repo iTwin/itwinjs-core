@@ -256,19 +256,6 @@ Viewport-level APIs for model and category display overrides, viewed models, and
 
 The `iModel` and `transformFromIModel` members of [GraphicBranchOptions]($frontend) are deprecated in favor of [GraphicBranchOptions.iModelRef]($frontend). When only `iModel` is supplied, the branch's graphics are attributed to the view's [IModelDisplayReference]($frontend) displaying that iModel if one exists, or otherwise to a reference identifying it as a foreign iModel; a supplied `transformFromIModel` becomes that reference's [IModelDisplayReference.linearTransformToParent]($frontend). When both `iModel` and `iModelRef` are supplied, `iModelRef` takes precedence.
 
-### Sheet templates
-
-[SheetTemplate]($backend), [SheetBorderTemplate]($backend), [SheetTemplateProps]($common), [SheetBorderTemplateProps]($common) and [SheetProps.sheetTemplate]($common) are deprecated in favor of [SheetPrototype]($backend), [SheetBorderPrototype]($backend), [SheetPrototypeProps]($common), [SheetBorderPrototypeProps]($common) and [SheetProps.sheetPrototype]($common). The template classes have no sub-model and so cannot carry graphics.
-
-Migrating is more than a rename:
-
-- The iModel must contain BisCore 01.00.27 or newer.
-- Templates are [Document]($backend)s, while prototypes are [DefinitionElement]($backend)s: insert them into a [DefinitionModel]($backend) and delete them with [EditTxn.deleteDefinitionElements]($backend).
-- Each prototype needs a sub-model for its graphics; `SheetPrototype.insert` and `SheetBorderPrototype.insert` create it.
-- `sheetPrototype` and `SheetPrototypeProps.border` are navigation properties ([RelatedElementProps]($common)), where `sheetTemplate` and `SheetTemplateProps.border` are typed as plain Ids.
-
-Existing sheets that reference a template keep working. A sheet may have both a `sheetTemplate` and a `sheetPrototype`; new sheets should set only `sheetPrototype`.
-
 ### @itwin/ecschema2ts
 
 The `@itwin/ecschema2ts` package, including its `ecschema2ts` command-line tool and the `ECSchemaToTs` class, is deprecated and will be removed from iTwin.js in a future release.
