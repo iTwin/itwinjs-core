@@ -2,18 +2,22 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Point3d, Range2d, Transform } from "@itwin/core-geometry";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Matrix4d, Point3d, Range2d, Transform } from "@itwin/core-geometry";
+import { Frustum } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
 import { BlankConnection } from "../../../IModelConnection";
+import { PlanarClipMaskState } from "../../../PlanarClipMaskState";
 import { SpatialViewState } from "../../../SpatialViewState";
 import { OffScreenViewport } from "../../../Viewport";
 import { ViewRect } from "../../../common/ViewRect";
 import { MeshMapLayerGraphicParams } from "../../../internal/render/MeshMapLayerGraphicParams";
 import { LayerTextureParams, ProjectedTexture } from "../../../internal/render/webgl/MapLayerParams";
 import { PlanarClassifier } from "../../../internal/render/webgl/PlanarClassifier";
+import { PlanarTextureProjection } from "../../../internal/render/webgl/PlanarTextureProjection";
 import { Target } from "../../../internal/render/webgl/Target";
 import { Texture } from "../../../internal/render/webgl/Texture";
+import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { createBlankConnection } from "../../createBlankConnection";
 
 describe("PlanarClassifier", () => {
@@ -28,6 +32,8 @@ describe("PlanarClassifier", () => {
     await imodel.close();
     await IModelApp.shutdown();
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   function createViewport(size: number): OffScreenViewport {
     const view = SpatialViewState.createBlank(imodel, new Point3d(), new Point3d(1, 1, 1));
@@ -139,5 +145,38 @@ describe("PlanarClassifier", () => {
 
     classifier[Symbol.dispose]();
     expect(geometry.isDisposed).toBe(true);
+  });
+
+  it("invalidates the scene and refreshes clip-mask overrides when viewport feature overrides change", () => {
+    using vp = createViewport(100);
+    vp.renderFrame();
+    using classifier = (vp.target as Target).createPlanarClassifier(undefined);
+
+    vi.spyOn(PlanarTextureProjection, "computePlanarTextureProjection").mockReturnValue({
+      textureFrustum: new Frustum(),
+      projectionMatrix: Matrix4d.createIdentity(),
+      worldToViewMap: {} as any,
+    });
+    const getOverrides = vi.fn(() => new FeatureSymbology.Overrides());
+    const mask = {
+      usingViewportOverrides: true,
+      getTileTrees: () => [],
+      getPlanarClipMaskSymbologyOverrides: getOverrides,
+    } as unknown as PlanarClipMaskState;
+    classifier.setSource(undefined, mask);
+
+    collect(classifier, vp);
+    expect(getOverrides).toHaveBeenCalledTimes(1);
+    expect(vp.sceneValid).toBe(true);
+
+    // No recompute when overrides are not dirty.
+    collect(classifier, vp);
+    expect(getOverrides).toHaveBeenCalledTimes(1);
+
+    // Feature override change must invalidate the scene so collectGraphics runs again and refreshes mask overrides.
+    vp.onFeatureOverridesChanged.raiseEvent(vp);
+    expect(vp.sceneValid).toBe(false);
+    collect(classifier, vp);
+    expect(getOverrides).toHaveBeenCalledTimes(2);
   });
 });
