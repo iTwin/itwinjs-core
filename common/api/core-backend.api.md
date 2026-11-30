@@ -5664,7 +5664,7 @@ export interface OnAspectArg {
 // @beta
 export interface OnAspectIdArg extends OnAspectArg {
     aspectId: Id64String;
-    element?: Id64String;
+    elementId?: Id64String;
 }
 
 // @beta

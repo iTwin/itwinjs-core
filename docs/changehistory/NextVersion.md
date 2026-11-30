@@ -175,7 +175,7 @@ txn.updateAspects(ids.map((id, i) => ({ ...aspectProps[i], id, label: "updated" 
 txn.deleteAspects(ids);
 ```
 
-The per-aspect `onInsert`, `onUpdate`, `onDelete` and matching post-handlers of [ElementAspect]($backend) are still called for every aspect. `onDelete` and `onDeleted` now also receive the owning element in [OnAspectIdArg.element]($backend).
+The per-aspect `onInsert`, `onUpdate`, `onDelete` and matching post-handlers of [ElementAspect]($backend) are still called for every aspect. `onDelete` and `onDeleted` now also receive the owning element in [OnAspectIdArg.elementId]($backend).
 
 See [Bulk ElementAspect Operations]($docs/learning/backend/BulkElementAspects.md) for details.
 

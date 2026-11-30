@@ -122,7 +122,7 @@ describe("EditTxn bulk ElementAspect operations", () => {
       expect(aspectsOf(e1)).to.deep.equal([]);
       expect(aspectsOf(e2)).to.deep.equal([]);
       expect(handlers.callCounts()).to.deep.equal([0, 0, 0, 0, 5, 5]);
-      expect(handlers.onDelete.getCalls().map((c) => c.args[0].element)).to.deep.equal([e1, e1, e1, e2, e2]);
+      expect(handlers.onDelete.getCalls().map((c) => c.args[0].elementId)).to.deep.equal([e1, e1, e1, e2, e2]);
       expect(getAspect.called).to.be.false; // the owning element is supplied, so the default onDelete does not load the aspect
       expect(ownerUpdates()).to.deep.equal([e1, e2]);
     });

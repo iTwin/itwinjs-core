@@ -58,7 +58,7 @@ The handlers are called in three passes over the whole call:
 
 As with the single-aspect methods, an owning element's `onUpdated` handler is called before its aspects are written. Unlike a sequence of single-aspect calls, no aspect of the call is written while the `onInsert`, `onUpdate` or `onDelete` handlers run, so a handler that queries the iModel does not see the changes of the other aspects in the same call. All aspects of the call are written before the first `onInserted`, `onUpdated` or `onDeleted` handler is called.
 
-`onDelete` and `onDeleted` receive the owning element in `arg.element`.
+`onDelete` and `onDeleted` receive the owning element in `arg.elementId`.
 
 ## Batch size
 
