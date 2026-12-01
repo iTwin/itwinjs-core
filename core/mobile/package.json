@@ -39,9 +39,15 @@
     "@itwin/core-frontend": "workspace:*"
   },
   "dependencies": {
+<<<<<<< HEAD
     "lodash": "^4.18.0",
     "superagent": "^9.0.1",
     "ws": "^7.5.11"
+=======
+    "lodash": "catalog:utilities",
+    "superagent": "^10.4.1",
+    "ws": "^7.5.14"
+>>>>>>> 9b7fa71 (Security Fix: update ws to resolve GHSA-37g9-w4hg-h9qr (#10044))
   },
   "devDependencies": {
     "@itwin/build-tools": "workspace:*",
