@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-frontend",
+      "comment": "Use SheetPrototype as a fallback to create view if there is no Sheet",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-frontend"
+}
