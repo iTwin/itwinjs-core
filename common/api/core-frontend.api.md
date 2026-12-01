@@ -1848,6 +1848,8 @@ export class BriefcaseTxns extends BriefcaseNotificationHandler implements TxnNo
     // @internal (undocumented)
     notifyChangesApplied(): void;
     // @internal (undocumented)
+    notifyChangesDiscarded(parentChangeset: ChangesetIndexAndId): void;
+    // @internal (undocumented)
     notifyCommit(): void;
     // @internal (undocumented)
     notifyCommitted(hasPendingTxns: boolean, time: number): void;
@@ -1904,6 +1906,8 @@ export class BriefcaseTxns extends BriefcaseNotificationHandler implements TxnNo
     readonly onApplyIncomingChangesEnd: BeEvent<(changes: ChangesetProps[]) => void>;
     readonly onBeforeUndoRedo: BeEvent<(isUndo: boolean) => void>;
     readonly onChangesApplied: BeEvent<() => void>;
+    // @beta
+    readonly onChangesDiscarded: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
     readonly onChangesPulled: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
     readonly onChangesPushed: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
     readonly onCommit: BeEvent<() => void>;
@@ -6893,6 +6897,8 @@ export class MapTile extends RealityTile {
     // @internal (undocumented)
     protected _renderGeometry?: RenderTerrainGeometry;
     // @internal
+    get retriesLoadWhenOnline(): boolean;
+    // @internal
     selectSecondaryTiles(args: TileDrawArgs, context: TraversalSelectionContext): void;
     // @internal (undocumented)
     setContent(content: TerrainTileContent): void;
@@ -11543,6 +11549,10 @@ export abstract class Tile {
     // @internal (undocumented)
     protected _request?: TileRequest;
     abstract requestContent(isCanceled: () => boolean): Promise<TileRequest.Response>;
+    // @internal
+    resetNotFound(): void;
+    // @internal
+    get retriesLoadWhenOnline(): boolean;
     setContent(content: TileContent): void;
     // (undocumented)
     protected setGraphic(graphic: RenderGraphic | undefined): void;
@@ -11651,6 +11661,8 @@ export class TileAdmin {
     // @internal (undocumented)
     invalidateAllScenes(): void;
     // @internal
+    get isOffline(): boolean;
+    // @internal
     get isPreloadingAllowed(): boolean;
     // @internal
     isTileInUse(marker: TileUsageMarker): boolean;
@@ -11687,7 +11699,11 @@ export class TileAdmin {
     // @internal
     purgeUnusedTreesForIModel(iModel: IModelConnection): void;
     queryVersionInfo(): Promise<Readonly<TileVersionInfo>>;
+    // @internal
+    get reconnectCount(): number;
     registerUser(user: TileUser): void;
+    // @internal
+    releaseRetriesWhenOnline(iModel: IModelConnection, owner: object): void;
     // @internal (undocumented)
     requestCachedTileContent(tile: {
         iModelTree: IModelTileTree;
@@ -11699,6 +11715,8 @@ export class TileAdmin {
     // @internal (undocumented)
     requestTileTreeProps(iModel: IModelConnection, treeId: string): Promise<IModelTileTreeProps>;
     resetStatistics(): void;
+    // @internal
+    retryWhenOnline(iModel: IModelConnection, owner: object, retry: () => void): void;
     // @alpha
     get selectedLoadedTiles(): Iterable<Tile>;
     get statistics(): TileAdmin.Statistics;
@@ -12333,6 +12351,8 @@ export interface TileTreeSupplier {
     compareTileTreeIds(lhs: any, rhs: any): number;
     createTileTree(id: any, iModel: IModelConnection): Promise<TileTree | undefined>;
     readonly isEcefDependent?: true;
+    // @internal
+    readonly retriesLoadWhenOnline?: true;
 }
 
 // @public
