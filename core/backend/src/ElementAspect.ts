@@ -10,7 +10,7 @@ import { ChannelRootAspectProps, ElementAspectProps, EntityReferenceSet, Externa
 import { Entity } from "./Entity";
 import { IModelDb } from "./IModelDb";
 import { assert, Id64String } from "@itwin/core-bentley";
-import { _implicitTxn, _verifyChannel } from "./internal/Symbols";
+import { _implicitTxn, _invalidateChannelCache, _verifyChannel } from "./internal/Symbols";
 import { SheetOwnsSheetInformationAspect } from "./NavigationRelationship";
 import { Sheet } from "./Element";
 import { ECVersion } from "@itwin/ecschema-metadata";
@@ -138,6 +138,24 @@ export class ChannelRootAspect extends ElementUniqueAspect {
   public static insert(iModel: IModelDb, ownerId: Id64String, channelName: string) {
     const props: ChannelRootAspectProps = { classFullName: this.classFullName, element: { id: ownerId }, owner: channelName };
     iModel[_implicitTxn].insertAspect(props);
+  }
+
+  /** @internal */
+  protected static override onInserted(arg: OnAspectPropsArg): void {
+    super.onInserted(arg);
+    arg.iModel.channels[_invalidateChannelCache]();
+  }
+
+  /** @internal */
+  protected static override onUpdated(arg: OnAspectPropsArg): void {
+    super.onUpdated(arg);
+    arg.iModel.channels[_invalidateChannelCache]();
+  }
+
+  /** @internal */
+  protected static override onDeleted(arg: OnAspectIdArg): void {
+    super.onDeleted(arg);
+    arg.iModel.channels[_invalidateChannelCache]();
   }
 }
 

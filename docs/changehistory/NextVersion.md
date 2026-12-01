@@ -6,9 +6,21 @@ publish: false
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
   - [Backend](#backend)
+    - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Sheet prototypes](#sheet-prototypes)
 
 ## Backend
+
+### Channel checks after a channel root changes
+
+[ChannelControl]($backend) now re-evaluates which channel a model belongs to as soon as a channel root is created, changed or removed. This applies to [ChannelControl.makeChannelRoot]($backend) and to inserting, updating or deleting a [ChannelRootAspect]($backend) directly, and also when such a change is abandoned, undone or redone.
+
+Previously, a model that had already been written to, or had already been rejected, could keep that outcome for the rest of the session, and the change only took effect once the iModel was reopened. Now:
+
+- Writes to a model that is now in a channel that is not allowed are rejected with a channel constraint error straight away.
+- Writes to a model that is now in an allowed channel are accepted straight away.
+
+If your application makes an existing element a channel root, or changes the channel key of an existing channel root, and then keeps editing the models below it, call [ChannelControl.addAllowedChannel]($backend) with the new channel key first.
 
 ### Sheet prototypes
 
