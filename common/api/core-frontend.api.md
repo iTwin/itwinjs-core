@@ -12347,6 +12347,8 @@ export interface TileTreeSupplier {
     compareTileTreeIds(lhs: any, rhs: any): number;
     createTileTree(id: any, iModel: IModelConnection): Promise<TileTree | undefined>;
     readonly isEcefDependent?: true;
+    // @internal
+    readonly retriesLoadWhenOnline?: true;
 }
 
 // @public

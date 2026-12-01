@@ -170,6 +170,7 @@ describe("Tiles", () => {
   it("reloads tile trees that failed to load while offline once the browser is back online", async () => {
     let shouldFail = true;
     const failingSupplier: TileTreeSupplier = {
+      retriesLoadWhenOnline: true,
       compareTileTreeIds: (lhs: TestTree, rhs: TestTree) => lhs.treeId - rhs.treeId,
       createTileTree: async (tree: TestTree) => {
         if (shouldFail)
@@ -200,6 +201,35 @@ describe("Tiles", () => {
 
       expect(await ownerFailedOffline.loadTree()).toBe(treeFailedOffline);
       expect(ownerFailedOffline.loadStatus).toEqual(TileTreeLoadStatus.Loaded);
+    } finally {
+      onLine.mockRestore();
+    }
+  });
+
+  it("does not reload tile trees that failed while offline if their supplier does not retry them", async () => {
+    let shouldFail = true;
+    const nonRetryingSupplier: TileTreeSupplier = {
+      compareTileTreeIds: (lhs: TestTree, rhs: TestTree) => lhs.treeId - rhs.treeId,
+      createTileTree: async (tree: TestTree) => {
+        if (shouldFail)
+          throw new Error("Failed to fetch");
+
+        return tree;
+      },
+    };
+
+    const owner = imodel.tiles.getTileTreeOwner(new TestTree(100, imodel), nonRetryingSupplier);
+    const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+
+    try {
+      await owner.loadTree();
+      expect(owner.loadStatus).toEqual(TileTreeLoadStatus.NotFound);
+
+      shouldFail = false;
+      onLine.mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+      expect(owner.loadStatus).toEqual(TileTreeLoadStatus.NotFound);
+      expect((IModelApp.tileAdmin as any)._retriesWhenOnline.size).toEqual(0);
     } finally {
       onLine.mockRestore();
     }
@@ -250,6 +280,7 @@ describe("Tiles", () => {
   it("reloads a tile tree once more if the browser reconnected while it was loading", async () => {
     let rejectLoad!: (error: Error) => void;
     const deferredSupplier: TileTreeSupplier = {
+      retriesLoadWhenOnline: true,
       compareTileTreeIds: (lhs: TestTree, rhs: TestTree) => lhs.treeId - rhs.treeId,
       createTileTree: async () => new Promise<TileTree | undefined>((_resolve, reject) => rejectLoad = reject),
     };
@@ -276,6 +307,7 @@ describe("Tiles", () => {
 
   it("releases the retries of tile tree owners that are reset before the browser is back online", async () => {
     const failingSupplier: TileTreeSupplier = {
+      retriesLoadWhenOnline: true,
       compareTileTreeIds: (lhs: TestTree, rhs: TestTree) => lhs.treeId - rhs.treeId,
       createTileTree: async () => {
         throw new Error("Failed to fetch");
@@ -311,6 +343,7 @@ describe("Tiles", () => {
   it("ignores tile tree failures that arrive after the tile admin shut down", async () => {
     let rejectLoad!: (error: Error) => void;
     const deferredSupplier: TileTreeSupplier = {
+      retriesLoadWhenOnline: true,
       compareTileTreeIds: (lhs: TestTree, rhs: TestTree) => lhs.treeId - rhs.treeId,
       createTileTree: async () => new Promise<TileTree | undefined>((_resolve, reject) => rejectLoad = reject),
     };

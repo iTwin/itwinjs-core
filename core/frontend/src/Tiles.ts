@@ -67,13 +67,14 @@ class TreeOwner implements TileTreeOwner {
     }
 
     if (TileTreeLoadStatus.Loading === this._loadStatus) {
+      const retriesWhenOnline = supplierFailed && true === this._supplier.retriesLoadWhenOnline;
       // The browser reconnected while the supplier was loading, so load the tree once more.
-      if (supplierFailed && !tileAdmin.isOffline && tileAdmin.reconnectCount !== reconnectCountAtStart)
+      if (retriesWhenOnline && !tileAdmin.isOffline && tileAdmin.reconnectCount !== reconnectCountAtStart)
         newStatus = TileTreeLoadStatus.NotLoaded;
 
       this._tileTree = tree;
       this._loadStatus = newStatus;
-      if (supplierFailed && tileAdmin.isOffline)
+      if (retriesWhenOnline && tileAdmin.isOffline)
         tileAdmin.retryWhenOnline(this._iModel, this, () => this.resetNotFound());
 
       tileAdmin.onTileTreeLoad.raiseEvent(this);

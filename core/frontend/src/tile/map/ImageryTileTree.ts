@@ -348,6 +348,9 @@ interface ImageryMapLayerTreeId {
  * The TileTree is uniquely identified by its imagery type.
  */
 class ImageryMapLayerTreeSupplier implements TileTreeSupplier {
+  /** Creating the tree initializes the imagery provider from its map server, so a failure while offline is worth retrying. */
+  public readonly retriesLoadWhenOnline = true;
+
   /** Return a numeric value indicating how two tree IDs are ordered relative to one another.
    * This allows the ID to serve as a lookup key to find the corresponding TileTree.
    */
