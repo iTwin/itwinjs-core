@@ -862,6 +862,90 @@ describe("InteractiveRebase", () => {
     chai.expect(conflict.ours!.federationGuid).not.to.equal(newGuid);
   });
 
+  it("reports concurrent CodeSpec name collisions and preserves references", async () => {
+    const insert = async (briefcase: BriefcaseDb, name: string, reserveId = false) => withEditTxn(briefcase, async (txn) => {
+      // CodeSpec IDs are server-issued; reserve a local ID to exercise a name collision independently of an ID collision.
+      const reservedId = reserveId ? briefcase.codeSpecs.insert(txn, "TemporarySpec", CodeScopeSpec.Type.Repository) : undefined;
+      const specId = briefcase.codeSpecs.insert(txn, name, CodeScopeSpec.Type.Repository);
+      const elementId = txn.insertElement({
+        classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId,
+        code: { spec: specId, scope: IModel.rootSubjectId, value: "Element" }, foo: name, somePoint: new Point2d(0, 0),
+      } as SomeGraphicalElementProps);
+      if (reservedId !== undefined)
+        chai.expect(txn.iModel[_nativeDb].deleteInstance({ classFullName: "BisCore:CodeSpec", id: reservedId }, { useJsNames: true })).to.be.true;
+      return { specId, elementId };
+    });
+    const theirs = await insert(briefcase1, "ConcurrentSpec");
+    const ours = await insert(briefcase2, "concurrentspec", true);
+    chai.expect(ours.specId).not.to.equal(theirs.specId);
+    await briefcase1.pushChanges({ description: "Insert CodeSpec" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours.specId);
+    chai.expect(conflict?.uniqueConstraintViolations).to.have.length(1);
+    const violation = conflict!.uniqueConstraintViolations[0];
+    chai.expect(violation.uniqueConstraintProperties).to.deep.equal(["name"]);
+    chai.expect(violation.conflictingInstance.id).to.equal(theirs.specId);
+    chai.expect(violation.appliedValue).to.deep.equal(["concurrentspec (Conflict)"]);
+    chai.expect(briefcase2.elements.getElementProps(ours.elementId).code.spec).to.equal(ours.specId);
+    chai.expect(briefcase2.elements.getElementProps(theirs.elementId).code.spec).to.equal(theirs.specId);
+    chai.expect(briefcase2.codeSpecs.getById(ours.specId).name).to.equal("concurrentspec (Conflict)");
+    chai.expect(briefcase2.codeSpecs.getById(theirs.specId).name).to.equal("ConcurrentSpec");
+  });
+
+  it("reports concurrent CodeSpec inserts with the same id", async () => {
+    const theirs = await withEditTxn(briefcase1, async (txn) => briefcase1.codeSpecs.insert(txn, "TheirSpec", CodeScopeSpec.Type.Repository));
+    const ours = await withEditTxn(briefcase2, async (txn) => briefcase2.codeSpecs.insert(txn, "OurSpec", CodeScopeSpec.Type.Repository));
+    chai.expect(ours).to.equal(theirs);
+    await briefcase1.pushChanges({ description: "Insert CodeSpec" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict?.ours?.name).to.equal("OurSpec");
+    chai.expect(conflict?.theirs?.name).to.equal("TheirSpec");
+    chai.expect(conflict?.replayErrors).to.be.empty;
+  });
+
+  for (const localClass of ["BisCore:DrawingModel", "BisCore:SectionDrawingModel"]) {
+    it(`reports concurrent model inserts with local class ${localClass}`, async () => {
+      const drawingId = await withEditTxn(briefcase1, async (txn) =>
+        IModelTestUtils.createAndInsertDrawingPartition(txn, Code.createEmpty()));
+      await briefcase1.pushChanges({ description: "Insert drawing" });
+      await briefcase2.pullChanges();
+
+      const insert = (txn: EditTxn, classFullName: string, isPrivate: boolean) => {
+        txn.updateElement({ id, userLabel: classFullName });
+        return txn.insertModel(txn.iModel.models.createModel({ classFullName, modeledElement: { id: drawingId }, isPrivate }).toJSON());
+      };
+      chai.expect(await withEditTxn(briefcase1, async (txn) => insert(txn, "BisCore:DrawingModel", false))).to.equal(drawingId);
+      chai.expect(await withEditTxn(briefcase2, async (txn) => insert(txn, localClass, true))).to.equal(drawingId);
+      await briefcase1.pushChanges({ description: "Insert drawing model" });
+
+      using interactive = await briefcase2.pullChangesInteractive();
+      chai.expect(interactive).not.to.be.undefined;
+      if (!interactive) return;
+      interactive.groupAllTxns();
+      chai.expect(interactive.nextGroup()).to.be.true;
+      const conflict = interactive.conflicts.find((entry) => entry.id === drawingId);
+      chai.expect(conflict).not.to.be.undefined;
+      chai.expect(conflict!.ours?.classFullName).to.equal(localClass);
+      chai.expect(conflict!.replayErrors).to.be.empty;
+      chai.expect(conflict!.theirs?.classFullName).to.equal("BisCore:DrawingModel");
+      chai.expect(briefcase2.models.getModelProps(drawingId).modeledElement.id).to.equal(drawingId);
+      if (localClass === "BisCore:DrawingModel") {
+        chai.expect(briefcase2.models.getModelProps(drawingId).isPrivate).to.be.true;
+        conflict!.acceptTheirs(["isPrivate"]);
+        chai.expect(briefcase2.models.getModelProps(drawingId).isPrivate).not.to.be.true;
+      }
+    });
+  }
+
   it("reports all unique collisions before applying substitutions", async () => {
     const guid = Guid.createValue();
     const code = new Code({ spec: IModel.dictionaryId, scope: IModel.dictionaryId, value: "Mixed Case" });
@@ -2386,6 +2470,28 @@ describe("InteractiveRebase", () => {
     firstConflict.resolveBrokenRelationship(firstCodeScope, IModel.rootSubjectId);
     chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>(firstId).code.scope).to.equal(IModel.rootSubjectId);
     chai.expect(briefcase2.elements.getElementProps<SomeGraphicalElementProps>(secondId).code.scope).to.equal(firstId);
+  });
+
+  it("reports concurrent inserts of a unique aspect without creating duplicates", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName,
+      element: { id, relClassName: "BisCore.ElementOwnsUniqueAspect" },
+      aspectValue: value,
+      aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs"));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours"));
+    chai.expect(ours).not.to.equal(theirs);
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const aspects = briefcase2.elements.getAspects(id, uniqueAspectClassFullName);
+    chai.expect(aspects).to.have.length(1);
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict).not.to.be.undefined;
   });
 
   it("Update-Update conflict reported for aspects", async () => {
@@ -4562,6 +4668,10 @@ describe("InteractiveRebase deletion replay", () => {
     chai.expect(violation.conflictingInstance.classFullName).to.equal(groupsMembersClassFullName);
     chai.expect(() => conflict!.resolveUniqueConstraintViolation(violation, [sourceId, targetId, "BisCore:ElementHasLinks", 2]))
       .to.throw("The class of an instance cannot be changed");
+    conflict!.resolveUniqueConstraintViolation(violation, [sourceId, targetId, groupsMembersClassFullName, 2]);
+    const local = briefcase2[_nativeDb].readInstance({ id: localId, classFullName: groupsMembersClassFullName }, { useJsNames: true });
+    chai.expect(local).to.include({ sourceId, targetId, memberPriority: 2 });
+    chai.expect(linkTableRelationshipExists(existingId)).to.be.true;
   });
 
   it("uses the effective scope of a class-filtered relationship index", async () => {
