@@ -222,21 +222,13 @@ jobs:
         retryCountOnTaskFailure: 1
       - template: ../templates/core-build.yaml
         parameters:
-<<<<<<< HEAD
-          nodeVersion: 24.x
-=======
-          # Pinned: Node 26.14.0 (npm 11.21.3) breaks `npx` bin shims on Windows during rush install.
-          nodeVersion: 26.13.1
->>>>>>> 99a7bae (Pin CI Node to 26.13.1 and bump cross-spawn (GHSA-ghv9-86vm-4v8m) (#10037))
+          # Pinned: Node 24.23.0 (npm 11.21.3) breaks `npx` bin shims on Windows during rush install.
+          nodeVersion: 24.22.3
           buildMobile: true
       # Will run if even there is a failure somewhere else in the pipeline.
       - template: ../templates/publish-test-results.yaml
         parameters:
-<<<<<<< HEAD
-          nodeVersion: 24.x
-=======
-          nodeVersion: 26.13.1
->>>>>>> 99a7bae (Pin CI Node to 26.13.1 and bump cross-spawn (GHSA-ghv9-86vm-4v8m) (#10037))
+          nodeVersion: 24.22.3
       # The publish script identifies any new packages not previously published and tags the build
       - template: ../templates/publish.yaml
 
