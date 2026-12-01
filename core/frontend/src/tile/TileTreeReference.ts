@@ -166,17 +166,13 @@ export abstract class TileTreeReference /* implements RenderMemory.Consumer */ {
       viewFlagOverrides: this.getViewFlagOverrides(tree),
       clipVolume: this.getClipVolume(tree),
       parentsAndChildrenExclusive: tree.parentsAndChildrenExclusive,
-      symbologyOverrides: this.getSymbologyOverrides(tree),
+      symbologyOverrides: this.getSymbologyOverrides(tree, context),
       appearanceProvider: this.getAppearanceProvider(tree),
       hiddenLineSettings: this.getHiddenLineSettings(tree),
       animationTransformNodeId: this.getAnimationTransformNodeId(tree),
       groupNodeId: this.getGroupNodeId(tree),
-      transformFromIModel: this.getTransformFromIModel(),
     });
   }
-
-  /** @beta */
-  public getTransformFromIModel(): Transform | undefined { return undefined; }
 
   /** @internal */
   protected getAnimationTransformNodeId(_tree: TileTree): number | undefined {
@@ -223,7 +219,7 @@ export abstract class TileTreeReference /* implements RenderMemory.Consumer */ {
   }
 
   /** Return overrides that *replace* any defined for the view. */
-  protected getSymbologyOverrides(_tree: TileTree): FeatureSymbology.Overrides | undefined {
+  protected getSymbologyOverrides(_tree: TileTree, _context?: SceneContext): FeatureSymbology.Overrides | undefined {
     return undefined;
   }
 

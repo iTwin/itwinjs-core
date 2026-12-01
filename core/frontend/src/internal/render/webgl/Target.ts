@@ -13,9 +13,9 @@ import {
 } from "@itwin/core-common";
 import { ViewRect } from "../../../common/ViewRect";
 import { canvasToImageBuffer, canvasToResizedCanvasWithBars, imageBufferToCanvas } from "../../../common/ImageUtil";
-import { HiliteSet, ModelSubCategoryHiliteMode } from "../../../SelectionSet";
+import { ModelSubCategoryHiliteMode } from "../../../SelectionSet";
 import { SceneContext } from "../../../ViewContext";
-import { ReadImageBufferArgs, Viewport } from "../../../Viewport";
+import { IModelAndElementId, ReadImageBufferArgs, Viewport } from "../../../Viewport";
 import { IModelConnection } from "../../../IModelConnection";
 import { CanvasDecoration } from "../../../render/CanvasDecoration";
 import { Decorations } from "../../../render/Decorations";
@@ -65,6 +65,7 @@ import { FrameStatsCollector } from "../FrameStatsCollector";
 import { ActiveSpatialClassifier } from "../../../SpatialClassifiersState";
 import { AnimationNodeId } from "../../../common/internal/render/AnimationNodeId";
 import { _implementationProhibited } from "../../../common/internal/Symbols";
+import { IModelDisplayReference } from "../../../IModelDisplayReference";
 
 function swapImageByte(image: ImageBuffer, i0: number, i1: number) {
   const tmp = image.data[i0];
@@ -81,21 +82,16 @@ export interface Hilites {
   readonly modelSubCategoryMode: ModelSubCategoryHiliteMode;
 }
 
-class EmptyHiliteSet {
-  public readonly elements: Id64.Uint32Set;
-  public readonly subcategories: Id64.Uint32Set;
-  public readonly models: Id64.Uint32Set;
-  public readonly isEmpty = true;
-  public readonly modelSubCategoryMode = "union";
-
-  public constructor() {
-    this.elements = this.subcategories = this.models = new Id64.Uint32Set();
-  }
-}
-
 interface ReadPixelResources {
   readonly texture: Texture2DHandle;
   readonly fbo: FrameBuffer;
+}
+
+/** @internal */
+export interface FlashedElem {
+  id: Id64String;
+  idPair: Id64.Uint32Pair;
+  iModel: IModelConnection;
 }
 
 /** @internal */
@@ -105,13 +101,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private _planarClassifiers?: PlanarClassifierMap;
   private _textureDrapes?: TextureDrapeMap;
   private _worldDecorations?: WorldDecorations;
-  private _currPickExclusions = new Id64.Uint32Set();
-  private _swapPickExclusions = new Id64.Uint32Set();
+  private _currPickExclusions?: Map<IModelDisplayReference, Id64.Uint32Set>;
   public readonly pickExclusionsSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
-  private _hilites: Hilites = new EmptyHiliteSet();
   private readonly _hiliteSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
-  private _flashed: Id64.Uint32Pair = { lower: 0, upper: 0 };
-  private _flashedId = Id64.invalid;
+  private _flashedElem?: FlashedElem;
   private _flashIntensity: number = 0;
   private _renderCommands: RenderCommands;
   private _overlayRenderState: RenderState;
@@ -143,6 +136,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public activeVolumeClassifierTexture?: WebGLTexture;
   public activeVolumeClassifierProps?: ActiveSpatialClassifier;
   public activeVolumeClassifierModelId?: Id64String;
+  public activeVolumeClassifierIModelRef?: IModelDisplayReference;
   private _currentAnimationTransformNodeId?: number;
 
   // RenderTargetDebugControl
@@ -193,13 +187,11 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public get techniques(): Techniques { return this.renderSystem.techniques; }
 
-  public get hilites(): Hilites { return this._hilites; }
   public get hiliteSyncTarget(): SyncTarget { return this._hiliteSyncTarget; }
 
-  public get pickExclusions(): Id64.Uint32Set { return this._currPickExclusions; }
+  public getPickExclusions(iModelRef: IModelDisplayReference): Id64.Uint32Set | undefined { return this._currPickExclusions?.get(iModelRef); }
 
-  public get flashed(): Id64.Uint32Pair | undefined { return Id64.isValid(this._flashedId) ? this._flashed : undefined; }
-  public get flashedId(): Id64String { return this._flashedId; }
+  public get flashedElem(): FlashedElem | undefined { return this._flashedElem; }
   public get flashIntensity(): number { return this._flashIntensity; }
 
   public get analysisFraction(): number { return this._analysisFraction; }
@@ -208,6 +200,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public override get animationBranches(): AnimationBranchStates | undefined {
     return this._animationBranches;
   }
+
   public override set animationBranches(branches: AnimationBranchStates | undefined) {
     this.disposeAnimationBranches();
     this._animationBranches = branches;
@@ -243,7 +236,9 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
         shadows: false,
       });
 
-      this._worldDecorations = new WorldDecorations(vf);
+      const iModelRef = this.currentBranch.iModelRef;
+      assert(undefined !== iModelRef);
+      this._worldDecorations = new WorldDecorations(vf, iModelRef);
     }
 
     this._worldDecorations.init(decs);
@@ -374,7 +369,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public pushBatch(batch: Batch) {
-    this.uniforms.batch.setCurrentBatch(batch, this.currentBranch);
+    assert(undefined !== this.currentBranch.iModelRef);
+    this.uniforms.batch.setCurrentBatch(batch, this.currentBranch, this.currentBranch.iModelRef.iModel);
   }
   public popBatch() {
     this.uniforms.batch.clearCurrentBatch();
@@ -434,6 +430,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
     this.activeVolumeClassifierProps = scene.volumeClassifier?.classifier;
     this.activeVolumeClassifierModelId = scene.volumeClassifier?.modelId;
+    this.activeVolumeClassifierIModelRef = scene.volumeClassifier?.iModelRef;
   }
 
   public override onBeforeRender(viewport: Viewport, setSceneNeedRedraw: (redraw: boolean) => void) {
@@ -476,17 +473,23 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public override overrideFeatureSymbology(ovr: FeatureSymbology.Overrides): void {
     this.uniforms.branch.overrideFeatureSymbology(ovr);
   }
-  public override setHiliteSet(hilite: HiliteSet): void {
-    this._hilites = hilite;
+  public override invalidateHilites(): void {
     desync(this._hiliteSyncTarget);
   }
-  public override setFlashed(id: Id64String, intensity: number) {
-    if (id !== this._flashedId) {
-      this._flashedId = id;
-      this._flashed = Id64.getUint32Pair(id);
-    }
-
+  public override setFlashed(flashed: IModelAndElementId, intensity: number) {
     this._flashIntensity = intensity;
+    if (flashed?.id === this._flashedElem?.id && flashed?.iModel === this._flashedElem?.iModel)
+      return;
+
+    if (flashed) {
+      this._flashedElem = {
+        id: flashed.id,
+        iModel: flashed.iModel,
+        idPair: Id64.getUint32Pair(flashed.id),
+      };
+    } else {
+      this._flashedElem = undefined;
+    }
   }
 
   public changeFrustum(newFrustum: Frustum, newFraction: number, is3d: boolean): void {
@@ -561,21 +564,31 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
    * Invoked via dispose() when the target is being destroyed.
    * The primary difference is that in the former case we retain the SceneCompositor.
    */
-  public override reset(_realityMapLayerChanged?: boolean): void {
+  public override changePrimaryIModelRef(primaryIModelRef: IModelDisplayReference): void {
+    if (this.currentBranch.iModelRef === primaryIModelRef && this.decorationsState.iModelRef === primaryIModelRef)
+      return;
+
+    this.currentBranch.iModelRef = this.decorationsState.iModelRef = primaryIModelRef;
+    // World decorations are cached along with the reference they were created with - recreate them with the new one.
+    this._worldDecorations = dispose(this._worldDecorations);
+  }
+
+  public override reset(realityMapLayerChanged?: boolean, primaryIModelRef?: IModelDisplayReference): void {
+    this.currentBranch.iModelRef = this.decorationsState.iModelRef = primaryIModelRef;
     this.graphics[Symbol.dispose]();
     this._worldDecorations = dispose(this._worldDecorations);
     dispose(this.uniforms.thematic);
 
     // Ensure that only necessary classifiers are removed. If the reality map layer has not changed,
     // removing all classifiers would result in the loss of draping effects without triggering a refresh.
-    if (_realityMapLayerChanged) {
+    if (realityMapLayerChanged) {
       this.changePlanarClassifiers(undefined);
     } else if (this._planarClassifiers) {
-        const filteredClassifiers = new Map(
-            [...this._planarClassifiers.entries()]
-                .filter(([key]) => key.toLowerCase().includes("maplayer"))
-        );
-        this.changePlanarClassifiers(filteredClassifiers.size > 0 ? filteredClassifiers : undefined);
+      const filteredClassifiers = new Map(
+        [...this._planarClassifiers.entries()]
+          .filter(([key]) => key.toLowerCase().includes("maplayer"))
+      );
+      this.changePlanarClassifiers(filteredClassifiers.size > 0 ? filteredClassifiers : undefined);
     }
 
     this.changeTextureDrapes(undefined);
@@ -766,7 +779,18 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     return true;
   }
 
-  public readPixels(rect: ViewRect, selector: Pixel.Selector, receiver: Pixel.Receiver, excludeNonLocatable: boolean, excludedElements?: Iterable<Id64String>): void {
+  public readPixels(rect: ViewRect, selector: Pixel.Selector, receiver: Pixel.Receiver, excludeNonLocatable: boolean, excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>): void {
+    // Application iterators can throw or perform their own pick. Finish them before touching GL or target state.
+    let exclusions: Map<IModelDisplayReference, Id64.Uint32Set> | undefined;
+    if (excludedElements) {
+      for (const [id, ref] of excludedElements) {
+        exclusions ??= new Map();
+        let ids = exclusions.get(ref);
+        if (!ids)
+          exclusions.set(ref, ids = new Id64.Uint32Set());
+        ids.addId(id);
+      }
+    }
     if (!this.assignDC())
       return;
 
@@ -790,34 +814,26 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
     let result: Pixel.Buffer | undefined;
 
-    this.renderSystem.frameBufferStack.execute(resources.fbo, true, false, () => {
-      let updatedExclusions = false;
-      if (excludedElements) {
-        const swap = this._swapPickExclusions;
-        swap.clear();
-        for (const exclusion of excludedElements) {
-          swap.addId(exclusion);
-        }
-
-        if (!this._currPickExclusions.equals(swap)) {
-          this._swapPickExclusions = this._currPickExclusions;
-          this._currPickExclusions = swap;
-          updatedExclusions = true;
+    try {
+      this.renderSystem.frameBufferStack.execute(resources.fbo, true, false, () => {
+        const previous = this._currPickExclusions;
+        const previousDrawNonLocatable = this._drawNonLocatable;
+        this._currPickExclusions = exclusions;
+        if (previous !== exclusions)
           desync(this.pickExclusionsSyncTarget);
+        this._drawNonLocatable = !excludeNonLocatable;
+        try {
+          result = this.readPixelsFromFbo(rect, selector);
+        } finally {
+          this._drawNonLocatable = previousDrawNonLocatable;
+          this._currPickExclusions = previous;
+          if (previous !== exclusions)
+            desync(this.pickExclusionsSyncTarget);
         }
-      }
-
-      this._drawNonLocatable = !excludeNonLocatable;
-      result = this.readPixelsFromFbo(rect, selector);
-      this._drawNonLocatable = true;
-
-      if (updatedExclusions) {
-        this._currPickExclusions.clear();
-        desync(this.pickExclusionsSyncTarget);
-      }
-    });
-
-    this.disposeOrReuseReadPixelResources(resources);
+      });
+    } finally {
+      this.disposeOrReuseReadPixelResources(resources);
+    }
 
     receiver(result);
 
@@ -906,6 +922,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       transform: Transform.createIdentity(),
       clipVolume: top.clipVolume,
       contourLine: top.contourLine,
+      iModelRef: top.iModelRef,
     });
 
     this.pushState(state);

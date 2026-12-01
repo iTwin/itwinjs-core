@@ -7,24 +7,51 @@
  * @module iModels
  */
 
-import { DbResult, Id64, Id64Arg, Id64Array, Id64Set, Id64String, IModelStatus, ITwinError, OpenMode } from "@itwin/core-bentley";
-import { EcefLocation, EcefLocationProps, EditTxnError, ElementAspectProps, ElementError, ElementProps, FilePropertyProps, IModelError, ModelProps, RelationshipProps, SaveChangesArgs } from "@itwin/core-common";
+import { DbResult, Id64, Id64Arg, Id64Array, Id64Set, Id64String, IModelStatus, ITwinError, Logger, OpenMode } from "@itwin/core-bentley";
+import { EcefLocation, EcefLocationProps, EditTxnError, ElementAspectProps, ElementError, ElementProps, FilePropertyProps, IModelError, ModelProps, QueryBinder, RelationshipProps, SaveChangesArgs } from "@itwin/core-common";
 import { Range3d, Range3dProps } from "@itwin/core-geometry";
 import type { CloudSqlite } from "./CloudSqlite";
 import type { ImplicitWriteEnforcement } from "./IModelHost";
 import type { ChangeElementModelProps, ChangeElementParentProps, IModelDb, InsertElementOptions, UpdateModelOptions } from "./IModelDb";
 import type { SettingsContainer } from "./workspace/Settings";
-import { _activeTxn, _cache, _instanceKeyCache, _nativeDb, _verifyChannel } from "./internal/Symbols";
+import { BackendLoggerCategory } from "./BackendLoggerCategory";
+import { _activeTxn, _cache, _instanceKeyCache, _nativeDb, _refreshGeographicCoordinateSystem, _updateIModelProps, _verifyChannel, _verifyTxnWrite } from "./internal/Symbols";
 
 /** Options for bulk deleting elements from an iModelDb.
  * @beta
+ * @deprecated in 5.15.0 - will not be removed until after 2027-11-05. Options are no longer used and [[EditTxn.deleteElements]] ignores this argument.
  */
 export interface BulkDeleteElementsArgs {
   /**
-   * Skips pre-deletion **NO ACTION** foreign key constraint validation checks, which may improve performance for large deletions.
-   * This will improve performance, but if the user supplies elements which have FK constraint violations, it will result in the delete failing and an eventual rollback.
+   * @deprecated in 5.15.0 - will not be removed until after 2027-11-05. Skipping FK constraint validation is no longer supported.
    */
   skipFKConstraintValidations?: boolean;
+}
+
+/**
+ * Why an element could not be deleted by [[EditTxn.deleteElements]].
+ * @beta
+ */
+export enum BulkDeleteFailureReason {
+  /** A row outside the delete set references it via a NO ACTION / RESTRICT / SET DEFAULT FK. */
+  ReferencedByForeignKey = 0,
+  /** It is a DefinitionElement still used by elements outside the delete set. */
+  DefinitionInUse = 1,
+  /** It is one of the elements every iModel must keep: the root Subject, the DictionaryModel partition or the RealityDataSources partition. */
+  ProtectedElement = 2,
+  /** Its handler belongs to a read-only DgnDomain. */
+  ReadOnlyDomain = 3,
+}
+
+/**
+ * One element that could not be deleted by [[EditTxn.deleteElements]], and why.
+ * @beta
+ */
+export interface BulkDeleteFailure {
+  /** The id of the element that could not be deleted. */
+  elementId: Id64String;
+  /** Why the element could not be deleted. */
+  reason: BulkDeleteFailureReason;
 }
 
 /**
@@ -32,21 +59,25 @@ export interface BulkDeleteElementsArgs {
  * @beta
  */
 export interface BulkDeleteElementsResult {
-  /**
-   * Overall status of the bulk delete operation.
-   * - `Success`: All elements were deleted successfully. `failedIds` will be empty.
-   * - `PartialSuccess`: Some elements were deleted, but others failed. `failedIds` contains the ids that could not be deleted.
-   * - `DeletionFailed`: The delete operation failed entirely (e.g. due to an FK constraint violation). `failedIds` contains the ids that could not be deleted.
-   */
+  /** Overall status of the bulk delete operation. See [[BulkDeleteElementsStatus]]. */
   status: BulkDeleteElementsStatus;
-  /**
-   * The raw SQLite result code from the underlying SQL DELETE statement.
-   * `DbResult.BE_SQLITE_OK` on success; a non-OK code indicates a database-level error such as a constraint violation.
-   */
+  /** The raw SQLite result code from the underlying SQL DELETE. Only meaningful when `status === DeletionFailed`. */
   sqlDeleteStatus: DbResult;
   /**
+   * One entry per element that blocks the deletion, with the reason. Only populated on `ConstraintViolation`.
+   * Empty on `Success` and `DeletionFailed`.
+   * Because the whole expanded delete set is validated, a reported element may be a child or sub-model member
+   * that was not in the requested ids; its requested ancestor is not listed separately.
+   */
+  failures: BulkDeleteFailure[];
+  /**
    * The set of element ids that could not be deleted.
-   * Empty when `status` is `Success`. Non-empty when `status` is `PartialSuccess` or `DeletionFailed`.
+   * - On `ConstraintViolation`: the unique element ids appearing in `failures`. May include cascaded descendants
+   *   that were not in the requested ids, so this is not guaranteed to be a subset of the input. Never empty.
+   *   Nothing was deleted, including requested ids that are not listed.
+   * - On `DeletionFailed`: every requested id (the iModel may be partially modified; abandon the current txn).
+   * - On `Success`: empty.
+   * @deprecated in 5.15.0 - will not be removed until after 2027-11-05. Use `failures` for a more detailed failure report.
    */
   failedIds: Id64Set;
 }
@@ -58,9 +89,9 @@ export interface BulkDeleteElementsResult {
 export enum BulkDeleteElementsStatus {
   /** All supplied elements were deleted successfully. */
   Success = 0,
-  /** Some elements were deleted but others could not be, typically due to foreign key constraints on the elements not being deleted. */
-  PartialSuccess = 1,
-  /** No elements were deleted. This occurs when the SQL DELETE statement itself fails, e.g. due to a FK constraint violation that prevents the entire batch from being processed. */
+  /** Nothing was deleted because some elements in the (expanded) delete set are still referenced from outside the set; see `failures` for the violators. */
+  ConstraintViolation = 1,
+  /** An internal error occurred. The iModel may be partially modified; the caller must abandon the current txn. `failures` will be empty. */
   DeletionFailed = 2,
 }
 
@@ -115,6 +146,7 @@ export class EditTxn {
   }
 
   public verifyWriteable(): void {
+    this.iModel[_verifyTxnWrite]();
     // Explicit transactions must always be active before writing.
     if (!this.isActive)
       EditTxnError.throwError("not-active", "EditTxn is not active", this.iModel.key);
@@ -122,8 +154,10 @@ export class EditTxn {
 
   /** Start this EditTxn, making it the active transaction for the iModel.
    * @throws EditTxnError if this EditTxn is already active, another EditTxn is already active, or if unsaved changes are present.
+   * @throws IModelError if the geographic coordinate system is being restored.
    */
   public start(): void {
+    this.iModel[_verifyTxnWrite]();
     if (this.isActive)
       EditTxnError.throwError("already-active", "This EditTxn is already active", this.iModel.key);
 
@@ -142,6 +176,7 @@ export class EditTxn {
    * @param args Save changes arguments when saving.
    * @throws EditTxnError if this EditTxn is not active.
    * @throws IModelError if saving changes fails.
+   * @throws Re-throws any error propagated by a geographic coordinate system restoration listener after completing abandonment.
    */
   public end(): void;
   public end(mode: "save" | "abandon", args?: string | SaveChangesArgs): void;
@@ -152,9 +187,11 @@ export class EditTxn {
     if (mode === "save") {
       this.saveChanges(args);
     } else {
-      this.abandonChanges();
+      this.abandonDatabaseChanges();
     }
     this.iModel[_activeTxn] = undefined;
+    if (mode === "abandon")
+      this.iModel[_refreshGeographicCoordinateSystem]();
   }
 
   /** Invoked when the owning iModel is closing.
@@ -172,6 +209,11 @@ export class EditTxn {
    * @throws EditTxnError if this EditTxn is not active.
    */
   public abandonChanges(): void {
+    this.abandonDatabaseChanges();
+    this.iModel[_refreshGeographicCoordinateSystem]();
+  }
+
+  private abandonDatabaseChanges(): void {
     this.verifyWriteable();
     this.iModel.clearCaches({ instanceCachesOnly: true });
     this.iModel[_nativeDb].abandonChanges();
@@ -430,14 +472,24 @@ export class EditTxn {
   }
 
   /**
-   * Delete multiple elements from the iModel.
+   * Delete multiple elements from the iModel in a single bulk operation.
+   *
+   * Child elements and sub-model contents of the requested elements are deleted along with them.
+   *
+   * The operation is all-or-nothing:
+   * - On `Success`, all elements (and their children / sub-model contents) were deleted.
+   * - On `ConstraintViolation`, nothing was deleted and [[BulkDeleteElementsResult.failures]] lists every element in the
+   *   expanded delete set that is still referenced from outside the set, and why. Fix or include those referencing elements and retry.
+   * - On `DeletionFailed` (an unexpected SQLite error) the iModel may be partially modified and the caller must abandon the current txn.
+   *
    * @param ids The ids of the elements to delete. All ids must be well-formed and valid [[Id64String]]s.
-   * @param deleteOptions Options for the delete operation.
-   * @returns A result object containing information about the deletion operation success and the element ids that failed to delete (if any).
+   * @param _deleteOptions Deprecated and ignored; kept for backward compatibility of the signature.
+   * @returns A result object describing the outcome of the operation and the elements that block it (if any).
    * @throws [[ITwinError]] if any of the supplied ids are not well-formed/valid [[Id64String]]s.
    * @beta
    */
-  public deleteElements(ids: Id64Array, deleteOptions?: BulkDeleteElementsArgs): BulkDeleteElementsResult {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
+  public deleteElements(ids: Id64Array, _deleteOptions?: BulkDeleteElementsArgs): BulkDeleteElementsResult {
     this.verifyWriteable();
     const invalidIds: Id64Set = new Set<Id64String>();
     for (const id of ids) {
@@ -448,20 +500,32 @@ export class EditTxn {
     if (invalidIds.size > 0)
       ITwinError.throwError({ message: `Invalid element ids: ${Array.from(invalidIds).join(", ")}`, iTwinErrorId: { scope: "imodel", key: "invalid-arguments" } });
 
-    const bulkDeletionResult = this.iModel[_nativeDb].deleteElements(ids, deleteOptions);
-    const finalResult = { ...bulkDeletionResult, failedIds: Id64.toIdSet(bulkDeletionResult.failedIds) };
+    const nativeResult = this.iModel[_nativeDb].deleteElements(ids);
 
-    if (finalResult.status === BulkDeleteElementsStatus.DeletionFailed)
-      return finalResult;
+    // When deletion fails with `DeletionFailed`, all requested ids are returned to maintain backward compatibilty.
+    // Once `failedIds` is deprecated, we will change this to throw instead as this is a SQLite failure.
+    const failedIds = nativeResult.status === BulkDeleteElementsStatus.DeletionFailed
+      ? new Set<Id64String>(ids)
+      : new Set<Id64String>(nativeResult.failures.map((failure: BulkDeleteFailure) => failure.elementId));
 
-    for (const id of ids) {
-      if (!finalResult.failedIds.has(id)) {
-        this.iModel.elements[_cache].delete({ id });
-        this.iModel.elements[_instanceKeyCache].deleteById(id);
-      }
-    }
+    const result: BulkDeleteElementsResult = {
+      status: nativeResult.status,
+      sqlDeleteStatus: nativeResult.sqlDeleteStatus,
+      failures: nativeResult.failures,
+      // `failedIds` is deprecated. `failures` provides a more comprehensive error report.
+      // We still need to return the deprecated `failedIds` to maintain backward compatibility.
+      failedIds,
+    };
 
-    return finalResult;
+    // Nothing was deleted on ConstraintViolation; on DeletionFailed the caller must abandon the txn, which restores the cached state.
+    if (result.status !== BulkDeleteElementsStatus.Success)
+      return result;
+
+    // Native deletion also nulls logical navigation properties on surviving elements that referenced the deleted ones,
+    // so evicting only the requested ids would leave stale cached referrers. Clear all instance caches.
+    this.iModel.clearCaches({ instanceCachesOnly: true });
+
+    return result;
   }
 
   /** Insert a new aspect into the iModel.
@@ -516,78 +580,98 @@ export class EditTxn {
   }
 
   /** Delete definition elements from the iModel when they are not referenced.
+   * Requested definitions that become unused because other requested definitions were deleted are also deleted.
    * @param definitionElementIds The Ids of the definition elements to attempt to delete.
-   * @returns The set of definition elements that were still in use and therefore not deleted.
+  * @returns The set of definition elements that were not deleted because they are still in use, or because they or their
+   * sub-model contents cannot be deleted.
    * @throws EditTxnError if this EditTxn is not active.
-   * @throws IModelError if usage queries fail.
+   * @throws IModelError if usage queries or deletion fail.
    */
   public deleteDefinitionElements(definitionElementIds: Id64Array): Id64Set {
     this.verifyWriteable();
-    const usageInfo = this.iModel[_nativeDb].queryDefinitionElementUsage(definitionElementIds);
-    if (!usageInfo)
-      throw new IModelError(IModelStatus.BadRequest, "Error querying for DefinitionElement usage");
+    let candidateIds = definitionElementIds;
+    while (true) {
+      const usageInfo = this.iModel[_nativeDb].queryDefinitionElementUsage(candidateIds);
+      if (!usageInfo)
+        throw new IModelError(IModelStatus.BadRequest, "Error querying for DefinitionElement usage");
 
-    const usedIdSet = usageInfo.usedIds ? Id64.toIdSet(usageInfo.usedIds) : new Set<Id64String>();
-    const deleteIfUnused = (ids: Id64Array | undefined, used: Id64Set): void => {
-      ids?.forEach((id) => {
-        if (!used.has(id))
-          this.deleteElement(id);
-      });
-    };
-
-    try {
-      this.iModel[_nativeDb].beginPurgeOperation();
-      deleteIfUnused(usageInfo.spatialCategoryIds, usedIdSet);
-      deleteIfUnused(usageInfo.drawingCategoryIds, usedIdSet);
-      deleteIfUnused(usageInfo.viewDefinitionIds, usedIdSet);
-      deleteIfUnused(usageInfo.geometryPartIds, usedIdSet);
-      deleteIfUnused(usageInfo.lineStyleIds, usedIdSet);
-      deleteIfUnused(usageInfo.renderMaterialIds, usedIdSet);
-      deleteIfUnused(usageInfo.subCategoryIds, usedIdSet);
-      deleteIfUnused(usageInfo.textureIds, usedIdSet);
-      deleteIfUnused(usageInfo.displayStyleIds, usedIdSet);
-      deleteIfUnused(usageInfo.categorySelectorIds, usedIdSet);
-      deleteIfUnused(usageInfo.modelSelectorIds, usedIdSet);
-      if (usageInfo.otherDefinitionElementIds)
-        this.deleteElement(usageInfo.otherDefinitionElementIds);
-    } finally {
-      this.iModel[_nativeDb].endPurgeOperation();
-    }
-
-    if (usageInfo.viewDefinitionIds) {
-      // Recheck view-related definitions after deleting view definitions that may have been their last reference.
-      let viewRelatedIds: Id64Array = [];
-      if (usageInfo.displayStyleIds)
-        viewRelatedIds = viewRelatedIds.concat(usageInfo.displayStyleIds.filter((id) => usedIdSet.has(id)));
-
-      if (usageInfo.categorySelectorIds)
-        viewRelatedIds = viewRelatedIds.concat(usageInfo.categorySelectorIds.filter((id) => usedIdSet.has(id)));
-
-      if (usageInfo.modelSelectorIds)
-        viewRelatedIds = viewRelatedIds.concat(usageInfo.modelSelectorIds.filter((id) => usedIdSet.has(id)));
-
-      if (viewRelatedIds.length > 0) {
-        const viewRelatedUsageInfo = this.iModel[_nativeDb].queryDefinitionElementUsage(viewRelatedIds);
-        if (viewRelatedUsageInfo) {
-          const usedViewRelatedIdSet: Id64Set = viewRelatedUsageInfo.usedIds ? Id64.toIdSet(viewRelatedUsageInfo.usedIds) : new Set<Id64String>();
-          try {
-            this.iModel[_nativeDb].beginPurgeOperation();
-            deleteIfUnused(viewRelatedUsageInfo.displayStyleIds, usedViewRelatedIdSet);
-            deleteIfUnused(viewRelatedUsageInfo.categorySelectorIds, usedViewRelatedIdSet);
-            deleteIfUnused(viewRelatedUsageInfo.modelSelectorIds, usedViewRelatedIdSet);
-          } finally {
-            this.iModel[_nativeDb].endPurgeOperation();
+      const usedIdSet = usageInfo.usedIds ? Id64.toIdSet(usageInfo.usedIds) : new Set<Id64String>();
+      let numDeleted = 0;
+      const deleteIfUnused = (ids: Id64Array | undefined): void => {
+        ids?.forEach((id) => {
+          if (!usedIdSet.has(id)) {
+            this.deleteElement(id);
+            ++numDeleted;
           }
+        });
+      };
 
-          viewRelatedIds.forEach((id) => {
-            if (!usedViewRelatedIdSet.has(id))
-              usedIdSet.delete(id);
-          });
+      // Definitions with sub-models must be deleted together with their sub-model contents.
+      // DefinitionModel sub-models are excluded so that their definitions are not deleted wholesale.
+      const otherIds = usageInfo.otherDefinitionElementIds?.filter((id) => !usedIdSet.has(id)) ?? [];
+      const subModeledIds = new Set<Id64String>(0 === otherIds.length ? [] : this.iModel.withQueryReader(
+        "SELECT ECInstanceId FROM bis.Model WHERE InVirtualSet(?, ECInstanceId) AND ECClassId IS NOT (bis.DefinitionModel)",
+        (reader) => reader.toArray().map((row) => row[0]), new QueryBinder().bindIdSet(1, otherIds)));
+
+      try {
+        this.iModel[_nativeDb].beginPurgeOperation();
+        deleteIfUnused(usageInfo.spatialCategoryIds);
+        deleteIfUnused(usageInfo.drawingCategoryIds);
+        deleteIfUnused(usageInfo.viewDefinitionIds);
+        deleteIfUnused(usageInfo.geometryPartIds);
+        deleteIfUnused(usageInfo.lineStyleIds);
+        deleteIfUnused(usageInfo.renderMaterialIds);
+        deleteIfUnused(usageInfo.subCategoryIds);
+        deleteIfUnused(usageInfo.textureIds);
+        deleteIfUnused(usageInfo.displayStyleIds);
+        deleteIfUnused(usageInfo.categorySelectorIds);
+        deleteIfUnused(usageInfo.modelSelectorIds);
+        deleteIfUnused(otherIds.filter((id) => !subModeledIds.has(id)));
+      } finally {
+        this.iModel[_nativeDb].endPurgeOperation();
+      }
+
+      while (subModeledIds.size > 0) {
+        const result = this.deleteElements([...subModeledIds]);
+        if (BulkDeleteElementsStatus.Success === result.status) {
+          numDeleted += subModeledIds.size;
+          break;
+        }
+        if (BulkDeleteElementsStatus.ConstraintViolation !== result.status)
+          throw new IModelError(IModelStatus.BadRequest, `Error deleting definition elements and their sub-models: unexpected status ${BulkDeleteElementsStatus[result.status]}`);
+
+        // Resolve every owner before changing the set; several blocking elements may belong to the same definition.
+        const blockedIds = new Set(result.failures.map((failure) => this.findOwner(failure.elementId, subModeledIds)));
+        if (0 === blockedIds.size)
+          throw new IModelError(IModelStatus.BadRequest, "Error deleting definition elements and their sub-models: constraint violation reported without failures");
+
+        for (const id of blockedIds) {
+          subModeledIds.delete(id);
+          usedIdSet.add(id);
         }
       }
-    }
 
-    return usedIdSet;
+      if (0 === numDeleted || 0 === usedIdSet.size)
+        return usedIdSet;
+
+      candidateIds = [...usedIdSet];
+    }
+  }
+
+  /** Find the member of `ownerIds` that is, or that owns, an element by walking up its parents and modeled elements. */
+  private findOwner(elementId: Id64String, ownerIds: Id64Set): Id64String {
+    let id: Id64String | undefined = elementId;
+    while (undefined !== id && !ownerIds.has(id)) {
+      const childId: Id64String = id;
+      id = this.iModel.withPreparedSqliteStatement("SELECT ParentId,ModelId FROM bis_Element WHERE Id=?", (stmt) => {
+        stmt.bindId(1, childId);
+        const ownerId = DbResult.BE_SQLITE_ROW === stmt.step() ? stmt.getValueId(0) ?? stmt.getValueId(1) : undefined;
+        return ownerId === childId ? undefined : ownerId;
+      });
+    }
+    if (undefined === id)
+      throw new IModelError(IModelStatus.NotFound, `Element ${elementId} is not owned by any of the definition elements being deleted`);
+    return id;
   }
 
   /** Insert a new model into the iModel.
@@ -752,11 +836,12 @@ export class EditTxn {
   }
 
   /** Update the iModel props in the database from the current in-memory state.
+   * An unchanged geographic coordinate system is not replaced or re-resolved from its dictionary identifiers.
    * @throws EditTxnError if this EditTxn is not active.
    */
   public updateIModelProps(): void {
     this.verifyWriteable();
-    this.iModel[_nativeDb].updateIModelProps(this.iModel.toJSON());
+    this.iModel[_updateIModelProps]();
   }
 
   private static readonly _settingPropNamespace = "settings";
@@ -811,6 +896,7 @@ export class EditTxn {
  * and passed to `fn`. If `fn` returns normally (or its returned Promise resolves), the transaction
  * is committed. If `fn` throws (or its returned Promise rejects), the transaction is abandoned —
  * none of the changes made during the callback are saved — and the error is re-thrown.
+ * If abandonment also throws, logging that secondary error is attempted without allowing a logging failure to replace the callback error.
  *
  * This is the recommended way to perform a scoped unit of work on an iModel. It ensures that
  * edits are committed atomically on success and rolled back on failure, without the caller needing
@@ -857,26 +943,32 @@ export function withEditTxn<T>(iModel: IModelDb, saveArgsOrFn: string | SaveChan
   const txn = new EditTxn(iModel, "");
   txn.start();
 
+  const abandonOnError = (error: unknown): never => {
+    try {
+      if (txn.isActive)
+        txn.end("abandon");
+    } catch (abandonError) {
+      try {
+        Logger.logError(BackendLoggerCategory.IModelDb, abandonError);
+      } catch {
+        throw error;
+      }
+    }
+    throw error;
+  };
+
   try {
     const result = fn(txn);
     if (result instanceof Promise) {
       return result.then((value) => {
         txn.end("save", saveArgs);
         return value;
-      }, (err) => {
-        if (txn.isActive)
-          txn.end("abandon");
-
-        throw err;
-      });
+      }, abandonOnError);
     }
 
     txn.end("save", saveArgs);
     return result;
   } catch (err) {
-    if (txn.isActive)
-      txn.end("abandon");
-
-    throw err;
+    return abandonOnError(err);
   }
 }

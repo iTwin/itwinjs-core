@@ -6,9 +6,9 @@
  * @module Tools
  */
 
-import { AbandonedError, assert, BeEvent, BentleyError, BeTimePoint, Logger } from "@itwin/core-bentley";
+import { AbandonedError, assert, BeEvent, BentleyError, BeTimePoint, IModelStatus, Logger } from "@itwin/core-bentley";
 import { Matrix3d, Point2d, Point3d, Transform, Vector3d, XAndY } from "@itwin/core-geometry";
-import { Easing, GeometryStreamProps, NpcCenter } from "@itwin/core-common";
+import { Easing, GeometryStreamProps, IModelError, NpcCenter } from "@itwin/core-common";
 import { DialogItemValue, DialogPropertyItem, DialogPropertySyncItem } from "@itwin/appui-abstract";
 import { AccuSnap, TentativeOrAccuSnap } from "../AccuSnap";
 import { LocateOptions } from "../ElementLocateManager";
@@ -366,6 +366,8 @@ export class ToolAdmin {
   private _lastHandledMotionTime?: BeTimePoint;
   private _mouseMoveOverTimeout?: ReturnType<typeof setTimeout>;
   private _editCommandHandler?: EditCommandHandler;
+  /** Cleared on capture phase Escape down; set when the down reaches the bubble phase unclaimed by a ui element. */
+  private _escapeDownUnclaimed = true;
 
   /** The name of the [[PrimitiveTool]] to use as the default tool.
    * Defaults to "Select", referring to [[SelectionTool]].
@@ -432,15 +434,20 @@ export class ToolAdmin {
     if (!opts.alertBox)
       return;
 
-    let out = `<h2>${IModelApp.localization.getLocalizedString("iModelJs:Errors.ReloadPage")}</h2>`;
+    const div = document.createElement("div");
+    const heading = document.createElement("h2");
+    heading.textContent = IModelApp.localization.getLocalizedString("iModelJs:Errors.ReloadPage");
+    div.appendChild(heading);
     if (opts.details) {
-      out += `<h3>${IModelApp.localization.getLocalizedString("iModelJs:Errors.Details")}</h3><h4>`;
-      msg.split("\n").forEach((line) => out += `${line}<br>`);
-      out += "</h4>";
+      const detailsHeading = document.createElement("h3");
+      detailsHeading.textContent = IModelApp.localization.getLocalizedString("iModelJs:Errors.Details");
+      const details = document.createElement("h4");
+      for (const line of msg.split("\n"))
+        details.append(line, document.createElement("br"));
+
+      div.append(detailsHeading, details);
     }
 
-    const div = document.createElement("div");
-    div.innerHTML = out;
     return IModelApp.notifications.openMessageBox(MessageBoxType.MediumAlert, div, MessageBoxIconType.Critical);
   }
 
@@ -506,6 +513,18 @@ export class ToolAdmin {
     }
   };
 
+  /** Last observed AccuDraw input focus state; used to avoid invalidating decorations on unrelated focus changes. */
+  private static _lastHasInputFocus?: boolean;
+
+  /** Handler for focus transitions so that decorations reflecting input focus, like the AccuDraw compass, update immediately. */
+  private static _focusChangeHandler = () => {
+    const hasInputFocus = IModelApp.accuDraw.hasInputFocus;
+    if (hasInputFocus === ToolAdmin._lastHasInputFocus)
+      return;
+    ToolAdmin._lastHasInputFocus = hasInputFocus;
+    IModelApp.viewManager.invalidateDecorationsAllViews();
+  };
+
   /** @internal */
   public onInitialized() {
     if (typeof document === "undefined")
@@ -519,6 +538,11 @@ export class ToolAdmin {
 
       document.addEventListener(type, ToolAdmin._keyEventHandler as EventListener, false);
       ToolAdmin._removals.push(() => document.removeEventListener(type, ToolAdmin._keyEventHandler as EventListener, false));
+    });
+
+    ["focusin", "focusout"].forEach((type) => {
+      document.addEventListener(type, ToolAdmin._focusChangeHandler, false);
+      ToolAdmin._removals.push(() => document.removeEventListener(type, ToolAdmin._focusChangeHandler, false));
     });
 
     ToolAdmin._removals.push(() => window.onfocus = null);
@@ -1593,13 +1617,28 @@ export class ToolAdmin {
    * For other shortcuts, override processShortcutKey.
    * @return true if handled and no further processing of event should occur.
    */
-  protected processKeyboardEvent(keyEvent: KeyboardEvent, _wentDown: boolean): boolean {
+  protected processKeyboardEvent(keyEvent: KeyboardEvent, wentDown: boolean): boolean {
     // NOTE: Provide a convenient way for the user to move focus to Home to use shortcuts.
     // Escape is the only practical choice with its default behavior that can cancel/close/blur.
-    // Intentionally not checking wentDown as some ui elements stop propagation of down but not up (moving to capture is not a good option).
     // Apps that want to use Escape to start the default tool still can with Home focus in processShortcutKey.
+    if ("Escape" !== keyEvent.key)
+      return false;
+
+    // An Escape down that reaches the bubble phase without preventDefault wasn't claimed by a ui element.
+    if (wentDown && !keyEvent.defaultPrevented)
+      this._escapeDownUnclaimed = true;
+
+    // When a ui element claims the Escape down (e.g. closing a menu or dialog and managing focus itself,
+    // includes AccuDrawViewportUI.onKeyboardEvent), don't steal focus on the down or up transition.
+    // The next unclaimed Escape press will still move focus to Home. See onKeyTransitionCaptured.
+    if (!this._escapeDownUnclaimed) {
+      if (!wentDown)
+        this._escapeDownUnclaimed = true; // Press complete; reset for next press
+      return true;
+    }
+
     // Let AccuDraw handle Escape when it has focus—AccuDrawViewportUI.onKeyboardEvent manages this directly.
-    if (keyEvent.key === "Escape" && ToolSettings.escapeMovesFocusToHome && !ToolAdmin.isFocusHome() && undefined === IModelApp.accuDraw.getFocusItem()) {
+    if (ToolSettings.escapeMovesFocusToHome && !ToolAdmin.isFocusHome() && undefined === IModelApp.accuDraw.getFocusItem()) {
       ToolAdmin.setFocusHome();
       return true;
     }
@@ -1612,6 +1651,12 @@ export class ToolAdmin {
    */
   private async onKeyTransitionCaptured(keyEvent: KeyboardEvent): Promise<void> {
     this.currentInputState.setKeyQualifiers(keyEvent);
+
+    // Provisionally mark the Escape press as claimed by a ui element; processKeyboardEvent sets
+    // this when the down reaches the bubble phase unclaimed (no stopPropagation or preventDefault).
+    if ("keydown" === keyEvent.type && "Escape" === keyEvent.key)
+      this._escapeDownUnclaimed = false;
+
     const modifierKey = ToolAdmin.getModifierKey(keyEvent);
 
     if (BeModifierKeys.None !== modifierKey)
@@ -1695,7 +1740,13 @@ export class ToolAdmin {
     if (!await this.finishEditCommandForTxnOperation())
       return false;
 
-    return imodel.txns.reverseSingleTxnAsync().then(() => true).catch(() => false);
+    try {
+      await imodel.txns.reverseSingleTxnAsync();
+      return true;
+    } catch (error) {
+      await this.onTxnOperationError("undo", error);
+      return false;
+    }
   }
 
   /** Called to redo previous data button for primitive tools or undo last write operation. */
@@ -1714,8 +1765,51 @@ export class ToolAdmin {
     if (!await this.finishEditCommandForTxnOperation())
       return false;
 
-    return imodel.txns.reinstateTxnAsync().then(() => true).catch(() => false);
+    try {
+      await imodel.txns.reinstateTxnAsync();
+      return true;
+    } catch (error) {
+      await this.onTxnOperationError("redo", error);
+      return false;
+    }
   }
+
+  /** Called to undo all changes made to the briefcase in the current session.
+   * @returns `true` if all changes were reversed or there was nothing to undo, `false` otherwise.
+   * @see [[doUndoOperation]] to undo only the most recent operation.
+   * @beta
+   */
+  public async doUndoAllOperation(): Promise<boolean> {
+    const imodel = IModelApp.viewManager.selectedView?.view.iModel;
+    if (undefined === imodel || imodel.isReadonly || !imodel.isBriefcaseConnection())
+      return false;
+
+    if (!await this.finishEditCommandForTxnOperation())
+      return false;
+
+    let status: IModelStatus;
+    try {
+      status = await imodel.txns.reverseAll();
+    } catch (error) {
+      await this.onTxnOperationError("undoAll", error);
+      return false;
+    }
+
+    if (IModelStatus.Success === status || IModelStatus.NothingToUndo === status)
+      return true;
+
+    await this.onTxnOperationError("undoAll", new IModelError(status, "Failed to undo all changes"));
+    return false;
+  }
+
+  /** Called when [[doUndoOperation]], [[doRedoOperation]] or [[doUndoAllOperation]] fails to reverse or reinstate Txns.
+   * @param _operation The operation that failed.
+   * @param _error The error thrown by [[BriefcaseTxns.reverseSingleTxnAsync]], [[BriefcaseTxns.reinstateTxnAsync]] or [[BriefcaseTxns.reverseAll]].
+   * If [[BriefcaseTxns.reverseAll]] returns an unsuccessful status, this is an [IModelError]($common) with that status as its `errorNumber`.
+   * @note Implementations should not throw. Any exception thrown by this method propagates to the caller of [[doUndoOperation]], [[doRedoOperation]] or [[doUndoAllOperation]].
+   * @beta
+   */
+  protected async onTxnOperationError(_operation: "undo" | "redo" | "undoAll", _error: unknown): Promise<void> { }
 
   private onActiveToolChanged(tool: Tool, start: StartOrResume): void {
     this.clearMotionPromises();

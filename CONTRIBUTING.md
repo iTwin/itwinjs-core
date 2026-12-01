@@ -4,7 +4,7 @@ This guide covers the path from a local checkout to a pull request. Read the aff
 
 ## Set up the repository
 
-The repository uses [Rush](https://rushjs.io/) to manage its TypeScript packages. Use a Node.js version supported by [`rush.json`](./rush.json). Node.js 24 LTS is recommended.
+The repository uses [Rush](https://rushjs.io/) to manage its TypeScript packages. Use a Node.js version supported by [`rush.json`](./rush.json). Node.js 26 LTS is recommended.
 
 ```sh
 rush install
@@ -39,6 +39,7 @@ rushx lint
 | Published package | Run `rush change` and commit the generated change file |
 | External dependency manifest | Run `rush check` and `rush update` |
 | Documentation extract or package docs | Run the package's `rushx docs` command when available |
+| GCS resource loading, production workspace settings/resources, prefetching, durable cache behavior, or a native-addon update affecting these paths | Run [manual Vertical CRS offline acceptance](./full-stack-tests/backend/src/integration/VerticalCrsOffline.md#manual-vertical-crs-offline-acceptance) on the affected supported platforms and record results in the PR |
 
 Do not commit `.only` tests.
 
@@ -83,9 +84,16 @@ Some tests are too slow or too repetitive to run on every build, so they are ski
 | `ITWIN_INCLUDE_SCHEMASYNC_EXTENDED_TESTS` | the extended tier of the schema sync suites - further permutations of behaviour the core tier already covers | `full-stack-tests/backend/src/integration/SchemaSync*.test.ts` |
 | `ITWIN_INCLUDE_SEMANTIC_REBASE_EXTENDED_TESTS` | semantic rebase permutations, stress cases, and the rebase suite repeated with semantic rebase enabled | `core/backend/src/test/hubaccess/{Rebase,SemanticRebase}.test.ts` |
 | `ITWIN_INCLUDE_LARGE_DELETE_ELEMENTS_PERFTESTS` | the 1,000,000 and 1,700,000 element cases of the bulk deletion performance test | `full-stack-tests/backend/src/perftest/DeleteElements.test.ts` |
+| `ITWIN_INCLUDE_MOBILE_RPC_MEMORY_TESTS` | host-side mobile RPC response transfers with separate frontend/backend process memory measurements | `core/mobile/src/test/backend/MobileRpcMemory.test.ts` |
 | `ITWIN_INCLUDE_VERTICAL_CRS_DEV_TESTS` | vertical CRS enumeration, filtering, and conversion using DEV workspace resources | `full-stack-tests/backend/src/integration/VerticalCrsDev.test.ts` |
+| `ITWIN_INCLUDE_VERTICAL_CRS_RESOURCE_TESTS` | native prefetch and fresh-process cache regression with a test-owned local resource endpoint | `full-stack-tests/backend/src/integration/VerticalCrsOffline.test.ts` |
+| `ITWIN_INCLUDE_VERTICAL_CRS_OFFLINE_TESTS` | one manual production acceptance operation selected by `ITWIN_VERTICAL_CRS_OFFLINE_PHASE`, using the dedicated cache in `ITWIN_VERTICAL_CRS_OFFLINE_CACHE`; follow the [manual procedure](./full-stack-tests/backend/src/integration/VerticalCrsOffline.md#manual-vertical-crs-offline-acceptance) | `full-stack-tests/backend/src/integration/VerticalCrsOffline.test.ts` |
 
-Set one to `1`, `true` or `yes` and run the package's usual test script. Nothing sets them in CI today.
+Set one to `1`, `true` or `yes` and run the package's usual test script. CI enables selected suites through pipeline or job variables. The vertical tests are described in the [Vertical CRS testing guide](./full-stack-tests/backend/src/integration/VerticalCrsOffline.md).
+
+Mobile RPC memory tests default to 16, 64, and 128 MiB responses. Set `ITWIN_MOBILE_RPC_MEMORY_MIB` to a comma-separated list of integer sizes from 1 to 512 MiB to override them. Reports include baseline, sampled peak, and post-GC Node.js memory plus the process-lifetime RSS high-water mark; sampled peaks can miss short spikes. These host tests do not measure WebKit Networking or WebContent processes, and RSS is not required to return to baseline after GC.
+
+Mobile RPC socket-loss tests run in the default mobile test suite. Recovery retries start after one second and double up to 30 seconds, resetting after the socket opens. Unexpected failures reject RPC and IPC calls without replaying them; new calls wait for recovery. Deliberate background suspension uses a distinct socket close code and preserves fully sent IPC invokes so buffered backend replies can complete them after foreground reconnect, without reissuing the invokes. Unsent or partially sent IPC invokes, and new IPC calls made while suspended, fail rather than risk replaying side effects. RPC connection failures use the transient `ServerTimeout` error code so tile requests can retry instead of being marked permanently not found. Native-triggered connection replacement preserves fully sent IPC invokes, retains its existing active-RPC resubmission behavior, and cancels any scheduled automatic reconnect.
 
 Adding another: read it once at module scope and pick `it` or `it.skip` from it, so the block is skipped when the file loads and its setup never runs. `extendedIt` in `SchemaSyncTestUtils.ts` is the pattern. Name it `ITWIN_INCLUDE_<AREA>_<KIND>` and add a row above, so the set stays findable.
 
@@ -137,8 +145,4 @@ Run `rush install` after switching branches or pulling dependency changes. If th
 
 Do not edit versions for internal monorepo dependencies. CI maintains them.
 
-For an external dependency:
-
-1. Update its version range in the owning `package.json`.
-2. Run `rush check`.
-3. Run `rush update`.
+For external dependencies, see the [dependency management guide](./common/config/rush/README-dependencies.md).

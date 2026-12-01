@@ -17,6 +17,7 @@ import { NativeHostOpts } from '@itwin/core-backend';
 import { PromiseReturnType } from '@itwin/core-bentley';
 import { RpcConfiguration } from '@itwin/core-common';
 import { RpcEndpoint } from '@itwin/core-common';
+import { RpcInterface } from '@itwin/core-common';
 import { RpcInterfaceDefinition } from '@itwin/core-common';
 import { RpcProtocol } from '@itwin/core-common';
 import { RpcRequest } from '@itwin/core-common';
@@ -144,11 +145,15 @@ export abstract class MobileDevice {
     // (undocumented)
     abstract getOrientation(): Orientation;
     // (undocumented)
+    handleNativeQuery(name: string, message: string): Promise<string>;
+    // (undocumented)
     abstract reconnect(connection: number): void;
     // (undocumented)
     abstract resumeDownloadInBackground(requestId: number): boolean;
     // (undocumented)
     abstract resumeDownloadInForeground(requestId: number): boolean;
+    // (undocumented)
+    abstract sendQueryToNative(name: string, message: string, callback: (response?: string, err?: string) => void): void;
 }
 
 // @internal
@@ -176,7 +181,12 @@ export class MobileHost {
     // @internal (undocumented)
     static downloadFile(downloadUrl: string, downloadTo: string, progress?: ProgressCallback, cancelRequest?: CancelRequest): Promise<void>;
     // (undocumented)
+    static handleNativeQuery(name: string, message: string): Promise<string>;
+    // (undocumented)
     static get isValid(): boolean;
+    // (undocumented)
+    static get nativeQueryHandler(): NativeQueryHandler;
+    static set nativeQueryHandler(handler: NativeQueryHandler);
     static notifyMobileFrontend<T extends keyof MobileNotifications>(methodName: T, ...args: Parameters<MobileNotifications[T]>): void;
     static readonly onAuthAccessTokenChanged: BeEvent<(accessToken: string | undefined, expirationDate: string | undefined) => void>;
     static readonly onConnected: BeEvent<Listener>;
@@ -239,6 +249,8 @@ export interface MobileRpcGateway {
     // (undocumented)
     port: number;
     // (undocumented)
+    reset?: () => void;
+    // (undocumented)
     sendBinary: (message: Uint8Array, connectionId: number) => void;
     // (undocumented)
     sendString: (message: string, connectionId: number) => void;
@@ -256,6 +268,8 @@ export class MobileRpcManager {
 export class MobileRpcProtocol extends RpcProtocol {
     constructor(configuration: MobileRpcConfiguration, endPoint: RpcEndpoint);
     // (undocumented)
+    cancelRequest(request: MobileRpcRequest): void;
+    // (undocumented)
     static encodeRequest(request: MobileRpcRequest): Promise<MobileRpcChunks>;
     // (undocumented)
     static encodeResponse(fulfillment: RpcRequestFulfillment): MobileRpcChunks;
@@ -266,22 +280,34 @@ export class MobileRpcProtocol extends RpcProtocol {
     // (undocumented)
     readonly requestType: typeof MobileRpcRequest;
     // (undocumented)
-    sendToBackend(message: MobileRpcChunks): void;
+    sendToBackend(message: MobileRpcChunks, request?: MobileRpcRequest, onSent?: () => void): void;
     // (undocumented)
     sendToFrontend(message: MobileRpcChunks, connection?: number): void;
     // (undocumented)
     socket: WebSocket;
+    // (undocumented)
+    static readonly suspendedCloseCode = 4000;
 }
 
 // @internal (undocumented)
 export class MobileRpcRequest extends RpcRequest {
+    constructor(client: RpcInterface, operation: string, parameters: any[], protocol?: MobileRpcProtocol);
+    // (undocumented)
+    cancel(): void;
     protected load(): Promise<RpcSerializedValue>;
+    // (undocumented)
+    notifyConnectionError(error: Error): void;
     // (undocumented)
     notifyResponse(fulfillment: RpcRequestFulfillment): void;
     readonly protocol: MobileRpcProtocol;
     protected send(): Promise<number>;
     protected setHeader(_name: string, _value: string): void;
+    // (undocumented)
+    protected setHeaders(): Promise<void>;
 }
+
+// @beta (undocumented)
+export type NativeQueryHandler = (name: string, message: string) => Promise<string>;
 
 // @beta (undocumented)
 export enum Orientation {

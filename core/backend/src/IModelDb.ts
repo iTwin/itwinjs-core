@@ -12,16 +12,16 @@ import * as touch from "touch";
 import { IModelJsNative, SchemaWriteStatus } from "@bentley/imodeljs-native";
 import {
   AccessToken, assert, BeEvent, BentleyStatus, ChangeSetStatus, DbChangeStage, DbConflictCause, DbConflictResolution, DbOpcode, DbResult,
-  Guid, GuidString, Id64, Id64Arg, Id64Array, Id64Set, Id64String, IModelStatus, JsonUtils, Logger, LogLevel, LRUMap, OpenMode
+  Guid, GuidString, Id64, Id64Arg, Id64Array, Id64Set, Id64String, IModelStatus, JsonUtils, Logger, LogLevel, LRUMap, OpenMode, setOwnProperty
 } from "@itwin/core-bentley";
 import {
   AxisAlignedBox3d, Base64EncodedString, BRepGeometryCreate, BriefcaseConnectionProps, BriefcaseId, BriefcaseIdValue, CategorySelectorProps, ChangesetHealthStats, ChangesetIdWithIndex, ChangesetIndexAndId, Code,
-  CodeProps, CreateEmptySnapshotIModelProps, CreateEmptyStandaloneIModelProps, CreateSnapshotIModelProps, DbQueryRequest, DisplayStyleProps,
+  CodeProps, CreateEmptySnapshotIModelProps, CreateEmptyStandaloneIModelProps, CreateSnapshotIModelProps, DbQueryRequest, DbQueryResponse, DisplayStyleProps,
   DomainOptions, EcefLocation, ECJsNames, ECSchemaProps, ECSqlReader, EditTxnError, ElementAspectProps, ElementGeometryCacheOperationRequestProps, ElementGeometryCacheRequestProps, ElementGeometryCacheResponseProps, ElementGeometryRequest, ElementGraphicsRequestProps, ElementLoadProps, ElementProps, EntityMetaData, EntityProps, EntityQueryParams, FilePropertyProps,
-  FontMap, GeoCoordinatesRequestProps, GeoCoordinatesResponseProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, IModel,
+  FontMap, GeoCoordinatesRequestProps, GeoCoordinatesResponseProps, GeographicCRS, GeometryContainmentRequestProps, GeometryContainmentResponseProps, IModel,
   IModelCoordinatesRequestProps, IModelCoordinatesResponseProps, IModelError, IModelNotFoundResponse, IModelTileTreeProps, LocalFileName,
   MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelLoadProps, ModelProps, ModelSelectorProps, OpenBriefcaseProps,
-  OpenCheckpointArgs, OpenSqliteArgs, ProfileOptions, PropertyCallback, QueryBinder, QueryOptions, QueryRowFormat, resolveNavPropId, SaveChangesArgs, SchemaState,
+  OpenCheckpointArgs, OpenSqliteArgs, Persisted, ProfileOptions, PropertyCallback, QueryBinder, QueryOptions, QueryRowFormat, resolveNavPropId, SaveChangesArgs, SchemaState,
   SheetProps, SnapRequestProps, SnapResponseProps, SnapshotOpenOptions, SpatialViewDefinitionProps, SubCategoryResultRow, TextureData,
   TextureLoadProps, ThumbnailProps, UpgradeOptions, ViewDefinition2dProps, ViewDefinitionProps, ViewIdString, ViewQueryParams,
   ViewStateLoadProps, ViewStateProps, ViewStoreError, ViewStoreRpc
@@ -72,12 +72,13 @@ import { createNoOpReservations } from "./internal/NoReservations";
 import { IModelDbFonts } from "./IModelDbFonts";
 import { createIModelDbFonts } from "./internal/IModelDbFontsImpl";
 import { createSchemaSyncReservations } from "./internal/SchemaSyncReservations";
-import { _activeTxn, _cache, _close, _hubAccess, _implicitTxn, _instanceKeyCache, _nativeDb, _releaseAllLocks, _resetIModelDb } from "./internal/Symbols";
+import { _activeTxn, _cache, _close, _hubAccess, _implicitTxn, _instanceKeyCache, _nativeDb, _refreshGeographicCoordinateSystem, _refreshIModelProps, _releaseAllLocks, _resetIModelDb, _updateIModelProps, _verifyTxnWrite } from "./internal/Symbols";
+import { QueryMetadataCache } from "./internal/QueryMetadataCache";
 import { ECSpecVersion, ECVersion, type GetSchemaViewArgs, SchemaContext, SchemaJsonLocater, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { SchemaMap } from "./Schema";
 import { ElementLRUCache, InstanceKeyLRUCache } from "./internal/ElementLRUCache";
 import { IModelIncrementalSchemaLocater } from "./IModelIncrementalSchemaLocater";
-import { ECSqlRowExecutor, releaseECSqlStatement } from "./ECSqlRowExecutor";
+import { ECSqlRowExecutor } from "./ECSqlRowExecutor";
 import { IntegrityCheckKey, IntegrityCheckResult, integrityCheckTypeMap, performQuickIntegrityCheck, performSpecificIntegrityCheck } from "./internal/IntegrityCheck";
 import { ECSqlSyncReader, SynchronousQueryOptions } from "./ECSqlSyncReader";
 import { InteractiveRebase } from "./InteractiveRebase";
@@ -107,6 +108,7 @@ class ImplicitWriteTxn extends EditTxn {
   }
 
   public override verifyWriteable(): void {
+    this.iModel[_verifyTxnWrite]();
     const enforcement = EditTxn.implicitWriteEnforcement;
     if (enforcement === "allow")
       return;
@@ -502,6 +504,7 @@ export interface CloseIModelArgs {
  */
 export abstract class IModelDb extends IModel {
   private _initialized = false;
+  private _lastUpdatedGeographicCoordinateSystem?: GeographicCRS;
   /** Keep track of open imodels to support `tryFind` for RPC purposes */
   private static readonly _openDbs = new Map<string, IModelDb>();
 
@@ -517,6 +520,7 @@ export abstract class IModelDb extends IModel {
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   private readonly _statementCache = new StatementCache<ECSqlStatement>();
   private readonly _sqliteStatementCache = new StatementCache<SqliteStatement>();
+  private readonly _queryMetadataCache = new QueryMetadataCache();
   private _codeSpecs?: CodeSpecs;
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   private _classMetaDataRegistry?: MetaDataRegistry;
@@ -800,8 +804,10 @@ export abstract class IModelDb extends IModel {
     if (!this[_nativeDb].hasUnsavedChanges())
       return;
 
-    this.clearCaches({ instanceCachesOnly: true });
+    // Unsaved changes here can include schema changes, e.g. after a failed schema import.
+    this.clearCaches();
     this[_nativeDb].abandonChanges();
+    this[_refreshGeographicCoordinateSystem]();
   }
 
   /** Optimize this iModel by vacuuming, and analyzing.
@@ -922,6 +928,7 @@ export abstract class IModelDb extends IModel {
   /** @internal */
   protected initializeIModelDb(when?: "pullMerge") {
     const props = this[_nativeDb].getIModelProps(when);
+    this._lastUpdatedGeographicCoordinateSystem = props.geographicCoordinateSystem ? new GeographicCRS(props.geographicCoordinateSystem) : undefined;
     super.initialize(props.rootSubject.name, props);
     if (this._initialized)
       return;
@@ -938,6 +945,44 @@ export abstract class IModelDb extends IModel {
     db.onGlobalOriginChanged.addListener(() => IpcHost.notifyTxns(db, "notifyGlobalOriginChanged", db.globalOrigin.toJSON()));
     db.onEcefLocationChanged.addListener(() => IpcHost.notifyTxns(db, "notifyEcefLocationChanged", db.ecefLocation?.toJSON()));
     db.onGeographicCoordinateSystemChanged.addListener(() => IpcHost.notifyTxns(db, "notifyGeographicCoordinateSystemChanged", db.geographicCoordinateSystem?.toJSON()));
+  }
+
+  /** Reload the cached iModel properties (extents, geolocation, name, etc.) from the database, e.g. after changesets were merged.
+   * @internal
+   */
+  public [_refreshIModelProps](): void {
+    this.initializeIModelDb("pullMerge");
+  }
+
+  /** @internal */
+  public [_refreshGeographicCoordinateSystem](): void {
+    const wasRefreshing = this._isRefreshingGeographicCoordinateSystem;
+    this._isRefreshingGeographicCoordinateSystem = true;
+    try {
+      const props = this[_nativeDb].getIModelProps().geographicCoordinateSystem;
+      this._lastUpdatedGeographicCoordinateSystem = props ? new GeographicCRS(props) : undefined;
+      this.geographicCoordinateSystem = props ? new GeographicCRS(props) : undefined;
+    } finally {
+      this._isRefreshingGeographicCoordinateSystem = wasRefreshing;
+    }
+  }
+
+  private _isRefreshingGeographicCoordinateSystem = false;
+
+  /** @internal */
+  public [_verifyTxnWrite](): void {
+    if (this._isRefreshingGeographicCoordinateSystem)
+      throw new IModelError(IModelStatus.BadRequest, "Cannot write while restoring the geographic coordinate system");
+  }
+
+  /** @internal */
+  public [_updateIModelProps](): void {
+    const { geographicCoordinateSystem, ...props } = this.toJSON();
+    const gcs = geographicCoordinateSystem ? new GeographicCRS(geographicCoordinateSystem) : undefined;
+    const gcsChanged = gcs !== undefined && !this._lastUpdatedGeographicCoordinateSystem?.equals(gcs);
+    this[_nativeDb].updateIModelProps(gcsChanged ? { ...props, geographicCoordinateSystem } : props);
+    if (gcsChanged)
+      this._lastUpdatedGeographicCoordinateSystem = gcs;
   }
 
   /** Returns true if this is a BriefcaseDb
@@ -1052,9 +1097,9 @@ export abstract class IModelDb extends IModel {
       throw new IModelError(DbResult.BE_SQLITE_ERROR_NOTOPEN, "db not open");
 
     const executor = {
-      execute: async (request: DbQueryRequest) => {
-        return ConcurrentQuery.executeQueryRequest(this[_nativeDb], request);
-      },
+      execute: (request: DbQueryRequest): DbQueryResponse | Promise<DbQueryResponse> => request.usePrimaryConn === true
+        ? this._queryMetadataCache.executeCachedPrimaryQueryRequest(request, (req) => ConcurrentQuery.executePrimaryQueryRequest(this[_nativeDb], req))
+        : this._queryMetadataCache.executeCachedQueryRequest(request, async (req) => ConcurrentQuery.executeQueryRequest(this[_nativeDb], req)),
     };
     return new ECSqlReader(executor, ecsql, params, config);
   }
@@ -1080,13 +1125,8 @@ export abstract class IModelDb extends IModel {
     if (!this[_nativeDb].isOpen())
       throw new IModelError(DbResult.BE_SQLITE_ERROR_NOTOPEN, "db not open");
 
-    // eslint-disable-next-line @typescript-eslint/no-deprecated
-    const stmt = this._statementCache.findAndRemove(ecsql) ?? new ECSqlStatement();
-    const executor = new ECSqlRowExecutor(this, stmt, loggerCategory);
-    const release = () => {
-      executor[Symbol.dispose]();
-      releaseECSqlStatement(stmt, this._statementCache, loggerCategory, executor.canCacheStatement);
-    };
+    const executor = new ECSqlRowExecutor(this);
+    const release = () => executor[Symbol.dispose]();
     try {
       const reader = new ECSqlSyncReader(executor, ecsql, params, config);
       const val = callback(reader);
@@ -1270,6 +1310,7 @@ export abstract class IModelDb extends IModel {
   public clearCaches(params?: ClearCachesOptions) {
     if (!params?.instanceCachesOnly) {
       this._statementCache.clear();
+      this._queryMetadataCache.clear();
       this._sqliteStatementCache.clear();
       this._classMetaDataRegistry = undefined;
       this._jsClassMap = undefined;
@@ -1590,6 +1631,8 @@ export abstract class IModelDb extends IModel {
           try {
             nativeImportOp(schemas, { schemaLockHeld: false, ecSchemaXmlContext: maybeCustomNativeContext, schemaSyncDbUri });
           } catch (err: any) {
+            // A failed native import clears the ECDb cache, which invalidates our cached statements.
+            this.clearCaches();
             if (SchemaSync.requiresUpgrade(err))
               throw new IModelError(err.errorNumber, `${err.message} - this schema change needs the upgrade path. Use BriefcaseDb.upgradeSchemas, which takes the exclusive schema lock and pushes the result.`);
 
@@ -1609,6 +1652,7 @@ export abstract class IModelDb extends IModel {
           const status = this[_nativeDb].cancelTo(txnBeforeAdopt, true);
           if (IModelStatus.Success !== status)
             Logger.logError(loggerCategory, `Failed to roll back the adopted schema rows after a failed import: ${IModelStatus[status] ?? status}`);
+          this.clearCaches();
         }
         throw err;
       }
@@ -1631,6 +1675,8 @@ export abstract class IModelDb extends IModel {
       try {
         nativeImportOp(schemas, nativeImportOptions);
       } catch (err: any) {
+        // A failed native import clears the ECDb cache, which invalidates our cached statements.
+        this.clearCaches();
         throw new IModelError(err.errorNumber, err.message);
       }
     }
@@ -2674,7 +2720,7 @@ export namespace IModelDb {
      * @throws [[IModelError]] if the model is not found or cannot be loaded.
      * @see tryGetModelProps
      */
-    public getModelProps<T extends ModelProps>(id: Id64String): T {
+    public getModelProps<T extends ModelProps>(id: Id64String): Persisted<T> {
       const model = this.tryGetModelProps<T>(id);
       if (undefined === model)
         throw new IModelError(IModelStatus.NotFound, `Model=${id}`);
@@ -2688,22 +2734,22 @@ export namespace IModelDb {
      * @note Useful for cases when a model may or may not exist and throwing an `Error` would be overkill.
      * @see getModelProps
      */
-    public tryGetModelProps<T extends ModelProps>(id: Id64String): T | undefined {
+    public tryGetModelProps<T extends ModelProps>(id: Id64String): Persisted<T> | undefined {
       try {
         if (IModelHost.configuration?.disableThinnedNativeInstanceWorkflow) {
-          return this._iModel[_nativeDb].getModel({ id }) as T;
+          return this._iModel[_nativeDb].getModel({ id }) as Persisted<T>;
         }
 
         const cachedMdl = this[_cache].get(id);
         if (cachedMdl) {
-          return cachedMdl as T;
+          return cachedMdl as Persisted<T>;
         }
 
         const options = { useJsNames: true }
         const instanceKey = this.resolveModelKey({ id });
         const rawInstance = this._iModel[_nativeDb].readInstance(instanceKey, options) as ECSqlRow;
         const classDef = this._iModel.getJsClass<typeof Model>(rawInstance.classFullName);
-        const modelProps = classDef.deserialize({ row: rawInstance, iModel: this._iModel }) as T;
+        const modelProps = classDef.deserialize({ row: rawInstance, iModel: this._iModel }) as Persisted<T>;
         this[_cache].set(id, modelProps);
         return modelProps;
       } catch {
@@ -2766,8 +2812,6 @@ export namespace IModelDb {
         args = { partialKey: { id: modelIdArg.id, baseClassName } };
       } else if (modelIdArg.code) {
         const modelId = this._iModel.elements.getElementProps<ElementProps>({ code: modelIdArg.code }).id;
-        if (!modelId)
-          throw new IModelError(IModelStatus.NotFound, `Model not found with code: [spec:${modelIdArg.code.spec}, scope:${modelIdArg.code.scope}, value:${modelIdArg.code.value}])`);
         args = { partialKey: { id: modelId, baseClassName } };
       } else {
         throw new IModelError(IModelStatus.InvalidId, `Invalid model identifier: ${JSON.stringify(modelIdArg)}`);
@@ -2792,7 +2836,7 @@ export namespace IModelDb {
      */
     public getSubModel<T extends Model>(modeledElementId: Id64String | GuidString | Code, modelClass?: EntityClassType<Model>): T {
       const modeledElementProps = this._iModel.elements.getElementProps<ElementProps>(modeledElementId);
-      if (undefined === modeledElementProps.id || modeledElementProps.id === IModel.rootSubjectId)
+      if (modeledElementProps.id === IModel.rootSubjectId)
         throw new IModelError(IModelStatus.NotFound, "Root subject does not have a sub-model");
       return this.getModel<T>(modeledElementProps.id, modelClass);
     }
@@ -2806,7 +2850,7 @@ export namespace IModelDb {
      */
     public tryGetSubModel<T extends Model>(modeledElementId: Id64String | GuidString | Code, modelClass?: EntityClassType<Model>): T | undefined {
       const modeledElementProps = this._iModel.elements.tryGetElementProps(modeledElementId);
-      if (undefined === modeledElementProps?.id || (IModel.rootSubjectId === modeledElementProps.id))
+      if (undefined === modeledElementProps || IModel.rootSubjectId === modeledElementProps.id)
         return undefined;
 
       return this.tryGetModel<T>(modeledElementProps.id, modelClass);
@@ -2924,8 +2968,8 @@ export namespace IModelDb {
      * @throws [[IModelError]] if the element is not found or cannot be loaded.
      * @see tryGetElementProps
      */
-    public getElementProps<T extends ElementProps>(props: Id64String | GuidString | Code | ElementLoadProps): T {
-      const elProp = this.tryGetElementProps<T>(props);
+    public getElementProps<T extends ElementProps>(props: Id64String | GuidString | Code | ElementLoadProps): Persisted<T> {
+      const elProp = this.tryGetElementProps<Persisted<T>>(props);
       if (undefined === elProp)
         throw new IModelError(IModelStatus.NotFound, `element not found`);
       return elProp;
@@ -2968,7 +3012,7 @@ export namespace IModelDb {
      * @note Useful for cases when an element may or may not exist and throwing an `Error` would be overkill.
      * @see getElementProps
      */
-    public tryGetElementProps<T extends ElementProps>(props: Id64String | GuidString | Code | ElementLoadProps): T | undefined {
+    public tryGetElementProps<T extends ElementProps>(props: Id64String | GuidString | Code | ElementLoadProps): Persisted<T> | undefined {
       if (typeof props === "string") {
         props = Id64.isId64(props) ? { id: props } : { federationGuid: props };
       } else if (props instanceof Code) {
@@ -2976,19 +3020,19 @@ export namespace IModelDb {
       }
       try {
         if (IModelHost.configuration?.disableThinnedNativeInstanceWorkflow) {
-          return this._iModel[_nativeDb].getElement(props) as T;
+          return this._iModel[_nativeDb].getElement(props) as Persisted<T>;
         }
 
         const cachedElm = this[_cache].get(props);
         if (cachedElm) {
-          return cachedElm.elProps as T;
+          return cachedElm.elProps as Persisted<T>;
         }
 
         const options = { ...props, useJsNames: true };
         const instanceKey = this.resolveElementKey(props);
         const rawInstance = this._iModel[_nativeDb].readInstance(instanceKey, options) as ECSqlRow;
         const classDef = this._iModel.getJsClass<typeof Element>(rawInstance.classFullName);
-        const elementProps = classDef.deserialize({ row: rawInstance, iModel: this._iModel, options: { element: props } }) as T;
+        const elementProps = classDef.deserialize({ row: rawInstance, iModel: this._iModel, options: { element: props } }) as Persisted<T>;
         this[_cache].set({ elProps: elementProps, loadOptions: props });
         return elementProps;
       } catch {
@@ -3129,14 +3173,15 @@ export namespace IModelDb {
     }
 
     /**
-     * Delete multiple elements from the iModel.
+     * Delete multiple elements from the iModel in a single bulk operation. See [[EditTxn.deleteElements]].
      * @param ids The ids of the elements to delete. All ids must be well-formed and valid [[Id64String]]s.
-     * @param deleteOptions Options for the delete operation.
-     * @returns A result object containing information about the deletion operation success and the element ids that failed to delete (if any).
+     * @param deleteOptions Deprecated and ignored; kept for backward compatibility of the signature.
+     * @returns A result object describing the outcome of the operation and the elements that block it (if any).
      * @throws [[ITwinError]] if any of the supplied ids are not well-formed/valid [[Id64String]]s.
      * @deprecated in 5.1.9 - might be removed in next major version. Use EditTxn.deleteElements instead, within an explicit EditTxn scope (or via withEditTxn). See EditTxn documentation for migration help.
      * @beta
      */
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     public deleteElements(ids: Id64Array, deleteOptions?: BulkDeleteElementsArgs): BulkDeleteElementsResult {
       return this._iModel[_implicitTxn].deleteElements(ids, deleteOptions);
     }
@@ -3270,7 +3315,7 @@ export namespace IModelDb {
       const row: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(parsedRow)) {
         const ecPropertyName = key.length === 0 ? key : key[0].toUpperCase() + key.substring(1);
-        row[ECJsNames.toJsName(ecPropertyName)] = value;
+        setOwnProperty(row, ECJsNames.toJsName(ecPropertyName), value);
       }
 
       const className = row.className;
@@ -4045,7 +4090,8 @@ export class BriefcaseDb extends IModelDb {
 
       // Restart default txn to trigger events when watch file is changed by some other process.
       const watcher = fs.watch(briefcaseDb.watchFilePathName, { persistent: false }, () => {
-        nativeDb.clearECDbCache();
+        // The other connection may have changed the schema, so drop everything prepared against the old one.
+        briefcaseDb.clearCaches();
         nativeDb.restartDefaultTxn();
         briefcaseDb.changeset = briefcaseDb[_nativeDb].getCurrentChangeset();
       });
@@ -4337,7 +4383,7 @@ export class BriefcaseDb extends IModelDb {
     await this.executeWritable(async () => {
       await BriefcaseManager.pullAndApplyChangesets(this, arg ?? {});
       SchemaSync.updateDbSchema(this);
-      this.initializeIModelDb("pullMerge");
+      this[_refreshIModelProps]();
     });
 
     // If this pull enabled or disabled SchemaSync for this briefcase, its reservations must now be re-initialized
@@ -4544,7 +4590,6 @@ export class BriefcaseDb extends IModelDb {
     // pushing changes requires a writeable briefcase
     await this.executeWritable(async () => {
       await BriefcaseManager.pullMergePush(this, arg);
-      this.initializeIModelDb("pullMerge");
     });
 
     // If this pull enabled or disabled SchemaSync for this briefcase, its reservations must now be re-initialized
@@ -4615,6 +4660,8 @@ export class BriefcaseDb extends IModelDb {
           schemaSyncDbUri: syncAccess.getUri(),
         });
       } catch (err: any) {
+        // A failed native import clears the ECDb cache, which invalidates our cached statements.
+        this.clearCaches();
         this.abandonSchemaChanges();
         throw new IModelError(err.errorNumber, err.message);
       }

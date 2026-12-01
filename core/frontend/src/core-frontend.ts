@@ -40,6 +40,9 @@ export * from "./GraphicalEditingScope";
 export * from "./HitDetail";
 export * from "./IModelApp";
 export * from "./IModelConnection";
+export * from "./IModelDisplayOverrides";
+export * from "./IModelDisplayReference";
+export * from "./IModelDisplayReferences";
 export * from "./IModelRoutingContext";
 export * from "./IpcApp";
 export * from "./LinePlaneIntersect";
@@ -154,8 +157,9 @@ export {
   MapLayerSourceStatus, type MapLayerSourceProps, MapLayerSource, MapLayerSources,
   MapLayerImageryProviderStatus, MapLayerImageryProvider,
   ImageryMapLayerFormat,
-  MapLayerFormat, type ValidateSourceArgs, type MapLayerFormatType, type MapLayerSourceValidation, type MapLayerOptions, MapLayerFormatRegistry,
+  MapLayerFormat, type ValidateSourceArgs, type MapLayerFormatType, type MapLayerSourceValidation, type MapLayerOptions, MapLayerFormatRegistry, MapLayerAuthenticationFailedError,
   type MapLayerTokenEndpoint, type MapLayerAuthenticationInfo, type MapLayerAccessToken, type MapLayerAccessTokenParams, type MapLayerAccessClient,
+  type MapLayerRequest, type MapLayerFetchRequest, type MapLayerFetchHandler,
   type MapFeatureInfoOptions, MapFeatureInfoRecord, type MapFeatureInfo, type MapLayerFeatureInfo, type MapSubLayerFeatureInfo, type MapLayerFeature, type MapLayerFeatureGeometry, type MapLayerFeatureAttribute, MapLayerFeatureRecord,
   MapCartoRectangle,
   ImageryMapLayerTreeReference,
@@ -175,6 +179,7 @@ export * from "./tools/IdleTool";
 export * from "./tools/MeasureTool";
 export * from "./tools/PrimitiveTool";
 export * from "./tools/SelectTool";
+export * from "./tools/MultiIModelSelectionTool";
 export * from "./tools/SetupCameraTools";
 export * from "./tools/Tool";
 export * from "./tools/ToolSettings";

@@ -326,6 +326,7 @@ export class DrawingViewState extends ViewState2d {
   private readonly _viewedExtents: AxisAlignedBox3d;
   private _attachmentInfo: SectionAttachmentInfo;
   private _attachment?: SectionAttachment;
+  private readonly _removeAttachmentListeners: VoidFunction[] = [];
 
   /** Strictly for testing. @internal */
   public get sectionDrawingProps(): SectionDrawingViewProps | undefined {
@@ -363,10 +364,19 @@ export class DrawingViewState extends ViewState2d {
     super.attachToViewport(args);
     assert(undefined === this._attachment);
     this._attachment = this._attachmentInfo.createAttachment(args.drawingToSheetTransform);
+    const child = this._attachment?.viewport;
+    if (child) {
+      // The drawing embeds the child's graphics and symbology snapshot. Wake it even when its camera is stationary.
+      const wake = () => { if (args.sceneValid) args.invalidateScene(); };
+      this._removeAttachmentListeners.push(child.onSceneInvalidated.addListener(wake), child.primaryIModelRef.onSymbologyOverridesInvalidated.addListener(wake), child.iModelRefs.subcategories.onDrained.addListener(wake));
+    }
   }
 
   /** See [[ViewState.detachFromViewport]]. */
   public override detachFromViewport(): void {
+    for (const remove of this._removeAttachmentListeners)
+      remove();
+    this._removeAttachmentListeners.length = 0;
     super.detachFromViewport();
     this._attachment = dispose(this._attachment);
   }
@@ -510,9 +520,16 @@ export class DrawingViewState extends ViewState2d {
 
   /** @beta */
   public override computeDisplayTransform(args: ComputeDisplayTransformArgs): Transform | undefined {
-    // ###TODO we're currently ignoring model and element Id in args, assuming irrelevant for drawings.
-    // Should probably call super or have super call us.
-    const attach = args.inSectionDrawingAttachment ? this._attachment : undefined;
-    return attach?.toDrawing.clone(args.output);
+    if (!args.inSectionDrawingAttachment)
+      return super.computeDisplayTransform(args);
+
+    const attachment = this._attachment;
+    if (!attachment)
+      return undefined;
+
+    const spatialTransform = attachment.viewport.view.computeDisplayTransform({ ...args, output: undefined });
+    return spatialTransform
+      ? attachment.toDrawing.multiplyTransformTransform(spatialTransform, args.output)
+      : attachment.toDrawing.clone(args.output);
   }
 }

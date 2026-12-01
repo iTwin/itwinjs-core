@@ -21,6 +21,37 @@ Asynchronous iteration can consume rows already buffered before an edit. Setting
 
 Both readers default to indexed rows when collecting results with `reader.toArray()`. They share the [row-format rules](../ECSQLRowFormat.md) and [parameter-binding support](../ECSQLParameterTypes.md). Their prepared statements can be cached independently of result buffering.
 
+## Asynchronous paging
+
+Concurrent queries can retain an unfinished worker statement after a batch reaches its memory or time quota between rows. The next contiguous batch from the same reader can continue stepping that statement instead of re-running the query and discarding all preceding rows. This avoids repeated scans and, for queries that need a sorter, repeated sorting.
+
+Reuse is automatic for eligible queries, but opportunistic rather than a persistent server-side cursor contract. The reader must continue with the next contiguous batch of the same query and parameters. If the owning worker is busy, the request briefly waits in the queue while other eligible requests can proceed, then falls back to another available worker. Queued requests remain cancellable. Cache pressure, expiration, or an observed committed data change also returns paging to the existing LIMIT/OFFSET path. Queries interrupted while stepping cannot resume.
+
+Use a deterministic `ORDER BY` when page ordering matters. Nondeterministic expressions may be evaluated once for a retained execution rather than once per batch; do not rely on batch boundaries to re-evaluate them. Reuse does not guarantee a single read snapshot for the lifetime of the reader, since a later batch can fall back to re-execution.
+
+Primary-connection requests, databases not using WAL, and worker connections with attached data databases do not retain cursors. The WAL requirement also applies to read-only handles: another process can still modify the file, and an unfinished rollback-journal reader could block that writer's commit.
+
+A retained statement can hold sorter memory, temporary files, and a read snapshot between batches. Retention is bounded, idle statements expire automatically, and observed external commits invalidate retained statements. A reader that is abandoned or reset before reaching the end keeps its retained statement until it expires (`cursorIdleTimeout`), is evicted by newer statements, or is invalidated. A cancelled or interrupted batch releases the statements retained by its worker. Retained WAL snapshots can temporarily delay checkpoint progress. These resource costs are a tradeoff for avoiding repeated query execution, not a promise of lower overall memory use.
+
+Result conversion reduces repeated metadata lookups and temporary JSON allocations for supported scalars, navigation properties, points, structs, and arrays. Point-coordinate reuse and more efficient ID formatting reduce per-row work. Unsupported result shapes continue using the existing conversion path. The documented [row-format](../ECSQLRowFormat.md) and null-handling rules are unchanged.
+
+## Query timing statistics
+
+`reader.stats` accumulates over the lifetime of an asynchronous reader, including retries and failed attempts; create a new reader for fresh totals. Its timing fields overlap, so do not add them together. See [QueryStats]($common) for the scope of each field.
+
+To measure Cloud SQLite downloads for the main database, start the backend with `await IModelHost.startup({ collectCloudSqliteStats: true })`. Asynchronous readers served by that backend, including frontend readers, then report:
+
+- `backendDownloadTime`: time spent waiting for block downloads, in fractional milliseconds.
+- `backendExecutionTime`: the rest of the backend execution time, in fractional milliseconds. It is not CPU usage.
+- `backendDownloadBlocks`: number of block acquisitions that waited for a download. Warm-cache reads report zero.
+- `backendDownloadBytes`: bytes of those blocks. A block downloaded again after eviction, or a download shared by several requests, counts each time, so this is not unique network traffic.
+
+Collection is off by default because it adds work to every request. The fields are absent for local databases, unsupported Cloud SQLite versions, and incomplete measurements, so check for `undefined` rather than treating absence as zero. `withQueryReader` does not report them.
+
+```ts
+[[include:ExecuteECSql_Cloud_Timing_Async]]
+```
+
 ## Examples
 
 - [Asynchronous query examples](../ECSQLCodeExamples.md) — recommended starting point for frontend and backend queries.

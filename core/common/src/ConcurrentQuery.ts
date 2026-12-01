@@ -86,6 +86,22 @@ export interface DbRuntimeStats {
   memUsed: number;
   /** In milliseconds */
   prepareTime: number;
+  /** Elapsed wait attributed to successful block downloads for the main Cloud SQLite database, in fractional milliseconds. */
+  downloadTime?: number;
+  /** Active execution elapsed time excluding main-database block waits, in fractional milliseconds. */
+  executionTime?: number;
+  /** Number of successful main-database block acquisitions that waited, including shared downloads but excluding cache hits. */
+  downloadBlocks?: number;
+  /** Bytes of the main-database blocks counted by [[downloadBlocks]]. */
+  downloadBytes?: number;
+  /** Whether this attempt executed and supplied complete Cloud SQLite timings.
+   * @internal
+   */
+  cloudSqliteTimingState?: "notExecuted" | "measured" | "unavailable";
+  /** Whether this page resumed an unfinished native statement.
+   * @internal
+   */
+  resumed?: boolean;
 }
 
 /**
@@ -206,9 +222,9 @@ export class QueryOptionsBuilder {
     return this;
   }
   /**
-   * By default all blobs are abbreviated to save memory and network bandwidth. If set to false, all blob data will be returned by query as is.
+   * By default blobs are not abbreviated and all blob data is returned by query as is. If set to true, blobs are abbreviated to save memory and network bandwidth.
    * Use @type BlobReader to access blob data more efficiently.
-   * @param val A boolean value, if set to false will return complete blob type property data. This could cost time and network bandwidth.
+   * @param val A boolean value, if set to true will abbreviate blob type property data instead of returning it in full. Returning complete blob data could cost time and network bandwidth.
    * @returns @type QueryOptionsBuilder for fluent interface.
    */
   public setAbbreviateBlobs(val: boolean) {
@@ -790,6 +806,11 @@ export interface DbQueryRequest extends DbRequest, QueryOptions {
   valueFormat?: DbValueFormat;
   query: string;
   args?: object;
+  /** Reader identity used as a hint for opportunistic native cursor reuse.
+   * Requests sharing an id are assumed to come from one reader issuing one batch at a time; a non-contiguous
+   * request with the same id releases that reader's earlier retained cursor.
+   */
+  cursorId?: string;
 }
 
 /** @internal */
@@ -837,7 +858,8 @@ export class DbQueryError extends BentleyError {
 
 /** @internal */
 export interface DbRequestExecutor<TRequest extends DbRequest, TResponse extends DbResponse> {
-  execute(request: TRequest): Promise<TResponse>;
+  /** Primary-connection execution may return its response immediately; worker execution remains asynchronous. */
+  execute(request: TRequest): TResponse | Promise<TResponse>;
 }
 
 /** @internal */
@@ -858,14 +880,34 @@ export interface DbQueryConfig {
    * has no effect on behavior.
    */
   doNotUsePrimaryConnToPrepare?: boolean;
-  /** After no activity for given time concurrent query will automatically shutdown */
+  /** After no activity for the given time, concurrent query automatically shuts down on read-only databases.
+   * Once the manager has used the primary connection for queries or synchronous statement leases, it remains
+   * alive until explicit shutdown, cache clearing, or database close.
+   */
   autoShutdownWhenIdleForSeconds?: number;
   /** Maximum number of statement cache per worker. Default to 40 */
   statementCacheSizePerWorker?: number;
+  /** Enables opportunistic reuse of unfinished statements between pages. Defaults to true.
+   * Retention is disabled for databases not using WAL journal mode, connections with attached data databases,
+   * and primary-connection queries.
+   */
+  enableCursors?: boolean;
+  /** Maximum parked cursors per worker, bounded by statementCacheSizePerWorker.
+   * Defaults to -1: the statement-cache size for a read-only primary, or 4 for a writable primary.
+   * Set to 0 to disable cursor retention. Non-integer values are ignored.
+   */
+  maxCursorsPerWorker?: number;
+  /** Positive integer idle timeout in seconds for parked cursors. Defaults to 30; cleanup uses monitorPollInterval. */
+  cursorIdleTimeout?: number;
   /* Monitor poll interval in milliseconds. Its responsible for cancelling queries that pass quota. It can be set between 1000 and Max time quota for query */
   monitorPollInterval?: number;
   /** Set memory map io for each worker connection size in bytes. Default to zero mean do not use mmap io */
   memoryMapFileSize?: number;
+  /** SQLite page-cache target per secondary connection in KiB (1024 bytes).
+   * Must be an integer from 0 to 2147483647. Omit to preserve SQLite's default.
+   * Applies when connections are opened; restart an existing concurrent-query pool to change it.
+   */
+  cacheSizeInKB?: number;
   /** How often to measure progress of a running ECSql statement which is used to enforced time limit */
   progressOpCount?: number;
 }

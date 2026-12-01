@@ -58,6 +58,8 @@ public;class;AuxCoordSystem3dState
 public;class;AuxCoordSystemSpatialState
 public;class;AuxCoordSystemState
 internal;class;BackgroundMapGeometry
+internal;const;_backingView
+beta;interface;BaseIModelDisplayReferences
 beta;class;BaseUnitFormattingSettingsProvider
 public;interface;BatchOptions
 beta;interface;BatchTableProperties
@@ -93,6 +95,7 @@ beta;namespace;CatalogConnection
 public;class;CategorySelectorState
 beta;interface;CesiumAccessClient
 beta;interface;CesiumAssetEndpoint
+beta;interface;ChangeCategoryDisplayArgs
 public;enum;ChangeFlag
 public;class;ChangeFlags
 public;interface;ChangeViewedModel2dOptions
@@ -102,6 +105,7 @@ public;enum;ClipEventType
 public;class;Cluster
 internal;function;collectMaskRefs
 public;type;CollectTileStatus
+public;function;compareIModelElements
 public;enum;CompassMode
 public;interface;ComputeChordToleranceArgs
 beta;interface;ComputeDisplayTransformArgs
@@ -122,6 +126,7 @@ internal;class;CoreTools
 beta;interface;CreateFormattingSpecProps
 beta;interface;CreateGraphicFromDescriptionArgs
 beta;interface;CreateGraphicFromTemplateArgs
+internal;function;createIModelDisplayReferences2d
 beta;function;createQuantityDescription
 beta;interface;CreateQuantityDescriptionProps
 beta;interface;CreateRenderInstancesParamsBuilderArgs
@@ -130,6 +135,7 @@ internal;function;createSpatialTileTreeReferences
 public;interface;CreateTextureArgs
 public;interface;CreateTextureFromSourceArgs
 beta;function;createWorkerProxy
+internal;function;credentialedFetchRedirect
 internal;class;CurrentInputState
 public;enum;CurrentState
 public;interface;CustomFormatPropEditorSpec
@@ -173,6 +179,7 @@ public;class;ElementState
 beta;interface;ElevationProvider
 public;class;EllipsoidTerrainProvider
 public;class;EmphasizeElements
+beta;class;EmphasizeIModelElements
 beta;class;EngineeringLengthDescription
 deprecated;class;EngineeringLengthDescription
 public;class;EntityState
@@ -194,6 +201,7 @@ internal;interface;FeatureSymbolizedRenderer
 public;namespace;FeatureSymbology
 alpha;interface;Source
 internal;interface;FeatureSymbologyRenderer
+internal;function;fetchMapLayerRequest
 public;class;FitViewTool
 internal;class;Flags
 public;enum;FlashMode
@@ -222,6 +230,7 @@ public;class;FuzzySearch
 public;interface;FuzzySearchResult
 public;class;FuzzySearchResults
 beta;interface;GenericAbortSignal
+beta;interface;GenericIModelDisplayReferences
 public;class;GeoConverter
 internal;interface;GeoConverterOptions
 beta;class;GeographicTilingScheme
@@ -243,8 +252,10 @@ beta;function;getHeightAverage
 beta;function;getHeightRange
 public;function;getImageSourceFormatForMimeType
 public;function;getImageSourceMimeType
+internal;const;_getModelClip
 public;interface;GetPixelDataWorldPointArgs
 public;function;getQuantityTypeKey
+internal;function;getTileSymbologyOverrides
 public;interface;GlobalAlignmentOptions
 public;interface;GlobalLocation
 public;interface;GlobalLocationArea
@@ -299,7 +310,9 @@ public;interface;GroupMark
 internal;function;headersIncludeAuthMethod
 public;class;HiliteSet
 public;class;HitDetail
+beta;interface;HitDetailFeatureProps
 public;interface;HitDetailProps
+deprecated;interface;HitDetailProps
 public;enum;HitDetailType
 public;enum;HitGeomType
 public;class;HitList
@@ -322,10 +335,20 @@ internal;class;ImageryMapTileTree
 internal;interface;ImdlDecoder
 internal;interface;ImdlReader
 internal;namespace;ImdlReader
+public;interface;IModelAndElementId
 public;class;IModelApp
 public;interface;IModelAppOptions
 public;class;IModelConnection
 public;namespace;IModelConnection
+beta;interface;IModelDisplayFeature
+beta;namespace;IModelDisplayFeature
+beta;interface;IModelDisplayOverrides
+beta;type;IModelDisplayOverridesProps
+beta;interface;IModelDisplayReference
+beta;interface;IModelDisplayReference2d
+beta;interface;IModelDisplayReferenceFeatureOverrideProvider
+beta;type;IModelDisplayReferences
+beta;interface;IModelDisplayReferences2d
 internal;class;IModelFrameLifecycle
 public;interface;IModelIdArg
 public;class;IModelRoutingContext
@@ -358,6 +381,7 @@ internal;class;LayerTileTreeReferenceHandler
 beta;class;LengthDescription
 deprecated;class;LengthDescription
 internal;function;linePlaneIntersect
+beta;interface;LinkSpatialIModelArgs
 alpha;class;LocalExtensionProvider
 alpha;interface;LocalExtensionProviderProps
 internal;class;LocalhostIpcApp
@@ -386,12 +410,16 @@ beta;class;MapFeatureInfoRecord
 beta;interface;MapLayerAccessClient
 beta;interface;MapLayerAccessToken
 beta;interface;MapLayerAccessTokenParams
+beta;class;MapLayerAuthenticationFailedError
 beta;interface;MapLayerAuthenticationInfo
 beta;interface;MapLayerFeature
 beta;interface;MapLayerFeatureAttribute
 beta;interface;MapLayerFeatureGeometry
 beta;interface;MapLayerFeatureInfo
 beta;class;MapLayerFeatureRecord
+beta;type;MapLayerFetchHandler
+beta;type;MapLayerFetchRequest
+internal;interface;MapLayerFetchResult
 public;class;MapLayerFormat
 public;class;MapLayerFormatRegistry
 public;type;MapLayerFormatType
@@ -400,6 +428,7 @@ public;enum;MapLayerImageryProviderStatus
 public;interface;MapLayerIndex
 internal;interface;MapLayerInfoFromTileTree
 public;interface;MapLayerOptions
+beta;interface;MapLayerRequest
 beta;interface;MapLayerScaleRangeVisibility
 public;class;MapLayerSource
 public;interface;MapLayerSourceProps
@@ -409,6 +438,7 @@ public;interface;MapLayerSourceValidation
 beta;class;MapLayerTileTreeReference
 beta;interface;MapLayerTokenEndpoint
 internal;interface;MapLayerTreeSetting
+internal;class;MapLayerUntrustedOriginError
 beta;interface;MapSubLayerFeatureInfo
 public;class;MapTile
 public;class;MapTileProjection
@@ -449,6 +479,7 @@ public;class;ModelSelectorState
 public;class;ModelState
 public;type;ModelSubCategoryHiliteMode
 public;enum;ModifyElementSource
+beta;class;MultiIModelSelectionTool
 public;class;MutableChangeFlags
 public;class;NativeApp
 internal;class;NativeAppLogger
@@ -463,6 +494,7 @@ public;class;OffScreenViewport
 public;interface;OffScreenViewportOptions
 public;type;OnDownloadProgress
 public;type;OnFlashedIdChangedEventArgs
+deprecated;type;OnFlashedIdChangedEventArgs
 internal;class;OnScreenTarget
 public;interface;OnViewExtentsError
 beta;function;openImageDataUrlInNewWindow
@@ -485,6 +517,8 @@ public;interface;ParticleProps
 internal;interface;PatternGraphicParams
 internal;class;PerformanceMetrics
 public;namespace;PerModelCategoryVisibility
+internal;interface;CreateOverridesArgs
+internal;function;create
 beta;interface;Props
 public;type;PersistentSpatialClassifier
 public;class;PhysicalModelState
@@ -604,6 +638,7 @@ public;class;SelectionSet
 public;type;SelectionSetEvent
 public;enum;SelectionSetEventType
 public;class;SelectionTool
+public;class;SelectionToolBase
 public;interface;SelectRemoveEvent
 public;interface;SelectReplaceEvent
 internal;function;setBasicAuthorization
@@ -621,6 +656,10 @@ public;enum;SnapMode
 public;class;SnapshotConnection
 public;enum;SnapStatus
 public;class;SpatialClassifiersState
+beta;interface;SpatialIModelDisplayOverrides
+beta;type;SpatialIModelDisplayOverridesProps
+beta;interface;SpatialIModelDisplayReference
+beta;interface;SpatialIModelDisplayReferences
 alpha;interface;SpatialLocationAndExtents
 public;class;SpatialLocationModelState
 public;class;SpatialModelState

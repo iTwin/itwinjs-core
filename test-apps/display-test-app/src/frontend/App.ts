@@ -15,7 +15,7 @@ import {
 } from "@itwin/core-common";
 import { EditTools } from "@itwin/editor-frontend";
 import {
-  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, RenderSystem, SelectionTool,
+  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MultiIModelSelectionTool, RenderSystem,
   SnapMode, TileAdmin, Tool, ToolAdmin,
   ViewManager,
 } from "@itwin/core-frontend";
@@ -60,9 +60,10 @@ import { MacroTool } from "./MacroTools";
 import { RecordTileSizesTool } from "./TileSizeRecorder";
 import { TerrainDrapeTool } from "./TerrainDrapeTool";
 import { SaveImageTool } from "./SaveImageTool";
-import { ToggleSecondaryIModelTool } from "./TiledGraphics";
+import { LinkIModelTool, UnlinkIModelsTool } from "./LinkedIModelTools";
 import { BingTerrainMeshProvider } from "./BingTerrainProvider";
 import { AttachCustomRealityDataTool, registerRealityDataSourceProvider } from "./RealityDataProvider";
+import { configureMapLayerAuth } from "./MapLayerAuthSetup";
 import { MapLayersFormats } from "@itwin/map-layers-formats";
 import { OpenRealityModelSettingsTool } from "./RealityModelDisplaySettingsWidget";
 import { ElectronRendererAuthorization } from "@itwin/electron-authorization/Renderer";
@@ -122,16 +123,6 @@ class DisplayTestAppToolAdmin extends ToolAdmin {
     }
 
     return this._shortcuts.processShortcutKey(keyEvent);
-  }
-}
-
-class SVTSelectionTool extends SelectionTool {
-  public static override toolId = "SVTSelect";
-  protected override initSelectTool() {
-    super.initSelectTool();
-
-    // ###TODO Want to do this only if version comparison enabled, but meh.
-    IModelApp.locateManager.options.allowExternalIModels = true;
   }
 }
 
@@ -349,31 +340,6 @@ export class DisplayTestApp {
     IModelApp.applicationLogoCard =
       () => IModelApp.makeLogoCard({ iconSrc: "DTA.png", iconWidth: 100, heading: "Display Test App", notice: "For internal testing" });
 
-    // Optionally restrict map-layer credentials (including SSO / Windows Authentication) to the exact
-    // origins listed in IMJS_MAP_LAYER_TRUSTED_CREDENTIALS_ORIGINS. See README.md.
-    if (configuration.mapLayerTrustedCredentialsOrigins) {
-      const trustedOrigins: string[] = [];
-      for (const entry of configuration.mapLayerTrustedCredentialsOrigins.split(",")) {
-        const value = entry.trim();
-        if (!value)
-          continue;
-        try {
-          trustedOrigins.push(new URL(value).origin);
-        } catch {
-          // eslint-disable-next-line no-console
-          console.warn(`Ignoring invalid origin in IMJS_MAP_LAYER_TRUSTED_CREDENTIALS_ORIGINS: "${value}"`);
-        }
-      }
-
-      if (trustedOrigins.length > 0) {
-        IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = trustedOrigins;
-        IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = true;
-      } else {
-        // eslint-disable-next-line no-console
-        console.warn("IMJS_MAP_LAYER_TRUSTED_CREDENTIALS_ORIGINS was set but contained no valid origins; leaving restrictCredentialsToTrustedOrigins disabled.");
-      }
-    }
-
     IModelConnection.onOpen.addListener((imodel: IModelConnection) => {
       if (imodel.isBlankConnection()) return;
 
@@ -444,20 +410,20 @@ export class DisplayTestApp {
       ShutDownTool,
       SignInTool,
       SignOutTool,
-      SVTSelectionTool,
       SyncViewportFrustaTool,
       SyncViewportsTool,
       TerrainDrapeTool,
       TextDecorationTool,
       ToggleAspectRatioSkewDecoratorTool,
-      ToggleSecondaryIModelTool,
+      LinkIModelTool,
       TimePointComparisonTool,
       ToggleShadowMapTilesTool,
+      UnlinkIModelsTool,
       ViewClipByElementGeometryTool,
       ZoomToSelectedElementsTool,
     ].forEach((tool) => tool.register(svtToolNamespace));
 
-    IModelApp.toolAdmin.defaultToolId = SVTSelectionTool.toolId;
+    IModelApp.toolAdmin.defaultToolId = MultiIModelSelectionTool.toolId;
 
     registerDtaFrontendIpcHandler();
 
@@ -475,6 +441,9 @@ export class DisplayTestApp {
         ? { subscriptionKey: configuration.azureMapsKey }
         : undefined,
     });
+
+    // After MapLayersFormats.initialize so access clients can target the extension formats too.
+    configureMapLayerAuth(configuration);
 
     EditTools.registerProjectLocationTools();
   }

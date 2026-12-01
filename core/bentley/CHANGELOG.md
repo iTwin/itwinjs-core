@@ -1,6 +1,41 @@
 # Change Log - @itwin/core-bentley
 
-This log was last generated on Mon, 12 Oct 2026 17:39:12 GMT and should not be manually modified.
+This log was last generated on Tue, 24 Nov 2026 18:01:14 GMT and should not be manually modified.
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+### Updates
+
+- Add CompressedId64Set.count to count the Ids in a compressed set without decompressing it, and limit decompression to CompressedId64Set.maxIdCount (1,000,000) Ids.
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
+
+## 5.15.0
+Thu, 05 Nov 2026 17:47:36 GMT
+
+### Updates
+
+- Allow Id64.iterator, Id64.iterable, Id64.getFirst, Id64.sizeOf, and Id64.has to accept read-only arrays and sets of Id64 strings.
+- Added BeAsyncEvent.
+
+## 5.14.6
+Wed, 04 Nov 2026 17:35:14 GMT
+
+_Version update only_
+
+## 5.14.5
+Tue, 27 Oct 2026 12:19:48 GMT
+
+_Version update only_
+
+## 5.14.4
+Fri, 23 Oct 2026 19:58:24 GMT
+
+_Version update only_
 
 ## 5.14.3
 Mon, 12 Oct 2026 17:37:54 GMT

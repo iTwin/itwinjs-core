@@ -126,6 +126,7 @@ import { FrustumPlanes } from '@itwin/core-common';
 import { default as Fuse_2 } from 'fuse.js';
 import { GeoCoordinatesRequestProps } from '@itwin/core-common';
 import { GeoCoordinatesResponseProps } from '@itwin/core-common';
+import { GeographicCRS } from '@itwin/core-common';
 import { GeographicCRSProps } from '@itwin/core-common';
 import { GeometricModel2dProps } from '@itwin/core-common';
 import { GeometricModel3dProps } from '@itwin/core-common';
@@ -185,6 +186,7 @@ import { LowAndHighXYZ } from '@itwin/core-geometry';
 import { Map4d } from '@itwin/core-geometry';
 import { MapLayerKey } from '@itwin/core-common';
 import { MapLayerProps } from '@itwin/core-common';
+import { MapLayerProviderProperties } from '@itwin/core-common';
 import { MapLayerSettings } from '@itwin/core-common';
 import { MapSubLayerProps } from '@itwin/core-common';
 import { MassPropertiesOperation } from '@itwin/core-common';
@@ -200,6 +202,7 @@ import { MeshPolyline } from '@itwin/core-common';
 import { MeshPolylineList } from '@itwin/core-common';
 import { MessagePresenter } from '@itwin/appui-abstract';
 import { MessageSeverity } from '@itwin/appui-abstract';
+import { ModelClipGroups } from '@itwin/core-common';
 import { ModelExtentsProps } from '@itwin/core-common';
 import { ModelFeature } from '@itwin/core-common';
 import { ModelGeometryChanges } from '@itwin/core-common';
@@ -214,6 +217,7 @@ import { NativeAppFunctions } from '@itwin/core-common';
 import { NonFunctionPropertiesOf } from '@itwin/core-bentley';
 import { NormalMapParams } from '@itwin/core-common';
 import { NotifyEntitiesChangedArgs } from '@itwin/core-common';
+import { ObservableMap } from '@itwin/core-bentley';
 import { ObservableSet } from '@itwin/core-bentley';
 import { OctEncodedNormal } from '@itwin/core-common';
 import { OpenBriefcaseProps } from '@itwin/core-common';
@@ -226,12 +230,14 @@ import { PackedFeatureTable } from '@itwin/core-common';
 import { ParseResults } from '@itwin/appui-abstract';
 import { ParserSpec } from '@itwin/core-quantity';
 import { Path } from '@itwin/core-geometry';
+import { Persisted } from '@itwin/core-common';
 import { PickAsyncMethods } from '@itwin/core-bentley';
 import { Placement } from '@itwin/core-common';
 import { PlacementProps } from '@itwin/core-common';
 import { PlanarClipMaskProps } from '@itwin/core-common';
 import { PlanarClipMaskSettings } from '@itwin/core-common';
 import { Plane3dByOriginAndUnitNormal } from '@itwin/core-geometry';
+import { PlanProjectionSettings } from '@itwin/core-common';
 import { Point2d } from '@itwin/core-geometry';
 import { Point3d } from '@itwin/core-geometry';
 import { Point4d } from '@itwin/core-geometry';
@@ -1046,8 +1052,6 @@ export class AccuSnap implements Decorator {
     aSnapHits?: HitList<HitDetail>;
     clear(): void;
     // @internal (undocumented)
-    clearIfElement(sourceId: string): void;
-    // @internal (undocumented)
     clearToolTip(ev?: BeButtonEvent): void;
     readonly cross: SpriteLocation;
     currHit?: HitDetail;
@@ -1285,6 +1289,8 @@ export interface ArcGisGetServiceJsonArgs {
     formatId: string;
     // (undocumented)
     ignoreCache?: boolean;
+    layerProperties?: MapLayerProviderProperties;
+    layerUrl?: string;
     // (undocumented)
     password?: string;
     // (undocumented)
@@ -1307,6 +1313,7 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
     protected _accessTokenRequired: boolean;
     protected fetch(url: URL, options?: RequestInit): Promise<Response>;
     protected getServiceJson(): Promise<ArcGISServiceMetadata | undefined>;
+    protected isManagedByHandler(response: Response): boolean;
     // (undocumented)
     protected _lastAccessToken: MapLayerAccessToken | undefined;
     protected onStatusUpdated(status: MapLayerImageryProviderStatus): void;
@@ -1320,6 +1327,7 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
 export interface ArcGISServiceMetadata {
     accessTokenRequired: boolean;
     content: any;
+    errorCode?: ArcGisErrorCode;
 }
 
 // @internal
@@ -1498,6 +1506,29 @@ export class BackgroundMapGeometry {
     static maxCartesianDistance: number;
     // (undocumented)
     readonly maxGeometryChordHeight: number;
+}
+
+// @internal (undocumented)
+export const _backingView: unique symbol;
+
+// @beta
+export interface BaseIModelDisplayReferences {
+    // @internal
+    readonly [_attachToViewport]: () => void;
+    // @internal (undocumented)
+    readonly [_backingView]: ViewState;
+    // @internal
+    readonly [_detachFromViewport]: () => void;
+    // @internal (undocumented)
+    readonly [_implementationProhibited]: unknown;
+    defaultFeatureAppearance: FeatureAppearance;
+    readonly iModels: Iterable<IModelConnection>;
+    readonly onDefaultFeatureAppearanceChanged: BeEvent<() => void>;
+    readonly onTimePointChanged: BeEvent<() => void>;
+    readonly primary: IModelDisplayReference;
+    // @internal (undocumented)
+    readonly subcategories: SubCategoriesCache.Queue;
+    timePoint: number | undefined;
 }
 
 // @beta
@@ -2031,6 +2062,15 @@ export interface CesiumAssetEndpoint {
     url: string;
 }
 
+// @beta
+export interface ChangeCategoryDisplayArgs {
+    categories: Iterable<Id64String>;
+    display: boolean;
+    enableAllSubCategories?: boolean;
+    // @internal (undocumented)
+    noBatchNotify?: boolean;
+}
+
 // @public
 export enum ChangeFlag {
     All = 268435455,
@@ -2041,6 +2081,7 @@ export enum ChangeFlag {
     NeverDrawn = 2,
     None = 0,
     Overrides = 268435319,
+    Symbology = 256,
     ViewedCategories = 4,
     ViewedCategoriesPerModel = 64,
     ViewedModels = 8,
@@ -2120,10 +2161,13 @@ export class Cluster<T extends Marker> {
 }
 
 // @internal (undocumented)
-export function collectMaskRefs(view: SpatialViewState, modelIds: OrderedId64Iterable, excludedModelIds: Set<Id64String> | undefined, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
+export function collectMaskRefs(iModelRef: SpatialIModelDisplayReference, modelIds: OrderedId64Iterable, excludedModelIds: Set<Id64String> | undefined, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
 
 // @public
 export type CollectTileStatus = "accept" | "reject" | "continue";
+
+// @public
+export function compareIModelElements(a: IModelAndElementId, b: IModelAndElementId): number;
 
 // @public
 export enum CompassMode {
@@ -2332,6 +2376,9 @@ export interface CreateGraphicFromTemplateArgs {
     template: GraphicTemplate;
 }
 
+// @internal (undocumented)
+export function createIModelDisplayReferences2d(view: ViewState2d): IModelDisplayReferences2d;
+
 // @beta
 export function createQuantityDescription(props: CreateQuantityDescriptionProps): PropertyDescription;
 
@@ -2356,7 +2403,7 @@ export interface CreateRenderMaterialArgs extends MaterialParams {
 }
 
 // @internal
-export function createSpatialTileTreeReferences(view: SpatialViewState, excludedModels?: Set<Id64String>): SpatialTileTreeReferences;
+export function createSpatialTileTreeReferences(iModelRef: SpatialIModelDisplayReference, excludedModels?: Set<Id64String>): SpatialTileTreeReferences;
 
 // @public
 export interface CreateTextureArgs {
@@ -2377,6 +2424,9 @@ export interface CreateTextureFromSourceArgs {
 
 // @beta
 export function createWorkerProxy<T>(workerJsPath: string): WorkerProxy<T>;
+
+// @internal
+export function credentialedFetchRedirect(): RequestRedirect | undefined;
 
 // @internal (undocumented)
 export class CurrentInputState {
@@ -2700,6 +2750,8 @@ export abstract class DisplayStyleState extends ElementState implements DisplayS
     // @internal
     get [_scheduleScriptReference](): RenderSchedule.ScriptReference | undefined;
     constructor(props: DisplayStyleProps, iModel: IModelConnection, source?: DisplayStyleState);
+    // @internal
+    get activeViewFlags(): ViewFlags;
     // @internal (undocumented)
     anyMapLayersVisible(overlay: boolean): boolean;
     attachMapLayer(options: {
@@ -3071,7 +3123,7 @@ export class ElementLocateManager {
 
 // @public (undocumented)
 export class ElementPicker {
-    doPick(vp: ScreenViewport, pickPointWorld: Point3d, pickRadiusView: number, options: LocateOptions, excludedElements?: Iterable<Id64String>): number;
+    doPick(vp: ScreenViewport, pickPointWorld: Point3d, pickRadiusView: number, options: LocateOptions, excludedElements?: ReadPixelsArgs["excludedElements"]): number;
     // (undocumented)
     empty(): void;
     getHit(i: number): HitDetail | undefined;
@@ -3113,7 +3165,7 @@ export abstract class ElementSetTool extends PrimitiveTool {
     protected gatherElements(ev: BeButtonEvent): Promise<EventHandled | undefined>;
     protected gatherInput(ev: BeButtonEvent): Promise<EventHandled | undefined>;
     // @internal
-    static getAreaOrVolumeSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, filter?: (id: Id64String) => boolean, includeDecorationsForVolume?: boolean): Promise<Set<Id64String>>;
+    static getAreaOrVolumeSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, filter?: (elem: SelectionCandidate) => boolean, includeDecorationsForVolume?: boolean): Promise<Set<Id64String>>;
     protected getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg>;
     protected getGroupIds(id: Id64String): Promise<Id64Arg>;
     protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
@@ -3212,6 +3264,8 @@ export class EmphasizeElements implements FeatureOverrideProvider {
     protected createAppearanceFromKey(key: number): FeatureAppearance;
     createDefaultAppearance(): FeatureAppearance;
     createOverrideKey(color: ColorDef, override: FeatureOverrideType): number | undefined;
+    // (undocumented)
+    static get defaultAppearance(): FeatureAppearance;
     get defaultAppearance(): FeatureAppearance | undefined;
     set defaultAppearance(appearance: FeatureAppearance | undefined);
     emphasizeElements(ids: Id64Arg, vp: Viewport, defaultAppearance?: FeatureAppearance, replace?: boolean): boolean;
@@ -3248,6 +3302,59 @@ export class EmphasizeElements implements FeatureOverrideProvider {
     // @internal (undocumented)
     protected updateIdSet(ids: Id64Arg, replace: boolean, existingIds?: Id64Set): Id64Set | undefined;
     wantEmphasis: boolean;
+}
+
+// @beta
+export class EmphasizeIModelElements implements IModelDisplayReferenceFeatureOverrideProvider {
+    addFeatureOverrides(overrides: FeatureSymbology.Overrides): void;
+    static clear(ref: IModelDisplayReference, inactiveOnly?: boolean): void;
+    clearAlwaysDrawnElements(): boolean;
+    clearEmphasizedElements(): boolean;
+    clearEmphasizedIsolatedElements(setToAlwaysDrawn: boolean): boolean;
+    clearHiddenElements(): boolean;
+    clearIsolatedElements(): boolean;
+    clearNeverDrawnElements(): boolean;
+    clearOverriddenElements(keyOrIds?: number | Id64Arg): boolean;
+    // @internal (undocumented)
+    createAppearanceFromKey(key: number): FeatureAppearance;
+    createDefaultAppearance(): FeatureAppearance;
+    createOverrideKey(color: ColorDef, override: FeatureOverrideType): number | undefined;
+    // (undocumented)
+    static get defaultAppearance(): FeatureAppearance;
+    get defaultAppearance(): FeatureAppearance | undefined;
+    set defaultAppearance(appearance: FeatureAppearance | undefined);
+    emphasizeElements(ids: Id64Arg, defaultAppearance?: FeatureAppearance, replace?: boolean): boolean;
+    emphasizeSelectedElements(ref: IModelDisplayReference, defaultAppearance?: FeatureAppearance, replace?: boolean, clearSelection?: boolean): boolean;
+    fromJSON(props: EmphasizeElementsProps): boolean;
+    static get(ref: IModelDisplayReference): EmphasizeIModelElements | undefined;
+    getAlwaysDrawnElements(): Id64Set | undefined;
+    getEmphasizedElements(): Id64Set | undefined;
+    getEmphasizedIsolatedElements(): Id64Set | undefined;
+    getHiddenElements(): Id64Set | undefined;
+    getIsolatedElements(): Id64Set | undefined;
+    getNeverDrawnElements(): Id64Set | undefined;
+    static getOrCreate(ref: IModelDisplayReference): EmphasizeIModelElements;
+    getOverriddenElements(): Map<number, Id64Set> | undefined;
+    getOverriddenElementsByKey(key: number): Id64Set | undefined;
+    getOverrideFromKey(key: number): {
+        overrideType: FeatureOverrideType;
+        color: ColorDef;
+    };
+    hideElements(ids: Id64Arg, replace?: boolean): boolean;
+    get isActive(): boolean;
+    isolateElements(ids: Id64Arg, replace?: boolean): boolean;
+    isolateSelectedElements(ref: IModelDisplayReference, replace?: boolean, clearSelection?: boolean): boolean;
+    overrideElements(ids: Id64Arg, color: ColorDef, override?: FeatureOverrideType, replace?: boolean): boolean;
+    overrideSelectedElements(ref: IModelDisplayReference, color: ColorDef, override?: FeatureOverrideType, replace?: boolean, clearSelection?: boolean): boolean;
+    setAlwaysDrawnElements(ids: Id64Arg, exclusive?: boolean, replace?: boolean): boolean;
+    setNeverDrawnElements(ids: Id64Arg, replace?: boolean): boolean;
+    toJSON(): EmphasizeElementsProps;
+    get unanimatedAppearance(): FeatureAppearance | undefined;
+    set unanimatedAppearance(appearance: FeatureAppearance | undefined);
+    // @internal (undocumented)
+    updateIdSet(ids: Id64Arg, replace: boolean, existingIds?: Id64Set): Id64Set | undefined;
+    get wantEmphasis(): boolean;
+    set wantEmphasis(value: boolean);
 }
 
 // @beta @deprecated
@@ -3442,6 +3549,8 @@ export interface FeatureSymbolizedRenderer {
 export namespace FeatureSymbology {
     export class Overrides extends FeatureOverrides {
         constructor(view?: ViewState | Viewport);
+        // @internal (undocumented)
+        initFromIModelDisplayReference(ref: IModelDisplayReference): void;
         // @internal
         initFromView(view: ViewState): void;
         // @internal
@@ -3464,6 +3573,16 @@ export interface FeatureSymbologyRenderer {
     // (undocumented)
     isAttributeDriven(): this is FeatureAttributeDrivenSymbology;
 }
+
+// @internal
+export function fetchMapLayerRequest(args: {
+    url: string;
+    formatId: string;
+    layerUrl: string;
+    layerProperties?: MapLayerProviderProperties;
+    headers?: Headers;
+    send: (request: MapLayerRequest, credentialed: boolean) => Promise<Response>;
+}): Promise<MapLayerFetchResult>;
 
 // @public
 export class FitViewTool extends ViewTool {
@@ -3783,6 +3902,12 @@ export interface GenericAbortSignal {
     removeEventListener: (type: "abort", listener: (this: GenericAbortSignal, ev: any) => any) => void;
 }
 
+// @beta
+export interface GenericIModelDisplayReferences extends BaseIModelDisplayReferences, Iterable<IModelDisplayReference> {
+    readonly is2d?: never;
+    readonly isSpatial?: never;
+}
+
 // @public
 export class GeoConverter {
     // @internal
@@ -3805,6 +3930,8 @@ export interface GeoConverterOptions {
     readonly datum: string;
     // (undocumented)
     fromIModelCoords: (request: GeoCoordinatesRequestProps) => Promise<PointWithStatus[]>;
+    // (undocumented)
+    getGcs?: () => GeographicCRS | undefined;
     // (undocumented)
     isIModelClosed: () => boolean;
     // (undocumented)
@@ -3862,7 +3989,7 @@ export abstract class GeometricModelState extends ModelState implements Geometri
     // (undocumented)
     static get className(): string;
     // @internal (undocumented)
-    createTileTreeReference(view: ViewState): TileTreeReference;
+    createTileTreeReference(iModelRef: IModelDisplayReference): TileTreeReference;
     // @internal (undocumented)
     geometryGuid?: string;
     get is2d(): boolean;
@@ -3934,6 +4061,9 @@ export function getImageSourceFormatForMimeType(mimeType: string): ImageSourceFo
 // @public
 export function getImageSourceMimeType(format: ImageSourceFormat): string;
 
+// @internal (undocumented)
+export const _getModelClip: unique symbol;
+
 // @public
 export interface GetPixelDataWorldPointArgs {
     out?: Point3d;
@@ -3945,6 +4075,9 @@ export interface GetPixelDataWorldPointArgs {
 
 // @public
 export function getQuantityTypeKey(type: QuantityTypeArg): QuantityTypeKey;
+
+// @internal
+export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined;
 
 // @public
 export interface GlobalAlignmentOptions {
@@ -4477,11 +4610,15 @@ export interface GraphicBranchOptions {
     // @internal (undocumented)
     frustum?: GraphicBranchFrustum;
     hline?: HiddenLine.Settings;
+    // @deprecated
     iModel?: IModelConnection;
+    // @beta
+    iModelRef?: IModelDisplayReference;
     // @internal (undocumented)
     inSectionDrawingAttachment?: boolean;
     // @internal
     secondaryClassifiers?: Map<number, RenderPlanarClassifier>;
+    // @deprecated
     transformFromIModel?: Transform;
     // @internal
     viewAttachmentId?: Id64String;
@@ -4724,12 +4861,16 @@ export class HiliteSet {
 // @public
 export class HitDetail {
     constructor(props: HitDetailProps);
+    // @beta
+    constructor(props: HitDetailFeatureProps);
     // @deprecated
     constructor(testPoint: Point3d, viewport: ScreenViewport, hitSource: HitSource, hitPoint: Point3d, sourceId: string, priority: HitPriority, distXY: number, distFraction: number, subCategoryId?: string, geometryClass?: GeometryClass, modelId?: string, sourceIModel?: IModelConnection, tileId?: string, isClassifier?: boolean);
     clone(): HitDetail;
     get distFraction(): number;
     get distXY(): number;
     draw(_context: DecorateContext): void;
+    // @beta
+    get feature(): IModelDisplayFeature;
     get geometryClass(): GeometryClass | undefined;
     getHitType(): HitDetailType;
     getPoint(): Point3d;
@@ -4751,20 +4892,33 @@ export class HitDetail {
     get path(): HitPath | undefined;
     get priority(): HitPriority;
     get sourceId(): Id64String;
-    // @internal
-    get sourceIModel(): IModelConnection | undefined;
     get subCategoryId(): Id64String | undefined;
     get testPoint(): Point3d;
     // @internal
     get tileId(): string | undefined;
-    // @internal (undocumented)
-    get transformFromSourceIModel(): Transform | undefined;
     // @beta
     get viewAttachment(): ViewAttachmentHitInfo | undefined;
     get viewport(): ScreenViewport;
 }
 
-// @public
+// @beta
+export interface HitDetailFeatureProps {
+    readonly distFraction: number;
+    readonly distXY: number;
+    readonly feature: IModelDisplayFeature;
+    readonly hitPoint: Point3d;
+    readonly hitSource: HitSource;
+    // @alpha
+    readonly isClassifier?: boolean;
+    readonly path?: HitPath;
+    readonly priority: HitPriority;
+    readonly testPoint: Point3d;
+    // @internal
+    readonly tileId?: string;
+    readonly viewport: ScreenViewport;
+}
+
+// @public @deprecated
 export interface HitDetailProps {
     readonly distFraction: number;
     readonly distXY: number;
@@ -4778,14 +4932,10 @@ export interface HitDetailProps {
     readonly path?: HitPath;
     readonly priority: HitPriority;
     readonly sourceId: Id64String;
-    // @internal
-    readonly sourceIModel?: IModelConnection;
     readonly subCategoryId?: Id64String;
     readonly testPoint: Point3d;
     // @internal
     readonly tileId?: string;
-    // @internal (undocumented)
-    readonly transformFromSourceIModel?: Transform;
     readonly viewport: ScreenViewport;
 }
 
@@ -4838,6 +4988,8 @@ export class HitList<T extends HitDetail> {
     removeCurrentHit(): void;
     removeHit(hitNum: number): void;
     removeHitsFrom(sourceId: string): boolean;
+    // @beta
+    removeHitsFrom(sourceId: string, iModelRef: IModelDisplayReference): boolean;
     // (undocumented)
     resetCurrentHit(): void;
     // (undocumented)
@@ -5031,6 +5183,14 @@ export namespace ImdlReader {
 }
 
 // @public
+export interface IModelAndElementId {
+    // (undocumented)
+    readonly id: Id64String;
+    // (undocumented)
+    readonly iModel: IModelConnection;
+}
+
+// @public
 export class IModelApp {
     protected constructor();
     static get accuDraw(): AccuDraw;
@@ -5212,6 +5372,8 @@ export abstract class IModelConnection extends IModel {
     // @internal
     get geodeticToSeaLevel(): number | undefined;
     readonly geoServices: GeoServices;
+    // @internal
+    static getFiniteGeoPoint(props: XYZProps): Point3d;
     getGeometryContainment(requestProps: GeometryContainmentRequestProps): Promise<GeometryContainmentResponseProps>;
     getGeometrySummary(requestProps: GeometrySummaryRequestProps): Promise<string>;
     // @internal (undocumented)
@@ -5311,10 +5473,10 @@ export namespace IModelConnection {
         getPlacements(elementIds: Iterable<Id64String>, options?: Readonly<GetPlacementsOptions>): Promise<Array<Placement & {
             elementId: Id64String;
         }>>;
-        getProps(arg: Id64Arg): Promise<ElementProps[]>;
-        loadProps(identifier: Id64String | GuidString | CodeProps, options?: ElementLoadOptions): Promise<ElementProps | undefined>;
+        getProps(arg: Id64Arg): Promise<Persisted<ElementProps>[]>;
+        loadProps(identifier: Id64String | GuidString | CodeProps, options?: ElementLoadOptions): Promise<Persisted<ElementProps> | undefined>;
         queryIds(params: EntityQueryParams): Promise<Id64Set>;
-        queryProps(params: EntityQueryParams): Promise<ElementProps[]>;
+        queryProps(params: EntityQueryParams): Promise<Persisted<ElementProps>[]>;
         get rootSubjectId(): Id64String;
     }
     export interface GetPlacementsOptions {
@@ -5328,14 +5490,14 @@ export namespace IModelConnection {
         // @internal (undocumented)
         getDictionaryModel(): Promise<Id64String>;
         getLoaded(id: string): ModelState | undefined;
-        getProps(modelIds: Id64Arg): Promise<ModelProps[]>;
+        getProps(modelIds: Id64Arg): Promise<Persisted<ModelProps>[]>;
         load(modelIds: Id64Arg): Promise<void>;
         // @internal (undocumented)
         get loaded(): Map<string, ModelState>;
-        query(queryParams: ModelQueryParams): AsyncIterableIterator<ModelProps>;
+        query(queryParams: ModelQueryParams): AsyncIterableIterator<Persisted<ModelProps>>;
         queryExtents(modelIds: Id64String | Id64String[]): Promise<ModelExtentsProps[]>;
         queryModelRanges(modelIds: Id64Arg): Promise<Range3dProps[]>;
-        queryProps(queryParams: ModelQueryParams): Promise<ModelProps[]>;
+        queryProps(queryParams: ModelQueryParams): Promise<Persisted<ModelProps>[]>;
         get repositoryModelId(): string;
         // @internal
         unload(modelId: Id64String): void;
@@ -5349,7 +5511,7 @@ export namespace IModelConnection {
         load(viewDefinitionId: ViewIdString): Promise<ViewState>;
         // @deprecated
         queryDefaultViewId(): Promise<Id64String>;
-        queryProps(queryParams: ViewQueryParams): Promise<ViewDefinitionProps[]>;
+        queryProps(queryParams: ViewQueryParams): Promise<Persisted<ViewDefinitionProps>[]>;
         // (undocumented)
         get viewsStoreReader(): PickAsyncMethods<ViewStoreRpc.Reader>;
         // (undocumented)
@@ -5360,6 +5522,106 @@ export namespace IModelConnection {
         id: string;
         name: string;
     }
+}
+
+// @beta
+export interface IModelDisplayFeature extends ModelFeature {
+    iModelRef: IModelDisplayReference;
+}
+
+// @beta (undocumented)
+export namespace IModelDisplayFeature {
+    export function compare(lhs: IModelDisplayFeature, rhs: IModelDisplayFeature): number;
+    export function create(iModelRef: IModelDisplayReference): IModelDisplayFeature;
+}
+
+// @beta
+export interface IModelDisplayOverrides {
+    // @internal (undocumented)
+    readonly [_implementationProhibited]: unknown;
+    clipStyle?: ClipStyle;
+    defaultFeatureAppearance?: FeatureAppearance;
+    readonly onClipStyleChanged: BeEvent<() => void>;
+    readonly onDefaultFeatureAppearanceChanged: BeEvent<() => void>;
+    readonly onViewFlagsChanged: BeEvent<() => void>;
+    viewFlags: ViewFlagOverrides;
+}
+
+// @beta
+export type IModelDisplayOverridesProps = Partial<Pick<IModelDisplayOverrides, "viewFlags" | "clipStyle" | "defaultFeatureAppearance">>;
+
+// @beta
+export interface IModelDisplayReference {
+    // @internal (undocumented)
+    readonly [_attachToViewport]: (args: AttachToViewportArgs) => void;
+    // @internal (undocumented)
+    readonly [_detachFromViewport]: () => void;
+    // @internal
+    readonly [_excludedElements]?: Iterable<Id64String>;
+    // @internal (undocumented)
+    readonly [_implementationProhibited]: unknown;
+    // @internal (undocumented)
+    readonly [_scheduleScriptReference]: RenderSchedule.ScriptReference | undefined;
+    readonly activeClipStyle: ClipStyle;
+    readonly activeViewFlags: ViewFlags;
+    readonly alwaysDrawnElements: ObservableSet<Id64String>;
+    changeCategoryDisplay(args: ChangeCategoryDisplayArgs): void;
+    changeSubCategoryDisplay(id: Id64String, visible: boolean): boolean;
+    readonly featureOverrideProviders: ObservableSet<IModelDisplayReferenceFeatureOverrideProvider>;
+    getSubCategoryAppearance(id: Id64String): SubCategoryAppearance;
+    // @internal
+    getSymbologyOverrides(): FeatureSymbology.Overrides;
+    readonly guid: GuidString;
+    readonly iModel: IModelConnection;
+    invalidateSymbologyOverrides(): void;
+    readonly is2d: () => this is IModelDisplayReference2d;
+    isAlwaysDrawnExclusive: boolean;
+    readonly isLoadingComplete: boolean;
+    readonly isSpatial: () => this is SpatialIModelDisplayReference;
+    isSubCategoryVisible(id: Id64String): boolean;
+    readonly linearTransformToParent: Transform;
+    readonly modelAppearanceOverrides: ObservableMap<Id64String, FeatureAppearance>;
+    modelDisplayTransformProvider: ModelDisplayTransformProvider | undefined;
+    // (undocumented)
+    readonly neverDrawnElements: ObservableSet<Id64String>;
+    readonly onActiveClipStyleChanged: BeEvent<() => void>;
+    readonly onActiveViewFlagsChanged: BeEvent<() => void>;
+    readonly onIsAlwaysDrawnExclusiveChanged: BeEvent<() => void>;
+    readonly onModelDisplayTransformProviderChanged: BeEvent<() => void>;
+    readonly onSymbologyOverridesInvalidated: BeEvent<() => void>;
+    readonly onViewedCategoriesLoaded: BeEvent<() => void>;
+    readonly overrides: IModelDisplayOverrides;
+    readonly parent: IModelDisplayReferences;
+    readonly perModelCategoryVisibility: PerModelCategoryVisibility.Overrides;
+    readonly subCategoryOverrides: ObservableMap<Id64String, SubCategoryOverride>;
+    readonly tileTreeRefs: Iterable<TileTreeReference>;
+    readonly viewedCategories: ObservableSet<Id64String>;
+}
+
+// @beta
+export interface IModelDisplayReference2d extends IModelDisplayReference {
+    // @internal (undocumented)
+    readonly [_invalidateTileTreeRef]: () => void;
+    readonly parent: IModelDisplayReferences2d;
+    readonly viewedModel: Id64String;
+}
+
+// @beta
+export interface IModelDisplayReferenceFeatureOverrideProvider {
+    // (undocumented)
+    addFeatureOverrides(overrides: FeatureSymbology.Overrides, iModelRef: IModelDisplayReference): void;
+}
+
+// @beta
+export type IModelDisplayReferences = IModelDisplayReferences2d | SpatialIModelDisplayReferences | GenericIModelDisplayReferences;
+
+// @beta
+export interface IModelDisplayReferences2d extends BaseIModelDisplayReferences, Iterable<IModelDisplayReference2d> {
+    // @internal (undocumented)
+    readonly [_backingView]: ViewState2d;
+    readonly is2d: true;
+    readonly isSpatial?: never;
+    readonly primary: IModelDisplayReference2d;
 }
 
 // @internal (undocumented)
@@ -5770,6 +6032,16 @@ export class LengthDescription extends FormattedQuantityDescription {
 // @internal (undocumented)
 export function linePlaneIntersect(outP: Point3d, linePt: Point3d, lineNormal: Vector3d | undefined, planePt: Point3d, planeNormal: Vector3d, perpendicular: boolean): void;
 
+// @beta
+export interface LinkSpatialIModelArgs {
+    excludedElements?: Iterable<Id64String>;
+    iModel: IModelConnection;
+    modelClipGroups?: ModelClipGroups;
+    overrides?: SpatialIModelDisplayOverridesProps;
+    viewedCategories?: Iterable<Id64String>;
+    viewedModels?: Iterable<Id64String>;
+}
+
 // @alpha
 export class LocalExtensionProvider implements ExtensionProvider {
     constructor(_props: LocalExtensionProviderProps);
@@ -6066,6 +6338,12 @@ export interface MapLayerAccessTokenParams {
     userName?: string;
 }
 
+// @beta
+export class MapLayerAuthenticationFailedError extends Error {
+    constructor(url: string);
+    readonly url: string;
+}
+
 // @beta (undocumented)
 export interface MapLayerAuthenticationInfo {
     // (undocumented)
@@ -6100,6 +6378,19 @@ export class MapLayerFeatureRecord {
     static createRecordFromAttribute(attribute: MapLayerFeatureAttribute): PropertyRecord;
 }
 
+// @beta
+export type MapLayerFetchHandler = (request: MapLayerRequest, fetchRequest: MapLayerFetchRequest) => Promise<Response | undefined>;
+
+// @beta
+export type MapLayerFetchRequest = (request: MapLayerRequest) => Promise<Response>;
+
+// @internal
+export interface MapLayerFetchResult {
+    managedByHandler: boolean;
+    // (undocumented)
+    response: Response;
+}
+
 // @public
 export class MapLayerFormat {
     // @beta
@@ -6117,6 +6408,8 @@ export class MapLayerFormat {
 // @public
 export class MapLayerFormatRegistry {
     constructor(opts?: MapLayerOptions);
+    // @beta
+    addMapLayerFetchHandler(handler: MapLayerFetchHandler): () => void;
     // (undocumented)
     get configOptions(): MapLayerOptions;
     // @internal (undocumented)
@@ -6133,6 +6426,8 @@ export class MapLayerFormatRegistry {
     isSsoAllowed(url: string): boolean;
     // @internal
     logUntrustedOriginUse(url: string, settingsUrl?: string): void;
+    // @internal
+    get mapLayerFetchHandlers(): ReadonlyArray<MapLayerFetchHandler>;
     // (undocumented)
     register(formatClass: MapLayerFormatType): void;
     // @beta
@@ -6154,6 +6449,8 @@ export type MapLayerFormatType = typeof MapLayerFormat;
 // @beta
 export abstract class MapLayerImageryProvider {
     constructor(_settings: ImageMapLayerSettings, _usesCachedTiles: boolean);
+    // @internal
+    protected get accessClient(): MapLayerAccessClient | undefined;
     addAttributions(cards: HTMLTableElement, vp: ScreenViewport): Promise<void>;
     // @deprecated (undocumented)
     addLogoCards(_cards: HTMLTableElement, _viewport: ScreenViewport): void;
@@ -6168,8 +6465,6 @@ export abstract class MapLayerImageryProvider {
     protected checkCredentialedRedirect(requestedUrl: string, response: Response): void;
     // (undocumented)
     abstract constructUrl(row: number, column: number, zoomLevel: number): Promise<string>;
-    // @internal
-    protected get credentialedRedirect(): RequestRedirect | undefined;
     // @internal (undocumented)
     decorate(_context: DecorateContext): void;
     // @internal
@@ -6214,6 +6509,8 @@ export abstract class MapLayerImageryProvider {
     getPotentialChildIds(quadId: QuadId): QuadId[];
     // @internal
     getToolTip(strings: string[], quadId: QuadId, _carto: Cartographic, tree: ImageryMapTileTree): Promise<void>;
+    // @internal
+    protected get hasFetchHandler(): boolean;
     // (undocumented)
     protected _hasSuccessfullyFetchedTile: boolean;
     // @internal
@@ -6221,6 +6518,8 @@ export abstract class MapLayerImageryProvider {
     initialize(): Promise<void>;
     // @internal
     protected isCredentialsSharingAllowed(url: string): boolean;
+    // @internal
+    protected isManagedByHandler(response: Response): boolean;
     // @internal
     protected isSsoAllowed(url: string): boolean;
     loadTile(row: number, column: number, zoomLevel: number): Promise<ImageSource | undefined>;
@@ -6252,6 +6551,8 @@ export abstract class MapLayerImageryProvider {
     protected onStatusUpdated(_newStatus: MapLayerImageryProviderStatus): void;
     // @internal
     protected recordSsoSucceeded(url: string): void;
+    // @internal
+    protected reportAuthenticationFailure(): void;
     // @internal
     protected reportBlockedOrigin(url: string): void;
     resetStatus(): void;
@@ -6315,6 +6616,16 @@ export interface MapLayerOptions {
 }
 
 // @beta
+export interface MapLayerRequest {
+    readonly formatId: string;
+    readonly headers: Headers;
+    readonly layerProperties?: MapLayerProviderProperties;
+    readonly layerUrl: string;
+    readonly searchParams: URLSearchParams;
+    readonly url: string;
+}
+
+// @beta
 export interface MapLayerScaleRangeVisibility {
     index: number;
     isOverlay: boolean;
@@ -6340,6 +6651,13 @@ export class MapLayerSource {
     // (undocumented)
     password?: string;
     // @beta
+    get queryParams(): {
+        [key: string]: string;
+    } | undefined;
+    set queryParams(value: {
+        [key: string]: string;
+    } | undefined);
+    // @beta @deprecated
     savedQueryParams?: {
         [key: string]: string;
     };
@@ -6351,7 +6669,7 @@ export class MapLayerSource {
     toLayerSettings(subLayers?: MapSubLayerProps[]): ImageMapLayerSettings | undefined;
     // (undocumented)
     transparentBackground?: boolean;
-    // @beta
+    // @beta @deprecated
     unsavedQueryParams?: {
         [key: string]: string;
     };
@@ -6466,6 +6784,12 @@ export interface MapLayerTreeSetting {
     settings: MapLayerSettings;
     // (undocumented)
     tree: ImageryMapTileTree;
+}
+
+// @internal
+export class MapLayerUntrustedOriginError extends Error {
+    constructor(url: string);
+    readonly url: string;
 }
 
 // @beta
@@ -6689,7 +7013,7 @@ export class MapTileTree extends RealityTileTree {
 
 // @internal
 export class MapTileTreeReference extends TileTreeReference {
-    constructor(settings: BackgroundMapSettings, baseLayerSettings: BaseLayerSettings | undefined, layerSettings: MapLayerSettings[], iModel: IModelConnection, tileUserId: number, isOverlay: boolean, _isDrape: boolean, _overrideTerrainDisplay?: CheckTerrainDisplayOverride | undefined);
+    constructor(settings: BackgroundMapSettings, baseLayerSettings: BaseLayerSettings | undefined, layerSettings: MapLayerSettings[], iModel: IModelConnection, tileUserId: number, isOverlay: boolean, _isDrape: boolean, _overrideTerrainDisplay?: CheckTerrainDisplayOverride | undefined, _mapAbove?: MapTileTreeReference | undefined);
     addAttributions(cards: HTMLTableElement, vp: ScreenViewport): Promise<void>;
     // @deprecated (undocumented)
     addLogoCards(cards: HTMLTableElement, vp: ScreenViewport): void;
@@ -6735,6 +7059,7 @@ export class MapTileTreeReference extends TileTreeReference {
     get layerRefHandler(): LayerTileTreeReferenceHandler;
     // (undocumented)
     get layerSettings(): MapLayerSettings[];
+    mapFeatureInfoLayersFromHit(hit: HitDetail): MapLayerInfoFromTileTree[];
     // (undocumented)
     get planarClipMaskPriority(): number;
     // (undocumented)
@@ -7398,6 +7723,22 @@ export enum ModifyElementSource {
     Unknown = 0
 }
 
+// @beta
+export class MultiIModelSelectionTool extends SelectionToolBase {
+    // (undocumented)
+    protected get allowExternalIModels(): boolean;
+    // (undocumented)
+    processSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): Promise<boolean>;
+    // (undocumented)
+    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    // (undocumented)
+    static startTool(): Promise<boolean>;
+    // (undocumented)
+    static toolId: string;
+    // (undocumented)
+    updateSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): boolean;
+}
+
 // @public
 export class MutableChangeFlags extends ChangeFlags {
     constructor(flags?: ChangeFlag);
@@ -7598,8 +7939,6 @@ export class NullTarget extends RenderTarget {
     // (undocumented)
     setFlashed(): void;
     // (undocumented)
-    setHiliteSet(): void;
-    // (undocumented)
     setViewRect(): void;
     // (undocumented)
     updateViewRect(): boolean;
@@ -7637,7 +7976,7 @@ export interface OffScreenViewportOptions {
 // @public
 export type OnDownloadProgress = (progress: DownloadProgressInfo) => void;
 
-// @public
+// @public @deprecated
 export type OnFlashedIdChangedEventArgs = {
     readonly current: Id64String;
     readonly previous: Id64String;
@@ -7890,8 +8229,15 @@ export class PerformanceMetrics {
 
 // @public
 export namespace PerModelCategoryVisibility {
-    // (undocumented)
+    // @deprecated
     export function createOverrides(viewport: Viewport): PerModelCategoryVisibility.Overrides;
+    // @internal
+    export interface CreateOverridesArgs {
+        iModel: IModelConnection;
+        // (undocumented)
+        owner?: string;
+        queue: SubCategoriesCache.Queue;
+    }
     export enum Override {
         Hide = 2,
         None = 0,
@@ -7907,9 +8253,18 @@ export namespace PerModelCategoryVisibility {
         addOverrides(fs: FeatureSymbology.Overrides, ovrs: Id64.Uint32Map<Id64.Uint32Set>): void;
         clearOverrides(modelIds?: Id64Arg): void;
         getOverride(modelId: Id64String, categoryId: Id64String): Override;
+        // (undocumented)
+        readonly onChanged: BeEvent<() => void>;
         setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: Override): void;
         // @beta
-        setOverrides(perModelCategoryVisibility: Props[], iModel?: IModelConnection): Promise<void>;
+        setOverrides(perModelCategoryVisibility: Props[]): Promise<void>;
+        // @beta @deprecated
+        setOverrides(perModelCategoryVisibility: Props[], iModel: IModelConnection | undefined): Promise<void>;
+    }
+    // (undocumented)
+    export namespace Overrides {
+        // @internal
+        export function create(args: CreateOverridesArgs): Overrides;
     }
     // @beta
     export interface Props {
@@ -7954,38 +8309,35 @@ export namespace Pixel {
     export class Data {
         // @internal
         constructor(args?: {
-            feature?: ModelFeature;
+            feature?: IModelDisplayFeature;
             distanceFraction?: number;
             type?: GeometryType;
             planarity?: Planarity;
             batchType?: BatchType;
-            iModel?: IModelConnection;
             tileId?: string;
             viewAttachmentId?: string;
             inSectionDrawingAttachment?: boolean;
-            transformFromIModel?: Transform;
         });
         // @internal (undocumented)
         readonly batchType?: BatchType;
         computeHitPriority(): HitPriority;
         readonly distanceFraction: number;
         get elementId(): Id64String | undefined;
-        readonly feature?: Feature;
+        // @beta
+        readonly feature?: Feature & IModelDisplayFeature;
         get geometryClass(): GeometryClass | undefined;
-        readonly iModel?: IModelConnection;
+        // @deprecated
+        get iModel(): IModelConnection | undefined;
         // @beta
         readonly inSectionDrawingAttachment: boolean;
         // @internal (undocumented)
         get isClassifier(): boolean;
-        // (undocumented)
-        readonly modelId?: Id64String;
+        get modelId(): Id64String | undefined;
         readonly planarity: Planarity;
         get subCategoryId(): Id64String | undefined;
         // @internal (undocumented)
         readonly tileId?: string;
         toHitProps(viewport: Viewport): Pixel.HitProps;
-        // @internal (undocumented)
-        readonly transformFromIModel?: Transform;
         readonly type: GeometryType;
         // @beta
         readonly viewAttachmentId?: Id64String;
@@ -8000,21 +8352,23 @@ export namespace Pixel {
     }
     export interface HitProps {
         distFraction: number;
+        // @beta
+        feature: IModelDisplayFeature;
+        // @deprecated
         geometryClass?: GeometryClass;
         // @alpha
         isClassifier?: boolean;
+        // @deprecated
         modelId?: Id64String;
         // @beta
         path?: HitPath;
         priority: HitPriority;
+        // @deprecated
         sourceId: Id64String;
-        // @internal
-        sourceIModel?: IModelConnection;
+        // @deprecated
         subCategoryId?: Id64String;
         // @internal
         tileId?: string;
-        // @internal (undocumented)
-        transformFromSourceIModel?: Transform;
     }
     export enum Planarity {
         None = 1,
@@ -8025,7 +8379,7 @@ export namespace Pixel {
     export type Receiver = (pixels: Buffer | undefined) => void;
     export enum Selector {
         All = 5,
-        Feature = 1,// eslint-disable-line @typescript-eslint/no-shadow
+        Feature = 1,
         GeometryAndDistance = 4,
         // (undocumented)
         None = 0
@@ -8105,6 +8459,8 @@ export abstract class PrimitiveTool extends InteractiveTool {
     exitTool(): Promise<void>;
     getPrompt(): string;
     get iModel(): IModelConnection;
+    // @beta
+    get iModels(): Iterable<IModelConnection>;
     isCompatibleViewport(vp: Viewport | undefined, isSelectedViewChange: boolean): boolean;
     isValidLocation(ev: BeButtonEvent, isButtonEvent: boolean): boolean;
     onRedoPreviousStep(): Promise<boolean>;
@@ -8419,7 +8775,8 @@ export interface ReadMeshArgs {
 
 // @public
 export interface ReadPixelsArgs {
-    excludedElements?: Iterable<Id64String>;
+    // @beta
+    excludedElements?: Iterable<Id64String | readonly [Id64String, IModelDisplayReference]>;
     excludeNonLocatable?: boolean;
     receiver: Pixel.Receiver;
     rect?: ViewRect;
@@ -9376,6 +9733,8 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     abstract changeDecorations(decorations: Decorations): void;
     // @internal (undocumented)
     abstract changeDynamics(foreground: GraphicList | undefined, overlay: GraphicList | undefined): void;
+    // @internal
+    changePrimaryIModelRef(_primaryIModelRef: IModelDisplayReference): void;
     // @internal (undocumented)
     abstract changeRenderPlan(plan: RenderPlan): void;
     // @internal (undocumented)
@@ -9399,6 +9758,8 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     // @internal (undocumented)
     getTextureDrape(_id: Id64String): RenderTextureDrape | undefined;
     // @internal (undocumented)
+    invalidateHilites(): void;
+    // @internal (undocumented)
     onBeforeRender(_viewport: Viewport, _setSceneNeedRedraw: (redraw: boolean) => void): void;
     // @internal (undocumented)
     onResized(): void;
@@ -9413,18 +9774,16 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     // @internal (undocumented)
     readImageToCanvas(_overlayCanvas?: HTMLCanvasElement): HTMLCanvasElement;
     // @internal (undocumented)
-    abstract readPixels(rect: ViewRect, selector: Pixel.Selector, receiver: Pixel.Receiver, excludeNonLocatable: boolean, excludedElements?: Iterable<Id64String>): void;
+    abstract readPixels(rect: ViewRect, selector: Pixel.Selector, receiver: Pixel.Receiver, excludeNonLocatable: boolean, excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>): void;
     // @internal (undocumented)
     abstract get renderSystem(): RenderSystem;
     // @internal (undocumented)
-    reset(_realityMapLayerChanged?: boolean): void;
+    reset(_realityMapLayerChanged?: boolean, _primaryIModelRef?: IModelDisplayReference): void;
     // @internal (undocumented)
     abstract get screenSpaceEffects(): Iterable<string>;
     abstract set screenSpaceEffects(_effectNames: Iterable<string>);
     // @internal (undocumented)
-    setFlashed(_elementId: Id64String, _intensity: number): void;
-    // @internal (undocumented)
-    setHiliteSet(_hilited: HiliteSet): void;
+    setFlashed(_element: IModelAndElementId | undefined, _intensity: number): void;
     // @internal (undocumented)
     setRenderToScreen(_toScreen: boolean): HTMLCanvasElement | undefined;
     // @internal (undocumented)
@@ -9550,6 +9909,12 @@ export class Scene {
 // @public
 export class SceneContext extends RenderContext {
     constructor(vp: Viewport, frustum?: Frustum);
+    // @internal
+    constructor(args: {
+        viewport: Viewport;
+        frustum?: Frustum;
+        iModelRef?: IModelDisplayReference;
+    });
     // @internal (undocumented)
     addBackgroundDrapedModel(drapedTreeRef: TileTreeReference, _heightRange: Range1d | undefined): RenderTextureDrape | undefined;
     // @internal (undocumented)
@@ -9564,6 +9929,8 @@ export class SceneContext extends RenderContext {
     get graphicType(): TileGraphicType;
     // @internal (undocumented)
     get hasMissingTiles(): boolean;
+    // @beta
+    readonly iModelRef: IModelDisplayReference;
     insertMissingTile(tile: Tile): void;
     // @internal (undocumented)
     markChildrenLoading(): void;
@@ -9686,6 +10053,7 @@ export class ScreenViewport extends Viewport {
         plane: Plane3dByOriginAndUnitNormal;
         source: DepthPointSource;
         sourceId?: string;
+        sourceIModel?: IModelConnection;
     };
     // @internal (undocumented)
     picker: ElementPicker;
@@ -9835,7 +10203,23 @@ export enum SelectionSetEventType {
 }
 
 // @public
-export class SelectionTool extends PrimitiveTool {
+export class SelectionTool extends SelectionToolBase {
+    // (undocumented)
+    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
+    // @beta (undocumented)
+    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    // (undocumented)
+    static startTool(): Promise<boolean>;
+    // (undocumented)
+    static toolId: string;
+    // (undocumented)
+    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
+}
+
+// @public
+export abstract class SelectionToolBase extends PrimitiveTool {
+    // (undocumented)
+    protected get allowExternalIModels(): boolean;
     // @beta
     applyToolSettingPropertyChange(updatedValue: DialogPropertySyncItem): Promise<boolean>;
     // (undocumented)
@@ -9850,6 +10234,10 @@ export class SelectionTool extends PrimitiveTool {
     static iconSpec: string;
     // (undocumented)
     protected initSelectTool(): void;
+    // (undocumented)
+    protected get isAnySelectionSetActive(): boolean;
+    // (undocumented)
+    protected isHitSelected(hit: HitDetail): boolean;
     // (undocumented)
     protected _isSelectByPoints: boolean;
     // (undocumented)
@@ -9890,8 +10278,10 @@ export class SelectionTool extends PrimitiveTool {
     processHit(ev: BeButtonEvent, hit: HitDetail): Promise<EventHandled>;
     // (undocumented)
     protected processMiss(_ev: BeButtonEvent): boolean;
-    // (undocumented)
-    processSelection(elementId: Id64Arg, process: SelectionProcessing): Promise<boolean>;
+    // @beta
+    protected processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean>;
+    // @beta
+    protected abstract processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     requireWriteableTarget(): boolean;
     // (undocumented)
@@ -9903,6 +10293,8 @@ export class SelectionTool extends PrimitiveTool {
     // (undocumented)
     selectDecoration(ev: BeButtonEvent, currHit?: HitDetail): Promise<EventHandled>;
     // (undocumented)
+    protected get selectionIModels(): Iterable<IModelConnection>;
+    // (undocumented)
     get selectionMethod(): SelectionMethod;
     set selectionMethod(method: SelectionMethod);
     // (undocumented)
@@ -9910,14 +10302,10 @@ export class SelectionTool extends PrimitiveTool {
     set selectionMode(mode: SelectionMode_2);
     // (undocumented)
     protected showPrompt(mode: SelectionMode_2, method: SelectionMethod): void;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
     // @beta
     supplyToolSettingsProperties(): DialogItem[] | undefined;
-    // (undocumented)
-    static toolId: string;
-    // (undocumented)
-    updateSelection(elementId: Id64Arg, process: SelectionProcessing): boolean;
+    // @internal (undocumented)
+    protected syncSelectionMode(): void;
     // (undocumented)
     protected useOverlapSelection(ev: BeButtonEvent): boolean;
     // (undocumented)
@@ -10267,6 +10655,55 @@ export class SpatialClassifiersState extends SpatialClassifiers {
     static create(container: SpatialClassifiersContainer): SpatialClassifiersState;
 }
 
+// @beta
+export interface SpatialIModelDisplayOverrides extends IModelDisplayOverrides {
+    contours?: ContourDisplay;
+    hiddenLineSettings?: HiddenLine.Settings;
+    readonly onContoursChanged: BeEvent<() => void>;
+    readonly onHiddenLineSettingsChanged: BeEvent<() => void>;
+}
+
+// @beta
+export type SpatialIModelDisplayOverridesProps = IModelDisplayOverridesProps & Pick<SpatialIModelDisplayOverrides, "hiddenLineSettings" | "contours">;
+
+// @beta
+export interface SpatialIModelDisplayReference extends IModelDisplayReference {
+    // @internal (undocumented)
+    [_getModelClip](modelId: Id64String): RenderClipVolume | undefined;
+    // @internal (undocumented)
+    [_getPlanarClipMaskState](modelId: Id64String): PlanarClipMaskState | undefined;
+    // @internal (undocumented)
+    readonly [_treeRefs]: SpatialTileTreeReferences;
+    readonly activeContours: ContourDisplay;
+    readonly activeHiddenLineSettings: HiddenLine.Settings;
+    addAndLoadViewedModels(modelIds: Iterable<Id64String>): Promise<void>;
+    modelClipGroups: ModelClipGroups;
+    readonly onActiveContoursChanged: BeEvent<() => void>;
+    readonly onActiveHiddenLineSettingsChanged: BeEvent<() => void>;
+    readonly onModelClipGroupsChanged: BeEvent<() => void>;
+    readonly onViewedModelsLoaded: BeEvent<() => void>;
+    readonly overrides: SpatialIModelDisplayOverrides;
+    readonly parent: SpatialIModelDisplayReferences;
+    readonly planarClipMasks: ObservableMap<Id64String, PlanarClipMaskSettings>;
+    readonly planProjectionSettings: ObservableMap<Id64String, PlanProjectionSettings>;
+    readonly realityModelDisplaySettings: ObservableMap<Id64String, RealityModelDisplaySettings>;
+    readonly viewedModels: ObservableSet<Id64String>;
+}
+
+// @beta
+export interface SpatialIModelDisplayReferences extends BaseIModelDisplayReferences, Iterable<SpatialIModelDisplayReference> {
+    // @internal (undocumented)
+    readonly [_backingView]: SpatialViewState;
+    readonly is2d?: never;
+    readonly isSpatial: true;
+    link(args: LinkSpatialIModelArgs): SpatialIModelDisplayReference;
+    readonly linked: Iterable<SpatialIModelDisplayReference>;
+    readonly onLinked: BeEvent<(ref: SpatialIModelDisplayReference) => void>;
+    readonly onUnlinked: BeEvent<(ref: SpatialIModelDisplayReference) => void>;
+    readonly primary: SpatialIModelDisplayReference;
+    unlink(ref: IModelDisplayReference): void;
+}
+
 // @alpha
 export interface SpatialLocationAndExtents {
     isGeolocated: boolean;
@@ -10304,7 +10741,7 @@ export interface SpatialTileTreeReferences extends Iterable<TileTreeReference> {
 
 // @internal
 export namespace SpatialTileTreeReferences {
-    export function create(view: SpatialViewState): SpatialTileTreeReferences;
+    export function create(iModelRef: SpatialIModelDisplayReference): SpatialTileTreeReferences;
 }
 
 // @public
@@ -10333,6 +10770,8 @@ export class SpatialViewState extends ViewState3d {
         max: number;
     };
     detachFromViewport(): void;
+    // @internal
+    discloseTileTrees(trees: DisclosedTileTreeSet): void;
     // (undocumented)
     equals(other: this): boolean;
     // (undocumented)
@@ -10343,11 +10782,12 @@ export class SpatialViewState extends ViewState3d {
     getModelTreeRefs(): Iterable<TileTreeReference>;
     // (undocumented)
     getViewedExtents(): AxisAlignedBox3d;
+    // @beta
+    get iModelRefs(): SpatialIModelDisplayReferences;
     // (undocumented)
     isSpatialView(): this is SpatialViewState;
     // @internal (undocumented)
     markModelSelectorChanged(): void;
-    // (undocumented)
     get modelSelector(): ModelSelectorState;
     set modelSelector(selector: ModelSelectorState);
     readonly onViewedModelsChanged: BeEvent<() => void>;
@@ -10475,39 +10915,59 @@ export class SubCategoriesCache {
     clear(): void;
     // (undocumented)
     getCategoryInfo(inputCategoryIds: Id64String | Iterable<Id64String>): Promise<Map<Id64String, IModelConnection.Categories.CategoryInfo>>;
+    getMissing(categoryIds: Id64Arg): Id64Set | undefined;
     getSubCategories(categoryId: string): Id64Set | undefined;
     getSubCategoryAppearance(subCategoryId: Id64String): SubCategoryAppearance | undefined;
     // (undocumented)
     getSubCategoryInfo(categoryId: Id64String, inputSubCategoryIds: Id64String | Iterable<Id64String>): Promise<Map<Id64String, IModelConnection.Categories.SubCategoryInfo>>;
     load(categoryIds: Id64Arg): SubCategoriesRequest | undefined;
     loadAllUsedSpatialSubCategories(): Promise<void>;
+    loadedSince(ids: Iterable<Id64String>, version: number): boolean;
+    get loadVersion(): number;
     // (undocumented)
     onIModelConnectionClose(): void;
 }
 
 // @internal
 export namespace SubCategoriesCache {
+    export type Owner = SubCategoriesCache | string;
     export class Queue {
         [Symbol.dispose](): void;
+        cancel(owner: Owner): void;
         // (undocumented)
         protected _current?: QueueEntry;
         // (undocumented)
         protected _disposed: boolean;
+        hasPending(owner: Owner): boolean;
         // (undocumented)
         get isEmpty(): boolean;
         // (undocumented)
-        protected _next?: QueueEntry;
-        push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc): void;
+        protected _next: QueueEntry[];
+        readonly onDrained: BeEvent<() => void>;
+        push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: {
+            owner?: Owner;
+            retainOnRetry?: boolean;
+        }): void;
+        pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void;
         // (undocumented)
         protected _request?: SubCategoriesRequest;
     }
     // (undocumented)
     export class QueueEntry {
-        constructor(categoryIds: Id64Set, func: QueueFunc);
+        constructor(cache: SubCategoriesCache, categoryIds: Iterable<Id64String>, owner?: Owner);
+        // (undocumented)
+        readonly cache: SubCategoriesCache;
         // (undocumented)
         readonly categoryIds: Id64Set;
         // (undocumented)
-        readonly funcs: QueueFunc[];
+        funcs: Array<{
+            notify: QueueFunc;
+            ids: Id64Set;
+            version: number;
+            retry?: "once" | "queued";
+        }>;
+        // (undocumented)
+        readonly owner: Owner;
     }
     // (undocumented)
     export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
@@ -10567,6 +11027,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     [Symbol.dispose](): void;
     protected constructor(rect?: ViewRect);
     // (undocumented)
+    activeVolumeClassifierIModelRef?: IModelDisplayReference;
+    // (undocumented)
     activeVolumeClassifierModelId?: Id64String;
     // (undocumented)
     activeVolumeClassifierProps?: ActiveSpatialClassifier;
@@ -10609,6 +11071,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     changeFrustum(newFrustum: Frustum, newFraction: number, is3d: boolean): void;
     // (undocumented)
     changePlanarClassifiers(planarClassifiers?: PlanarClassifierMap): void;
+    changePrimaryIModelRef(primaryIModelRef: IModelDisplayReference): void;
     // (undocumented)
     changeRenderPlan(plan: RenderPlan): void;
     // (undocumented)
@@ -10699,9 +11162,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     protected _fbo?: FrameBuffer;
     // (undocumented)
-    get flashed(): Id64.Uint32Pair | undefined;
-    // (undocumented)
-    get flashedId(): Id64String;
+    get flashedElem(): FlashedElem | undefined;
     // (undocumented)
     get flashIntensity(): number;
     // (undocumented)
@@ -10709,6 +11170,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     freezeRealityTiles: boolean;
     getAnimationTransformNodeId(animationNodeId: number | undefined): number | undefined;
+    // (undocumented)
+    getPickExclusions(iModelRef: IModelDisplayReference): Id64.Uint32Set | undefined;
     // (undocumented)
     getPlanarClassifier(id: Id64String): RenderPlanarClassifier | undefined;
     // (undocumented)
@@ -10723,9 +11186,9 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     readonly graphics: TargetGraphics;
     // (undocumented)
-    get hilites(): Hilites;
-    // (undocumented)
     get hiliteSyncTarget(): SyncTarget;
+    // (undocumented)
+    invalidateHilites(): void;
     // (undocumented)
     get is2d(): boolean;
     // (undocumented)
@@ -10757,8 +11220,6 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     performanceMetrics?: PerformanceMetrics;
     // (undocumented)
-    get pickExclusions(): Id64.Uint32Set;
-    // (undocumented)
     readonly pickExclusionsSyncTarget: SyncTarget;
     // (undocumented)
     plan: RenderPlan;
@@ -10789,23 +11250,22 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     protected readImagePixels(out: Uint8Array, x: number, y: number, w: number, h: number): boolean;
     // (undocumented)
-    readPixels(rect: ViewRect, selector: Pixel.Selector, receiver: Pixel.Receiver, excludeNonLocatable: boolean, excludedElements?: Iterable<Id64String>): void;
+    readPixels(rect: ViewRect, selector: Pixel.Selector, receiver: Pixel.Receiver, excludeNonLocatable: boolean, excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>): void;
     // (undocumented)
     get readPixelsSelector(): Pixel.Selector;
     // (undocumented)
     readonly renderRect: ViewRect;
     // (undocumented)
     get renderSystem(): System;
-    reset(_realityMapLayerChanged?: boolean): void;
+    // (undocumented)
+    reset(realityMapLayerChanged?: boolean, primaryIModelRef?: IModelDisplayReference): void;
     // (undocumented)
     get screenSpaceEffectContext(): ScreenSpaceEffectContext;
     // (undocumented)
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     // (undocumented)
-    setFlashed(id: Id64String, intensity: number): void;
-    // (undocumented)
-    setHiliteSet(hilite: HiliteSet): void;
+    setFlashed(flashed: IModelAndElementId, intensity: number): void;
     // (undocumented)
     get shadowFrustum(): Frustum | undefined;
     // (undocumented)
@@ -11224,6 +11684,8 @@ export class TileAdmin {
     process(): void;
     // @internal
     purgeTileTrees(iModel: IModelConnection, modelIds: Id64Array | undefined): Promise<void>;
+    // @internal
+    purgeUnusedTreesForIModel(iModel: IModelConnection): void;
     queryVersionInfo(): Promise<Readonly<TileVersionInfo>>;
     registerUser(user: TileUser): void;
     // @internal (undocumented)
@@ -11409,8 +11871,6 @@ export interface TileDrawArgParams {
     now: BeTimePoint;
     parentsAndChildrenExclusive: boolean;
     symbologyOverrides: FeatureSymbology.Overrides | undefined;
-    // @alpha (undocumented)
-    transformFromIModel?: Transform;
     tree: TileTree;
     viewFlagOverrides: ViewFlagOverrides;
 }
@@ -11423,6 +11883,8 @@ export class TileDrawArgs {
     readonly animationTransformNodeId?: number;
     get appearanceProvider(): FeatureAppearanceProvider | undefined;
     boundingRange?: Range3d;
+    // @internal
+    protected get _branchIModelRef(): IModelDisplayReference;
     // @internal (undocumented)
     get clip(): ClipVector | undefined;
     clipVolume: RenderClipVolume | undefined;
@@ -11477,8 +11939,6 @@ export class TileDrawArgs {
     get tileSizeModifier(): number;
     // @internal
     readonly touchedTiles: Set<Tile>;
-    // @alpha (undocumented)
-    transformFromIModel?: Transform;
     readonly tree: TileTree;
     readonly viewClip?: ClipVector;
     get viewFlagOverrides(): ViewFlagOverrides;
@@ -11839,13 +12299,11 @@ export abstract class TileTreeReference {
     getLocation(): Transform | undefined;
     // @alpha
     getMapFeatureInfo(_hit: HitDetail, _options?: MapFeatureInfoOptions): Promise<MapLayerFeatureInfo[] | undefined>;
-    protected getSymbologyOverrides(_tree: TileTree): FeatureSymbology.Overrides | undefined;
+    protected getSymbologyOverrides(_tree: TileTree, _context?: SceneContext): FeatureSymbology.Overrides | undefined;
     // @internal (undocumented)
     getTerrainHeight(_terrainHeights: Range1d): void;
     getToolTip(_hit: HitDetail): Promise<HTMLElement | string | undefined>;
     getToolTipPromise(hit: HitDetail): Promise<HTMLElement | string | undefined> | undefined;
-    // @beta (undocumented)
-    getTransformFromIModel(): Transform | undefined;
     protected getViewFlagOverrides(tree: TileTree): ViewFlagOverrides;
     get isGlobal(): boolean;
     get isLoadingComplete(): boolean;
@@ -11890,6 +12348,8 @@ export class TileUsageMarker {
 export interface TileUser {
     readonly discloseTileTrees: (trees: DisclosedTileTreeSet) => void;
     readonly iModel: IModelConnection;
+    // @beta
+    readonly iModels?: Iterable<IModelConnection>;
     readonly onRequestStateChanged?: (req: TileRequest) => void;
     readonly tileUserId: number;
 }
@@ -11981,6 +12441,8 @@ export class ToolAdmin {
     dispatchImmediateUiSyncEvent(specificSyncEventId?: string, toolId?: string): void;
     dispatchUiSyncEvent(specificSyncEventId?: string, toolId?: string): void;
     doRedoOperation(): Promise<boolean>;
+    // @beta
+    doUndoAllOperation(): Promise<boolean>;
     doUndoOperation(): Promise<boolean>;
     // @internal (undocumented)
     endDynamics(): void;
@@ -12032,11 +12494,13 @@ export class ToolAdmin {
     onSelectedViewportChanged(previous: ScreenViewport | undefined, current: ScreenViewport | undefined): Promise<void>;
     // @internal (undocumented)
     onShutDown(): void;
+    // @beta
+    protected onTxnOperationError(_operation: "undo" | "redo" | "undoAll", _error: unknown): Promise<void>;
     // (undocumented)
     get primitiveTool(): PrimitiveTool | undefined;
     // @internal
     processEvent(): Promise<void>;
-    protected processKeyboardEvent(keyEvent: KeyboardEvent, _wentDown: boolean): boolean;
+    protected processKeyboardEvent(keyEvent: KeyboardEvent, wentDown: boolean): boolean;
     processShortcutKey(_keyEvent: KeyboardEvent, _wentDown: boolean): Promise<boolean>;
     processWheelEvent(ev: BeWheelEvent, doUpdate: boolean): Promise<EventHandled>;
     get reloadToolSettingsHandler(): (() => void) | undefined;
@@ -13297,6 +13761,7 @@ export abstract class ViewManip extends ViewTool {
         source: DepthPointSource;
         isDefaultDepth: boolean;
         sourceId?: string;
+        sourceIModel?: IModelConnection;
     };
     // (undocumented)
     enforceZUp(pivotPoint: Point3d): boolean;
@@ -13410,12 +13875,12 @@ export abstract class Viewport implements Disposable, TileUser {
     addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @internal (undocumented)
     addFeatureOverrides(ovrs: FeatureSymbology.Overrides): void;
-    // @internal
-    addModelSubCategoryVisibilityOverrides(fs: FeatureSymbology.Overrides, ovrs: Id64.Uint32Map<Id64.Uint32Set>): void;
     addOnAnalysisStyleChangedListener(listener: (newStyle: AnalysisStyle | undefined) => void): () => void;
     addScreenSpaceEffect(effectName: string): void;
     addTiledGraphicsProvider(provider: TiledGraphicsProvider): void;
+    // @deprecated
     addViewedModels(models: Id64Arg): Promise<void>;
+    // @deprecated
     get alwaysDrawn(): Id64Set | undefined;
     get analysisFraction(): number;
     set analysisFraction(fraction: number);
@@ -13440,17 +13905,23 @@ export abstract class Viewport implements Disposable, TileUser {
     get backgroundMapTileTreeReference(): TileTreeReference | undefined;
     changeBackgroundMapProps(props: BackgroundMapProps): void;
     changeBackgroundMapProvider(props: BackgroundMapProviderProps): void;
+    // @deprecated
     changeCategoryDisplay(categories: Id64Arg, display: boolean, enableAllSubCategories?: boolean, batchNotify?: boolean): void;
     // @internal (undocumented)
     changeDynamics(dynamics: GraphicList | undefined, overlay: GraphicList | undefined): void;
     // @internal (undocumented)
     protected _changeFlags: MutableChangeFlags;
+    // @deprecated
     changeModelDisplay(models: Id64Arg, display: boolean): boolean;
+    // @deprecated
     changeSubCategoryDisplay(subCategoryId: Id64String, display: boolean): void;
     changeView(view: ViewState, _opts?: ViewChangeOptions): void;
     changeViewedModel2d(baseModelId: Id64String, options?: ChangeViewedModel2dOptions & ViewChangeOptions & MarginOptions): Promise<void>;
+    // @deprecated
     changeViewedModels(modelIds: Id64Arg): boolean;
+    // @deprecated
     clearAlwaysDrawn(): void;
+    // @deprecated
     clearNeverDrawn(): void;
     get clipStyle(): ClipStyle;
     set clipStyle(style: ClipStyle);
@@ -13482,7 +13953,9 @@ export abstract class Viewport implements Disposable, TileUser {
     get drawingToSheetTransform(): Transform | undefined;
     set drawingToSheetTransform(_: Transform | undefined);
     dropFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
+    // @deprecated
     dropModelAppearanceOverride(id: Id64String): void;
+    // @deprecated
     dropSubCategoryOverride(id: Id64String): void;
     dropTiledGraphicsProvider(provider: TiledGraphicsProvider): void;
     get emphasisSettings(): Hilite.Settings;
@@ -13490,6 +13963,9 @@ export abstract class Viewport implements Disposable, TileUser {
     get featureOverrideProviders(): Iterable<FeatureOverrideProvider>;
     findFeatureOverrideProvider(predicate: (provider: FeatureOverrideProvider) => boolean): FeatureOverrideProvider | undefined;
     findFeatureOverrideProviderOfType<T>(type: Constructor<T>): T | undefined;
+    get flashedElement(): IModelAndElementId | undefined;
+    set flashedElement(flashed: IModelAndElementId | undefined);
+    // @deprecated
     get flashedId(): Id64String | undefined;
     set flashedId(id: Id64String | undefined);
     get flashSettings(): FlashSettings;
@@ -13523,9 +13999,9 @@ export abstract class Viewport implements Disposable, TileUser {
     getPixelDataNpcPoint(pixels: Pixel.Buffer, x: number, y: number, out?: Point3d): Point3d | undefined;
     getPixelDataWorldPoint(args: GetPixelDataWorldPointArgs): Point3d | undefined;
     getPixelSizeAtPoint(point?: Point3d): number;
-    // @internal (undocumented)
-    getSubCategories(categoryId: Id64String): Id64Set | undefined;
+    // @deprecated
     getSubCategoryAppearance(id: Id64String): SubCategoryAppearance;
+    // @deprecated
     getSubCategoryOverride(id: Id64String): SubCategoryOverride | undefined;
     // @internal (undocumented)
     getTerrainHeightRange(): Range1d;
@@ -13540,6 +14016,10 @@ export abstract class Viewport implements Disposable, TileUser {
     get hilite(): Hilite.Settings;
     set hilite(hilite: Hilite.Settings);
     get iModel(): IModelConnection;
+    // @beta
+    get iModelRefs(): IModelDisplayReferences;
+    // @beta
+    get iModels(): Iterable<IModelConnection>;
     protected initialize(): void;
     invalidateController(): void;
     invalidateDecorations(): void;
@@ -13548,6 +14028,7 @@ export abstract class Viewport implements Disposable, TileUser {
     invalidateSymbologyOverrides(): void;
     // @internal (undocumented)
     protected _inViewChangedEvent: boolean;
+    // @deprecated
     get isAlwaysDrawnExclusive(): boolean;
     // @internal (undocumented)
     get isAspectRatioLocked(): boolean;
@@ -13565,9 +14046,14 @@ export abstract class Viewport implements Disposable, TileUser {
     isPointVisibleXY(point: Point3d, coordSys?: CoordSystem, borderPaddingFactor?: number): boolean;
     // @internal (undocumented)
     get isSnapAdjustmentRequired(): boolean;
+    // @deprecated
     isSubCategoryVisible(id: Id64String): boolean;
+    get lastFlashedElement(): IModelAndElementId | undefined;
+    // @deprecated
     get lastFlashedElementId(): Id64String | undefined;
     get lightSettings(): LightSettings | undefined;
+    // @internal (undocumented)
+    mapFeatureInfoLayersFromHit(hit: HitDetail): MapLayerInfoFromTileTree[];
     // @internal (undocumented)
     mapLayerFromHit(hit: HitDetail): MapLayerInfoFromTileTree[];
     // @internal (undocumented)
@@ -13575,6 +14061,7 @@ export abstract class Viewport implements Disposable, TileUser {
     get mapTileTreeRefs(): Iterable<TileTreeReference>;
     // @internal (undocumented)
     markSelectionSetDirty(): void;
+    // @deprecated
     get neverDrawn(): Id64Set | undefined;
     npcToView(pt: Point3d, out?: Point3d): Point3d;
     npcToViewArray(pts: Point3d[]): void;
@@ -13589,6 +14076,8 @@ export abstract class Viewport implements Disposable, TileUser {
     readonly onDisposed: BeEvent<(vp: Viewport) => void>;
     readonly onFeatureOverrideProviderChanged: BeEvent<(vp: Viewport) => void>;
     readonly onFeatureOverridesChanged: BeEvent<(vp: Viewport) => void>;
+    readonly onFlashedElementChanged: BeEvent<(previousFlashedElement: IModelAndElementId | undefined) => void>;
+    // @deprecated
     readonly onFlashedIdChanged: BeEvent<(vp: Viewport, args: OnFlashedIdChangedEventArgs) => void>;
     // @alpha
     readonly onFrameStats: BeEvent<(frameStats: Readonly<FrameStats>) => void>;
@@ -13612,14 +14101,19 @@ export abstract class Viewport implements Disposable, TileUser {
     // @internal (undocumented)
     get overlayMap(): MapTileTreeReference | undefined;
     overrideDisplayStyle(overrides: DisplayStyleSettingsProps): void;
+    // @deprecated
     overrideModelAppearance(id: Id64String, ovr: FeatureAppearance): void;
+    // @deprecated
     overrideSubCategory(id: Id64String, ovr: SubCategoryOverride): void;
+    // @deprecated
     get perModelCategoryVisibility(): PerModelCategoryVisibility.Overrides;
     pixelsFromInches(inches: number): number;
     // @internal (undocumented)
     get pixelsPerInch(): number;
     // @internal (undocumented)
     pointToGrid(point: Point3d): void;
+    // @beta
+    get primaryIModelRef(): IModelDisplayReference;
     queryVisibleFeatures(options: QueryVisibleFeaturesOptions, callback: QueryVisibleFeaturesCallback): void;
     readImageBuffer(args?: ReadImageBufferArgs): ImageBuffer | undefined;
     // @deprecated
@@ -13635,6 +14129,7 @@ export abstract class Viewport implements Disposable, TileUser {
     get renderPlanValid(): boolean;
     // @internal (undocumented)
     protected _renderPlanValid: boolean;
+    // @deprecated
     replaceViewedModels(modelIds: Id64Arg): Promise<void>;
     requestRedraw(): void;
     // @beta
@@ -13649,6 +14144,7 @@ export abstract class Viewport implements Disposable, TileUser {
     scroll(screenDist: XAndY, options?: ViewChangeOptions): void;
     // @internal
     setAllValid(): void;
+    // @deprecated
     setAlwaysDrawn(ids: Id64Set, exclusive?: boolean): void;
     setAnimator(animator?: Animator): void;
     setFeatureOverrideProviderChanged(): void;
@@ -13656,6 +14152,7 @@ export abstract class Viewport implements Disposable, TileUser {
     setLightSettings(settings: LightSettings): void;
     // @internal
     setModelDisplayTransformProvider(provider: ModelDisplayTransformProvider): void;
+    // @deprecated
     setNeverDrawn(ids: Id64Set): void;
     // @internal (undocumented)
     setRenderPlanValid(): void;
@@ -13671,8 +14168,6 @@ export abstract class Viewport implements Disposable, TileUser {
     // @internal (undocumented)
     setViewedCategoriesPerModelChanged(): void;
     get solarShadowSettings(): SolarShadowSettings | undefined;
-    // @internal (undocumented)
-    readonly subcategories: SubCategoriesCache.Queue;
     synchWithView(_options?: ViewChangeOptions): void;
     // @internal (undocumented)
     get target(): RenderTarget;
@@ -13710,6 +14205,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // @internal (undocumented)
     protected readonly _viewRange: ViewRect;
     abstract get viewRect(): ViewRect;
+    // @deprecated
     viewsModel(modelId: Id64String): boolean;
     viewToNpc(pt: Point3d, out?: Point3d): Point3d;
     viewToNpcArray(pts: Point3d[]): void;
@@ -13874,6 +14370,7 @@ export abstract class ViewState extends ElementState {
     set categorySelector(selector: CategorySelectorState);
     // (undocumented)
     static get className(): string;
+    cloneWithDisplayStyle(style: DisplayStyleState): Promise<this>;
     // @internal
     collectNonTileTreeStatistics(_stats: RenderMemory.Statistics): void;
     // @internal
@@ -13951,6 +14448,8 @@ export abstract class ViewState extends ElementState {
     // @internal
     get globeMode(): GlobeMode;
     hasSameCoordinates(other: ViewState): boolean;
+    // @beta
+    get iModelRefs(): IModelDisplayReferences;
     is2d(): this is ViewState2d;
     abstract is3d(): this is ViewState3d;
     get isAttachedToViewport(): boolean;
@@ -13970,6 +14469,8 @@ export abstract class ViewState extends ElementState {
     get modelDisplayTransformProvider(): ModelDisplayTransformProvider | undefined;
     set modelDisplayTransformProvider(provider: ModelDisplayTransformProvider | undefined);
     get name(): string;
+    // @beta
+    readonly onAfterModelDisplayTransformProviderChanged: BeEvent<() => void>;
     readonly onDisplayStyleChanged: BeEvent<(newStyle: DisplayStyleState) => void>;
     // @beta
     readonly onModelDisplayTransformProviderChanged: BeEvent<(newProvider: ModelDisplayTransformProvider | undefined) => void>;
@@ -13988,9 +14489,10 @@ export abstract class ViewState extends ElementState {
     get secondaryViewports(): Iterable<Viewport>;
     setAspectRatioSkew(val: number): void;
     setAuxiliaryCoordinateSystem(acs?: AuxCoordSystemState): void;
+    // @deprecated
     setCategorySelector(categories: CategorySelectorState): void;
     setCenter(center: Point3d): void;
-    // (undocumented)
+    // @deprecated
     setDisplayStyle(style: DisplayStyleState): void;
     abstract setExtents(viewDelta: Vector3d): void;
     setGridSettings(orientation: GridOrientationType, spacing: Point2d, gridsPerRef: number): void;
@@ -14044,6 +14546,8 @@ export abstract class ViewState2d extends ViewState {
     // (undocumented)
     getRotation(): Matrix3d;
     getViewedModel(): GeometricModel2dState | undefined;
+    // @beta
+    get iModelRefs(): IModelDisplayReferences2d;
     is3d(): this is ViewState3d;
     // @internal (undocumented)
     isSpatialView(): this is SpatialViewState;
@@ -14060,12 +14564,8 @@ export abstract class ViewState2d extends ViewState {
     setOrigin(origin: XAndY): void;
     // (undocumented)
     setRotation(rot: Matrix3d): void;
-    // @internal (undocumented)
-    protected get _tileTreeRef(): TileTreeReference | undefined;
     // (undocumented)
     toJSON(): ViewDefinition2dProps;
-    // @internal (undocumented)
-    protected _treeRef?: TileTreeReference;
     // (undocumented)
     viewsModel(modelId: Id64String): boolean;
 }
@@ -14377,7 +14877,7 @@ export class WindowAreaTool extends ViewTool {
 
 // @internal (undocumented)
 export class WmsUtilities {
-    static fetchXml(url: string, credentials?: RequestBasicCredentials): Promise<string>;
+    static fetchXml(url: string, options?: WmsFetchOptions): Promise<string>;
     // (undocumented)
     static getBaseUrl(url: string): string;
 }

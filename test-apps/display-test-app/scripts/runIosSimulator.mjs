@@ -3,10 +3,12 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { copyFile } from 'fs/promises';
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { Simctl } from "node-simctl";
 import { fileURLToPath } from 'url';
 import * as path from "path";
+import * as dotenv from "dotenv";
+import dotenvExpand from "dotenv-expand";
 
 // Constants used in the script for convenience
 const dtaRootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,6 +16,15 @@ const appName = "imodeljs-test-app"
 const bundleId = `bentley.${appName}`;
 const assetsPath = `${dtaRootDir}/test-models`;
 const bimFile = "JoesHouse.bim";
+
+// Populate process.env from the same .env files the mobile build uses (most specific first, without
+// overwriting), so running locally configures a Hub download instead of silently falling back to a
+// standalone file. dotenv.config does not override vars already set in the shell.
+for (const envFile of [".env.local.mobile", ".env.local", ".env"]) {
+  const result = dotenv.config({ path: path.join(dtaRootDir, envFile) });
+  if (!result.error)
+    dotenvExpand(result);
+}
 
 /**
  * Sort function that compares strings numerically from high to low
@@ -34,6 +45,7 @@ class SimctlWithOpts extends Simctl {
     const { stdout, stderr } = await this.exec('launch', {
       args: [...options, this.requireUdid('launch'), bundleId, ...args],
       architectures: "arm64",
+      logErrors: false,
     });
     const trimmedOut = stdout.trim();
     const trimmedErr = stderr.trim();
@@ -148,14 +160,17 @@ async function startBoot(simctl, context = "") {
  * repair the service, erase the device to clear the corrupted state, and retry the boot once.
  * @param {SimctlWithOpts} simctl
  * @param {{ name: string; udid: string; state: string; }} device
+ * @param {boolean} [forceRepair=false] Skip the initial boot and require repair before booting.
  */
-async function bootSimulator(simctl, device) {
-  log(`Booting simulator: ${device.name}`);
-  try {
-    await startBoot(simctl);
-    return;
-  } catch {
-    // Fall through to repair-and-retry below.
+async function bootSimulator(simctl, device, forceRepair = false) {
+  if (!forceRepair) {
+    log(`Booting simulator: ${device.name}`);
+    try {
+      await startBoot(simctl);
+      return;
+    } catch {
+      // Fall through to repair-and-retry below.
+    }
   }
 
   // Recover a wedged CoreSimulator service and clear any corrupted device state, then retry once.
@@ -164,11 +179,41 @@ async function bootSimulator(simctl, device) {
   try {
     await simctl.exec("erase", { args: [device.udid] });
   } catch (err) {
+    if (forceRepair)
+      throw err;
     log(`Failed to erase simulator (continuing): ${err}`);
   }
 
   log(`Re-booting simulator: ${device.name}`);
   await startBoot(simctl, " after repair");
+}
+
+/** @param {unknown} err */
+function isTimeout(err) {
+  return typeof err === "object" && err !== null && (
+    ("code" in err && err.code === "ETIMEDOUT") ||
+    ("message" in err && typeof err.message === "string" && /timed out after \d+ms/.test(err.message))
+  );
+}
+
+/**
+ * @param {string} name
+ * @param {(simctl: SimctlWithOpts) => Promise<boolean>} startRun
+ * @param {SimctlWithOpts} simctl
+ * @param {{ name: string; udid: string; state: string; }} device
+ */
+async function runWithTimeoutRecovery(name, startRun, simctl, device) {
+  try {
+    return await startRun(simctl);
+  } catch (err) {
+    if (!isTimeout(err))
+      throw err;
+
+    log(`${name} timed out; repairing simulators, erasing the device, and retrying once`);
+    await simctl.logDiagnostics();
+    await bootSimulator(simctl, device, true);
+    return startRun(simctl);
+  }
 }
 
 async function main() {
@@ -265,7 +310,82 @@ async function main() {
     log(`Reusing already-booted simulator: ${device.name}`);
   }
 
-  // Install the app
+  /** @type {[string, (simctl: SimctlWithOpts) => Promise<boolean>][]} */
+  const runs = [
+    ["Integration tests", runIntegrationTests],
+    ["App launch", runApp]
+  ];
+
+  /** @type {Record<string, boolean>} */
+  const testResults = {};
+  for (const [name, startRun] of runs) {
+    try {
+      testResults[name] = await runWithTimeoutRecovery(name, startRun, simctl, device);
+    } catch (err) {
+      log(`${name} test error: ${err}`);
+      testResults[name] = false;
+    }
+  }
+
+  for (const [name, passed] of Object.entries(testResults))
+    log(`${name}: ${passed ? "SUCCESS" : "FAIL"}`);
+
+  if (Object.values(testResults).every((passed) => passed))
+    process.exitCode = 0;
+
+  // Shut down simulator
+  log("Shutting down simulator");
+  await simctl.shutdownDevice();
+}
+
+/**
+ * @param {string} action
+ * @param {string} scheme
+ * @param {SimctlWithOpts} simctl
+ * @param {string[]} [options]
+ */
+function runXcode(action, scheme, simctl, options = []) {
+  const timeoutMs = 5 * 60 * 1000;
+  const result = spawnSync("xcrun", [
+    "xcodebuild",
+    action,
+    "-derivedDataPath", "./build/DerivedData",
+    "-scheme", scheme,
+    "-destination", `id=${simctl.udid}`,
+    "-configuration", "Debug",
+    "-sdk", "iphonesimulator",
+    "CODE_SIGN_STYLE=Manual",
+    "CODE_SIGN_IDENTITY=",
+    "CODE_SIGNING_REQUIRED=NO",
+    "PROVISIONING_PROFILE_SPECIFIER=",
+    ...options,
+  ], { cwd: `${dtaRootDir}/ios/${appName}`, stdio: "inherit", timeout: timeoutMs });
+  if (result.error) {
+    log(`Xcode ${action} for ${scheme} did not complete: ${result.error}`);
+    if (isTimeout(result.error))
+      throw result.error;
+    return false;
+  }
+  return result.status === 0;
+}
+
+/**
+ * Runs the mobile backend integration tests (imodeljs-test-app-tests) on the booted simulator.
+ * @param {SimctlWithOpts} simctl
+ */
+async function runIntegrationTests(simctl) {
+  log("Running mobile backend integration tests");
+  return runXcode("test", `${appName}-tests`, simctl, [
+    "-only-testing:imodeljs-test-app-tests",
+    "-parallel-testing-enabled", "NO",
+  ]);
+}
+
+/**
+ * Opens a model and waits for its first render.
+ * @param {SimctlWithOpts} simctl
+ */
+async function runApp(simctl) {
   const appPath = `${dtaRootDir}/ios/${appName}/build/DerivedData/Build/Products/Debug-iphonesimulator/${appName}.app`;
   log("Installing app");
   await simctl.installApp(appPath);
@@ -278,14 +398,14 @@ async function main() {
   const iTwinID = env.IMJS_ITWIN_ID;
   const iModelID = env.IMJS_IMODEL_ID;
   if (clientID && scope && clientSecret && iTwinID && iModelID) {
-    args.concat([
+    args.push(
       `IMJS_OIDC_CLIENT_ID=${clientID}`,
       `IMJS_OIDC_SCOPE=${scope}`,
       `IMJS_OIDC_CLIENT_SECRET=${clientSecret}`,
       `IMJS_ITWIN_ID=${iTwinID}`,
       `IMJS_IMODEL_ID=${iModelID}`,
       "IMJS_IGNORE_CACHE=YES",
-    ]);
+    );
     log(`Configured from environment to download iModel ${iModelID} from iModel Hub.`);
   } else {
     args.push(`IMJS_STANDALONE_FILENAME=${bimFile}`);
@@ -300,16 +420,12 @@ async function main() {
   const launchOutput = await simctl.launchAppWithOptions(bundleId, ["--console", "--terminate-running-process"], args);
   // Note: the exit code from the app isn't passed back through simctl so we need to look for a specific string in the output.
   if (launchOutput.includes("First render finished.")) {
-    process.exitCode = 0;
     log("Success!");
-  } else {
-    log("Failed.");
-    log(`launchOutput:\n${launchOutput}`);
+    return true;
   }
-
-  // Shut down simulator
-  log("Shutting down simulator");
-  await simctl.shutdownDevice();
+  log("Failed.");
+  log(`launchOutput:\n${launchOutput}`);
+  return false;
 }
 
 main();

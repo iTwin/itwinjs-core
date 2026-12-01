@@ -6,10 +6,12 @@
  * @module Rendering
  */
 
-import { BeEvent, Id64 } from "@itwin/core-bentley";
-import { FeatureAppearance, FeatureOverrides } from "@itwin/core-common";
+import { BeEvent, Id64, Id64String } from "@itwin/core-bentley";
+import { FeatureAppearance, FeatureOverrides, PlanProjectionSettings, SubCategoryOverride } from "@itwin/core-common";
 import { Viewport } from "../Viewport";
 import { ViewState } from "../ViewState";
+import { IModelDisplayReference } from "../IModelDisplayReference";
+import { _backingView, _excludedElements, _scheduleScriptReference } from "../common/internal/Symbols";
 
 // cspell:ignore subcat subcats
 
@@ -93,27 +95,88 @@ export namespace FeatureSymbology {
      */
     public initFromView(view: ViewState): void {
       this._initFromView(view);
-      this._initSubCategoryOverrides(view);
+      this._initSubCategoryOverrides((id) => view.getSubCategoryOverride(id));
     }
 
     /** Initialize these Overrides based on a specific viewport.
      * @internal
      */
     public initFromViewport(viewport: Viewport): void {
-      // Set the initial always/never-drawn sets. Later, initFromView can add more elements to them.
-      if (undefined !== viewport.neverDrawn)
-        this.setNeverDrawnSet(viewport.neverDrawn);
+      this.initFromIModelDisplayReference(viewport.primaryIModelRef);
+    }
 
-      if (undefined !== viewport.alwaysDrawn)
-        this.setAlwaysDrawnSet(viewport.alwaysDrawn, viewport.isAlwaysDrawnExclusive);
+    /** @internal */
+    public initFromIModelDisplayReference(ref: IModelDisplayReference): void {
+      const primaryView = ref === ref.parent.primary ? ref.parent[_backingView] : undefined;
+      const getSubCategoryOverride = (id: Id64String) => primaryView ? primaryView.getSubCategoryOverride(id) : ref.subCategoryOverrides.get(id);
+      this.neverDrawnAnimationNodes.clear();
+      this.animationNodeOverrides.clear();
 
-      this._initFromView(viewport.view);
+      this.setNeverDrawnSet(ref.neverDrawnElements);
+      this.setAlwaysDrawnSet(ref.alwaysDrawnElements, ref.isAlwaysDrawnExclusive);
 
-      viewport.addFeatureOverrides(this);
-      viewport.addModelSubCategoryVisibilityOverrides(this, this._modelSubCategoryOverrides);
+      const excludedElements = ref[_excludedElements];
+      if (excludedElements) {
+        for (const excludedElement of excludedElements) {
+          this.setNeverDrawn(excludedElement);
+        }
+      }
 
-      // This will include any per-model subcategory visibility overrides added above.
-      this._initSubCategoryOverrides(viewport.view);
+      const viewFlags = ref.activeViewFlags;
+      this._constructions = viewFlags.constructions;
+      this._dimensions = viewFlags.dimensions;
+      this._patterns = viewFlags.patterns;
+      this._lineWeights = viewFlags.weights;
+
+      this.setDefaultOverrides(ref.overrides.defaultFeatureAppearance ?? ref.parent.defaultFeatureAppearance);
+
+      for (const categoryId of ref.viewedCategories) {
+        const subCategoryIds = ref.iModel.subcategories.getSubCategories(categoryId);
+        if (!subCategoryIds)
+          continue;
+
+        for (const subCategoryId of subCategoryIds) {
+          const app = ref.iModel.subcategories.getSubCategoryAppearance(subCategoryId);
+          if (!app)
+            continue; // not loaded
+
+          const invisible = primaryView ? !primaryView.isSubCategoryVisible(subCategoryId) : (getSubCategoryOverride(subCategoryId)?.invisible ?? app.invisible);
+          if (invisible)
+            continue;
+
+          const idLo = Id64.getLowerUint32(subCategoryId);
+          const idHi = Id64.getUpperUint32(subCategoryId);
+          this._visibleSubCategories.add(idLo, idHi);
+          this._subCategoryPriorities.set(idLo, idHi, app.priority);
+        }
+      }
+
+      for (const [modelId, appearance] of ref.modelAppearanceOverrides)
+        this.override({ modelId, appearance, onConflict: "skip" });
+
+      if (ref === ref.parent.primary) {
+        ref.parent[_backingView].displayStyle.forEachRealityModel((realityModel) => {
+          if (realityModel.appearanceOverrides && realityModel.modelId)
+            this.override({ modelId: realityModel.modelId, appearance: realityModel.appearanceOverrides });
+        });
+      }
+
+      const script = primaryView ? primaryView.displayStyle.scheduleScript : ref[_scheduleScriptReference]?.script;
+      if (script)
+        script.addSymbologyOverrides(this, ref.parent.timePoint ?? 0);
+
+      // Viewport providers can override the primary style; linked references historically apply projections last.
+      if (primaryView?.is3d())
+        this.applyPlanProjectionSettings(ref.isSpatial() ? ref.planProjectionSettings : primaryView.getDisplayStyle3d().settings.planProjectionSettings);
+
+      for (const provider of ref.featureOverrideProviders)
+        provider.addFeatureOverrides(this, ref);
+
+      ref.perModelCategoryVisibility.addOverrides(this, this._modelSubCategoryOverrides);
+
+      this._initSubCategoryOverrides(getSubCategoryOverride);
+      if (!primaryView && ref.isSpatial())
+        this.applyPlanProjectionSettings(ref.planProjectionSettings);
     }
 
     private _initFromView(view: ViewState): void {
@@ -160,23 +223,21 @@ export namespace FeatureSymbology {
       if (script)
         script.addSymbologyOverrides(this, style.settings.timePoint ?? 0);
 
-      if (!view.is3d())
-        return;
+      if (view.is3d())
+        this.applyPlanProjectionSettings(view.getDisplayStyle3d().settings.planProjectionSettings);
+    }
 
-      const planProjectionSettings = view.getDisplayStyle3d().settings.planProjectionSettings;
-      if (undefined === planProjectionSettings)
-        return;
-
-      for (const [modelId, projSettings] of planProjectionSettings) {
+    private applyPlanProjectionSettings(settings: Iterable<[Id64String, PlanProjectionSettings]>): void {
+      for (const [modelId, projSettings] of settings) {
         if (undefined !== projSettings.transparency)
           this.override({ modelId, appearance: FeatureAppearance.fromJSON({ transparency: projSettings.transparency }) });
       }
     }
 
-    private _initSubCategoryOverrides(view: ViewState): void {
+    private _initSubCategoryOverrides(getOverride: (id: Id64String) => SubCategoryOverride | undefined): void {
       const addOverride = (idLo: number, idHi: number) => {
         const subCategoryId = Id64.fromUint32Pair(idLo, idHi);
-        const ovr = view.getSubCategoryOverride(subCategoryId);
+        const ovr = getOverride(subCategoryId);
         if (undefined !== ovr) {
           const app = FeatureAppearance.fromSubCategoryOverride(ovr);
           if (app.overridesSymbology)

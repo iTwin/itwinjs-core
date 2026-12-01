@@ -28,6 +28,9 @@ export function assert(condition: boolean | (() => boolean), message?: string | 
 // @public
 export type AsyncFunction = (...args: any[]) => Promise<unknown>;
 
+// @beta
+export type AsyncListener = (...arg: any[]) => Promise<void>;
+
 // @public
 export type AsyncMethodsOf<T> = {
     [P in keyof T]: T[P] extends AsyncFunction ? P : never;
@@ -35,6 +38,16 @@ export type AsyncMethodsOf<T> = {
 
 // @public
 export function base64StringToUint8Array(base64: string): Uint8Array;
+
+// @beta
+export class BeAsyncEvent<T extends AsyncListener> {
+    constructor(options?: BeAsyncEventOptions);
+    addListener(listener: T, scope?: any): () => void;
+    addOnce(listener: T, scope?: any): () => void;
+    clear(): void;
+    get numberOfListeners(): number;
+    raiseEvent(...args: Parameters<T>): Promise<void>;
+}
 
 // @public
 export class BeDuration {
@@ -274,7 +287,11 @@ export namespace CompressedId64Set {
     export function compressArray(ids: Id64Array): CompressedId64Set;
     export function compressIds(ids: OrderedId64Iterable): CompressedId64Set;
     export function compressSet(ids: Id64Set): CompressedId64Set;
+    // @beta
+    export function count(ids: CompressedId64Set): number;
     export function decompressArray(compressedIds: CompressedId64Set, out?: Id64Array): Id64Array;
+    const // @beta
+    maxIdCount = 1000000;
     export function decompressSet(compressedIds: CompressedId64Set, out?: Id64Set): Id64Set;
     export function isValid(ids: unknown): ids is CompressedId64Set;
     export function iterable(ids: CompressedId64Set): OrderedId64Iterable;
@@ -635,6 +652,11 @@ export enum GeoServiceStatus {
 // @public
 export type GetMetaDataFunction = () => object | undefined;
 
+// @internal
+export function getOwnProperty<T>(source: Readonly<{
+    [name: string]: T;
+}>, name: string): T | undefined;
+
 // @public
 export namespace Guid {
     const empty: GuidString;
@@ -664,12 +686,12 @@ export namespace Id64 {
     export function fromUint32Pair(lowBytes: number, highBytes: number): Id64String;
     export function fromUint32PairObject(pair: Uint32Pair): Id64String;
     export function getBriefcaseId(id: Id64String): number;
-    export function getFirst(arg: Id64Arg): Id64String;
+    export function getFirst(arg: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): Id64String;
     export function getLocalId(id: Id64String): number;
     export function getLowerUint32(id: Id64String): number;
     export function getUint32Pair(id: Id64String, out?: Uint32Pair): Uint32Pair;
     export function getUpperUint32(id: Id64String): number;
-    export function has(arg: Id64Arg, id: Id64String): boolean;
+    export function has(arg: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, id: Id64String): boolean;
     export function isId64(id: string): boolean;
     export function isInvalid(id: Id64String): boolean;
     export function isTransient(id: Id64String): boolean;
@@ -678,10 +700,10 @@ export namespace Id64 {
     export function isValidId64(id: string): boolean;
     const invalid = "0";
     export function isValidUint32Pair(lowBytes: number, highBytes: number): boolean;
-    export function iterable(ids: Id64Arg): Iterable<Id64String>;
-    export function iterator(ids: Id64Arg): Iterator<Id64String>;
-    export function sizeOf(arg: Id64Arg): number;
-    export function toIdSet(arg: Id64Arg, makeCopy?: boolean): Id64Set;
+    export function iterable(ids: Id64String | Iterable<Id64String>): Iterable<Id64String>;
+    export function iterator(ids: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): Iterator<Id64String>;
+    export function sizeOf(arg: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): number;
+    export function toIdSet(arg: Id64String | Iterable<Id64String>, makeCopy?: boolean): Id64Set;
     export class Uint32Map<T> {
         clear(): void;
         forEach(func: (lo: number, hi: number, value: T) => void): void;
@@ -1411,10 +1433,13 @@ export class ObservableMap<K, V> extends Map<K, V> {
     get [Symbol.toStringTag](): string;
     constructor(elements?: Iterable<readonly [K, V]> | undefined);
     clear(): void;
+    protected _clear(): void;
     delete(key: K): boolean;
+    protected _delete(key: K): boolean;
     deleteAll(keys: Iterable<K>): number;
     readonly onChanged: BeEvent<() => void>;
     set(key: K, value: V): this;
+    protected _set(key: K, value: V): this;
     setAll(items: Iterable<readonly [K, V]>): void;
 }
 
@@ -1426,6 +1451,7 @@ export class ObservableSet<T> extends Set<T> {
     add(item: T): this;
     addAll(items: Iterable<T>): number;
     clear(): void;
+    clearEventListeners(): void;
     delete(item: T): boolean;
     deleteAll(items: Iterable<T>): number;
     readonly onAdded: BeEvent<(item: T) => void>;
@@ -1663,6 +1689,11 @@ export enum RpcInterfaceStatus {
     // (undocumented)
     Success = 0
 }
+
+// @internal
+export function setOwnProperty<T>(target: {
+    [name: string]: T;
+}, name: string, value: T): void;
 
 // @public
 export function shallowClone<T>(value: T): T;

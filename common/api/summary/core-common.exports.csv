@@ -315,6 +315,7 @@ beta;interface;ExternalSourceAttachmentProps
 beta;enum;ExternalSourceAttachmentRole
 beta;interface;ExternalSourceProps
 public;class;Feature
+public;namespace;Feature
 public;class;FeatureAppearance
 public;interface;FeatureAppearanceProps
 public;interface;FeatureAppearanceProvider
@@ -324,6 +325,7 @@ public;class;FeatureIndex
 public;enum;FeatureIndexType
 public;class;FeatureOverrides
 public;enum;FeatureOverrideType
+public;interface;FeatureProps
 public;class;FeatureTable
 internal;class;FeatureTableHeader
 beta;type;FieldCase
@@ -466,6 +468,7 @@ internal;interface;HydrateViewStateResponseProps
 internal;class;I3dmHeader
 public;type;IgnoreAnimationOverrides
 public;interface;IgnoreAnimationOverridesArgs
+internal;const;_ignoreAnimationOverridesExcept
 public;class;ImageBuffer
 public;enum;ImageBufferFormat
 public;class;ImageGraphic
@@ -524,6 +527,8 @@ internal;class;IpcWebSocketTransport
 public;function;isBinaryImageSource
 internal;function;isKnownFieldPropertyType
 internal;function;isKnownTileFormat
+public;function;isPersisted
+preview;function;isPersisted
 public;function;isPlacement2dProps
 preview;function;isPlacement2dProps
 public;function;isPlacement3dProps
@@ -576,6 +581,7 @@ public;interface;MassPropertiesPerCandidateResponseProps
 deprecated;interface;MassPropertiesPerCandidateResponseProps
 public;interface;MassPropertiesRequestProps
 public;interface;MassPropertiesResponseProps
+internal;const;_matchesFeatureOverrides
 public;interface;MaterialProps
 internal;class;MeshEdge
 internal;class;MeshEdges
@@ -658,6 +664,8 @@ beta;interface;ParagraphProps
 internal;interface;ParsedTileTreeIdAndContentId
 internal;function;parseTileTreeIdAndContentId
 public;interface;PartReference
+public;type;Persisted
+preview;type;Persisted
 public;type;PersistentBackgroundMapProps
 public;interface;PersistentGraphicsRequestProps
 beta;interface;PerStatementHealthStats
@@ -884,7 +892,9 @@ beta;namespace;ServerBasedLocksError
 public;class;ServerError
 public;class;ServerTimeoutError
 public;interface;SessionProps
+beta;interface;SheetBorderPrototypeProps
 beta;interface;SheetBorderTemplateProps
+deprecated;interface;SheetBorderTemplateProps
 beta;interface;SheetIndexEntryProps
 beta;type;SheetIndexFolderProps
 beta;interface;SheetIndexReferenceProps
@@ -893,8 +903,10 @@ beta;type;SheetInformationAspectProps
 beta;interface;SheetInformationProps
 public;interface;SheetProps
 preview;interface;SheetProps
+beta;interface;SheetPrototypeProps
 beta;interface;SheetReferenceProps
 beta;interface;SheetTemplateProps
+deprecated;interface;SheetTemplateProps
 internal;class;SilhouetteEdgeArgs
 public;class;SkyBox
 public;type;SkyBoxImageProps
@@ -1042,8 +1054,8 @@ public;class;Tweens
 public;enum;TxnAction
 public;interface;TxnEntityMetadata
 internal;interface;TxnNotifications
-alpha;interface;TxnProps
-alpha;type;TxnType
+beta;interface;TxnProps
+beta;type;TxnType
 public;class;TypeDefinition
 preview;class;TypeDefinition
 public;interface;TypeDefinitionElementProps
