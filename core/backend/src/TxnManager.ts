@@ -34,7 +34,7 @@ export type TxnIdString = string;
  * @public @preview
  */
 export interface ValidationError {
-  /** If true, txn is aborted. */
+  /** If true, saving the changes fails and they stay unsaved. Otherwise the error is a warning and the changes are saved. */
   fatal: boolean;
   /** The type of error. */
   errorType: string;
@@ -1279,7 +1279,7 @@ export class TxnManager {
   }
 
   /** Dependency handlers may call method this to report a validation error.
-   * @param error The error. If error.fatal === true, the transaction will cancel rather than commit.
+   * @param error The error. If error.fatal === true, saving the changes fails. Otherwise the error is a warning and the changes are saved.
    */
   public reportError(error: ValidationError) {
     this.validationErrors.push(error);

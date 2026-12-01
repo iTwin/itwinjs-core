@@ -453,13 +453,14 @@ export interface ElementDrivesElementProps extends RelationshipProps {
  * (The ElementDrivesElement.)
  *
  * #Errors
- * Circular dependencies are not permitted. If a cycle is detected, that is treated as a fatal error. All ElementDrivesElement relationships
- * involved in a cycle will have their status set to 1, indicating a failure.
+ * Circular dependencies are not permitted. If a cycle is detected, saving the changes fails.
  *
- * A callback may call txnManager.reportError to reject an invalid change. It can classify the error as fatal or just a warning.
- * A callback make set the status value of an ElementDrivesElement instance to 1 to indicate a processing failure in that edge.
+ * A callback may call txnManager.reportError to report an invalid change. A fatal error makes saving the changes fail. A non-fatal error is a warning:
+ * the changes are saved, and the status of the relationship being processed is set to 1.
+ * A callback may also set the status value of an ElementDrivesElement instance to 1 to indicate a processing failure in that edge.
  *
- * After BriefcaseDb.saveChanges is called, an app should check db.txns.validationErrors and db.txns.hasFatalError to find out if graph-evaluation failed.
+ * When saving fails, [[EditTxn.saveChanges]] throws an [[IModelError]] with `DbResult.BE_SQLITE_ERROR_PropagateChangesFailed`, and the changes stay unsaved
+ * until they are corrected or abandoned. db.txns.validationErrors lists the errors reported by callbacks. Cycles are logged, but not listed there.
  *
  * @beta
  */
