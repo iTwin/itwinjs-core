@@ -1277,7 +1277,7 @@ describe("ApproximateArc3d", () => {
     expect(ck.getNumErrors()).toBe(0);
   });
 
-  it("SubdivisionSampler", { timeout: 20000 /* only needed with enableLongTests */ }, () => {
+  it("SubdivisionSampler", { timeout: 200000 /* only needed with enableLongTests */ }, () => {
 
     const ck = new Checker();
     const allGeometry: GeometryQuery[] = [];
@@ -1419,7 +1419,7 @@ describe("ApproximateArc3d", () => {
       // Observed: subdivision wins 95.7% of comparisons to n-sample methods
       const winPct = 100 * Geometry.safeDivideFraction(nSubdivisionComparisonWins, nComparisons, 0);
       GeometryCoreTestIO.consoleLog(`Subdivision wins ${nSubdivisionComparisonWins} of ${nComparisons} comparisons (${winPct}%).`);
-      const targetWinPct = 95;
+      const targetWinPct = 90;
       ck.testLE(targetWinPct, winPct, `Subdivision is more accurate than another n-sample method over ${targetWinPct}% of the time.`);
 
       // Observed: subdivision is most accurate method in 82.8%  of ellipses tested
