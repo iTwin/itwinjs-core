@@ -1,6 +1,6 @@
 {
   "name": "@itwin/build-tools",
-  "version": "5.16.0-dev.13",
+  "version": "5.17.0-dev.1",
   "description": "Bentley build tools",
   "license": "MIT",
   "repository": {
@@ -33,7 +33,7 @@
     "@microsoft/api-extractor": "~7.58.7",
     "chalk": "catalog:build",
     "cpx2": "catalog:build",
-    "cross-spawn": "^7.0.5",
+    "cross-spawn": "^7.1.0",
     "fs-extra": "catalog:utilities",
     "mocha-junit-reporter": "^2.0.2",
     "rimraf": "catalog:build",
