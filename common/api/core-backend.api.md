@@ -1250,6 +1250,12 @@ export class ChannelRootAspect extends ElementUniqueAspect {
     static get className(): string;
     // @deprecated
     static insert(iModel: IModelDb, ownerId: Id64String, channelName: string): void;
+    // @internal (undocumented)
+    protected static onDeleted(arg: OnAspectIdArg): void;
+    // @internal (undocumented)
+    protected static onInserted(arg: OnAspectPropsArg): void;
+    // @internal (undocumented)
+    protected static onUpdated(arg: OnAspectPropsArg): void;
 }
 
 // @beta

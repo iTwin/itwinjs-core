@@ -3,10 +3,10 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "chai";
-import { IModelStatus } from "@itwin/core-bentley";
-import { IModel } from "@itwin/core-common";
+import { Id64String, IModelStatus } from "@itwin/core-bentley";
+import { ChannelRootAspectProps, IModel } from "@itwin/core-common";
 import { EditTxn, withEditTxn } from "../../EditTxn";
-import { ChannelControl, DefinitionModel, IModelJsFs, SpatialCategory, StandaloneDb } from "../../core-backend";
+import { ChannelControl, ChannelRootAspect, DefinitionModel, ElementOwnsChannelRootAspect, IModelJsFs, SpatialCategory, StandaloneDb } from "../../core-backend";
 import { _verifyChannel } from "../../internal/Symbols";
 import { IModelTestUtils } from "../IModelTestUtils";
 
@@ -79,5 +79,66 @@ describe("ChannelControl", () => {
     expect(iModel.channels.getChannelKey(modelId)).to.equal(ChannelControl.sharedChannelName);
     expect(verifyChannel).to.not.throw();
     unsavedTxn.end("abandon");
+  });
+
+  // The aspect is owned by the model's partition, which stays in the shared channel, so changing the aspect is always permitted.
+  describe("when a ChannelRootAspect is changed without makeChannelRoot", () => {
+    const allowedChannelKey = "allowed-channel";
+    let modelId: Id64String;
+
+    beforeEach(() => {
+      iModel.channels.addAllowedChannel(allowedChannelKey);
+      modelId = withEditTxn(iModel, (txn) => DefinitionModel.insert(txn, IModel.rootSubjectId, "Definitions"));
+    });
+
+    it("rejects writes to a model after the aspect is inserted for a channel that is not allowed", () => {
+      withEditTxn(iModel, (txn) => SpatialCategory.insert(txn, modelId, "Shared", {}));
+
+      const aspectProps: ChannelRootAspectProps = {
+        classFullName: ChannelRootAspect.classFullName,
+        element: { id: modelId, relClassName: ElementOwnsChannelRootAspect.classFullName },
+        owner: protectedChannelKey,
+      };
+      withEditTxn(iModel, (txn) => txn.insertAspect(aspectProps));
+      expect(iModel.channels.getChannelKey(modelId)).to.equal(protectedChannelKey);
+      expect(() => withEditTxn(iModel, (txn) => SpatialCategory.insert(txn, modelId, "Protected", {}))).to.throw(notAllowedMessage);
+    });
+
+    it("rejects writes to a model after the aspect is updated to a channel that is not allowed", () => {
+      withEditTxn(iModel, (txn) => iModel.channels.makeChannelRoot({ elementId: modelId, channelKey: allowedChannelKey, txn }));
+      withEditTxn(iModel, (txn) => SpatialCategory.insert(txn, modelId, "Allowed", {}));
+
+      const [aspect] = iModel.elements.getAspects(modelId, ChannelRootAspect.classFullName);
+      const aspectProps: ChannelRootAspectProps = { ...aspect.toJSON(), owner: protectedChannelKey };
+      withEditTxn(iModel, (txn) => txn.updateAspect(aspectProps));
+      expect(iModel.channels.getChannelKey(modelId)).to.equal(protectedChannelKey);
+      expect(() => withEditTxn(iModel, (txn) => SpatialCategory.insert(txn, modelId, "Protected", {}))).to.throw(notAllowedMessage);
+    });
+
+    // The rejected write and the change of channel share a transaction, because abandoning one already discards the cached decisions.
+    it("accepts writes to a model after the aspect is updated to a channel that is allowed", () => {
+      withEditTxn(iModel, (txn) => iModel.channels.makeChannelRoot({ elementId: modelId, channelKey: protectedChannelKey, txn }));
+      const [aspect] = iModel.elements.getAspects(modelId, ChannelRootAspect.classFullName);
+      const aspectProps: ChannelRootAspectProps = { ...aspect.toJSON(), owner: allowedChannelKey };
+
+      withEditTxn(iModel, (txn) => {
+        expect(() => SpatialCategory.insert(txn, modelId, "Protected", {})).to.throw(notAllowedMessage);
+        txn.updateAspect(aspectProps);
+        expect(iModel.channels.getChannelKey(modelId)).to.equal(allowedChannelKey);
+        expect(() => SpatialCategory.insert(txn, modelId, "Allowed", {})).to.not.throw();
+      });
+    });
+
+    it("accepts writes to a model after the aspect is deleted", () => {
+      withEditTxn(iModel, (txn) => iModel.channels.makeChannelRoot({ elementId: modelId, channelKey: protectedChannelKey, txn }));
+      const [aspect] = iModel.elements.getAspects(modelId, ChannelRootAspect.classFullName);
+
+      withEditTxn(iModel, (txn) => {
+        expect(() => SpatialCategory.insert(txn, modelId, "Protected", {})).to.throw(notAllowedMessage);
+        txn.deleteAspect(aspect.id);
+        expect(iModel.channels.getChannelKey(modelId)).to.equal(ChannelControl.sharedChannelName);
+        expect(() => SpatialCategory.insert(txn, modelId, "Shared", {})).to.not.throw();
+      });
+    });
   });
 });

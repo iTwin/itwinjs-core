@@ -113,8 +113,6 @@ class ChannelAdmin implements ChannelControl {
       owner: args.channelKey,
     };
     txn.insertAspect(props);
-
-    this[_invalidateChannelCache]();
   }
 
   public insertChannelSubject(args: { subjectName: string, channelKey: ChannelKey, parentSubjectId?: Id64String, description?: string, txn: EditTxn }): Id64String;
