@@ -8,6 +8,7 @@ publish: false
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Sheet prototypes](#sheet-prototypes)
+    - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
 
 ## Backend
 
@@ -46,3 +47,13 @@ Related behavior changes:
 - [ViewCreator2d]($frontend) sizes the sheet of a view of a prototype's `SheetModel` from the `SheetPrototype`.
 
 See [SheetPrototype](../bis/domains/drawings-sheets.md#sheetprototype) for the data model.
+
+### Notification when local changes are discarded
+
+The new [TxnManager.onChangesDiscarded]($backend) event *(beta)* is raised after [BriefcaseDb.discardChanges]($backend) permanently discards all of a briefcase's local (unpushed) changes. Applications that keep their own local data tied to those changes can use it to clean that data up. The event receives the parent changeset the briefcase was reverted to. Frontend applications receive the same notification through [BriefcaseTxns.onChangesDiscarded]($frontend).
+
+```ts
+briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
+  deleteUnpushedLocalResults(briefcase, parentChangeset);
+});
+```
