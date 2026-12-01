@@ -19,7 +19,7 @@ publish: false
     - [Cloud SQLite query timings](#cloud-sqlite-query-timings)
     - [SQLite 3.54.1](#sqlite-3541)
     - [Sheet prototypes](#sheet-prototypes)
-<<<<<<< HEAD
+    - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
   - [Electron](#electron)
     - [Restricting IPC to the frontend origin](#restricting-ipc-to-the-frontend-origin)
     - [`electron://` requests are confined to `webResourcesPath`](#electron-requests-are-confined-to-webresourcespath)
@@ -142,9 +142,6 @@ As a result, a layer with a transparent fill takes precedence over a layer below
 Markup created with the built-in markup tools is not affected. If you supply SVG from another source, such as custom symbols, check that it still displays correctly. Content removed from a restored markup is also missing from the SVG that [MarkupApp.stop]($markup) returns.
 
 Sanitizing is a basic safeguard against script execution, not a guarantee that the SVG is safe. For example, embedded stylesheets and references to external resources are kept. Your application remains responsible for supplying markup and symbols only from sources it trusts.
-=======
-    - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
->>>>>>> 427e6d5 (Add onChangesDiscarded event (#10018))
 
 ## Backend
 
@@ -217,7 +214,16 @@ Related behavior changes:
 
 See [SheetPrototype](../bis/domains/drawings-sheets.md#sheetprototype) for the data model.
 
-<<<<<<< HEAD
+### Notification when local changes are discarded
+
+The new [TxnManager.onChangesDiscarded]($backend) event *(beta)* is raised after [BriefcaseDb.discardChanges]($backend) permanently discards all of a briefcase's local (unpushed) changes. Applications that keep their own local data tied to those changes can use it to clean that data up. The event receives the parent changeset the briefcase was reverted to. Frontend applications receive the same notification through [BriefcaseTxns.onChangesDiscarded]($frontend).
+
+```ts
+briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
+  deleteUnpushedLocalResults(briefcase, parentChangeset);
+});
+```
+
 ## Electron
 
 ### Restricting IPC to the frontend origin
@@ -263,14 +269,3 @@ The `iModel` and `transformFromIModel` members of [GraphicBranchOptions]($fronte
 ### @itwin/ecschema2ts
 
 The `@itwin/ecschema2ts` package, including its `ecschema2ts` command-line tool and the `ECSchemaToTs` class, is deprecated and will be removed from iTwin.js in a future release.
-=======
-### Notification when local changes are discarded
-
-The new [TxnManager.onChangesDiscarded]($backend) event *(beta)* is raised after [BriefcaseDb.discardChanges]($backend) permanently discards all of a briefcase's local (unpushed) changes. Applications that keep their own local data tied to those changes can use it to clean that data up. The event receives the parent changeset the briefcase was reverted to. Frontend applications receive the same notification through [BriefcaseTxns.onChangesDiscarded]($frontend).
-
-```ts
-briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
-  deleteUnpushedLocalResults(briefcase, parentChangeset);
-});
-```
->>>>>>> 427e6d5 (Add onChangesDiscarded event (#10018))
