@@ -459,8 +459,8 @@ export interface ElementDrivesElementProps extends RelationshipProps {
  * the changes are saved, and the status of the relationship being processed is set to 1.
  * A callback may also set the status value of an ElementDrivesElement instance to 1 to indicate a processing failure in that edge.
  *
- * When saving fails, [[EditTxn.saveChanges]] throws an [[IModelError]] with `DbResult.BE_SQLITE_ERROR_PropagateChangesFailed`, and the changes stay unsaved
- * until they are corrected or abandoned. db.txns.validationErrors lists the errors reported by callbacks. Cycles are logged, but not listed there.
+ * When saving fails, [[EditTxn.saveChanges]] throws an [[IModelError]] with `DbResult.BE_SQLITE_ERROR_PropagateChangesFailed`. The changes must then be
+ * abandoned; every later save fails until they are. db.txns.validationErrors lists the errors reported by callbacks. Cycles are logged, but not listed there.
  *
  * @beta
  */
