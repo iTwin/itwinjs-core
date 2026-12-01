@@ -46,4 +46,5 @@ jobs:
       - checkout: self
       - template: ./templates/core-build.yaml
         parameters:
-          nodeVersion: 24.x
+          # Pinned: Node 24.23.0 (npm 11.21.3) breaks `npx` bin shims on Windows during rush install.
+          nodeVersion: 24.22.3
