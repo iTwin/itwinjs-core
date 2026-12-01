@@ -31,10 +31,17 @@
   },
   "dependencies": {
     "@microsoft/api-extractor": "~7.58.7",
+<<<<<<< HEAD
     "chalk": "^3.0.0",
     "cpx2": "^8.0.0",
     "cross-spawn": "^7.0.5",
     "fs-extra": "^8.1.0",
+=======
+    "chalk": "catalog:build",
+    "cpx2": "catalog:build",
+    "cross-spawn": "^7.1.0",
+    "fs-extra": "catalog:utilities",
+>>>>>>> 99a7bae (Pin CI Node to 26.13.1 and bump cross-spawn (GHSA-ghv9-86vm-4v8m) (#10037))
     "mocha-junit-reporter": "^2.0.2",
     "rimraf": "^6.0.1",
     "tree-kill": "^1.2.2",
