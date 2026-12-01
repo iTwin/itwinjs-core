@@ -408,13 +408,8 @@ importers:
         specifier: catalog:runtime
         version: 12.34.0
       '@bentley/imodeljs-native':
-<<<<<<< HEAD
         specifier: 5.16.42
         version: 5.16.42
-=======
-        specifier: 5.17.6
-        version: 5.17.6
->>>>>>> 837d120 (Bulk ElementAspect insert, update and delete (#9884))
       '@itwin/object-storage-azure':
         specifier: catalog:imodels-clients
         version: 3.1.3
@@ -4879,13 +4874,8 @@ packages:
   '@bentley/icons-generic-webfont@1.0.34':
     resolution: {integrity: sha512-5zZgs+himE2vjf39CVlDXMHCFAwSfcoORqJBk3Vji8QVCF8AIX4IX2DO6HlsIAM7szxMNqhz1kd07Xfppro6MA==}
 
-<<<<<<< HEAD
   '@bentley/imodeljs-native@5.16.42':
     resolution: {integrity: sha512-sQgAqEY/ZwwQ2N82bkGg7idCxmDuPoem6Pylw6SAm3iotjeQ/6cTUH3k3BocfEVvvdYGilFSjekQrjVtD0KGgA==}
-=======
-  '@bentley/imodeljs-native@5.17.6':
-    resolution: {integrity: sha512-UCiPKaR/mEh8HkduxuBkX3csOE1IATGw4WhQElRZm9ZsozUa8h2QXdeOYyMDYpiHbt0wlc+fR3pFQs26EktAnw==}
->>>>>>> 837d120 (Bulk ElementAspect insert, update and delete (#9884))
 
   '@bentley/linear-referencing-schema@2.0.3':
     resolution: {integrity: sha512-2pFIEN4BS7alIDhGous6N2icKAS8ZhVBfoWB8WvSFaYnneGv5YwbbXl46qATDdPO5jUFezkW6uVxdpp1eOgUHQ==}
@@ -11518,11 +11508,7 @@ snapshots:
 
   '@bentley/icons-generic-webfont@1.0.34': {}
 
-<<<<<<< HEAD
   '@bentley/imodeljs-native@5.16.42': {}
-=======
-  '@bentley/imodeljs-native@5.17.6': {}
->>>>>>> 837d120 (Bulk ElementAspect insert, update and delete (#9884))
 
   '@bentley/linear-referencing-schema@2.0.3': {}
 

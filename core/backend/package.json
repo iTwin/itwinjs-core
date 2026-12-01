@@ -110,11 +110,7 @@
     "vite": "catalog:bundling"
   },
   "dependencies": {
-<<<<<<< HEAD
     "@bentley/imodeljs-native": "5.16.42",
-=======
-    "@bentley/imodeljs-native": "5.17.6",
->>>>>>> 837d120 (Bulk ElementAspect insert, update and delete (#9884))
     "@itwin/object-storage-azure": "catalog:imodels-clients",
     "@azure/storage-blob": "catalog:runtime",
     "form-data": "^4.0.6",
