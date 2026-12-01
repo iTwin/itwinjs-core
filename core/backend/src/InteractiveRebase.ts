@@ -333,7 +333,8 @@ export interface AppliedFix {
 export interface UniqueConstraintViolation {
   /**
    * The properties that are part of the UNIQUE constraint that is violated, as access strings into
-   * {@link conflictingInstance}, e.g. `code.value`.
+   * {@link conflictingInstance}, e.g. `code.value`. An indexed ECClassId is reported as `classFullName`;
+   * the class and id of an existing instance cannot be changed by constraint resolution.
    */
   uniqueConstraintProperties: string[];
 
@@ -405,19 +406,28 @@ export interface BrokenRelationship {
   stagedValue?: any;
 }
 
-/** The `conflictDetail` that native attaches to the error thrown by `insertInstance`/`updateInstance` when the
- * write failed with a UNIQUE constraint violation. SQLite only reports the first index it found to be violated,
- * so a single failed write describes at most one constraint.
- */
+interface UniqueIndexColumn {
+  id: Id64String;
+  accessString: string;
+  isCurrentTimestamp: boolean;
+}
+
+interface UniqueIndex {
+  key: string;
+  name: string;
+  tableId: Id64String;
+  columns: UniqueIndexColumn[];
+  classIds: Id64String[];
+}
+
 interface UniqueConstraintConflictDetail {
-  kind: "UniqueConstraint";
+  index: UniqueIndex;
   uniqueConstraintProperties: string[];
-  conflictingInstance?: RebaseConflictProperties;
+  conflictingInstance: RebaseConflictProperties;
 }
 
 interface ConstraintError extends Error {
   errorNumber: number;
-  conflictDetail?: UniqueConstraintConflictDetail;
 }
 
 function isConstraintError(error: unknown): error is ConstraintError {
@@ -555,6 +565,7 @@ interface PlannedDeletion {
 export class InteractiveRebase {
   private _db: BriefcaseDb;
   private _schemaView: SchemaView;
+  private readonly _uniqueIndexesByClass = new Map<string, UniqueIndex[]>();
   private _editTxn: EditTxn | undefined;
   private _txns: TxnProps[];
   private _groups: TxnRebaseGroup[];
@@ -1890,8 +1901,7 @@ export class InteractiveRebase {
    * conflict instead of letting the exception propagate, returning `undefined` in that case. When
    * oldProps is undefined (indicating an Insert), a UNIQUE/PRIMARYKEY failure is first checked against
    * an id collision with an existing row (recorded via [[RebaseConflictImpl.recordInsert]] and retried as
-   * an Update) before falling back to a UNIQUE constraint violation recorded via
-   * [[RebaseConflictImpl.recordUniqueConstraint]] built from the error's [[UniqueConstraintConflictDetail]];
+   * an Update) before diagnosing and recording UNIQUE constraint violations;
    * Update retries overlay only `propsToWrite` on the current row, preserving upstream-only changes.
    * The complete `newProps` snapshot is retained for conflict reporting.
    */
@@ -1910,9 +1920,19 @@ export class InteractiveRebase {
         return undefined;
       }
       const retryProps = { ...current, ...propsToWrite };
+      let unique: UniqueConstraintConflictDetail[];
+      try {
+        unique = this.findUniqueConstraintConflicts(retryProps, current);
+      } catch (error) {
+        throw new ReplayWriteError(error);
+      }
+      if (err.errorNumber !== DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY && unique.length === 0)
+        throw new ReplayWriteError(new Error(`Unable to diagnose unique constraint failure for ${classFullName} ${id}: ${err.message}`));
       const conflict = err.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY
         ? RebaseConflictImpl.recordForeignKeyConstraint(this, this._conflicts, instanceKey, oldProps, newProps, current, this.findBrokenRelationships(retryProps))
-        : RebaseConflictImpl.recordUniqueConstraint(this, this._conflicts, instanceKey, oldProps, newProps, current, err.conflictDetail);
+        : RebaseConflictImpl.recordUniqueConstraint(this, this._conflicts, instanceKey, oldProps, newProps, current, unique[0]);
+      for (const detail of unique)
+        conflict.upsertUniqueConstraintViolation(detail);
       this.writeConstraintChange(conflict, retryProps, current, true, err, true);
       return undefined;
     }
@@ -1931,6 +1951,29 @@ export class InteractiveRebase {
     try {
       while (true) {
         if (error !== undefined) {
+          const unique = error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY || error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_UNIQUE || error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_PRIMARYKEY
+            ? this.findUniqueConstraintConflicts(props, current) : [];
+          for (const detail of unique)
+            conflict.upsertUniqueConstraintViolation(detail);
+          if (error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_UNIQUE || error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_PRIMARYKEY) {
+            if (unique.length === 0)
+              throw duringReplay ? new ReplayWriteError(new Error(`Unable to diagnose unique constraint failure: ${error.message}`)) : error;
+          }
+          if (automatic) {
+            let failed = false;
+            for (const detail of unique) {
+              if (this.findUniqueIndexConflict(props, detail.index, current) === undefined)
+                continue;
+              const fix = this.fixUniqueConstraintViolation(props, detail, current);
+              if (fix === undefined) {
+                failed = true;
+                break;
+              }
+              props = fix.props;
+            }
+            if (failed)
+              break;
+          }
           if (error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY) {
             const broken = this.findBrokenRelationships(props);
             if (broken.length === 0)
@@ -1943,13 +1986,8 @@ export class InteractiveRebase {
               break;
             props = fallback;
           } else if (error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_UNIQUE || error.errorNumber === DbResult.BE_SQLITE_CONSTRAINT_PRIMARYKEY) {
-            conflict.upsertUniqueConstraintViolation(error.conflictDetail);
             if (!automatic)
               break;
-            const fix = this.fixUniqueConstraintViolation(props, error.conflictDetail?.uniqueConstraintProperties, current);
-            if (fix === undefined)
-              break;
-            props = fix.props;
           } else {
             if (automatic)
               throw duringReplay ? new ReplayWriteError(error) : error;
@@ -1971,10 +2009,8 @@ export class InteractiveRebase {
         }
       }
     } catch (err) {
-      if (!(err instanceof ReplayWriteError))
-        throw err;
       refreshConstraintValues();
-      throw err;
+      throw duringReplay && !(err instanceof ReplayWriteError) ? new ReplayWriteError(err) : err;
     }
     refreshConstraintValues();
     return applied;
@@ -1994,10 +2030,8 @@ export class InteractiveRebase {
   /** Finds non-colliding values for `uniqueConstraintProperties`, returning `props` with the substitutions
    * applied. Returns `undefined` if no fallback could be found.
    */
-  private fixUniqueConstraintViolation(props: RebaseConflictProperties, uniqueConstraintProperties: string[] | undefined, current?: RebaseConflictProperties): UniqueConstraintFix | undefined {
-    if (uniqueConstraintProperties === undefined || uniqueConstraintProperties.length === 0)
-      return undefined;
-
+  private fixUniqueConstraintViolation(props: RebaseConflictProperties, detail: UniqueConstraintConflictDetail, current?: RebaseConflictProperties): UniqueConstraintFix | undefined {
+    const uniqueConstraintProperties = detail.uniqueConstraintProperties;
     const classFullName = props.classFullName;
     if (typeof classFullName !== "string")
       return undefined;
@@ -2006,13 +2040,10 @@ export class InteractiveRebase {
       const property = resolveSchemaViewProperty(this._schemaView, classFullName, accessString);
       return property !== undefined && !property.isArray();
     });
-    if (supportedProperties.length !== uniqueConstraintProperties.length)
-      return undefined;
-
     const tryValue = (accessString: string, value: any): UniqueConstraintFix | undefined => {
       const fixedProps = { ...props };
       setPropertyValue(fixedProps, accessString, value);
-      return this.hasUniqueConstraintConflict(fixedProps, uniqueConstraintProperties, current?.id) ? undefined : { props: fixedProps };
+      return this.findUniqueIndexConflict(fixedProps, detail.index, current) !== undefined ? undefined : { props: fixedProps };
     };
     const stringProperty = supportedProperties.find((accessString) => {
       const property = resolveSchemaViewProperty(this._schemaView, classFullName, accessString);
@@ -2051,9 +2082,9 @@ export class InteractiveRebase {
     }
     if (current !== undefined) {
       const fixedProps = { ...props };
-      for (const property of uniqueConstraintProperties)
+      for (const property of supportedProperties)
         setPropertyValue(fixedProps, property, getPropertyValue(current, property) ?? null);
-      if (!this.hasUniqueConstraintConflict(fixedProps, uniqueConstraintProperties, current.id))
+      if (this.findUniqueIndexConflict(fixedProps, detail.index, current) === undefined)
         return { props: fixedProps };
     }
     return undefined;
@@ -2102,63 +2133,255 @@ export class InteractiveRebase {
     return resolveSchemaViewProperty(this._schemaView, classFullName, accessString)?.isNavigation() === true;
   }
 
-  private hasUniqueConstraintConflict(props: RebaseConflictProperties, uniqueConstraintProperties: string[], excludeId?: Id64String): boolean {
-    const classFullName = props.classFullName;
-    if (typeof classFullName !== "string")
-      return true;
+  private getUniqueIndexes(classFullName: string): UniqueIndex[] {
+    const cached = this._uniqueIndexesByClass.get(classFullName);
+    if (cached !== undefined)
+      return cached;
 
-    const predicates: string[] = [];
-    const binder = new QueryBinder();
-    let parameterIndex = 0;
-    for (const accessString of uniqueConstraintProperties) {
-      const property = resolveSchemaViewProperty(this._schemaView, classFullName, accessString);
-      if (property === undefined || property.isArray())
-        return true;
-
-      const instanceAccessString = property.isNavigation() && !accessString.endsWith(".id") ? `${accessString}.id` : accessString;
-      const value = getPropertyValue(props, instanceAccessString);
-      if (value === undefined || value === null) {
-        // SQLite UNIQUE indexes permit multiple nulls, including in composite constraints.
-        return false;
-      } else {
-        predicates.push(`${instanceAccessString} = ?`);
-        ++parameterIndex;
-        if (property.isNavigation()) {
-          binder.bindId(parameterIndex, value);
-          continue;
+    const schemaClass = this._schemaView.findClass(classFullName);
+    if (schemaClass === undefined)
+      throw new Error(`Cannot determine unique indexes: class ${classFullName} is not in the schema view`);
+    const classId = Id64.fromLocalAndBriefcaseIds(schemaClass.ecInstanceId, 0);
+    const indexes = new Map<string, { name: string, tableId: Id64String, columns: Array<{ id: Id64String, accessString?: string, isCurrentTimestamp: boolean }> }>();
+    this._db.withPreparedSqliteStatement(
+      `SELECT i.Id, i.Name, i.TableId, ic.ColumnId, pp.AccessString, COALESCE(c.DefaultConstraint = 'julianday(''now'')', 0)
+       FROM ec_Index i JOIN ec_cache_ClassHasTables ct ON ct.TableId=i.TableId AND ct.ClassId=?
+       JOIN ec_IndexColumn ic ON ic.IndexId=i.Id
+       JOIN ec_Column c ON c.Id=ic.ColumnId
+       LEFT JOIN ec_PropertyMap pm ON pm.ClassId=ct.ClassId AND pm.ColumnId=ic.ColumnId
+       LEFT JOIN ec_PropertyPath pp ON pp.Id=pm.PropertyPathId
+       WHERE i.IsUnique=1 ORDER BY i.Id, ic.Ordinal`,
+      (stmt) => {
+        stmt.bindId(1, classId);
+         let status: DbResult;
+         while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
+          const id = stmt.getValueId(0);
+          let index = indexes.get(id);
+          if (index === undefined) {
+            index = { name: stmt.getValueString(1), tableId: stmt.getValueId(2), columns: [] };
+            indexes.set(id, index);
+          }
+          const columnId = stmt.getValueId(3);
+          const accessString = stmt.isValueNull(4) ? undefined : stmt.getValueString(4);
+          const isCurrentTimestamp = stmt.getValueInteger(5) !== 0;
+          const existing = index.columns.find((column) => column.id === columnId);
+          if (existing === undefined)
+            index.columns.push({ id: columnId, accessString, isCurrentTimestamp });
+          else if (existing.accessString !== accessString)
+            throw new Error(`Ambiguous property mapping for index ${index.name}, column ${columnId}`);
         }
-        if (!property.isPrimitive())
-          return true;
-        if (property.primitiveType === SchemaViewPrimitiveType.Binary && property.extendedTypeName === "BeGuid")
-          binder.bindString(parameterIndex, value);
-        else if (property.primitiveType === SchemaViewPrimitiveType.String || property.primitiveType === SchemaViewPrimitiveType.DateTime)
-          binder.bindString(parameterIndex, value);
-        else if (property.primitiveType === SchemaViewPrimitiveType.Integer)
-          binder.bindInt(parameterIndex, value);
-        else if (property.primitiveType === SchemaViewPrimitiveType.Long)
-          binder.bindLong(parameterIndex, value);
-        else if (property.primitiveType === SchemaViewPrimitiveType.Double)
-          binder.bindDouble(parameterIndex, value);
-        else if (property.primitiveType === SchemaViewPrimitiveType.Boolean)
-          binder.bindBoolean(parameterIndex, value);
-        else
-          return true;
-      }
-    }
+        if (status !== DbResult.BE_SQLITE_DONE)
+          throw new IModelError(status, `Failed to discover unique indexes for ${classFullName}`);
+      },
+    );
 
-    if (excludeId !== undefined) {
-      predicates.push("ECInstanceId <> ?");
-      binder.bindId(++parameterIndex, excludeId);
-    }
+    const result: UniqueIndex[] = [];
+    const addIndex = (name: string, tableId: Id64String, columns: Array<{ id: Id64String, accessString?: string, isCurrentTimestamp: boolean }>, classIds: Id64String[]) => {
+      if (!classIds.includes(classId))
+        return;
+      const mappedColumns: UniqueIndexColumn[] = columns.map((column) => {
+        if (column.accessString === undefined)
+          throw new Error(`Cannot map column ${column.id} of unique index ${name} to ${classFullName}`);
+        return { id: column.id, accessString: column.accessString, isCurrentTimestamp: column.isCurrentTimestamp };
+      });
+      const key = `${tableId}:${mappedColumns.map((column) => column.id).sort().join(",")}:${[...classIds].sort().join(",")}`;
+      if (!result.some((index) => index.key === key))
+        result.push({ key, name, tableId, columns: mappedColumns, classIds });
+    };
+    for (const index of indexes.values())
+      addIndex(index.name, index.tableId, index.columns, this._db[_nativeDb].getUniqueIndexClassScope(index.name));
 
-    let constraintClass = this._schemaView.findClass(classFullName);
-    while (constraintClass?.baseClass !== undefined) {
-      const base = constraintClass.baseClass;
-      if (!uniqueConstraintProperties.every((accessString) => resolveSchemaViewProperty(this._schemaView, base.fullName, accessString) !== undefined))
+    this._db.withPreparedSqliteStatement(
+      `SELECT c.Id, c.TableId, pp.AccessString, COALESCE(c.DefaultConstraint = 'julianday(''now'')', 0)
+       FROM ec_Column c JOIN ec_cache_ClassHasTables ct ON ct.TableId=c.TableId AND ct.ClassId=?
+       LEFT JOIN ec_PropertyMap pm ON pm.ClassId=ct.ClassId AND pm.ColumnId=c.Id
+       LEFT JOIN ec_PropertyPath pp ON pp.Id=pm.PropertyPathId
+       WHERE c.UniqueConstraint=1`,
+      (stmt) => {
+        stmt.bindId(1, classId);
+         let status: DbResult;
+         while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
+          const columnId = stmt.getValueId(0);
+          const tableId = stmt.getValueId(1);
+          const accessString = stmt.isValueNull(2) ? undefined : stmt.getValueString(2);
+          const isCurrentTimestamp = stmt.getValueInteger(3) !== 0;
+          const classIds = this._db.withPreparedSqliteStatement(
+            "SELECT ClassId FROM ec_cache_ClassHasTables WHERE TableId=?",
+            (classStmt) => {
+              const ids: Id64String[] = [];
+              classStmt.bindId(1, tableId);
+              let classStatus: DbResult;
+              while ((classStatus = classStmt.step()) === DbResult.BE_SQLITE_ROW)
+                ids.push(classStmt.getValueId(0));
+              if (classStatus !== DbResult.BE_SQLITE_DONE)
+                throw new IModelError(classStatus, `Failed to determine class scope of column ${columnId}`);
+              return ids;
+            },
+          );
+          addIndex(`column ${columnId}`, tableId, [{ id: columnId, accessString, isCurrentTimestamp }], classIds);
+        }
+        if (status !== DbResult.BE_SQLITE_DONE)
+          throw new IModelError(status, `Failed to discover unique columns for ${classFullName}`);
+      },
+    );
+    this._uniqueIndexesByClass.set(classFullName, result);
+    return result;
+  }
+
+  private indexColumnMappings(classId: Id64String, index: UniqueIndex): Map<Id64String, string> {
+    const mappings = new Map<Id64String, string>();
+    this._db.withPreparedSqliteStatement(
+      `SELECT pm.ColumnId, pp.AccessString FROM ec_PropertyMap pm
+       JOIN ec_PropertyPath pp ON pp.Id=pm.PropertyPathId WHERE pm.ClassId=? AND pm.ColumnId IN (${index.columns.map(() => "?").join(",")})`,
+      (stmt) => {
+        stmt.bindId(1, classId);
+        index.columns.forEach((column, i) => stmt.bindId(i + 2, column.id));
+        let status: DbResult;
+        while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
+          const columnId = stmt.getValueId(0);
+          const path = stmt.getValueString(1);
+          const existing = mappings.get(columnId);
+          if (existing !== undefined && existing !== path)
+            throw new Error(`Ambiguous property mapping for index ${index.name}, column ${columnId}`);
+          mappings.set(columnId, path);
+        }
+        if (status !== DbResult.BE_SQLITE_DONE)
+          throw new IModelError(status, `Failed to map columns for unique index ${index.name}`);
+      },
+    );
+    return mappings;
+  }
+
+  private findUniqueIndexConflict(props: RebaseConflictProperties, index: UniqueIndex, current?: RebaseConflictProperties): RebaseConflictProperties | undefined {
+    const schemaClass = this._schemaView.findClass(props.classFullName);
+    if (schemaClass === undefined)
+      throw new Error(`Cannot diagnose unique index ${index.name}: class ${props.classFullName} is not in the schema view`);
+    const nativeDb = this._db[_nativeDb];
+    const sourceClassId = Id64.fromLocalAndBriefcaseIds(schemaClass.ecInstanceId, 0);
+    const classIds = index.columns.some((column) => column.accessString === "ECClassId")
+      ? index.classIds.filter((id) => id === sourceClassId) : index.classIds;
+    const scope = classIds.map((id) => {
+      const name = nativeDb.classIdToName(id);
+      const candidate = name === undefined ? undefined : this._schemaView.findClass(name);
+      if (candidate === undefined)
+        throw new Error(`Cannot diagnose unique index ${index.name}: class ${id} is not in the schema view`);
+      return candidate;
+    });
+
+    const values = index.columns.map((column) => {
+      if (column.isCurrentTimestamp)
+        throw new Error(`Cannot diagnose database-generated timestamp in unique index ${index.name}: ${column.accessString}`);
+      const accessString = column.accessString === "ECClassId" ? "classFullName" : ECJsNames.toJsName(column.accessString);
+      const property = resolveSchemaViewProperty(this._schemaView, props.classFullName, accessString);
+      if (property?.isPrimitive() && (property.primitiveType === SchemaViewPrimitiveType.IGeometry || property.extendedTypeName === "GeometryStream"))
+        throw new Error(`Cannot diagnose geometry value in unique index ${index.name}: ${column.accessString}`);
+      const value = getPropertyValue(current !== undefined && property?.isReadOnly ? current : props, accessString);
+      if (value === undefined && (column.accessString.endsWith(".RelECClassId") || column.accessString === "SourceECClassId" || column.accessString === "TargetECClassId"))
+        throw new Error(`Cannot determine relationship class for unique index ${index.name}: ${column.accessString}`);
+      return value;
+    });
+    if (values.some((value) => value === undefined || value === null))
+      return undefined;
+
+    let commonClass: SchemaView.Class | undefined = schemaClass;
+    while (commonClass !== undefined) {
+      const id = Id64.fromLocalAndBriefcaseIds(commonClass.ecInstanceId, 0);
+      const mappings = this.indexColumnMappings(id, index);
+      const ancestor = commonClass;
+      if (scope.every((candidate) => candidate.is(ancestor))
+        && index.columns.every((column) => mappings.get(column.id) === column.accessString))
         break;
-      constraintClass = base;
+      commonClass = commonClass.baseClass;
     }
-    return this._db.withQueryReader(`SELECT ECInstanceId FROM ${constraintClass?.fullName ?? classFullName} WHERE ${predicates.join(" AND ")} LIMIT 1`, (reader) => reader.step(), binder);
+
+    const candidates = commonClass === undefined ? scope : [commonClass];
+    for (const candidate of candidates) {
+      const candidateId = Id64.fromLocalAndBriefcaseIds(candidate.ecInstanceId, 0);
+      const mappings = this.indexColumnMappings(candidateId, index);
+      const binder = new QueryBinder();
+      const predicates: string[] = [];
+      for (let i = 0; i < index.columns.length; i++) {
+        const source = index.columns[i].accessString;
+        const target = mappings.get(index.columns[i].id);
+        if (target === undefined)
+          throw new Error(`Cannot map column ${index.columns[i].id} of unique index ${index.name} to ${candidate.fullName}`);
+        const sourceProperty = resolveSchemaViewProperty(this._schemaView, props.classFullName, ECJsNames.toJsName(source));
+        const targetProperty = resolveSchemaViewProperty(this._schemaView, candidate.fullName, ECJsNames.toJsName(target));
+        const isSystemId = (path: string) => path === "ECInstanceId" || path === "ECClassId"
+          || path === "SourceECInstanceId" || path === "TargetECInstanceId" || path === "SourceECClassId" || path === "TargetECClassId";
+        const sourceIsId = isSystemId(source) || sourceProperty?.isNavigation() === true && (source.endsWith(".Id") || source.endsWith(".RelECClassId"));
+        const targetIsId = isSystemId(target) || targetProperty?.isNavigation() === true && (target.endsWith(".Id") || target.endsWith(".RelECClassId"));
+        if (sourceIsId !== targetIsId || !sourceIsId && (sourceProperty === undefined || targetProperty === undefined
+          || !sourceProperty.isPrimitive() || !targetProperty.isPrimitive()
+          || sourceProperty.primitiveType !== targetProperty.primitiveType
+          || sourceProperty.extendedTypeName !== targetProperty.extendedTypeName))
+          throw new Error(`Incompatible property mappings for index ${index.name}: ${source} and ${target}`);
+
+        predicates.push(`${target.split(".").map((token) => `[${token}]`).join(".")} = ?`);
+        const bindingIndex = i + 1;
+        const value = values[i];
+        if (sourceIsId) {
+          const isClassId = source === "ECClassId" || source === "SourceECClassId" || source === "TargetECClassId" || source.endsWith(".RelECClassId");
+          const id = isClassId && !Id64.isValidId64(value) ? nativeDb.classNameToId(value) : value;
+          if (typeof id !== "string" || !Id64.isValidId64(id))
+            throw new Error(`Invalid identifier for index ${index.name}: ${source}`);
+          binder.bindId(bindingIndex, id);
+        } else if (sourceProperty?.isPrimitive()) {
+          const type = sourceProperty.primitiveType;
+          if ((type === SchemaViewPrimitiveType.Point2d || type === SchemaViewPrimitiveType.Point3d) && typeof value === "number")
+            binder.bindDouble(bindingIndex, value);
+          else if (type === SchemaViewPrimitiveType.Binary && value instanceof Uint8Array)
+            binder.bindBlob(bindingIndex, value);
+          else if ((type === SchemaViewPrimitiveType.String || type === SchemaViewPrimitiveType.DateTime
+            || type === SchemaViewPrimitiveType.Binary && sourceProperty.extendedTypeName === "BeGuid") && typeof value === "string")
+            binder.bindString(bindingIndex, value);
+          else if (type === SchemaViewPrimitiveType.Integer && typeof value === "number")
+            binder.bindInt(bindingIndex, value);
+          else if (type === SchemaViewPrimitiveType.Long && typeof value === "number")
+            binder.bindLong(bindingIndex, value);
+          else if (type === SchemaViewPrimitiveType.Double && typeof value === "number")
+            binder.bindDouble(bindingIndex, value);
+          else if (type === SchemaViewPrimitiveType.Boolean && typeof value === "boolean")
+            binder.bindBoolean(bindingIndex, value);
+          else
+            throw new Error(`Unsupported value for unique index ${index.name}: ${source}`);
+        }
+      }
+      let parameter = index.columns.length;
+      if (current !== undefined) {
+        predicates.push("ECInstanceId <> ?");
+        binder.bindId(++parameter, current.id);
+      }
+      if (commonClass !== undefined) {
+        predicates.push("InVirtualSet(?, ECClassId)");
+        binder.bindIdSet(++parameter, index.classIds);
+      }
+      const result = this._db.withQueryReader(
+        `SELECT ECInstanceId, ec_classname(ECClassId, 's:c') FROM ${commonClass === undefined ? "ONLY " : ""}${candidate.fullName} WHERE ${predicates.join(" AND ")} LIMIT 1`,
+        (reader) => reader.step() ? { id: reader.current[0] as Id64String, classFullName: reader.current[1] as string } : undefined,
+        binder,
+      );
+      if (result !== undefined)
+        return this.readCurrentInstance(result.id, result.classFullName);
+    }
+    return undefined;
+  }
+
+  private findUniqueConstraintConflicts(props: RebaseConflictProperties, current?: RebaseConflictProperties): UniqueConstraintConflictDetail[] {
+    const details: UniqueConstraintConflictDetail[] = [];
+    for (const index of this.getUniqueIndexes(props.classFullName)) {
+      const conflictingInstance = this.findUniqueIndexConflict(props, index, current);
+      if (conflictingInstance === undefined)
+        continue;
+      const uniqueConstraintProperties: string[] = [];
+      for (const column of index.columns) {
+        const property = column.accessString === "ECClassId" ? "classFullName" : ECJsNames.toJsName(column.accessString.split(".")[0]);
+        if (!uniqueConstraintProperties.includes(property))
+          uniqueConstraintProperties.push(property);
+      }
+      details.push({ index, uniqueConstraintProperties, conflictingInstance });
+    }
+    return details;
   }
 
   private readCurrentInstance(id: Id64String, classFullName: string): RebaseConflictProperties {
@@ -2497,7 +2720,7 @@ function setPropertyValue(props: RebaseConflictProperties, accessString: string,
   target[tokens[tokens.length - 1]] = value;
 }
 
-/** Appends the properties reported by native, translated from ECSql instance access strings (e.g. `codeSpec.id`)
+/** Appends the properties translated from ECSql instance access strings (e.g. `codeSpec.id`)
  * to the access strings by which the same values are identified in the deserialized props (e.g. `code.spec`).
  * Several instance properties can map onto a single props property, so duplicates are discarded.
  */
@@ -2744,7 +2967,7 @@ class RebaseConflictImpl implements RebaseConflict {
   }
 
   /** Our change (insert or update) violated a UNIQUE constraint against some other, unrelated instance. */
-  public static recordUniqueConstraint(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, original: RebaseConflictProperties | undefined, ours: RebaseConflictProperties, theirs: RebaseConflictProperties | undefined, detail?: UniqueConstraintConflictDetail): RebaseConflictImpl {
+  public static recordUniqueConstraint(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, original: RebaseConflictProperties | undefined, ours: RebaseConflictProperties, theirs: RebaseConflictProperties | undefined, detail: UniqueConstraintConflictDetail): RebaseConflictImpl {
     const instanceId = ours.id ?? original?.id;
     const classFullName = ours.classFullName ?? original?.classFullName;
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, instanceId, classFullName);
@@ -2865,26 +3088,22 @@ class RebaseConflictImpl implements RebaseConflict {
    * been violated for this instance. Re-violating an already-recorded constraint refreshes the existing entry
    * rather than appending, since {@link uniqueConstraintViolations} describes the instance's current state.
    */
-  public upsertUniqueConstraintViolation(detail: UniqueConstraintConflictDetail | undefined): UniqueConstraintViolation {
+  public upsertUniqueConstraintViolation(detail: UniqueConstraintConflictDetail): UniqueConstraintViolation {
     const classDef = this._rebase.getConflictClass(this.classFullName);
 
     const uniqueConstraintProperties: string[] = [];
-    if (detail !== undefined) {
-      addPropsAccessStrings(uniqueConstraintProperties, classDef, detail.uniqueConstraintProperties);
-    }
-    // An empty list means native could not map the violated index back to EC properties. Surface the conflict anyway.
+    addPropsAccessStrings(uniqueConstraintProperties, classDef, detail.uniqueConstraintProperties);
 
     const existing = this.uniqueConstraintViolations.find((other) =>
-      other.uniqueConstraintProperties.length === uniqueConstraintProperties.length &&
-      other.uniqueConstraintProperties.every((prop, i) => prop === uniqueConstraintProperties[i])) as UniqueConstraintViolationImpl | undefined;
+      other instanceof UniqueConstraintViolationImpl && other.indexKey === detail.index.key) as UniqueConstraintViolationImpl | undefined;
 
-    const conflictingInstanceRaw = detail?.conflictingInstance ?? {};
+    const conflictingInstanceRaw = detail.conflictingInstance;
     if (existing !== undefined) {
       existing.setRaw(conflictingInstanceRaw);
       return existing;
     }
 
-    const violation = new UniqueConstraintViolationImpl(this._rebase, this.classFullName, uniqueConstraintProperties, conflictingInstanceRaw);
+    const violation = new UniqueConstraintViolationImpl(this._rebase, detail.index.key, uniqueConstraintProperties, conflictingInstanceRaw);
     this.uniqueConstraintViolations.push(violation);
     return violation;
   }
@@ -2915,6 +3134,12 @@ class RebaseConflictImpl implements RebaseConflict {
       InteractiveRebaseError.throwError("not-conflicting-property", "The UNIQUE constraint is not a violation for this conflict");
     if (!Array.isArray(values) || values.length === 0 || values.length !== violation.uniqueConstraintProperties.length || Array.from(values).some((value) => value === undefined))
       InteractiveRebaseError.throwError("invalid-constraint-values", "Supply a value (or null) for every property in the UNIQUE constraint");
+    const classIndex = violation.uniqueConstraintProperties.indexOf("classFullName");
+    if (classIndex >= 0 && (typeof values[classIndex] !== "string" || values[classIndex].toLowerCase() !== this.classFullName.toLowerCase()))
+      InteractiveRebaseError.throwError("invalid-constraint-values", "The class of an instance cannot be changed");
+    const idIndex = violation.uniqueConstraintProperties.indexOf("id");
+    if (idIndex >= 0 && values[idIndex] !== this.id)
+      InteractiveRebaseError.throwError("invalid-constraint-values", "The id of an instance cannot be changed");
     this._rebase.resolveConstraint(this, () => { violation.stagedValue = [...values]; });
   }
 
@@ -2948,13 +3173,13 @@ class UniqueConstraintViolationImpl implements UniqueConstraintViolation {
   }
   private _conflictingInstance: RebaseConflictProperties;
 
-  public constructor(private readonly _rebase: InteractiveRebase, private readonly _classFullName: string, uniqueConstraintProperties: string[], conflictingInstance: RebaseConflictProperties) {
+  public constructor(private readonly _rebase: InteractiveRebase, public readonly indexKey: string, uniqueConstraintProperties: string[], conflictingInstance: RebaseConflictProperties) {
     this.uniqueConstraintProperties = uniqueConstraintProperties;
     this._conflictingInstance = conflictingInstance;
   }
 
   public get conflictingInstance(): RebaseConflictProperties {
-    return this._rebase.getConflictClass(this._classFullName).deserialize({ row: this._conflictingInstance, iModel: this._rebase.iModel });
+    return this._rebase.getConflictClass(this._conflictingInstance.classFullName).deserialize({ row: this._conflictingInstance, iModel: this._rebase.iModel });
   }
 
   /** Updates the raw conflicting-instance row when this same constraint is re-violated (see

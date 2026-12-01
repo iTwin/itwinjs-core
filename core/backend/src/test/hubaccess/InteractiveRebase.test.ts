@@ -10,7 +10,7 @@ import { KnownTestLocations } from "../KnownTestLocations";
 import { HubWrappers, IModelTestUtils } from "../IModelTestUtils";
 import { withEditTxn } from "../TestEditTxn";
 import { Base64EncodedString, Code, CodeScopeSpec, ElementAspectProps, ElementProps, GeometricElement2dProps, GeometryStreamBuilder, IModel, QueryBinder, RelatedElementProps, SubCategoryAppearance, TypeDefinitionElementProps } from "@itwin/core-common";
-import { BriefcaseDb, ChannelControl, DocumentListModel, Drawing, DrawingCategory, DrawingModel, EditTxn, ElementOwnsChildElements, GenericGraphicalType2d } from "../../core-backend";
+import { BriefcaseDb, ChannelControl, DocumentListModel, Drawing, DrawingCategory, DrawingModel, EditTxn, ElementGroupsMembersProps, ElementOwnsChildElements, GenericGraphicalType2d } from "../../core-backend";
 import type { RebaseConflict } from "../../InteractiveRebase";
 import { InteractiveRebaseError } from "../../InteractiveRebase";
 import { _nativeDb } from "../../internal/Symbols";
@@ -860,6 +860,63 @@ describe("InteractiveRebase", () => {
     const localElementUpdated = briefcase2.elements.getElementProps<SomeGraphicalElementProps>(localId);
     chai.expect(localElementUpdated.federationGuid).to.equal(newGuid);
     chai.expect(conflict.ours!.federationGuid).not.to.equal(newGuid);
+  });
+
+  it("reports all unique collisions before applying substitutions", async () => {
+    const guid = Guid.createValue();
+    const code = new Code({ spec: IModel.dictionaryId, scope: IModel.dictionaryId, value: "Mixed Case" });
+    const [codeId, guidId] = await withEditTxn(briefcase1, async (txn) => {
+      const base = { classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId, foo: "Theirs", somePoint: new Point2d(1, 2) };
+      return [
+        txn.insertElement({ ...base, code }),
+        txn.insertElement({ ...base, code: Code.createEmpty(), federationGuid: guid }),
+      ];
+    });
+    const localId = await withEditTxn(briefcase2, async (txn) => txn.insertElement({
+      classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId,
+      foo: "Ours", somePoint: new Point2d(3, 4), code: { ...code, value: "mixed case" }, federationGuid: guid,
+    } as SomeGraphicalElementProps));
+    await briefcase1.pushChanges({ description: "Insert both conflicting identities" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts).to.have.length(1);
+    const violations = interactive.conflicts[0].uniqueConstraintViolations;
+    chai.expect(violations).to.have.length(2);
+    const codeViolation = violations.find((violation) => violation.uniqueConstraintProperties.includes("code.value"));
+    const guidViolation = violations.find((violation) => violation.uniqueConstraintProperties.includes("federationGuid"));
+    chai.expect(codeViolation?.conflictingInstance.id).to.equal(codeId);
+    chai.expect(guidViolation?.conflictingInstance.id).to.equal(guidId);
+    const local = briefcase2.elements.getElementProps<SomeGraphicalElementProps>(localId);
+    chai.expect(local.code.value).to.equal("mixed case (Conflict)");
+    chai.expect(local.federationGuid).not.to.equal(guid);
+  });
+
+  it("uses unchanged composite key properties when diagnosing an update", async () => {
+    const originalCode = new Code({ spec: IModel.dictionaryId, scope: IModel.dictionaryId, value: "Original" });
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement({ id, code: originalCode }));
+    await briefcase1.pushChanges({ description: "Set original code" });
+    await briefcase2.pullChanges();
+
+    const conflictingCode = new Code({ ...originalCode, value: "Taken" });
+    const conflictingElement = {
+      classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId,
+      foo: "Theirs", somePoint: new Point2d(1, 2), code: conflictingCode,
+    };
+    const existingId = await withEditTxn(briefcase1, async (txn) => txn.insertElement(conflictingElement));
+    await withEditTxn(briefcase2, async (txn) => txn.updateElement({ id, code: conflictingCode }));
+    await briefcase1.pushChanges({ description: "Insert conflicting code" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === id);
+    chai.expect(conflict?.uniqueConstraintViolations).to.have.length(1);
+    chai.expect(conflict!.uniqueConstraintViolations[0].conflictingInstance.id).to.equal(existingId);
+    chai.expect(briefcase2.elements.getElementProps(id).code.value).to.equal("Taken (Conflict)");
   });
 
   it("Update triggers UNIQUE constraint violation with their inserted element", async () => {
@@ -3905,6 +3962,26 @@ describe("InteractiveRebase deletion replay", () => {
     briefcase1 = await HubWrappers.downloadAndOpenBriefcase({ accessToken: "user1", iTwinId: HubMock.iTwinId, iModelId });
     briefcase1.channels.addAllowedChannel(ChannelControl.sharedChannelName);
     await withEditTxn(briefcase1, async (txn) => {
+      await txn.iModel.importSchemaStrings([`
+        <ECSchema schemaName="RebaseLinkTest" alias="rlt" version="01.00.00" xmlns="http://www.bentley.com/schemas/Bentley.ECXML.3.2">
+          <ECSchemaReference name="BisCore" version="01.00.00" alias="bis"/>
+          <ECSchemaReference name="ECDbMap" version="02.00.04" alias="ecdbmap"/>
+          <ECRelationshipClass typeName="UniqueLinks" strength="referencing" modifier="None">
+            <BaseClass>bis:ElementRefersToElements</BaseClass>
+            <ECCustomAttributes>
+              <DbIndexList xmlns="ECDbMap.02.00.04"><Indexes><DbIndex>
+                <Name>uix_rebase_unique_links</Name><IsUnique>true</IsUnique>
+                <Properties><string>SourceECInstanceId</string><string>TargetECInstanceId</string></Properties>
+              </DbIndex><DbIndex>
+                <Name>uix_rebase_unique_link_code</Name><IsUnique>true</IsUnique>
+                <Properties><string>SourceECInstanceId</string><string>OptionalCode</string></Properties>
+              </DbIndex></Indexes></DbIndexList>
+            </ECCustomAttributes>
+            <Source multiplicity="(0..*)" roleLabel="refers to" polymorphic="true"><Class class="bis:Element"/></Source>
+            <Target multiplicity="(0..*)" roleLabel="is referred to by" polymorphic="true"><Class class="bis:Element"/></Target>
+            <ECProperty propertyName="OptionalCode" typeName="string"/>
+          </ECRelationshipClass>
+        </ECSchema>`]);
       drawingModelId = IModelTestUtils.createAndInsertDrawingPartitionAndModel(txn, Code.createEmpty(), true)[1];
       drawingCategoryId = DrawingCategory.insert(txn, IModel.dictionaryId, "DeletionReplayCategory", new SubCategoryAppearance());
     });
@@ -4453,6 +4530,72 @@ describe("InteractiveRebase deletion replay", () => {
     txn.insertRelationship({ classFullName: groupsMembersClassFullName, sourceId, targetId });
   const linkTableRelationshipExists = (id: Id64String) => briefcase2.withQueryReader(
     "SELECT 1 FROM BisCore.ElementRefersToElements WHERE ECInstanceId = ?", (reader) => reader.step(), new QueryBinder().bindId(1, id));
+
+  it("reports the collision within the relationship index's class scope", async () => {
+    const [sourceId, targetId] = await withEditTxn(briefcase1, async (txn) => [insertGraphic(txn, "source"), insertGraphic(txn, "target")]);
+    await briefcase1.pushChanges({ description: "Insert endpoints" });
+    await briefcase2.pullChanges();
+
+    const existingId = await withEditTxn(briefcase1, async (txn) => {
+      txn.updateElement({ id: sourceId, userLabel: "theirs" });
+      txn.insertRelationship({ classFullName: "BisCore:ElementHasLinks", sourceId, targetId });
+      return txn.insertRelationship({ classFullName: groupsMembersClassFullName, sourceId, targetId, memberPriority: 1 } as ElementGroupsMembersProps);
+    });
+    const localId = await withEditTxn(briefcase2, async (txn) => {
+      txn.updateElement({ id: sourceId, userLabel: "ours" });
+      return txn.insertRelationship({ classFullName: groupsMembersClassFullName, sourceId, targetId, memberPriority: 1 } as ElementGroupsMembersProps);
+    });
+    await briefcase1.pushChanges({ description: "Insert relationships" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    interactive.groupAllTxns();
+    chai.expect(linkTableRelationshipExists(existingId), `upstream relationship ${existingId}`).to.be.true;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === localId);
+    chai.expect(conflict).not.to.be.undefined;
+    chai.expect(conflict!.uniqueConstraintViolations).to.have.length(1);
+    const violation = conflict!.uniqueConstraintViolations[0];
+    chai.expect(violation.uniqueConstraintProperties).to.deep.equal(["sourceId", "targetId", "classFullName", "memberPriority"]);
+    chai.expect(violation.conflictingInstance.id).to.equal(existingId);
+    chai.expect(violation.conflictingInstance.classFullName).to.equal(groupsMembersClassFullName);
+    chai.expect(() => conflict!.resolveUniqueConstraintViolation(violation, [sourceId, targetId, "BisCore:ElementHasLinks", 2]))
+      .to.throw("The class of an instance cannot be changed");
+  });
+
+  it("uses the effective scope of a class-filtered relationship index", async () => {
+    const [sourceId, targetId, otherTargetId] = await withEditTxn(briefcase1, async (txn) => [
+      insertGraphic(txn, "source"), insertGraphic(txn, "target"), insertGraphic(txn, "other target"),
+    ]);
+    await briefcase1.pushChanges({ description: "Insert endpoints" });
+    await briefcase2.pullChanges();
+    const relationship = { classFullName: "RebaseLinkTest:UniqueLinks", sourceId, targetId };
+    const existingId = await withEditTxn(briefcase1, async (txn) => {
+      txn.updateElement({ id: sourceId, userLabel: "theirs" });
+      txn.insertRelationship({ classFullName: "BisCore:ElementHasLinks", sourceId, targetId });
+      txn.insertRelationship({ ...relationship, targetId: otherTargetId });
+      return txn.insertRelationship({ ...relationship });
+    });
+    const localId = await withEditTxn(briefcase2, async (txn) => {
+      txn.updateElement({ id: sourceId, userLabel: "ours" });
+      return txn.insertRelationship({ ...relationship });
+    });
+    await briefcase1.pushChanges({ description: "Insert scoped relationships" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    interactive.groupAllTxns();
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === localId);
+    chai.expect(conflict).not.to.be.undefined;
+    chai.expect(conflict!.uniqueConstraintViolations).to.have.length(1);
+    const violation = conflict!.uniqueConstraintViolations[0];
+    chai.expect(violation.uniqueConstraintProperties).to.deep.equal(["sourceId", "targetId"]);
+    chai.expect(violation.conflictingInstance.id).to.equal(existingId);
+    chai.expect(violation.conflictingInstance.classFullName).to.equal(relationship.classFullName);
+  });
 
   // Upstream relates A to X through a link-table relationship; we delete A, as the relationship's source or target.
   const replayDeletionOfLinkTableEndpoint = async (aIsSource: boolean) => {
