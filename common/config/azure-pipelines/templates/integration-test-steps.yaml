@@ -5,7 +5,7 @@ parameters:
   # Controls which Core full-stack integration suites run:
   #   full        - Chrome and Electron suites, including graphics-heavy (#graphics) tests.
   #   no-graphics - Chrome and Electron suites, excluding #graphics-tagged suites.
-  #   graphics    - Only #graphics-tagged suites, in Chrome and Electron; build/rebundle
+  #   graphics    - Only #graphics-tagged suites, in Chrome (they are Chrome-only); build/rebundle
   #                 only Core full-stack tests and omit secrets and unrelated suites.
   #   node-compat - Chrome suite only, excluding #graphics-tagged suites. Retains the
   #                 cross-layer contracts that exercise the host Node backend (remote iModel
@@ -303,12 +303,11 @@ steps:
         condition: succeededOrFailed()
 
   - ${{ if eq(parameters.coreFullStackTests, 'graphics') }}:
-      - ${{ each runner in split('chrome,electron', ',') }}:
-          - task: PublishTestResults@2
-            displayName: "Publish Core Graphics Integration Test Results (${{ runner }})"
-            inputs:
-              testResultsFiles: "full-stack-tests/core/lib/test/junit_results_graphics_${{ runner }}.xml"
-              testRunTitle: "Core - Graphics Integration Tests (${{ runner }}) - $(Agent.OS) - $(System.JobName) - ${{ parameters.nodeVersion }}"
-              failTaskOnFailedTests: true
-              failTaskOnMissingResultsFile: true
-            condition: succeededOrFailed()
+      - task: PublishTestResults@2
+        displayName: "Publish Core Graphics Integration Test Results (chrome)"
+        inputs:
+          testResultsFiles: "full-stack-tests/core/lib/test/junit_results_graphics_chrome.xml"
+          testRunTitle: "Core - Graphics Integration Tests (chrome) - $(Agent.OS) - $(System.JobName) - ${{ parameters.nodeVersion }}"
+          failTaskOnFailedTests: true
+          failTaskOnMissingResultsFile: true
+        condition: succeededOrFailed()
