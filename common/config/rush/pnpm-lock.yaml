@@ -1047,20 +1047,16 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 13.0.6
+        version: 14.0.7
       mocha:
         specifier: catalog:testing
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-<<<<<<< HEAD
-        version: 6.1.3
+        version: 6.1.4
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.111.1)
-=======
-        version: 6.1.4
->>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2815,7 +2811,7 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 13.0.6
+        version: 14.0.7
       https-browserify:
         specifier: ^1.0.0
         version: 1.0.0
@@ -2839,8 +2835,7 @@ importers:
         version: 1.0.1
       rimraf:
         specifier: catalog:build
-<<<<<<< HEAD
-        version: 6.1.3
+        version: 6.1.4
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.111.1)
@@ -2850,9 +2845,6 @@ importers:
       stream-http:
         specifier: ^3.2.0
         version: 3.2.0
-=======
-        version: 6.1.4
->>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -3223,23 +3215,19 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 13.0.6
+        version: 14.0.7
       null-loader:
         specifier: catalog:bundling
         version: 4.0.1(webpack@5.111.1)
       rimraf:
         specifier: catalog:build
-<<<<<<< HEAD
-        version: 6.1.3
+        version: 6.1.4
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.111.1)
       stream-browserify:
         specifier: catalog:bundling
         version: 3.0.0
-=======
-        version: 6.1.4
->>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4523,43 +4511,6 @@ importers:
         specifier: catalog:build
         version: 5.6.3
 
-<<<<<<< HEAD
-=======
-  ../../tools/vitest-browser-bridge:
-    dependencies:
-      '@vitest/browser':
-        specifier: catalog:testing
-        version: 4.1.11(vite@6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.11)
-      electron:
-        specifier: catalog:electron
-        version: 45.0.0
-    devDependencies:
-      '@itwin/build-tools':
-        specifier: workspace:*
-        version: link:../build
-      '@itwin/eslint-plugin':
-        specifier: catalog:linting
-        version: 6.1.1(eslint@9.39.5)(typescript@5.6.3)
-      '@opentelemetry/api':
-        specifier: 1.9.1
-        version: 1.9.1
-      '@types/node':
-        specifier: catalog:build
-        version: 20.17.58
-      eslint:
-        specifier: catalog:linting
-        version: 9.39.5
-      rimraf:
-        specifier: catalog:build
-        version: 6.1.4
-      typescript:
-        specifier: catalog:build
-        version: 5.6.3
-      vitest:
-        specifier: catalog:testing
-        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
-
->>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
   ../../ui/appui-abstract:
     devDependencies:
       '@itwin/build-tools':
@@ -13384,7 +13335,7 @@ snapshots:
       '@vitest/mocker': 4.1.11(vite@6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1))
       playwright: 1.64.1
       tinyrainbow: 3.2.0
-      vitest: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
+      vitest: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -13400,7 +13351,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
+      vitest: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -13420,7 +13371,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
+      vitest: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
     optionalDependencies:
       '@vitest/browser': 4.1.11(vite@6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.11)
 
