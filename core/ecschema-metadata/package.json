@@ -56,7 +56,7 @@
     "benchmark": "^2.1.4",
     "cpx2": "^8.0.0",
     "eslint": "^9.31.0",
-    "rimraf": "^6.0.1",
+    "rimraf": "^6.1.4",
     "typescript": "~5.6.2",
     "vitest": "^4.1.10"
   },
