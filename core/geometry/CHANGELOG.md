@@ -1,6 +1,15 @@
 # Change Log - @itwin/core-geometry
 
-This log was last generated on Tue, 24 Nov 2026 18:01:14 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 12:54:41 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- validate order when reading B-spline JSON data
+- Fix PolyfaceBuilder.addTransformedRangeMesh producing 6-vertex facets instead of triangles when StrokeOptions.shouldTriangulate is set.
+- Fix PolyfaceBuilder producing non-triangular facets for sweep sides when StrokeOptions.shouldTriangulate is set.
 
 ## 5.15.2
 Tue, 24 Nov 2026 18:00:26 GMT

@@ -152,7 +152,7 @@ export interface HitPath {
 
 /** Arguments supplied to the [[HitDetail]] constructor.
  * @public
- * @deprecated Use [[HitDetailFeatureProps]] instead.
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[HitDetailFeatureProps]] instead.
  */
 export interface HitDetailProps {
   /** The point in world coordinates that was used as the initial locate point. */

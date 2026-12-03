@@ -1567,7 +1567,7 @@ export class SectionDrawing extends Drawing {
 
 /** The template for a SheetBorder
  * @public
- * @deprecated Use [[SheetBorderPrototype]] instead.
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[SheetBorderPrototype]] instead.
  */
 export class SheetBorderTemplate extends Document {
   public static override get className(): string { return "SheetBorderTemplate"; }
@@ -1583,7 +1583,7 @@ export class SheetBorderTemplate extends Document {
 
 /** The template for a [[Sheet]]
  * @public
- * @deprecated Use [[SheetPrototype]] instead.
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[SheetPrototype]] instead.
  */
 export class SheetTemplate extends Document {
   public static override get className(): string { return "SheetTemplate"; }
@@ -1615,7 +1615,7 @@ export class Sheet extends Document {
   public width: number;
   public scale?: number;
   /** The [[SheetTemplate]] this sheet was created from, if any.
-   * @deprecated Use [[Sheet.sheetPrototype]] instead.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-03-03. Use [[Sheet.sheetPrototype]] instead.
    */
   public sheetTemplate?: Id64String;
   /** The [[SheetPrototype]] this sheet was created from, if any.

@@ -1,6 +1,26 @@
 # Change Log - @itwin/core-frontend
 
-This log was last generated on Tue, 24 Nov 2026 18:01:14 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 12:54:41 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- Coalesce and share category and model metadata loads without redundant cold-open requests, preserve single-iModel display customization and viewport appearance notifications without rebuilding ordinary primary scenes, qualify plain pixel exclusions to same-iModel attachments, release shared selector listeners on detach, and preserve the Id64Set | undefined return type on deprecated Viewport.neverDrawn and Viewport.alwaysDrawn.
+- `BriefcaseConnection.pushChanges` now invalidates the cached schema view if the incoming changes merged before pushing changed schemas, like `pullChanges` does.
+- The hosting application can now fully control outgoing map-layer requests: MapLayerFormatRegistry.addMapLayerFetchHandler registers a handler in a pipeline wrapping every map-layer send like a .NET DelegatingHandler - it may decline a request it does not manage (returning undefined, leaving it to the next handler or the default behavior), send a copy of the request with other headers and query parameters (e.g. inject an Authorization header for services behind an authenticating proxy), retry transparently after refreshing a token, short-circuit, or throw the now-public MapLayerAuthenticationFailedError to transition layers to RequireAuth. Applies to tiles, tooltips, capabilities, service metadata and source validation across all map-layer formats; every send a handler requests is credentialed (trusted-origins redirect policy, no SSO retry), and no downstream handler can downgrade that; URL-keyed metadata caches are bypassed while a handler is registered. Also fixed: WMS/WMTS GetCapabilities requests issued when a layer initializes now include the layer's custom query parameters, matching source validation. MapLayerSource: `savedQueryParams` is renamed `queryParams` (old name kept as a deprecated accessor) and `unsavedQueryParams` is deprecated in favor of the fetch handler.
+- Add BriefcaseTxns.onChangesDiscarded, raised after the backend discards all of a briefcase's local changes.
+- Add protected `ToolAdmin.onTxnOperationError`, called when `doUndoOperation` or `doRedoOperation` fails to reverse or reinstate a Txn, so applications can tell the user why the operation failed.
+- Add `ToolAdmin.doUndoAllOperation`, which calls `ToolAdmin.onTxnOperationError` with `"undoAll"` when undoing all changes fails.
+- Map feature info finds features inside polygons with a transparent fill by also querying the map layers drawn above the picked pixel. Fixed the map layer index reported for layers that existed when the view was attached or that follow a layer whose format is not registered; such a layer no longer throws when the display style changes.
+- Size planar clip mask and classifier textures to the viewport instead of always using the maximum texture size.
+- Support displaying and interacting with linked iModels in a viewport.
+- Fix parser specs created through the `QuantityFormatter` spec registry, and parser specs requested for a non-active unit system, ignoring alternate unit labels.
+- Allow `QuantityFormatter.addAlternateLabels` to add labels for units without default alternates, and add default "kph", "kmh" and "mph" alternate labels for velocity units.
+- Fixed duplicate session query parameters in Google 3D Tiles tile requests.
+- Retry map tiles and tile trees that failed to load while the browser was offline once it is back online, so map imagery recovers after a network outage.
+- Use SheetPrototype as a fallback to create view if there is no Sheet
 
 ## 5.15.2
 Tue, 24 Nov 2026 18:00:26 GMT
