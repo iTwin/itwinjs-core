@@ -3,5 +3,95 @@
     "id": "GHSA-xcx6-jx8p-x3h5",
     "reason": "@azure/msal-node auth-code flow issue, fixed in 7.1.0 but blocked by Rush's @azure/identity ~4.13.1 pin (which requires msal-node ^6). Rush loads it for its Azure build cache plugin but never calls acquireTokenByCode in publish or change (build cache is disabled).",
     "expires": "2027-01-01"
+  },
+  {
+    "id": "GHSA-25mm-r35j-6hgm",
+    "reason": "tar archive extraction issue, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-mhqm-9wj8-w7r4",
+    "reason": "tar symlink containment bypass, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-jmj2-9c5q-vw73",
+    "reason": "tar symlink linkpath containment bypass, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-hqgx-p3r3-2cfg",
+    "reason": "tar SymbolicLink extraction escape, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-gvrf-jx37-rjv5",
+    "reason": "tar lexical symlink linkpath escape, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-6wwr-g865-f46r",
+    "reason": "tar nested symlink extraction root escape, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-4pf9-5fpx-xmr6",
+    "reason": "tar in-archive symlink chain escape, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-3wwj-8j6r-q339",
+    "reason": "tar chained symlink containment bypass, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-98v3-7xjr-fg83",
+    "reason": "tar async extraction deadlock on relative linkpath, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-wpwg-r92p-fjjh",
+    "reason": "tar incomplete NUL-byte truncation in header names, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-rgjp-p5j7-w36x",
+    "reason": "tar PAX extended header newline-splitting issue, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-qv2w-fc3h-pm27",
+    "reason": "tar PAX size archive framing differential, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-mpg7-vg3p-wc3m",
+    "reason": "tar PAX extended-header newline injection, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-ffhw-4r4q-5cwv",
+    "reason": "tar global PAX extended header linkpath injection, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-7c32-79xj-j3jp",
+    "reason": "tar path-reservation resource exhaustion, fixed in 8.0.2 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-72fp-85cc-g945",
+    "reason": "tar uncaught exception on zstd magic header, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-xm6h-2993-3ch9",
+    "reason": "tar PathReservations.getDirs() quadratic memory amplification, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
+  },
+  {
+    "id": "GHSA-9hmx-4f52-v64x",
+    "reason": "tar unbounded decompression buffering, fixed in 8.0.0 but blocked by @microsoft/rush-lib@5.182.1 pinning tar ~7.5.6 (7.5.24 is latest 7.5.x). Finalize-release only runs rush publish --regenerate-changelogs and rush change on local files and never extracts untrusted tarballs.",
+    "expires": "2027-02-01"
   }
 ]
