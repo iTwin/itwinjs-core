@@ -118,7 +118,3 @@ steps:
       NODE_ENV: development
     condition: and(succeeded(), ne(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
-
-  - script: node common/scripts/install-run-rush.js docs
-    displayName: rush docs
-    workingDirectory: ${{ parameters.workingDir }}
