@@ -22,14 +22,14 @@ export default defineConfig({
     },
   },
   optimizeDeps: {
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     include: [
       "@itwin/core-bentley",
       "@itwin/core-common",
       "@itwin/core-frontend",
     ],
     exclude: ["electron"],
-    esbuildOptions: { target: "es2022" },
+    esbuildOptions: { target: "esnext" },
   },
   server: {
     host: loopbackHost,
