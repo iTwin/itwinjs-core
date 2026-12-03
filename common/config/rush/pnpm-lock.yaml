@@ -4,6 +4,397 @@ settings:
   autoInstallPeers: false
   excludeLinksFromLockfile: false
 
+<<<<<<< HEAD
+=======
+catalogs:
+  auth-clients:
+    '@itwin/browser-authorization':
+      specifier: ^1.0.1
+      version: 1.1.4
+    '@itwin/electron-authorization':
+      specifier: ^0.24.0
+      version: 0.24.0
+    '@itwin/oidc-signin-tool':
+      specifier: ^6.2.0
+      version: 6.2.0
+    '@itwin/service-authorization':
+      specifier: ^2.1.3
+      version: 2.1.3
+  build:
+    '@types/node':
+      specifier: ~20.17.0
+      version: 20.17.58
+    '@types/yargs':
+      specifier: 17.0.19
+      version: 17.0.19
+    chalk:
+      specifier: ^3.0.0
+      version: 3.0.0
+    cpx2:
+      specifier: ^8.0.0
+      version: 8.0.2
+    cross-env:
+      specifier: ^7.0.3
+      version: 7.0.3
+    glob:
+      specifier: ^14.0.6
+      version: 14.0.7
+    mkdirp:
+      specifier: ^1.0.4
+      version: 1.0.4
+    npm-run-all2:
+      specifier: ^7.0.2
+      version: 7.0.2
+    rimraf:
+      specifier: ^6.1.4
+      version: 6.1.4
+    source-map-support:
+      specifier: ^0.5.6
+      version: 0.5.21
+    typescript:
+      specifier: ~5.6.2
+      version: 5.6.3
+    yargs:
+      specifier: ^17.4.0
+      version: 17.7.3
+  bundling:
+    assert:
+      specifier: ^2.0.0
+      version: 2.1.0
+    babel-loader:
+      specifier: ~8.2.5
+      version: 8.2.5
+    browserify-zlib:
+      specifier: ^0.2.0
+      version: 0.2.0
+    browserslist-to-esbuild:
+      specifier: ^1.2.0
+      version: 1.2.0
+    buffer:
+      specifier: ^6.0.3
+      version: 6.0.3
+    null-loader:
+      specifier: ^4.0.1
+      version: 4.0.1
+    path-browserify:
+      specifier: ^1.0.1
+      version: 1.0.1
+    rollup-plugin-external-globals:
+      specifier: 0.11.0
+      version: 0.11.0
+    rollup-plugin-ignore:
+      specifier: ^1.0.10
+      version: 1.0.10
+    rollup-plugin-visualizer:
+      specifier: ^5.14.0
+      version: 5.14.0
+    rollup-plugin-webpack-stats:
+      specifier: ^2.0.0
+      version: 2.1.11
+    source-map-loader:
+      specifier: ^5.0.0
+      version: 5.0.0
+    stream-browserify:
+      specifier: ^3.0.0
+      version: 3.0.0
+    vite:
+      specifier: ^6.4.4
+      version: 6.4.4
+    vite-plugin-env-compatible:
+      specifier: ^2.0.1
+      version: 2.0.1
+    webpack:
+      specifier: ^5.97.1
+      version: 5.111.1
+    webpack-cli:
+      specifier: ^5.0.1
+      version: 5.1.4
+  electron:
+    electron:
+      specifier: ^45.0.0
+      version: 45.0.0
+  imodels-clients:
+    '@itwin/imodels-access-backend':
+      specifier: ^6.0.2
+      version: 6.1.3
+    '@itwin/imodels-access-frontend':
+      specifier: ^6.0.2
+      version: 6.1.3
+    '@itwin/imodels-client-authoring':
+      specifier: ^6.0.2
+      version: 6.2.2
+    '@itwin/imodels-client-management':
+      specifier: ^6.0.2
+      version: 6.2.2
+    '@itwin/object-storage-azure':
+      specifier: ^3.0.4
+      version: 3.1.3
+    '@itwin/object-storage-core':
+      specifier: ^3.0.4
+      version: 3.1.3
+  itwins-client:
+    '@itwin/itwins-client':
+      specifier: ^1.6.1
+      version: 1.6.1
+  linting:
+    '@itwin/eslint-plugin':
+      specifier: ^6.0.0
+      version: 6.1.1
+    '@typescript-eslint/parser':
+      specifier: ~8.71.0
+      version: 8.71.0
+    eslint:
+      specifier: ^9.31.0
+      version: 9.39.5
+    eslint-config-prettier:
+      specifier: ^9.1.2
+      version: 9.1.2
+    prettier:
+      specifier: ^3.2.5
+      version: 3.9.9
+  presentation:
+    '@itwin/presentation-shared':
+      specifier: ^1.2.2
+      version: 1.2.22
+    '@itwin/unified-selection':
+      specifier: ^1.4.0
+      version: 1.8.6
+    rxjs:
+      specifier: ^7.8.1
+      version: 7.8.2
+    rxjs-for-await:
+      specifier: ^1.0.0
+      version: 1.0.0
+  reality-capture:
+    '@itwin/reality-data-client':
+      specifier: ^1.3.1
+      version: 1.6.0
+  runtime:
+    '@azure/storage-blob':
+      specifier: ^12.28.0
+      version: 12.34.0
+    '@types/express':
+      specifier: ^4.17.20
+      version: 4.17.25
+    '@xmldom/xmldom':
+      specifier: ~0.8.15
+      version: 0.8.15
+    express:
+      specifier: ^4.22.1
+      version: 4.22.3
+  schemas:
+    '@bentley/aec-units-schema':
+      specifier: ^1.0.3
+      version: 1.0.3
+    '@bentley/architectural-physical-schema':
+      specifier: ^1.0.3
+      version: 1.0.3
+    '@bentley/bis-core-schema':
+      specifier: ^1.0.15
+      version: 1.0.25
+    '@bentley/bis-custom-attributes-schema':
+      specifier: ^1.0.0
+      version: 1.0.0
+    '@bentley/cif-bridge-schema':
+      specifier: ^1.0.5
+      version: 1.0.19
+    '@bentley/cif-common-schema':
+      specifier: ^1.0.3
+      version: 1.0.16
+    '@bentley/cif-geometric-rules-schema':
+      specifier: ^1.0.1
+      version: 1.0.6
+    '@bentley/cif-hydraulic-analysis-schema':
+      specifier: ^1.0.3
+      version: 1.0.9
+    '@bentley/cif-hydraulic-results-schema':
+      specifier: ^1.0.3
+      version: 1.0.7
+    '@bentley/cif-quantity-takeoffs-schema':
+      specifier: ^1.0.1
+      version: 1.0.2
+    '@bentley/cif-rail-schema':
+      specifier: ^1.0.2
+      version: 1.0.12
+    '@bentley/cif-roads-schema':
+      specifier: ^1.0.1
+      version: 1.0.4
+    '@bentley/cif-subsurface-conflict-analysis-schema':
+      specifier: ^1.0.3
+      version: 1.0.8
+    '@bentley/cif-subsurface-schema':
+      specifier: ^1.0.3
+      version: 1.0.10
+    '@bentley/cif-units-schema':
+      specifier: ^1.0.7
+      version: 1.0.7
+    '@bentley/construction-schema':
+      specifier: ^1.0.4
+      version: 1.0.4
+    '@bentley/core-custom-attributes-schema':
+      specifier: ^1.0.4
+      version: 1.0.4
+    '@bentley/ecdb-map-schema':
+      specifier: ^2.0.1
+      version: 2.0.4
+    '@bentley/ecdb-schema-policies-schema':
+      specifier: ^1.0.1
+      version: 1.0.1
+    '@bentley/formats-schema':
+      specifier: ^1.0.0
+      version: 1.0.0
+    '@bentley/linear-referencing-schema':
+      specifier: ^2.0.3
+      version: 2.0.3
+    '@bentley/physical-material-schema':
+      specifier: ^1.0.2
+      version: 1.0.2
+    '@bentley/plant-custom-attributes-schema':
+      specifier: ^1.0.1
+      version: 1.0.1
+    '@bentley/process-functional-schema':
+      specifier: ^1.0.1
+      version: 1.0.1
+    '@bentley/process-physical-schema':
+      specifier: ^1.0.2
+      version: 1.0.2
+    '@bentley/quantity-takeoffs-aspects-schema':
+      specifier: ^1.0.1
+      version: 1.0.2
+    '@bentley/road-rail-units-schema':
+      specifier: ^1.0.3
+      version: 1.0.5
+    '@bentley/spatial-composition-schema':
+      specifier: ^1.0.1
+      version: 1.0.1
+    '@bentley/structural-physical-schema':
+      specifier: ^1.0.1
+      version: 1.0.1
+    '@bentley/units-schema':
+      specifier: ^1.0.12
+      version: 1.0.12
+  testing:
+    '@types/chai':
+      specifier: 4.3.1
+      version: 4.3.1
+    '@types/chai-as-promised':
+      specifier: ^7
+      version: 7.1.8
+    '@types/chai-jest-snapshot':
+      specifier: ^1.3.8
+      version: 1.3.8
+    '@types/chai-subset':
+      specifier: 1.3.1
+      version: 1.3.1
+    '@types/deep-equal':
+      specifier: ^1
+      version: 1.0.4
+    '@types/jsdom':
+      specifier: ^21.1.7
+      version: 21.1.7
+    '@types/mocha':
+      specifier: ^10.0.6
+      version: 10.0.10
+    '@types/sinon':
+      specifier: ^17.0.2
+      version: 17.0.4
+    '@types/sinon-chai':
+      specifier: ^3.2.0
+      version: 3.2.12
+    '@vitest/browser':
+      specifier: ^4.1.11
+      version: 4.1.11
+    '@vitest/browser-playwright':
+      specifier: ^4.1.11
+      version: 4.1.11
+    '@vitest/coverage-v8':
+      specifier: ^4.1.11
+      version: 4.1.11
+    azurite:
+      specifier: ^3.37.0
+      version: 3.37.0
+    babel-plugin-istanbul:
+      specifier: ^7.0.0
+      version: 7.0.1
+    c8:
+      specifier: ^10.1.3
+      version: 10.1.3
+    chai:
+      specifier: ^4.3.10
+      version: 4.5.0
+    chai-as-promised:
+      specifier: ^7.1.1
+      version: 7.1.2
+    chai-jest-snapshot:
+      specifier: ^2.0.0
+      version: 2.0.0
+    chai-subset:
+      specifier: 1.6.0
+      version: 1.6.0
+    deep-equal:
+      specifier: ^1
+      version: 1.1.2
+    dotenv:
+      specifier: ^16.4.5
+      version: 16.6.1
+    dotenv-expand:
+      specifier: ^5.1.0
+      version: 5.1.0
+    fetch-mock:
+      specifier: ~11.1.3
+      version: 11.1.5
+    jsdom:
+      specifier: ^26.0.0
+      version: 26.1.0
+    mocha:
+      specifier: ^11.1.0
+      version: 11.8.0
+    node-simctl:
+      specifier: ~7.6.1
+      version: 7.6.5
+    nyc:
+      specifier: ^17.1.0
+      version: 17.1.0
+    playwright:
+      specifier: ~1.64.1
+      version: 1.64.1
+    sinon:
+      specifier: ^17.0.2
+      version: 17.0.2
+    sinon-chai:
+      specifier: ^3.7.0
+      version: 3.7.0
+    vitest:
+      specifier: ^4.1.11
+      version: 4.1.11
+  types:
+    '@types/express-ws':
+      specifier: ^3.0.3
+      version: 3.0.6
+    '@types/ws':
+      specifier: ^7.0.0
+      version: 7.4.7
+  utilities:
+    '@types/fs-extra':
+      specifier: ^4.0.7
+      version: 4.0.15
+    '@types/lodash':
+      specifier: ^4.14.202
+      version: 4.17.25
+    '@types/semver':
+      specifier: 7.3.10
+      version: 7.3.10
+    fs-extra:
+      specifier: ^8.1.0
+      version: 8.1.0
+    lodash:
+      specifier: ^4.18.0
+      version: 4.18.1
+    semver:
+      specifier: ^7.5.2
+      version: 7.8.5
+
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
 overrides:
   browserslist: latest
   serialize-javascript: ^7.0.5
@@ -154,8 +545,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -190,8 +586,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -236,8 +637,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -311,8 +717,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -329,8 +740,13 @@ importers:
         specifier: ^8.1.0
         version: 8.1.0
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
     devDependencies:
       '@bentley/aec-units-schema':
         specifier: ^1.0.3
@@ -426,8 +842,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -492,8 +913,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -543,8 +969,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -582,8 +1013,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -619,8 +1055,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -676,11 +1117,16 @@ importers:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -746,8 +1192,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -774,8 +1225,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -868,8 +1324,13 @@ importers:
         specifier: ~1.64.1
         version: 1.64.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -917,8 +1378,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -951,8 +1417,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1009,8 +1480,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       mocha:
         specifier: ^11.1.0
         version: 11.8.0
@@ -1018,8 +1494,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
@@ -1079,11 +1560,19 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
       rimraf:
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 14.0.7
+      rimraf:
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
@@ -1146,11 +1635,19 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
       rimraf:
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 14.0.7
+      rimraf:
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
@@ -1222,8 +1719,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1261,8 +1763,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1291,8 +1798,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       tsx:
         specifier: ~4.22.0
         version: 4.22.5
@@ -1337,14 +1849,24 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       mocha:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
@@ -1400,8 +1922,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       semver:
         specifier: ^7.5.2
         version: 7.8.5
@@ -1454,8 +1981,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1478,8 +2010,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1523,8 +2060,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1557,8 +2099,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1596,8 +2143,13 @@ importers:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1639,8 +2191,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1703,8 +2260,13 @@ importers:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1830,8 +2392,13 @@ importers:
         specifier: ^7.0.2
         version: 7.0.2
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1878,8 +2445,13 @@ importers:
         specifier: ~1.64.1
         version: 1.64.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -1941,8 +2513,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       internal-tools:
         specifier: workspace:*
         version: link:../../tools/internal
@@ -1950,8 +2527,13 @@ importers:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -2013,8 +2595,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -2110,8 +2697,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -2144,8 +2736,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -2273,8 +2870,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -2509,6 +3111,7 @@ importers:
         specifier: ^1.0.1
         version: 1.0.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
       source-map-loader:
@@ -2520,6 +3123,10 @@ importers:
       stream-http:
         specifier: ^3.2.0
         version: 3.2.0
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -2645,8 +3252,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       internal-tools:
         specifier: workspace:*
         version: link:../../tools/internal
@@ -2660,8 +3272,13 @@ importers:
         specifier: ^1.0.1
         version: 1.0.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
@@ -2825,8 +3442,13 @@ importers:
         specifier: ^3.2.5
         version: 3.9.9
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sanitize-filename:
         specifier: ^1.6.3
         version: 1.6.4
@@ -2925,6 +3547,7 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(webpack@5.111.1)
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
       source-map-loader:
@@ -2933,6 +3556,10 @@ importers:
       stream-browserify:
         specifier: ^3.0.0
         version: 3.0.0
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -3058,8 +3685,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       internal-tools:
         specifier: workspace:*
         version: link:../../tools/internal
@@ -3073,8 +3705,13 @@ importers:
         specifier: ^1.0.1
         version: 1.0.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-loader:
         specifier: ^5.0.0
         version: 5.0.0(webpack@5.111.1)
@@ -3215,8 +3852,13 @@ importers:
         specifier: ^3.2.5
         version: 3.9.9
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -3318,8 +3960,13 @@ importers:
         specifier: ^3.2.5
         version: 3.9.9
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -3442,8 +4089,13 @@ importers:
         specifier: ^3.2.5
         version: 3.9.9
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -3572,8 +4224,13 @@ importers:
         specifier: ^18.0.0
         version: 18.3.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       rollup-plugin-external-globals:
         specifier: 0.11.0
         version: 0.11.0(rollup@4.64.0)
@@ -3786,8 +4443,13 @@ importers:
         specifier: ^18.0.0
         version: 18.3.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       rollup-plugin-external-globals:
         specifier: 0.11.0
         version: 0.11.0(rollup@4.64.0)
@@ -3844,8 +4506,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -3896,8 +4563,13 @@ importers:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -3945,8 +4617,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -3991,8 +4668,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -4040,8 +4722,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -4067,8 +4754,13 @@ importers:
         specifier: ^2.0.2
         version: 2.2.1(mocha@11.8.0)
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       tree-kill:
         specifier: ^1.2.2
         version: 1.2.2
@@ -4168,8 +4860,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -4247,8 +4944,13 @@ importers:
         specifier: ^17.1.0
         version: 17.1.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       source-map-support:
         specifier: ^0.5.6
         version: 0.5.21
@@ -4266,8 +4968,13 @@ importers:
         specifier: workspace:*
         version: link:../build
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       magic-string:
         specifier: ^1.1.0
         version: 1.4.2
@@ -4294,12 +5001,54 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
 
+<<<<<<< HEAD
+=======
+  ../../tools/vitest-browser-bridge:
+    dependencies:
+      '@vitest/browser':
+        specifier: catalog:testing
+        version: 4.1.11(vite@6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.11)
+      electron:
+        specifier: catalog:electron
+        version: 45.0.0
+    devDependencies:
+      '@itwin/build-tools':
+        specifier: workspace:*
+        version: link:../build
+      '@itwin/eslint-plugin':
+        specifier: catalog:linting
+        version: 6.1.1(eslint@9.39.5)(typescript@5.6.3)
+      '@opentelemetry/api':
+        specifier: 1.9.1
+        version: 1.9.1
+      '@types/node':
+        specifier: catalog:build
+        version: 20.17.58
+      eslint:
+        specifier: catalog:linting
+        version: 9.39.5
+      rimraf:
+        specifier: catalog:build
+        version: 6.1.4
+      typescript:
+        specifier: catalog:build
+        version: 5.6.3
+      vitest:
+        specifier: catalog:testing
+        version: 4.1.11(@opentelemetry/api@1.9.1)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
+
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
   ../../ui/appui-abstract:
     devDependencies:
       '@itwin/build-tools':
@@ -4342,8 +5091,13 @@ importers:
         specifier: ^9.31.0
         version: 9.39.5
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       mocha:
         specifier: ^11.1.0
         version: 11.8.0
@@ -4351,8 +5105,13 @@ importers:
         specifier: ^3.4.0
         version: 3.4.1
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       sinon:
         specifier: ^17.0.2
         version: 17.0.2
@@ -4381,8 +5140,13 @@ importers:
         specifier: workspace:*
         version: link:../../core/common
       glob:
+<<<<<<< HEAD
         specifier: ^13.0.6
         version: 13.0.6
+=======
+        specifier: catalog:build
+        version: 14.0.7
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       yargs:
         specifier: ^17.4.0
         version: 17.7.3
@@ -4409,8 +5173,13 @@ importers:
         specifier: ^11.1.0
         version: 11.8.0
       rimraf:
+<<<<<<< HEAD
         specifier: ^6.0.1
         version: 6.1.3
+=======
+        specifier: catalog:build
+        version: 6.1.4
+>>>>>>> 0c2ca2c (Security Fix: Bump glob and rimraf in build catalog (#10052))
       typescript:
         specifier: ~5.6.2
         version: 5.6.3
@@ -5195,6 +5964,9 @@ packages:
   '@isaacs/cliui@8.0.2':
     resolution: {integrity: sha512-O8jcjabXaleOG9DQ0+ARXWZBTfnP4WNAqzuiJK7ll44AmxGKv/J2M4TPjxjY3znBCfvBXFzucm1twdyFybFqEA==}
     engines: {node: '>=12'}
+
+  '@isaacs/nonrecursive-glob-match@1.1.0':
+    resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     resolution: {integrity: sha512-VjeHSlIzpv/NyD3N0YuHfXOPDIixcA1q2ZV98wsMqcYlPmv2n3Yb2lYP9XMElnaFVXg5A7YLTeLu6V84uQDjmQ==}
@@ -8081,6 +8853,10 @@ packages:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
 
+  glob@14.0.7:
+    resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
+    engines: {node: 18 || 20 || >=22}
+
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
     deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
@@ -9018,6 +9794,10 @@ packages:
     resolution: {integrity: sha512-vpLQEs+VLCr1nU0BXS07maYoFwlDAH0gngQuuttxIwutDFEMHq2blX+8vpgxDdK3J1PwjCJiep77OitTZ4Ll1A==}
     engines: {node: 18 || 20 || >=22}
 
+  minimatch@11.0.10:
+    resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
+    engines: {node: 20 || >=22}
+
   minimatch@3.1.5:
     resolution: {integrity: sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w==}
 
@@ -9476,6 +10256,10 @@ packages:
     resolution: {integrity: sha512-3O/iVVsJAPsOnpwWIeD+d6z/7PmqApyQePUtCndjatj/9I5LylHvt5qluFaBT3I5h3r1ejfR056c+FCv+NnNXg==}
     engines: {node: 18 || 20 || >=22}
 
+  path-scurry@3.0.3:
+    resolution: {integrity: sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==}
+    engines: {node: 18 || 20 || >=22}
+
   path-to-regexp@0.1.13:
     resolution: {integrity: sha512-A/AGNMFN3c8bOlvV9RreMdrv7jsmF9XIfDeCd87+I8RNg6s78BhJxMu69NEMHBSJFxKidViTEdruRwEk/WIKqA==}
 
@@ -9799,8 +10583,8 @@ packages:
     resolution: {integrity: sha512-l0OE8wL34P4nJH/H2ffoaniAokM2qSmrtXHmlpvYr5AVVX8msAyW0l8NVJFDxlSK4u3Uh/f41cQheDVdnYijwQ==}
     hasBin: true
 
-  rimraf@6.1.3:
-    resolution: {integrity: sha512-LKg+Cr2ZF61fkcaK1UdkH2yEBBKnYjTyWzTJT6KNPcSPaiT7HSdhtMXQuN5wkTX0Xu72KQ1l8S42rlmexS2hSA==}
+  rimraf@6.1.4:
+    resolution: {integrity: sha512-Fk3reQDVPZUMbEm7Zwxz03BWQMW3V5buSk9aU8OckTrO8A1nQtbqvYsAantGNermwsIsXcuOBqcoJ3HuMELctw==}
     engines: {node: 20 || >=22}
     hasBin: true
 
@@ -11806,6 +12590,8 @@ snapshots:
       strip-ansi-cjs: strip-ansi@6.0.1
       wrap-ansi: 8.1.0
       wrap-ansi-cjs: wrap-ansi@7.0.0
+
+  '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     dependencies:
@@ -15303,6 +16089,12 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 2.0.2
 
+  glob@14.0.7:
+    dependencies:
+      minimatch: 11.0.10
+      minipass: 7.1.3
+      path-scurry: 3.0.3
+
   glob@7.2.3:
     dependencies:
       fs.realpath: 1.0.0
@@ -16265,6 +17057,11 @@ snapshots:
     dependencies:
       brace-expansion: 5.0.12
 
+  minimatch@11.0.10:
+    dependencies:
+      '@isaacs/nonrecursive-glob-match': 1.1.0
+      brace-expansion: 5.0.12
+
   minimatch@3.1.5:
     dependencies:
       brace-expansion: 1.1.21
@@ -16744,6 +17541,11 @@ snapshots:
       lru-cache: 11.5.3
       minipass: 7.1.3
 
+  path-scurry@3.0.3:
+    dependencies:
+      lru-cache: 11.5.3
+      minipass: 7.1.3
+
   path-to-regexp@0.1.13: {}
 
   path-to-regexp@6.3.0: {}
@@ -17064,9 +17866,9 @@ snapshots:
     dependencies:
       glob: 10.5.0
 
-  rimraf@6.1.3:
+  rimraf@6.1.4:
     dependencies:
-      glob: 13.0.6
+      glob: 14.0.7
       package-json-from-dist: 1.0.1
 
   rollup-plugin-external-globals@0.11.0(rollup@4.64.0):
