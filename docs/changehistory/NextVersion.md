@@ -10,6 +10,7 @@ publish: false
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
     - [Sheet prototypes](#sheet-prototypes)
     - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
+    - [Experimental ECSQL spatial geometry queries](#experimental-ecsql-spatial-geometry-queries)
 
 ## Backend
 
@@ -77,3 +78,11 @@ briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
   deleteUnpushedLocalResults(briefcase, parentChangeset);
 });
 ```
+
+### Experimental ECSQL spatial geometry queries
+
+ECSQL can now query element geometry directly. The new `GeomVLib` virtual tables read element geometry, bounding boxes, `GeometryStream` entries (including `GeometryPart` instances), spatial-index candidates and nearest neighbors. PostGIS-compatible `ST_*` functions provide WKT/WKB interchange and 2D/3D predicates and measurements, and `iModel_*` functions add explicit linearization, tessellation and footprints, plus solid volume, surface area, clash and clearance checks. Curved and solid geometry is never tessellated implicitly; the caller always supplies the chord tolerance.
+
+These functions are experimental and disabled by default. Enable them with `PRAGMA experimental_features_enabled=true` or per query with `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`. They are currently registered only on the primary connection, so run them with [IModelDb.withQueryReader]($backend), or with [IModelDb.createQueryReader]($backend) and `{ usePrimaryConn: true }`.
+
+See [Spatial geometry queries](../learning/ECSqlReference/GeometryQueries.md) for the full reference and examples.

@@ -1,0 +1,342 @@
+# Spatial Geometry Queries (`GeomVLib`, `ST_*`, and `iModel_*`)
+
+> **Experimental Feature:** `GeomVLib` table-valued functions and the OGC/solid geometry functions documented on this page are experimental. Queries must opt in using `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES` on each statement (after a `FROM` clause) or `PRAGMA experimental_features_enabled=true` on the connection.
+>
+> **Primary Connection Only (Current Limitation):** These virtual tables and geometry functions are currently registered only on the primary connection. On the backend, execute queries with [IModelDb.withQueryReader]($backend) or with [IModelDb.createQueryReader]($backend) passing `{ usePrimaryConn: true }`. Default `createQueryReader` calls (which execute on ConcurrentQuery worker connections) and frontend queries reject these queries with an error.
+
+ECSQL provides a read-only spatial geometry query layer over native iModel geometry streams. It combines:
+
+- **Lazy virtual tables (`GeomVLib.*`)** for reading element geometry metadata, cheap bounding boxes, stream entries (including `GeometryPart` instances), spatial-index candidates, and exact global 3D nearest neighbors.
+- **PostGIS-compatible OGC 2D & 3D functions (`ST_*`)** for WKT/WKB interchange, inspection, strict 2D XY predicates/metrics, and true 3D XYZ predicates/metrics.
+- **Explicit conversion and strict native solid extensions (`iModel_*`)** for frame association, explicit linearization/tessellation/footprints with caller-supplied tolerances, and engineering solid volume, surface area, clash, and clearance analysis.
+
+Native `GeometryStream` storage remains the single source of truth — no file-format changes or pre-baked sidecar meshes are required, and curved or solid geometry is **never silently tessellated**.
+
+## Enabling Experimental Geometry Queries
+
+You can opt in either per statement (recommended) or per connection:
+
+```sql
+-- Per statement (recommended)
+SELECT g.ElementId, g.FrameId, g.CoordinateDimension
+FROM GeomVLib.ElementGeometry(:elementId) g
+ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
+```
+
+```sql
+-- Per connection (primary connection only)
+PRAGMA experimental_features_enabled=true
+```
+
+Existing bounding-box and placement functions (`iModel_bbox`, `iModel_point`, `iModel_placement_aabb`, `iModel_spatial_overlap_aabb`, etc.) documented in [ECSQL Built-in Geometry Functions](../GeometrySqlFuncs.md) remain available without the experimental flag and continue to work on ConcurrentQuery workers.
+
+### Executing from iTwin.js Backend Code
+
+Use [IModelDb.withQueryReader]($backend) for synchronous callback-scoped execution on the primary connection, or [IModelDb.createQueryReader]($backend) with `{ usePrimaryConn: true }`:
+
+```ts
+[[include:ECSqlGeometryQueries.CreateQueryReaderPrimaryConn]]
+```
+
+## Coordinate Frames (`FrameId`)
+
+An iModel can contain spatial 3D models, non-spatial 3D models (such as definition/template models), and multiple independent 2D drawing or sheet models. Coordinates from different models do not necessarily share a common coordinate space, even when both have `SRID = 0`.
+
+Every geometry value carries an explicit **frame identity** independently of its OGC SRID:
+
+| `FrameId` Format | Meaning |
+| --- | --- |
+| `spatial3d` | Shared 3D spatial coordinate system of spatially located 3D models (R-tree indexed plus any nonindexed spatial 3D elements). |
+| `model3d:0x<hex>` | Model-local 3D coordinate frame of a non-spatial `GeometricModel3d` (`IsNotSpatiallyLocated = true`). |
+| `model2d:0x<hex>` | Model-local 2D coordinate frame of a specific 2D `DrawingModel` or `SheetModel`. |
+| `unframed` / `unframed:srid:<n>` | Standalone OGC geometry created via `ST_GeomFromText` or `ST_GeomFromWKB` before association with an iModel frame. |
+
+**Frame safety rules:**
+
+- Binary operations (`ST_Intersects`, `ST_3DDistance`, `iModel_solid_distance`, etc.) **reject** mismatched frames with an explicit error — you cannot accidentally compare coordinates from two different 2D drawings, a 2D drawing against 3D spatial data, or an unframed WKT literal against an iModel element.
+- Two unframed OGC literals with matching SRIDs can be compared directly.
+- To compare an imported WKT/WKB geometry whose coordinates are already in an iModel frame against element geometry, explicitly associate it with `iModel_in_frame(ogcGeom, frameId)`. Note that `iModel_in_frame` attaches frame metadata; it does **not** reproject coordinates.
+
+## Virtual Tables (`GeomVLib`)
+
+The `GeomVLib` schema prefix is optional in ECSQL table-valued function calls (for example, `GeomVLib.ElementGeometry(...)` and `ElementGeometry(...)`), though qualifying with `GeomVLib.` is recommended to avoid ambiguity.
+
+### `GeomVLib.ElementGeometry(elementId)`
+
+Returns one row per geometric element (or 0 rows if `elementId` is `NULL` or refers to a non-geometric element).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `ElementId` | `Id` | Element's `ECInstanceId`. |
+| `ModelId` | `Id` | Element's containing `ModelId`. |
+| `FrameId` | `string` | Coordinate frame string (`spatial3d`, `model3d:0x...`, or `model2d:0x...`). |
+| `CoordinateDimension` | `int` | `3` for 3D geometric elements, `2` for 2D geometric elements. |
+| `Representation` | `string` | `'native_stream'` when a geometry stream is present, `'none'` otherwise. |
+| `BBox` | `binary` | Cheap placement bounding box read from placement columns with **zero** `GeometryStream` decompression. Emits a raw 48-byte `iModel_bbox` (`Range3d`, 6 IEEE-754 doubles) for `spatial3d` elements, or a 64-byte framed bounding box (`IMGB`) for `model3d:...` / `model2d:...` elements so frame isolation is preserved in `Candidates3d`/`Candidates2d`. |
+| `Geometry` | `binary` | Self-contained native geometry value (`IMGQ`), decoded lazily **only when this column is read**. `NULL` if the element has no stream. |
+
+### `GeomVLib.GeometryEntries(elementId)`
+
+Iterates individual geometric entries inside an element's geometry stream, expanding `GeometryPart` instances into query coordinates while preserving occurrence paths and provenance.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `ElementId` | `Id` | Element's `ECInstanceId`. |
+| `ModelId` | `Id` | Element's `ModelId`. |
+| `FrameId` | `string` | Element's coordinate frame string. |
+| `EntryPath` | `string` | Slash-separated occurrence path (for example `'0'`, `'1'`, or `'0/0'` for an entry inside a `GeometryPart` instance). |
+| `NativeType` | `string` | Entry kind: `'Point'`, `'MultiPoint'`, `'LineString'`, `'Polygon'`, `'CurvePrimitive'`, `'CurveVector'`, `'SolidPrimitive'`, `'Polyface'`, `'BsplineSurface'`, `'BRepEntity'`, `'TextString'`, `'Image'`, `'PartInstance'`, or `'Empty'`. |
+| `PartId` | `Id` | Referenced `GeometryPart` ID for expanded part entries, or `NULL` for inline entries. |
+| `SubCategoryId` | `Id` | Effective `SubCategory` ID for the entry, or `NULL`. |
+| `GeometryClass` | `int` | `GeometryClass` integer value (`0` = Primary, `1` = Construction, etc.). |
+| `Geometry` | `binary` | Single-entry self-contained geometry value usable with `ST_*` and `iModel_*` functions. |
+| `IGeometry` | `IGeometry` | Lossless `Bentley.Geometry.Common.IGeometry` value (automatically serialized as IModelJson by ECSQL row readers, parseable via [IModelJson.Reader.parse]($geometry)), or `NULL` for non-`IGeometry` entries such as `BRepEntity`, `TextString`, or `Image`. |
+
+### `GeomVLib.Candidates3d(queryRangeOrGeometry, distance)`
+
+Conservative 3D broad-phase candidate generator backed by `BisCore.SpatialIndex` (SQLite R-tree) plus a once-per-cursor cached scan of any nonindexed spatial 3D elements in the same frame.
+
+- `queryRangeOrGeometry` accepts either a cheap `BBox` binary value (from `ElementGeometry.BBox` or [QueryBinder.bindRange3d]($common)) or a framed `Geometry` value.
+- `distance` must be a finite, non-negative number (`0` means range overlap).
+- Supports predicate pushdown on `WHERE c.ModelId = :modelId`.
+- Rejects `model2d:...` frames (use `GeomVLib.Candidates2d` for 2D models).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `ElementId` | `Id` | Candidate element's `ECInstanceId`. |
+| `ModelId` | `Id` | Candidate element's `ModelId`. |
+| `InSpatialIndex` | `int` | `1` if matched via `BisCore.SpatialIndex`, `0` if matched via the nonindexed spatial complement or a model-local 3D model. |
+
+### `GeomVLib.Candidates2d(queryRangeOrGeometry, distance)`
+
+Conservative XY-only broad-phase candidate generator ignoring Z separation.
+
+- Uses the XY-only R-tree matcher `iModel_spatial_overlap_aabb_xy` for `spatial3d` elements so elements at different elevations are never dropped.
+- Supports `spatial3d`, `model3d:0x...`, and `model2d:0x...` frames, as well as `WHERE c.ModelId = :modelId` pushdown.
+- Returns the same columns (`ElementId`, `ModelId`, `InSpatialIndex`) as `Candidates3d`.
+
+### `GeomVLib.Nearest3d(queryGeometry, k [, excludeElementId [, modelId]])`
+
+Exact global 3D nearest-`k` search using SQLite's score-ordered best-first R-tree traversal (`iModel_spatial_distance_aabb`), folding any nonindexed spatial elements into the monotone stopping bound.
+
+- `queryGeometry` must be a **framed** 3D `Geometry` value (`spatial3d` or `model3d:0x...`). Unframed literals must first be wrapped in `iModel_in_frame(...)`; 2D frames are rejected.
+- `k` is a positive integer limit.
+- Optional `excludeElementId` (e.g., the seed element itself) and optional `modelId` filters are applied **before** the `k` limit.
+- Exact distances are computed using `ST_3DDistance` semantics (OGC-compatible 3D geometries; native solids raise an actionable error).
+- Results are ordered deterministically by `(Distance ASC, ElementId ASC)`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `ElementId` | `Id` | Matching element's `ECInstanceId`. |
+| `ModelId` | `Id` | Matching element's `ModelId`. |
+| `Distance` | `double` | Exact 3D Euclidean distance to `queryGeometry`. |
+
+### `GeomVLib.Capabilities(kindFilter)`
+
+Queryable runtime catalog of every registered geometry virtual table, scalar function, and R-tree match function. Pass `NULL` (or `'all'`) to list all capabilities, or filter by kind (`'tvf'`, `'function'`, or `'rtree_match'`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `Name` | `string` | Registered function or virtual table name. |
+| `Kind` | `string` | `'tvf'`, `'function'`, or `'rtree_match'`. |
+| `Signature` | `string` | Parameter list signature. |
+| `Semantics` | `string` | Summary of behavior and edge cases. |
+| `ApproximationPolicy` | `string` | `'exact'`, `'explicit_tolerance'`, `'conservative_broad_phase'`, or `'metadata'`. |
+| `Status` | `string` | `'experimental'`. |
+
+## Function Reference
+
+### OGC Construction, Interchange & Inspection
+
+| Function | Description |
+| --- | --- |
+| `ST_GeomFromText(wkt [, srid])` | Parses 2D/3D OGC WKT (`POINT`, `LINESTRING`, `POLYGON`, `MULTI*`, `GEOMETRYCOLLECTION`, including `Z` and `EMPTY`) into an unframed geometry value. |
+| `ST_GeomFromWKB(wkb [, srid])` | Parses 2D/3D ISO WKB or EWKB binary bytes into an unframed geometry value. |
+| `ST_AsText(geom)` | Exports supported OGC geometry to canonical PostGIS-style WKT. Raises an error on non-OGC native geometry. |
+| `ST_AsBinary(geom)` | Exports supported OGC geometry to ISO WKB binary bytes (`Uint8Array`). Raises an error on non-OGC native geometry. |
+| `ST_GeometryType(geom)` | Returns PostGIS type name (`'ST_Point'`, `'ST_LineString'`, `'ST_Polygon'`, `'ST_MultiPoint'`, `'ST_MultiLineString'`, `'ST_MultiPolygon'`, `'ST_GeometryCollection'`). |
+| `ST_CoordDim(geom)` | Returns coordinate dimension (`2` or `3`). |
+| `ST_SRID(geom)` | Returns SRID integer metadata (independent of `FrameId`). |
+| `ST_IsEmpty(geom)` | Returns `1` if the geometry is `EMPTY`, `0` otherwise. |
+
+### 2D OGC Predicates & Metrics (Strict XY, Ignores Z)
+
+| Function | Description |
+| --- | --- |
+| `ST_Intersects(geomA, geomB)` | `1` if geometries intersect in XY, `0` otherwise. |
+| `ST_Contains(geomA, geomB)` | `1` if `geomA` contains `geomB` in XY (respects polygon boundaries and holes). |
+| `ST_Within(geomA, geomB)` | `1` if `geomA` is within `geomB` in XY (`ST_Contains(geomB, geomA)`). |
+| `ST_DWithin(geomA, geomB, distance)` | `1` if 2D XY distance is `<= distance`. |
+| `ST_Distance(geomA, geomB)` | 2D XY Euclidean distance, or `NULL` if either input is `EMPTY`. |
+| `ST_Length(geom)` | 2D XY length of linear geometries (`0` for non-linear OGC geometries). |
+| `ST_Area(geom)` | 2D XY projected area of polygonal geometries, subtracting holes (`0` for non-areal OGC geometries). |
+
+### 3D OGC Predicates & Metrics (True XYZ)
+
+All `ST_3D*` functions operate in true 3D Cartesian coordinates and reject mixed 2D/3D inputs rather than silently lifting missing Z coordinates to zero.
+
+| Function | Description |
+| --- | --- |
+| `ST_3DIntersects(geomA, geomB)` | `1` if 3D geometries intersect in XYZ, `0` otherwise. |
+| `ST_3DDWithin(geomA, geomB, distance)` | `1` if 3D XYZ distance is `<= distance`. |
+| `ST_3DDistance(geomA, geomB)` | True 3D XYZ Euclidean distance, or `NULL` if either input is `EMPTY`. |
+| `ST_3DLength(geom)` | True 3D XYZ length of linear geometries. |
+
+### Explicit Frame Association, Conversion & Derivation
+
+| Function | Description |
+| --- | --- |
+| `iModel_in_frame(ogcGeom, frameId)` | Associates an unframed (or already matching-frame) OGC geometry with an iModel `FrameId` string without reprojecting coordinates. |
+| `iModel_to_ogc(geom, representation [, chordTolerance])` | Explicitly converts native geometry to OGC, expanding `GeometryPart` instances into query-space coordinates: `'exact'` / `'lossless'` (zero approximation; errors on curves/solids), `'linearize'` (strokes curved edges using positive `chordTolerance`), or `'footprint'` (2D XY occupied area; `chordTolerance` required for curved solids/surfaces/BReps). |
+| `iModel_footprint(geom [, chordTolerance])` | Projects occupied 2D XY area as an OGC `Polygon` or `MultiPolygon`, preserving interior holes. Rejects zero-area point/linear entries. |
+| `iModel_tessellate(geom, chordTolerance)` | Explicitly tessellates solid/surface/BRep boundaries into `Polyface` meshes using positive `chordTolerance`. |
+
+### Strict Native Engineering Solid Extensions
+
+Unlike `ST_3D*` (which follow OGC surface semantics), `iModel_solid_*` operations treat closed solids as **occupied 3D volumes**, so a solid fully enclosed inside another solid has distance `0` and intersects (`1`). Planar polyhedral solids (such as boxes and planar extrusions) and closed `Polyface` meshes evaluate exact solid distance directly; curved `SolidPrimitive`s (cylinders/cones/spheres) and `BRepEntity` inputs require explicit `iModel_tessellate(geom, chordTolerance)` so approximation is always caller-controlled.
+
+| Function | Description |
+| --- | --- |
+| `iModel_is_solid(geom)` | Returns `1` if `geom` consists of valid closed solid(s) supported by native solid operations, `0` otherwise. Use this as a filter before calling `iModel_volume` or `iModel_solid_*` on heterogeneous models. |
+| `iModel_volume(geom)` | Strict closed-solid volume for a single validated solid. Rejects open meshes, uncapped primitives, linear/areal entries, and multi-solid elements (to avoid misreporting overlapping unions). |
+| `iModel_surface_area(geom)` | True 3D surface area of a single solid, mesh, surface, or closed planar region entry. Solid closure is not required, so open meshes, uncapped primitives, and BRep sheet bodies report their surface area; use `iModel_is_solid` to require closed solids. Rejects multi-entry elements (select entries with `GeomVLib.GeometryEntries`). |
+| `iModel_solid_intersects(geomA, geomB)` | `1` if occupied solid volumes overlap, touch, or one contains the other; `0` otherwise. Wrap curved solids or BReps in `iModel_tessellate(geom, chordTolerance)`. |
+| `iModel_solid_distance(geomA, geomB)` | Shortest distance between occupied solids (`0` when overlapping, touching, or contained). Wrap curved solids or BReps in `iModel_tessellate(geom, chordTolerance)`. |
+| `iModel_solid_dwithin(geomA, geomB, clearance)` | `1` if `iModel_solid_distance(geomA, geomB) <= clearance`, `0` otherwise. |
+
+### R-Tree Match Functions (Direct `BisCore.SpatialIndex` Use)
+
+| Function | Description |
+| --- | --- |
+| `iModel_spatial_overlap_aabb_xy(bbox)` | XY-only R-tree `MATCH` predicate ignoring Z bounds. |
+| `iModel_spatial_distance_aabb(bbox)` | Monotone 3D lower-bound distance scorer for best-first R-tree ordering. |
+
+## Multi-Domain Usage Examples
+
+### Inspecting Element Geometry, `GeometryPart` Instances, and `IGeometry`
+
+Read cheap placement metadata and `BBox` from `GeomVLib.ElementGeometry` without decompressing the geometry stream, and expand shared `GeometryPart` references with `GeomVLib.GeometryEntries`. The `IGeometry` column is returned as IModelJson and can be parsed directly with [IModelJson.Reader.parse]($geometry):
+
+```ts
+[[include:ECSqlGeometryQueries.InspectAndEntries]]
+```
+
+### Plant / MEP: Index-Assisted 3D Solid Clash & Clearance
+
+Find all clashes, touches (`Gap = 0`), containment cases, and clearance violations (`Gap <= :clearance`) between cylindrical piping and structural steel. Passing `ga.BBox` (not `ga.Geometry`) into `GeomVLib.Candidates3d` ensures elements with no spatial-index neighbors never decompress their `GeometryStream`, wrapping curved pipe solids in `iModel_tessellate(ga.Geometry, 0.005)` keeps tessellation tolerance explicit (planar steel boxes evaluate directly), and computing `iModel_solid_distance` inside a subquery that ends with `LIMIT -1` evaluates it once per candidate pair (without `LIMIT -1`, SQLite flattens the subquery and evaluates the function in both `WHERE` and `SELECT`):
+
+```ts
+[[include:ECSqlGeometryQueries.PlantClashClearance]]
+```
+
+### Building / BIM: Room Footprint Containment & Solid Quantity Takeoff
+
+Project building spaces (including openings/holes) with `iModel_footprint`, test XY equipment placement with `ST_Contains` / `ST_Area`, and compute exact closed-solid volumes and true 3D surface areas while filtering out open shells via `iModel_is_solid`:
+
+```ts
+[[include:ECSqlGeometryQueries.BuildingFootprintAndVolume]]
+```
+
+### Civil / Corridor: 3D Alignment Length, Curve Linearization, and Global Nearest-k Assets
+
+Compare true sloped 3D alignment length (`ST_3DLength`) against plan XY length (`ST_Length`), explicitly linearize curved road/rail arcs with a caller-specified `chordTolerance`, and find the exact `k` nearest 3D assets using `GeomVLib.Nearest3d`:
+
+```ts
+[[include:ECSqlGeometryQueries.CivilAlignmentAndNearest]]
+```
+
+### Electrical Grid / Utilities: XY Crossings vs. True 3D Conductor Clearance
+
+Overhead conductors crossing in plan view at different elevations illustrate why 2D and 3D predicates are kept strictly separate. Use `GeomVLib.Candidates2d` for plan-view crossings regardless of height, and `ST_3DDistance` / `ST_3DIntersects` for true 3D electrical clearance:
+
+```ts
+[[include:ECSqlGeometryQueries.ElectricalXYvs3D]]
+```
+
+### 2D Drawings, Frame Isolation, and WKT/WKB Interchange
+
+Query 2D `DrawingGraphic` elements safely within their `model2d:0x...` frame using `GeomVLib.Candidates2d`, associate external WKT/WKB search polygons via `iModel_in_frame`, and export OGC geometry using `ST_AsText` / `ST_AsBinary`:
+
+```ts
+[[include:ECSqlGeometryQueries.Drawing2dAndWkt]]
+```
+
+### GIS / Site Boundary & Setback Geofencing
+
+Import an external parcel or right-of-way polygon from ISO WKB/EWKB bytes with `ST_GeomFromWKB`, bind it directly into the `'spatial3d'` frame via `iModel_in_frame` (preserving SRID metadata), and use `GeomVLib.Candidates2d` with `ST_DWithin` and `ST_Within` to separate assets fully inside the boundary from those in the setback zone:
+
+```ts
+[[include:ECSqlGeometryQueries.SiteGeofencingWkb]]
+```
+
+### Ad-Hoc 3D Point / Sensor Proximity Search
+
+Query assets around an arbitrary 3D coordinate without needing a seed element: pass a `Range3d` bound with [QueryBinder.bindRange3d]($common) to `GeomVLib.Candidates3d` plus `ST_3DDWithin` for a 3D radius filter, or pass `iModel_in_frame(ST_GeomFromText('POINT Z (...)'), 'spatial3d')` directly to `GeomVLib.Nearest3d` (with `NULL` for `excludeElementId`) for ranked nearest-`k` results:
+
+```ts
+[[include:ECSqlGeometryQueries.PointProximityAndNearest]]
+```
+
+### Keep-Out / Maintenance Envelopes & Occupied-Solid Containment
+
+Verify whether equipment collides with, is fully enclosed inside, or violates clearance against a keep-out volume. Because `iModel_solid_intersects` and `iModel_solid_dwithin` evaluate occupied 3D solid volumes rather than boundary surfaces alone, equipment strictly inside a keep-out box is flagged as intersecting (`1`) even when its faces never touch the box walls:
+
+```ts
+[[include:ECSqlGeometryQueries.KeepOutEnvelopeSolids]]
+```
+
+### Facade & Coating Surface-Area Takeoff by `SubCategoryId` and `GeometryClass`
+
+Sum true 3D surface area over open meshes, surfaces, or uncapped primitives with `iModel_surface_area` (which does not require closed solids), filtering `GeometryClass = 0` (`Primary`) to exclude `Construction` guide geometry and grouping by `SubCategoryId`:
+
+```ts
+[[include:ECSqlGeometryQueries.SurfaceTakeoffBySubCategory]]
+```
+
+### OGC Export & Geometry Auditing
+
+Convert native elements explicitly to OGC via `iModel_to_ogc` (`'exact'` expands `GeometryPart` instances into query-space coordinates with zero approximation; `'footprint'` projects curved solids using an explicit `chordTolerance`), and inspect `ST_GeometryType`, `ST_CoordDim`, `ST_SRID`, and `ST_IsEmpty`:
+
+```ts
+[[include:ECSqlGeometryQueries.OgcExportAndAudit]]
+```
+
+### Lightweight Broad-Phase Queries Directly on `BisCore.SpatialIndex`
+
+When AABB precision is sufficient, invoke `iModel_spatial_overlap_aabb_xy` (XY-only overlap ignoring Z) or `iModel_spatial_distance_aabb` (best-first ascending 3D AABB lower-bound distance ordering) directly against `BisCore.SpatialIndex` without decoding any `GeometryStream`:
+
+```ts
+[[include:ECSqlGeometryQueries.DirectSpatialIndexMatchers]]
+```
+
+### Non-Spatial 3D Template Models (`model3d:0x...`) & `ModelId` Pushdown
+
+Non-spatial `GeometricModel3d` instances (such as 3D template models) occupy their own `model3d:0x...` frame isolated from `'spatial3d'` even when coordinates overlap. Passing a template element's framed `BBox` into `GeomVLib.Candidates3d` searches only that model; within `'spatial3d'`, push `WHERE c.ModelId = :modelId` onto `Candidates3d` to restrict candidates to a single model:
+
+```ts
+[[include:ECSqlGeometryQueries.TemplateModel3dFrame]]
+```
+
+### Runtime Capability Discovery
+
+Inspect all supported virtual tables, functions, and approximation policies dynamically at runtime:
+
+```ts
+[[include:ECSqlGeometryQueries.Capabilities]]
+```
+
+## Performance Guidelines & Best Practices
+
+1. **Bind element and model IDs with `QueryBinder.bindId`:** Table-valued function parameters (`ElementGeometry(:elementId)`, `GeometryEntries(:elementId)`, `Nearest3d(..., :excludeId, :modelId)`) are untyped at bind time. Always pass `Id64String` values via [QueryBinder.bindId]($common) (not `QueryBinder.from({ elementId })`, which binds a string and yields 0 rows).
+2. **Always prune with `BBox` before decoding `Geometry`:** Pass `g.BBox` (or a bound `Range3d` via `QueryBinder.bindRange3d`) to `GeomVLib.Candidates3d` / `GeomVLib.Candidates2d`. Because `ElementGeometry` decodes `Geometry` lazily only when selected, outer rows with zero candidate hits skip `GeometryStream` decompression completely.
+3. **Push `ModelId` filters onto candidate TVFs:** Adding `WHERE c.ModelId = :modelId` lets `Candidates3d` / `Candidates2d` filter candidate hits before joining `ElementGeometry`.
+4. **Avoid evaluating expensive predicates twice:** SQLite does not automatically deduplicate user-defined functions repeated in `SELECT` and `WHERE`, and it flattens plain subqueries into the outer query. When you need both filtering and the numeric distance, compute `iModel_solid_distance` or `ST_3DDistance` in a `FROM` subquery that ends with `LIMIT -1`; the `LIMIT` stops flattening, so the function runs once per row.
+5. **Filter heterogeneous models with `iModel_is_solid`:** `iModel_volume` and the `iModel_solid_*` functions raise an error on open meshes, curves, or multi-solid elements (for `iModel_volume`) rather than returning misleading zeros. Gate them with `iModel_is_solid(p.Geometry) = 1` over `GeomVLib.GeometryEntries`.
+6. **Respect primary-connection execution:** Because geometry queries currently run synchronously on the primary connection, keep search radii and candidate filters selective to avoid blocking the Node.js event loop on very large models.
+
+## Related Documentation
+
+- [Spatial Queries](../SpatialQueries.md) — direct `BisCore.SpatialIndex` broad-phase range queries
+- [ECSQL Built-in Geometry Functions](../GeometrySqlFuncs.md) — placement, point, angle, and bounding-box functions
+- [ECSQLOPTIONS or OPTIONS clause](./ECSqlOptions.md) — enabling `ENABLE_EXPERIMENTAL_FEATURES`
+- [Pragmas](./Pragmas.md#pragma-experimental_features_enabled) — connection-level experimental feature toggle
