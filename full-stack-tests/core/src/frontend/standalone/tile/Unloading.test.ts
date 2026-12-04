@@ -15,6 +15,11 @@ import { IModelTileTree } from "@itwin/core-frontend/lib/cjs/internal/tile/IMode
 
 describe("Tile unloading", async () => {
   let imodel: IModelConnection;
+  // Tile loading advances once per render-loop tick, and the on-screen viewports render a full frame every tick. Under
+  // software rendering (headless Chrome, Linux CI) frame cost scales with viewport area, so keep these viewports small.
+  // They must stay large enough for the tile trees to refine below the root: the depth checks below fail at 812x408.
+  const vpWidth = 1311;
+  const vpHeight = 658;
   const expirationSeconds = 0.1;
   const waitSeconds = 4 * expirationSeconds;
   const tileOpts = {
@@ -97,7 +102,7 @@ describe("Tile unloading", async () => {
   });
 
   it("should not dispose of displayed tiles", async () => {
-    await testViewports("0x41", imodel, 1854, 931, async (vp) => {
+    await testViewports("0x41", imodel, vpWidth, vpHeight, async (vp) => {
       await vp.waitForAllTilesToRender();
 
       const tree = getTileTree(vp) as IModelTileTree;
@@ -109,11 +114,11 @@ describe("Tile unloading", async () => {
 
       const expectLoadedChildren = () => {
         let children = tree.rootTile.children!;
-        expect(children).not.toBeUndefined();
+        expect(children, "tile tree did not refine; is the viewport (vpWidth x vpHeight) too small?").not.toBeUndefined();
         expect(children.length).toBe(1);
 
         children = children[0].children!;
-        expect(children).not.toBeUndefined();
+        expect(children, "tile tree did not refine; is the viewport (vpWidth x vpHeight) too small?").not.toBeUndefined();
         expect(children.length).toBe(8);
         for (const child of children)
           expect(child.loadStatus).toBe(TileLoadStatus.Ready);
@@ -131,7 +136,7 @@ describe("Tile unloading", async () => {
   });
 
   it("should not dispose of displayed tile trees", async () => {
-    await testViewports("0x41", imodel, 1854, 931, async (vp) => {
+    await testViewports("0x41", imodel, vpWidth, vpHeight, async (vp) => {
       await vp.waitForAllTilesToRender();
 
       const tree = getTileTree(vp);
@@ -144,7 +149,7 @@ describe("Tile unloading", async () => {
   });
 
   it("should dispose of undisplayed tile trees", async () => {
-    await testViewports("0x41", imodel, 1854, 931, async (vp) => {
+    await testViewports("0x41", imodel, vpWidth, vpHeight, async (vp) => {
       await vp.waitForAllTilesToRender();
 
       const tree = getTileTree(vp);
@@ -160,14 +165,14 @@ describe("Tile unloading", async () => {
   });
 
   it("should not dispose of tile trees displayed in second viewport", async () => {
-    await testViewports("0x41", imodel, 1854, 931, async (vp1: TestViewport) => {
+    await testViewports("0x41", imodel, vpWidth, vpHeight, async (vp1: TestViewport) => {
       // vp1 loads+renders all tiles, then sits idle.
       await vp1.waitForAllTilesToRender();
       const tree = getTileTree(vp1);
       expect(tree.isDisposed).toBe(false);
 
       // vp2 renders continuously.
-      await testOnScreenViewport("0x41", imodel, 1854, 931, async (vp2) => {
+      await testOnScreenViewport("0x41", imodel, vpWidth, vpHeight, async (vp2) => {
         await vp2.waitForAllTilesToRender();
 
         // eslint-disable-next-line @typescript-eslint/no-deprecated
@@ -183,7 +188,7 @@ describe("Tile unloading", async () => {
   });
 
   it("should not dispose of tiles displayed in second viewport", async () => {
-    await testViewports("0x41", imodel, 1854, 931, async (vp1: TestViewport) => {
+    await testViewports("0x41", imodel, vpWidth, vpHeight, async (vp1: TestViewport) => {
       // vp1 loads+renders all tiles, then sits idle.
       await vp1.waitForAllTilesToRender();
       const tree = getTileTree(vp1) as IModelTileTree;
@@ -194,7 +199,7 @@ describe("Tile unloading", async () => {
       await vp1.waitForAllTilesToRender();
 
       // vp2 renders continuously, selecting tiles each frame.
-      await testOnScreenViewport("0x41", imodel, 1854, 931, async (vp2) => {
+      await testOnScreenViewport("0x41", imodel, vpWidth, vpHeight, async (vp2) => {
         vp2.onRender.addListener((_) => vp2.invalidateScene());
         await vp2.waitForAllTilesToRender();
 
@@ -204,7 +209,7 @@ describe("Tile unloading", async () => {
           expect(children.length).toBe(1);
 
           children = children[0].children!;
-          expect(children).not.toBeUndefined();
+          expect(children, "tile tree did not refine; is the viewport (vpWidth x vpHeight) too small?").not.toBeUndefined();
           expect(children.length).toBe(8);
           for (const child of children)
             expect(child.loadStatus).toBe(TileLoadStatus.Ready);
@@ -248,7 +253,7 @@ describe("Tile unloading", async () => {
   }
 
   it("should not reload parent tile's content if children are selectable", async () => {
-    await testOnScreenViewport("0x41", imodel, 1854, 931, async (vp) => {
+    await testOnScreenViewport("0x41", imodel, vpWidth, vpHeight, async (vp) => {
       await vp.waitForAllTilesToRender();
 
       const selectedTiles = getSelectedTiles(vp);
@@ -256,7 +261,7 @@ describe("Tile unloading", async () => {
 
       // Unload content for all parents.
       const parents = collectLoadedParents(selectedTiles);
-      expect(parents.size).toBeGreaterThan(0);
+      expect(parents.size, "tile tree did not refine; is the viewport (vpWidth x vpHeight) too small?").toBeGreaterThan(0);
       for (const parent of parents) {
         expect(parent.isReady).toBe(true);
         parent.disposeContents();
