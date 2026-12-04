@@ -404,6 +404,18 @@ Inspect all supported virtual tables, functions, and approximation policies dyna
 5. **Filter heterogeneous models with `iModel_is_solid`:** `iModel_volume` and the `iModel_solid_*` functions raise an error on open meshes, curves, or multi-solid elements (for `iModel_volume`) rather than returning misleading zeros. Gate them with `iModel_is_solid(p.Geometry) = 1` over `GeomVLib.GeometryEntries`.
 6. **Respect primary-connection execution:** Because geometry queries currently run synchronously on the primary connection, keep search radii and candidate filters selective to avoid blocking the Node.js event loop on very large models.
 
+## Roadmap & Planned Enhancements
+
+> **Note:** Items below describe planned future directions for the experimental geometry query layer and are not yet implemented. Use `GeomVLib.Capabilities(NULL)` to inspect the exact set of functions and virtual tables available in your current build.
+
+| Area | Planned Capabilities |
+| --- | --- |
+| **ConcurrentQuery & Frontend Execution** | Register `GeomVLib`, `ST_*`, and `iModel_*` on ConcurrentQuery worker connections with thread-safe decoding and per-worker caching so default `IModelDb.createQueryReader()` and frontend `IModelConnection.createQueryReader()` queries run off the primary thread. |
+| **Expanded Spatial Search (`GeomVLib`)** | Add solid-aware / heterogeneous-model support to `GeomVLib.Nearest3d`, add `GeomVLib.Nearest2d` (XY nearest-`k` for `spatial3d` and `model2d:0x...`), and introduce ray/corridor broad-phase R-tree traversal for line-of-sight and alignment queries. |
+| **Richer OGC Operations & Interchange** | Expand predicates (`ST_Touches`, `ST_Crosses`, `ST_Overlaps`, `ST_Covers`), witness-point helpers (`ST_ClosestPoint`, `ST_3DClosestPoint`, `ST_Centroid`), 2D constructive/aggregate operations (`ST_Buffer`, `ST_Intersection`, `ST_Difference`, `ST_Union`, `ST_ConvexHull`), linear referencing (`ST_LineLocatePoint`, `ST_LineInterpolatePoint`), and GeoJSON (`ST_AsGeoJSON`, `ST_GeomFromGeoJSON`). |
+| **Native Solids & CRS Integration** | Support direct analytic/BRep solid distance without mandatory pre-tessellation, clash witness points and penetration depth, multi-solid unioned volume, and coordinate reprojection (`ST_Transform`) between external EPSG CRS inputs and the iModel's `GeographicCRS`. |
+| **Stabilization & Graduation** | Provide configurable query work budgets/diagnostics and graduate stabilized APIs out of the `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES` opt-in. |
+
 ## Related Documentation
 
 - [Spatial Queries](../SpatialQueries.md) — direct `BisCore.SpatialIndex` broad-phase range queries
