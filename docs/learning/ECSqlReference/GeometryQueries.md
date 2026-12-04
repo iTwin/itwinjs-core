@@ -122,7 +122,7 @@ Exact global 3D nearest-`k` search using SQLite's score-ordered best-first R-tre
 - `queryGeometry` must be a **framed** 3D `Geometry` value (`spatial3d` or `model3d:0x...`). Unframed literals must first be wrapped in `iModel_in_frame(...)`; 2D frames are rejected.
 - `k` is a positive integer limit.
 - Optional `excludeElementId` (e.g., the seed element itself) and optional `modelId` filters are applied **before** the `k` limit.
-- Exact distances are computed using `ST_3DDistance` semantics (OGC-compatible 3D geometries; native solids raise an actionable error).
+- Exact distances are computed using `ST_3DDistance` semantics: `queryGeometry` is validated upfront as an OGC-compatible 3D geometry, and any non-OGC candidate element encountered in the search (such as solids, meshes, BReps, curves, text, or images) raises an actionable error. Pass `modelId` to scope to an OGC-only model, or use `GeomVLib.Candidates3d` with `iModel_solid_distance` / `iModel_is_solid` for heterogeneous or solid models.
 - Results are ordered deterministically by `(Distance ASC, ElementId ASC)`.
 
 | Column | Type | Description |
@@ -210,6 +210,76 @@ Unlike `ST_3D*` (which follow OGC surface semantics), `iModel_solid_*` operation
 | --- | --- |
 | `iModel_spatial_overlap_aabb_xy(bbox)` | XY-only R-tree `MATCH` predicate ignoring Z bounds. |
 | `iModel_spatial_distance_aabb(bbox)` | Monotone 3D lower-bound distance scorer for best-first R-tree ordering. |
+
+## How Operations Are Computed
+
+Understanding how each virtual table and scalar function evaluates geometry helps explain performance characteristics, edge-case behavior, and why certain inputs require explicit conversion.
+
+### Two-Phase Execution, Lazy Decoding & Caching
+
+![Two-phase execution pipeline showing zero-decode ElementGeometry, R-tree broad-phase pruning, lazy IMGQ decoding, and per-statement caching](./images/geometry-query-pipeline.svg)
+
+1. **Zero-decode placement access (`GeomVLib.ElementGeometry`):** Reading `ElementId`, `ModelId`, `FrameId`, `CoordinateDimension`, `Representation`, or `BBox` reads only placement columns — no `GeometryStream` is decompressed. `BBox` emits a raw 48-byte `Range3d` (`iModel_bbox`) for `spatial3d` elements and a 64-byte framed `IMGB` blob for `model3d:...` / `model2d:...` elements. The `Geometry` (`IMGQ`) column is decoded lazily **only when SQLite fetches that column**.
+2. **Conservative broad phase (`Candidates3d` / `Candidates2d`):**
+   - For `spatial3d`, queries drive `BisCore.SpatialIndex` via `CROSS JOIN` (`iModel_spatial_overlap_aabb` in 3D or `iModel_spatial_overlap_aabb_xy` in 2D) so the SQLite R-tree leads the loop, then merge a once-per-cursor cached table of any nonindexed spatial 3D elements (`InSpatialIndex = 0`) so results are never incomplete.
+   - For `model3d:...` and `model2d:...`, candidate scans read only that model's placement table.
+   - `WHERE c.ModelId = :modelId` is pushed directly into the candidate virtual table before joining `ElementGeometry`.
+3. **Per-statement caching & `GeometryPart` deduplication:** Scalar functions cache parsed `IMGQ` values — together with lazily constructed `PolyfaceIndexedHeapRangeTree` spatial trees for meshes and tessellated solids — in SQLite `auxdata`. When comparing one seed or constant geometry against many candidate elements, the seed is parsed and indexed once per statement. Shared `GeometryPart` definitions are stored once inside `IMGQ` and expanded into query coordinates on demand.
+
+### Global Exact Nearest-`k` (`GeomVLib.Nearest3d`)
+
+![GeomVLib.Nearest3d best-first priority-queue R-tree traversal and monotone BoxDistance3d stopping bound](./images/geometry-nearest3d-algorithm.svg)
+
+`GeomVLib.Nearest3d` finds exact global 3D nearest neighbors without scanning or decoding the entire model:
+
+1. **Upfront validation:** Validates that `queryGeometry` is in a framed 3D coordinate system (`spatial3d` or `model3d:0x...`; `unframed` and `model2d:...` are rejected) and is OGC-3D compatible before short-circuiting on `k = 0` or `EMPTY`.
+2. **Nonindexed spatial elements first (`spatial3d`):** Scans once-per-cursor cached nonindexed spatial elements to seed a sorted top-`k` buffer, skipping elements whose placement `BoxDistance3d` already exceeds the current `k`-th best distance.
+3. **Best-first R-tree priority queue:** Queries `BisCore.SpatialIndex` with `MATCH iModel_spatial_distance_aabb(queryBox)`. The R-tree match callback scores every internal node and leaf with `m_score = BoxDistance3d(queryBox, nodeRange)`. Because every child bounding box lies inside its parent, `BoxDistance3d` is a monotone lower bound on true 3D Euclidean distance and SQLite's R-tree priority queue yields leaves in nondecreasing `m_score` order.
+4. **Exact distance & monotone early stop:** Filters (`excludeElementId`, `modelId`) are applied before counting toward `k`. Each surviving candidate is evaluated with exact `ST_3DDistance` (failing fast if a non-OGC candidate is encountered). Traversal stops immediately once `k` results are buffered and `lowerBound > topK[k - 1].distance + 1e-12` — farther R-tree subtrees are never opened or decompressed. Results are ordered deterministically by `(Distance ASC, ElementId ASC)`. For `model3d:0x...` frames, the cursor scans that model's `GeometricElement3d` rows with placement-box pruning against the top-`k` bound.
+
+### Occupied-Solid Distance, Containment & Quantity Takeoff (`iModel_solid_*`, `iModel_volume`, `iModel_surface_area`)
+
+![Four-stage occupied-solid evaluation pipeline for iModel_solid_distance and iModel_solid_intersects](./images/geometry-solid-distance-pipeline.svg)
+
+`iModel_solid_distance`, `iModel_solid_intersects`, and `iModel_solid_dwithin` treat closed solids as **occupied 3D volumes**, not hollow boundary surfaces. A solid strictly enclosed inside another solid therefore has distance `0` and `iModel_solid_intersects = 1`.
+
+**Four-stage occupied-solid pipeline:**
+
+1. **Strict validation & local-frame tree reuse:** Every entry is validated upfront. `Polyface` meshes must pass closed edge pairing (`IsClosedByEdgePairing`; non-triangular planar faces are triangulated without approximation), and planar `SolidPrimitive`s (closed volume with no curved faces or edges) are faceted exactly. Open shells, un-tessellated curved solids, `BRepEntity` inputs, and singular `GeometryPart` transforms (`|det| <= 1e-12`) are rejected with an error. When an operand has a rigid-plus-uniform-signed-scale transform, the opposing mesh is transformed into its local frame so its cached `PolyfaceIndexedHeapRangeTree` is reused, scaling resulting distances back by `|scale|`.
+2. **AABB pruning & transverse boundary intersection:** Element AABBs and per-entry `SubGraphicRange`s prune pairs against the current best distance or cutoff. Surviving mesh pairs search face intersections (`PolyfaceQuery::SearchIntersectionSegments`) accelerated by both range trees and filtered for `Transverse` crossings (filtering out coplanar-disjoint false positives). Any transverse crossing immediately returns distance `0`.
+3. **Occupied-volume containment (3-ray majority vote):** If boundaries do not cross, connected shells are grouped via union-find (ignoring orphan vertices) to select one referenced vertex per shell. Each representative point casts **3 non-axis-aligned skewed rays** into the opposite mesh, deduplicating hits near shared edges/vertices within `1e-7`, and takes a **>= 2/3 odd-parity majority vote** (checked in both directions: A-in-B and B-in-A). If any shell lies strictly inside the opposite solid, distance is `0`.
+4. **Exact disjoint closest approach:** If solids neither cross nor contain each other, `PolyfaceQuery::SearchClosestApproach` computes the exact shortest facet-to-facet distance using both heap range trees, passing a safe positive cutoff (`cutoff / scale + 1e-9`) for `iModel_solid_dwithin` / `iModel_solid_intersects` pruning and snapping distances `<= 1e-9` to `0.0`.
+
+**Validation & quantity takeoff:**
+
+- **`iModel_is_solid`:** Verifies every resolved entry is a closed `SolidPrimitive` (`IsClosedVolume`), a closed `Polyface` with `|ValidatedVolume()| * |det| > 1e-12`, or a `BRepEntity` solid, with non-singular part transforms (`|det| > 1e-12`).
+- **`iModel_volume`:** Single-entry only (rejects multi-solid elements to avoid overcounting overlapping solids). Uses analytic principal moments for `SolidPrimitive`, signed mesh volume (`ValidatedVolume`) for closed `Polyface`, and host solid volume properties (`1e-6` relative tolerance) for `BRepEntity`, scaled by `|det(M)|`.
+- **`iModel_surface_area`:** Single-entry only; closure is **not** required. Uses analytic area moments for `SolidPrimitive`/`MSBsplineSurface`, summed facet areas for `Polyface`, planar area for closed `CurveVector`, and host area properties (`1e-6` relative tolerance) for `BRepEntity` solids and sheets. Scales by `scale^2` for rigid-scale part transforms, or transforms a copy for non-uniform affine transforms.
+
+### 2D vs. 3D OGC Predicates, Footprints & Explicit Tessellation
+
+![Comparison of 2D XY versus 3D XYZ OGC semantics, DE-9IM boundary partitioning for ST_Contains, and XY projection in iModel_footprint](./images/geometry-2d-3d-footprint.svg)
+
+- **Strict 2D XY (`ST_*`):** Inputs are decomposed into OGC atoms (`Point`, `LineString`, `Polygon`) and pruned by 2D AABB distance (`+ 1e-9`). `ST_Distance` / `ST_Intersects` combine analytic point/segment distance, XY point-in-polygon tests, ring/segment intersection, and curve-curve closest approach. `ST_Contains` and `ST_Within` follow full DE-9IM semantics: polygon atoms of `A` are unioned (`AreaUnion`), odd-degree linear endpoints of `A` define its 1D boundary, every `LineString` segment of `B` is partitioned at every crossing or vertex with `A` so each sub-segment midpoint is tested (correctly rejecting chords spanning an interior hole), and polygon containment verifies `|AreaDifference(B, A)| <= 1e-9`.
+- **True 3D XYZ (`ST_3D*`):** Never lifts 2D coordinates to `Z = 0` (mixed 2D/3D inputs raise an error). Computes exact 3D point/segment distances and exact zero-approximation triangulation of planar linear polygons. `LineString`-vs-`Polygon` checks ray-facet piercing (so segments piercing a polygon's interior are detected even when far from edges), and `Polygon`-vs-`Polygon` combines transverse facet intersection search with 3D facet closest approach.
+- **Footprints (`iModel_footprint`) & explicit conversions (`iModel_to_ogc`, `iModel_tessellate`):**
+  - `iModel_footprint` rejects point, linear, open-curve, text, and image entries. Curved regions are stroked and meshes, solids, surfaces, and BReps are faceted with the caller-supplied `chordTolerance`; faces are projected orthogonally onto `Z = 0`; vertical or degenerate projections (`|area| <= 1e-12`) are dropped; and surviving regions are unioned (`AreaUnion`) and normalized (`ReduceToCCWAreas`) into an OGC `Polygon` or `MultiPolygon` preserving holes (or `POLYGON EMPTY` if all faces are vertical or cancel).
+  - **Tolerance scaling & safety check:** When a `GeometryPart` applies a scale transform, the world-space `chordTolerance` is divided by the transform's maximum column magnitude so world-space chord error is preserved. Before allocating facets or stroke points, tolerances finer than `diag * 1e-6` (surfaces/solids) or `diag * 1e-9` (curves) are rejected.
+
+### Numerical Tolerances, Work Caps & Cancellation
+
+| Parameter / Guardrail | Value / Behavior | Purpose |
+| --- | --- | --- |
+| Geometric touch / snap epsilon | `1e-9` (world units) | Snaps distances `<= 1e-9` to `0.0`, bounds polygon area-difference checks, and cushions AABB pruning |
+| `Nearest3d` tie / stopping epsilon | `1e-12` | Monotone lower-bound stopping cushion (`lowerBound > d_k + 1e-12`) |
+| Degenerate area / volume / determinant epsilon | `1e-12` | Drops vertical footprint faces; rejects zero-volume meshes and singular `GeometryPart` transforms |
+| Containment ray edge-hit deduplication | `1e-7` | Prevents double-counting shared mesh edges/vertices in the 3-ray parity test |
+| Host BRep property tolerance | `1e-6` (relative) | Relative accuracy for `BRepEntity` volume and surface-area evaluation |
+| Minimum relative `chordTolerance` | `diag * 1e-6` (surfaces/solids), `diag * 1e-9` (curves) | Rejects pathological tolerances before tessellation or stroking allocates memory |
+| Serialized geometry value (`IMGQ`) cap | `64 MiB` (`250,000` entries, `50,000` part definitions) | Bounds single-element decode memory |
+| Mesh / stroke cap per operation | `1,000,000` facets (`3,000,000` vertices / points) | Prevents runaway memory allocation during tessellation or mesh extraction |
+| Per-cursor cache & candidate row cap | `64 MiB` cursor cache, `5,000,000` candidate rows | Bounds nonindexed spatial element caching and broad-phase candidate scans |
+| Cooperative query cancellation | Checked across R-tree, decode, mesh, raycast, and pairwise loops | Honors SQLite query interrupts (`SQLITE_INTERRUPT`) promptly |
 
 ## Multi-Domain Usage Examples
 
