@@ -681,6 +681,9 @@ describe("ECSQL spatial geometry query examples", () => {
     assert.isTrue(names.has("GeomVLib.Nearest3d"));
     assert.isTrue(names.has("ST_3DDistance"));
     assert.isTrue(names.has("iModel_solid_distance"));
+    assert.isTrue(names.has("iModel_is_ogc"));
+    assert.isTrue(names.has("iModel_entry_count"));
+    assert.isTrue(names.has("iModel_can_footprint"));
     assert.isTrue(names.has("iModel_spatial_overlap_aabb_xy"));
   });
 
@@ -956,5 +959,59 @@ describe("ECSQL spatial geometry query examples", () => {
 
     assert.sameMembers(scopedSpatial.map((r) => r.ElementId), [pipeAId, beamClashId, beamNearId]);
     assert.isTrue(scopedSpatial.every((r) => r.ModelId === plantModelId && r.InSpatialIndex === 1));
+  });
+
+  it("finds nearest neighbors across mixed solids/parts with 5-arg Nearest3d and pre-filters heterogeneous elements", () => {
+    // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.MixedNearestAndPrefilters
+    // 1. Mixed-geometry Nearest3d: pass a positive 5th chordTolerance argument to search across
+    //    curved solids, boxes, meshes, curves, and GeometryPart instances (pruning distant parts
+    //    by their lightweight part BBoxes against the active top-k cutoff).
+    const nearestToPipe = iModel.withQueryReader(
+      `SELECT n.ElementId, n.Distance
+       FROM GeomVLib.ElementGeometry(:pipeId) t,
+            GeomVLib.Nearest3d(t.Geometry, 2, :pipeId, :plantModelId, 0.01) n
+       ORDER BY n.Distance, n.ElementId
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.toArray(),
+      new QueryBinder().bindId("pipeId", pipeAId).bindId("plantModelId", plantModelId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+
+    // 2. Classify heterogeneous elements before calling strict OGC, footprint, or single-solid functions
+    const profile = iModel.withQueryReader(
+      `SELECT e.UserLabel,
+              iModel_is_solid(g.Geometry)      AS IsSolid,
+              iModel_is_ogc(g.Geometry)        AS IsOgc,
+              iModel_can_footprint(g.Geometry) AS CanFootprint,
+              iModel_entry_count(g.Geometry)   AS EntryCount
+       FROM BisCore.PhysicalElement e,
+            GeomVLib.ElementGeometry(e.ECInstanceId) g
+       WHERE e.ECInstanceId IN (:pipeId, :valveId, :alignId)
+       ORDER BY e.UserLabel
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.toArray(),
+      new QueryBinder()
+        .bindId("pipeId", pipeAId)
+        .bindId("valveId", valveAssemblyId)
+        .bindId("alignId", slopedAlignmentId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    // __PUBLISH_EXTRACT_END__
+
+    assert.equal(nearestToPipe.length, 2);
+    assert.equal(nearestToPipe[0].ElementId, beamClashId);
+    assert.approximately(nearestToPipe[0].Distance, 0, 1e-6);
+    assert.equal(nearestToPipe[1].ElementId, beamNearId);
+    assert.approximately(nearestToPipe[1].Distance, 0.25, 0.02);
+
+    assert.equal(profile.length, 3);
+    assert.deepEqual(
+      profile.map((r) => [r.UserLabel, r.IsSolid, r.IsOgc, r.CanFootprint, r.EntryCount]),
+      [
+        ["Alignment-Main", 0, 1, 0, 1],
+        ["Pipe-101", 1, 0, 1, 1],
+        ["ValveAssembly", 1, 0, 1, 2],
+      ],
+    );
   });
 });

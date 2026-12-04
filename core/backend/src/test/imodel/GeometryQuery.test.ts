@@ -5,8 +5,8 @@
 import { assert, expect } from "chai";
 import { Id64String } from "@itwin/core-bentley";
 import {
-  Arc3d, Box, Cone, GeometryQuery, IModelJson, LineSegment3d, LineString3d, Loop, ParityRegion,
-  Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, YawPitchRollAngles,
+  Arc3d, Box, Cone, GeometryQuery, IModelJson, LinearSweep, LineSegment3d, LineString3d, Loop, ParityRegion,
+  Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, Vector3d, YawPitchRollAngles,
 } from "@itwin/core-geometry";
 import {
   Code, GeometricElement2dProps, GeometryPartProps, GeometryStreamBuilder, IModel,
@@ -1020,6 +1020,278 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
         new QueryBinder().bindId("d1", drawing1BoxAId),
       );
       assert.equal(framed.Hit, 1);
+    });
+  });
+
+  describe("Mixed-geometry Nearest3d, State Plane precision, predicates, and primary-conn errors", () => {
+    it("propagates SQLite step errors through createQueryReader({ usePrimaryConn: true })", async () => {
+      const reader = iModel.createQueryReader(
+        `SELECT ST_GeomFromText('NOT_VALID_WKT') FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        undefined,
+        { usePrimaryConn: true },
+      );
+      let caught: Error | undefined;
+      try {
+        await reader.toArray();
+      } catch (err) {
+        caught = err as Error;
+      }
+      assert.isDefined(caught, "Expected step error on usePrimaryConn: true");
+      expect(caught!.message).to.match(/WKT|expected|token|geometry/i);
+    });
+
+    it("supports explicit 5th chordTolerance in GeomVLib.Nearest3d over mixed solids/curves while keeping 4-arg strict", () => {
+      // 4-arg Nearest3d still rejects solids strictly
+      expectQueryError(
+        `SELECT n.ElementId
+         FROM GeomVLib.ElementGeometry(:boxId) t,
+              GeomVLib.Nearest3d(t.Geometry, 2, :boxId, :modelAId) n
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("boxId", solidBoxAId).bindId("modelAId", modelAId),
+      );
+
+      // 5-arg Nearest3d with explicit chordTolerance works on solids/cylinders/curves in modelA
+      const mixed = queryRows(
+        `SELECT n.ElementId, n.Distance
+         FROM GeomVLib.ElementGeometry(:boxId) t,
+              GeomVLib.Nearest3d(t.Geometry, 4, :boxId, :modelAId, 0.01) n
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("boxId", solidBoxAId).bindId("modelAId", modelAId),
+      );
+      assert.isAtLeast(mixed.length, 3);
+      // solidBoxA [0..2]^3 overlaps solidBoxOverlap, touches solidBoxTouch, and contains solidBoxContained -> distance 0
+      assert.approximately(mixed[0].Distance, 0.0, 1e-6);
+
+      // Invalid chordTolerance fails cleanly
+      expectQueryError(
+        `SELECT n.ElementId
+         FROM GeomVLib.ElementGeometry(:boxId) t,
+              GeomVLib.Nearest3d(t.Geometry, 1, :boxId, :modelAId, -0.1) n
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("boxId", solidBoxAId).bindId("modelAId", modelAId),
+      );
+    });
+
+    it("preserves closed-solid tessellation and hole-preserving footprint at State Plane coordinates", () => {
+      const spX = 1.25e6;
+      const spY = 4.75e6;
+      let spModelId: Id64String = "";
+      let spHollowId: Id64String = "";
+      let spNeighborId: Id64String = "";
+      let spOverlapId: Id64String = "";
+      let spSliverMeshId: Id64String = "";
+
+      withEditTxn(iModel, "Insert State Plane hollow extrusion", (txn) => {
+        spModelId = PhysicalModel.insert(txn, IModel.rootSubjectId, "StatePlaneModel");
+        const outer = Loop.createPolygon([
+          Point3d.create(spX, spY, 0),
+          Point3d.create(spX + 10, spY, 0),
+          Point3d.create(spX + 10, spY + 10, 0),
+          Point3d.create(spX, spY + 10, 0),
+          Point3d.create(spX, spY, 0),
+        ]);
+        // List CW inner hole first to exercise cap-orientation repair during tessellation.
+        const holeCw = Loop.createPolygon([
+          Point3d.create(spX + 3, spY + 3, 0),
+          Point3d.create(spX + 3, spY + 7, 0),
+          Point3d.create(spX + 7, spY + 7, 0),
+          Point3d.create(spX + 7, spY + 3, 0),
+          Point3d.create(spX + 3, spY + 3, 0),
+        ]);
+        const sweep = requireDefined(LinearSweep.create(ParityRegion.create(holeCw, outer), Vector3d.create(0, 0, 5), true), "StatePlaneSweep");
+        const neighbor = requireDefined(Box.createRange(Range3d.createXYZXYZ(spX + 12, spY, 0, spX + 14, spY + 10, 5), true), "StatePlaneNeighbor");
+        const overlapSlab = requireDefined(Box.createRange(Range3d.createXYZXYZ(spX + 5, spY, 1, spX + 12, spY + 10, 4), true), "StatePlaneOverlap");
+        const sliverBuilder = PolyfaceBuilder.create();
+        sliverBuilder.addPolygon([
+          Point3d.create(spX, spY, 0),
+          Point3d.create(spX + 1, spY + 1e-10, 0),
+          Point3d.create(spX + 1, spY + 1e-10, 1),
+          Point3d.create(spX, spY, 1),
+        ]);
+        sliverBuilder.addPolygon([
+          Point3d.create(spX + 5, spY + 5, 2),
+          Point3d.create(spX + 7, spY + 5, 2),
+          Point3d.create(spX + 7, spY + 7, 2),
+          Point3d.create(spX + 5, spY + 7, 2),
+        ]);
+        spHollowId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: spModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(sweep),
+        } as PhysicalElementProps);
+        spNeighborId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: spModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(neighbor),
+        } as PhysicalElementProps);
+        spOverlapId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: spModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(sweep, overlapSlab),
+        } as PhysicalElementProps);
+        spSliverMeshId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: spModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(sliverBuilder.claimPolyface()),
+        } as PhysicalElementProps);
+      });
+
+      const res = queryOne(
+        `SELECT iModel_is_solid(iModel_tessellate(a.Geometry, 0.01)) AS TessSolid,
+                iModel_volume(iModel_tessellate(a.Geometry, 0.01)) AS TessVol,
+                iModel_solid_distance(iModel_tessellate(a.Geometry, 0.01), b.Geometry) AS Dist,
+                ST_Area(iModel_footprint(a.Geometry)) AS FootprintArea,
+                ST_Area(iModel_footprint(c.Geometry)) AS OverlapArea,
+                ST_Area(iModel_footprint(s.Geometry)) AS SliverArea
+         FROM GeomVLib.ElementGeometry(:aId) a,
+              GeomVLib.ElementGeometry(:bId) b,
+              GeomVLib.ElementGeometry(:cId) c,
+              GeomVLib.ElementGeometry(:sId) s
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder()
+          .bindId("aId", spHollowId)
+          .bindId("bId", spNeighborId)
+          .bindId("cId", spOverlapId)
+          .bindId("sId", spSliverMeshId),
+      );
+      assert.equal(res.TessSolid, 1);
+      assert.approximately(res.TessVol, 420.0, 1e-4);
+      assert.approximately(res.Dist, 2.0, 1e-6);
+      assert.approximately(res.FootprintArea, 84.0, 1e-6);
+      assert.approximately(res.OverlapArea, 112.0, 1e-6);
+      assert.approximately(res.SliverArea, 4.0, 1e-6);
+    });
+
+    it("exposes iModel_is_ogc, iModel_entry_count, and iModel_can_footprint predicates", () => {
+      const res = queryOne(
+        `SELECT iModel_is_ogc(p.Geometry) AS PolyIsOgc,
+                iModel_entry_count(p.Geometry) AS PolyCount,
+                iModel_can_footprint(p.Geometry) AS PolyCanFp,
+                iModel_is_ogc(b.Geometry) AS BoxIsOgc,
+                iModel_entry_count(b.Geometry) AS BoxCount,
+                iModel_can_footprint(b.Geometry) AS BoxCanFp,
+                iModel_is_ogc(m.Geometry) AS MultiIsOgc,
+                iModel_entry_count(m.Geometry) AS MultiCount,
+                iModel_can_footprint(m.Geometry) AS MultiCanFp,
+                iModel_is_ogc(l.Geometry) AS LineIsOgc,
+                iModel_can_footprint(l.Geometry) AS LineCanFp
+         FROM GeomVLib.ElementGeometry(:polyId) p,
+              GeomVLib.ElementGeometry(:boxId) b,
+              GeomVLib.ElementGeometry(:multiId) m,
+              GeomVLib.ElementGeometry(:lineId) l
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder()
+          .bindId("polyId", polygonWithHoleId)
+          .bindId("boxId", solidBoxAId)
+          .bindId("multiId", multiSolidId)
+          .bindId("lineId", lineLowId),
+      );
+      assert.equal(res.PolyIsOgc, 1);
+      assert.equal(res.PolyCount, 1);
+      assert.equal(res.PolyCanFp, 1);
+      assert.equal(res.BoxIsOgc, 0);
+      assert.equal(res.BoxCount, 1);
+      assert.equal(res.BoxCanFp, 1);
+      assert.equal(res.MultiIsOgc, 0);
+      assert.equal(res.MultiCount, 2);
+      assert.equal(res.MultiCanFp, 1);
+      assert.equal(res.LineIsOgc, 1);
+      assert.equal(res.LineCanFp, 0);
+    });
+
+    it("prunes distant GeometryPart instances by part BBox in 5-arg Nearest3d without losing nearby parts", () => {
+      let pruneModelId: Id64String = "";
+      let queryBoxId: Id64String = "";
+      let midBoxId: Id64String = "";
+      let farOnlyPartHostId: Id64String = "";
+      let nearAndFarPartHostId: Id64String = "";
+
+      withEditTxn(iModel, "Insert multi-part Nearest3d pruning fixtures", (txn) => {
+        pruneModelId = PhysicalModel.insert(txn, IModel.rootSubjectId, "PartPruneModel");
+        const unitBox = requireDefined(Box.createRange(Range3d.createXYZXYZ(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5), true), "UnitBox");
+        const mkPart = (name: string) => txn.insertElement({
+          classFullName: GeometryPart.classFullName,
+          model: IModel.dictionaryId,
+          code: GeometryPart.createCode(iModel, IModel.dictionaryId, name),
+          geom: geomOf(unitBox),
+        } as GeometryPartProps);
+
+        const farLeftPartId = mkPart("PruneFarLeft");
+        const farRightPartId = mkPart("PruneFarRight");
+        const closePartId = mkPart("PruneClose");
+
+        queryBoxId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: pruneModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(requireDefined(Box.createRange(Range3d.createXYZXYZ(-1, -1, -1, 1, 1, 1), true), "QueryBox")),
+        } as PhysicalElementProps);
+
+        midBoxId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: pruneModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(requireDefined(Box.createRange(Range3d.createXYZXYZ(3, -1, -1, 5, 1, 1), true), "MidBox")),
+        } as PhysicalElementProps);
+
+        // Wide-spanning element [-100..+100] with only far parts -> BBox overlaps query (lb=0), true dist = 98.5.
+        const farHostBuilder = new GeometryStreamBuilder();
+        farHostBuilder.appendGeometryPart3d(farLeftPartId, Point3d.create(-100, 0, 0));
+        farHostBuilder.appendGeometryPart3d(farRightPartId, Point3d.create(100, 0, 0));
+        farOnlyPartHostId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: pruneModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: farHostBuilder.geometryStream,
+        } as PhysicalElementProps);
+
+        // Wide-spanning element [-200..+200] with one close part at x=2 ([1.5..2.5]) -> true dist = 0.5.
+        const mixedHostBuilder = new GeometryStreamBuilder();
+        mixedHostBuilder.appendGeometryPart3d(farLeftPartId, Point3d.create(-200, 0, 0));
+        mixedHostBuilder.appendGeometryPart3d(closePartId, Point3d.create(2, 0, 0));
+        mixedHostBuilder.appendGeometryPart3d(farRightPartId, Point3d.create(200, 0, 0));
+        nearAndFarPartHostId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: pruneModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: mixedHostBuilder.geometryStream,
+        } as PhysicalElementProps);
+      });
+
+      const hits = queryRows(
+        `SELECT n.ElementId, n.Distance
+         FROM GeomVLib.ElementGeometry(:qId) t,
+              GeomVLib.Nearest3d(t.Geometry, 2, :qId, :mId, 0.01) n
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("qId", queryBoxId).bindId("mId", pruneModelId),
+      );
+
+      assert.equal(hits.length, 2);
+      assert.equal(hits[0].ElementId, nearAndFarPartHostId);
+      assert.approximately(hits[0].Distance, 0.5, 1e-6);
+      assert.equal(hits[1].ElementId, midBoxId);
+      assert.approximately(hits[1].Distance, 2.0, 1e-6);
+      assert.isFalse(hits.some((r) => r.ElementId === farOnlyPartHostId));
     });
   });
 });
