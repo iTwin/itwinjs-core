@@ -1248,6 +1248,12 @@ export abstract class PhysicalElement extends SpatialElement {
     val.physicalMaterial = this.physicalMaterial?.toJSON();
     return val;
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (undefined !== this.physicalMaterial && Id64.isValidId64(this.physicalMaterial.id))
+      referenceIds.addElement(this.physicalMaterial.id);
+  }
 }
 
 /** Identifies a *tracked* real world location but has no mass and cannot be *touched*.
@@ -1905,6 +1911,12 @@ export abstract class PhysicalType extends TypeDefinitionElement {
     const val = super.toJSON() as PhysicalTypeProps;
     val.physicalMaterial = this.physicalMaterial?.toJSON();
     return val;
+  }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (undefined !== this.physicalMaterial && Id64.isValidId64(this.physicalMaterial.id))
+      referenceIds.addElement(this.physicalMaterial.id);
   }
   /** Create a Code for a PhysicalType element given a name that is meant to be unique within the scope of the specified DefinitionModel.
    * @param iModel  The IModelDb

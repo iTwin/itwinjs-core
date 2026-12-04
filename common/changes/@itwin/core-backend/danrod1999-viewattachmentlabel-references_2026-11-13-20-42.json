@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "ViewAttachmentLabel, Callout, PhysicalElement, and PhysicalType now report their ViewAttachment, DrawingModel, and PhysicalMaterial references from getReferenceIds.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}
