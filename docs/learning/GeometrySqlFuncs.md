@@ -4,6 +4,8 @@ ECSQL statements can use builtin functions to query and analyze element geometry
 These functions can be used in SELECT and WHERE clauses. The functions
 that return primitive types can be in expressions with other values.
 
+> For experimental geometry-stream virtual tables (`GeomVLib.*`), PostGIS-compatible 2D/3D OGC functions (`ST_*`), and strict native engineering solid operations (`iModel_is_solid`, `iModel_volume`, `iModel_surface_area`, `iModel_solid_*`), see [Spatial Geometry Queries](./ECSqlReference/GeometryQueries.md).
+
 ## Types
 
 The geometry builtin functions work with custom data types, such as bounding boxes,

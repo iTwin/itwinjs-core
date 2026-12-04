@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-labelledby="title desc">
+  <title id="title">GeomVLib.Nearest3d Best-First R-Tree Search Algorithm</title>
+  <desc id="desc">Diagram showing how GeomVLib.Nearest3d folds nonindexed spatial elements into a top-k heap, then traverses BisCore.SpatialIndex in ascending BoxDistance3d order via iModel_spatial_distance_aabb, stopping early as soon as the monotone AABB lower bound exceeds the k-th exact distance.</desc>
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12px; fill: #475569; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0F172A; }
+      .body { font-size: 11.5px; fill: #334155; }
+      .small { font-size: 10.5px; fill: #475569; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; fill: #1E293B; }
+      .step-num { font-size: 11px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="1" y="1" width="958" height="398" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="24" y="32" class="font title">How GeomVLib.Nearest3d Computes Exact Global Nearest-k (Example: k = 2)</text>
+  <text x="24" y="51" class="font subtitle">Best-first priority-queue R-tree traversal using monotone BoxDistance3d lower bounds — far subtrees are never opened or decoded.</text>
+
+  <!-- Left Panel: Spatial Illustration -->
+  <rect x="24" y="68" width="490" height="308" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="40" y="90" class="font panel-title">Spatial Search Space &amp; Stopping Radius</text>
+
+  <!-- Stopping circle d_k (center at Q = (190, 224), radius = 104 -> x:[86..294], y:[120..328]) -->
+  <circle cx="190" cy="224" r="104" fill="#ECFDF5" fill-opacity="0.45" stroke="#059669" stroke-width="1.8" stroke-dasharray="6,4"/>
+  <text x="190" y="352" text-anchor="middle" class="font small" font-weight="600" fill="#047857">Exact k-th distance bound d_k = 8.5 (k = 2)</text>
+
+  <!-- R-tree Node N1 (opened) -->
+  <rect x="210" y="114" width="128" height="196" rx="6" fill="#EFF6FF" fill-opacity="0.55" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <text x="274" y="130" text-anchor="middle" class="font small" font-weight="700" fill="#1D4ED8">Node N1 (opened)</text>
+
+  <!-- Element E1 (exact hit #1, d=4.2) -->
+  <rect x="224" y="154" width="48" height="34" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.6"/>
+  <line x1="232" y1="181" x2="264" y2="161" stroke="#065F46" stroke-width="2.4" stroke-linecap="round"/>
+  <text x="248" y="149" text-anchor="middle" class="font small" font-weight="700" fill="#065F46">E1 (d=4.2)</text>
+
+  <!-- Element E2 (exact hit #2, d=8.5) -->
+  <rect x="246" y="246" width="76" height="48" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.6"/>
+  <polygon points="256,284 312,284 300,256 264,260" fill="#6EE7B7" fill-opacity="0.5" stroke="#065F46" stroke-width="1.6"/>
+  <text x="284" y="241" text-anchor="middle" class="font small" font-weight="700" fill="#065F46">E2 (d=8.5)</text>
+
+  <!-- Nonindexed element U1 (folded first, d=11.0 > d_2 so displaced; outside circle on left) -->
+  <rect x="34" y="128" width="54" height="36" rx="4" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <circle cx="61" cy="146" r="4.5" fill="#7C3AED"/>
+  <text x="61" y="122" text-anchor="middle" class="font small" font-weight="600" fill="#5B21B6">Nonindexed</text>
+  <text x="61" y="177" text-anchor="middle" class="font small" fill="#5B21B6">U1 (11.0)</text>
+
+  <!-- R-tree Node N2 (PRUNED / NEVER OPENED) -->
+  <rect x="364" y="114" width="136" height="202" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6"/>
+  <text x="432" y="134" text-anchor="middle" class="font small" font-weight="700" fill="#991B1B">R-tree Node N2</text>
+  <text x="432" y="150" text-anchor="middle" class="font small" font-weight="700" fill="#DC2626">SKIPPED (STOP)</text>
+  <rect x="378" y="168" width="44" height="42" rx="3" fill="#FEE2E2" stroke="#F87171" stroke-width="1.2"/>
+  <text x="400" y="193" text-anchor="middle" class="font small" fill="#991B1B">E3</text>
+  <rect x="434" y="218" width="52" height="48" rx="3" fill="#FEE2E2" stroke="#F87171" stroke-width="1.2"/>
+  <text x="460" y="246" text-anchor="middle" class="font small" fill="#991B1B">E4</text>
+  <text x="432" y="292" text-anchor="middle" class="mono" fill="#991B1B">LB = 12.4 &gt; 8.5</text>
+  <text x="432" y="307" text-anchor="middle" class="font small" fill="#991B1B">Never decoded</text>
+
+  <!-- Query Q + its query AABB -->
+  <rect x="168" y="206" width="36" height="36" rx="4" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.8"/>
+  <circle cx="186" cy="224" r="5.5" fill="#1D4ED8"/>
+  <text x="184" y="257" text-anchor="middle" class="font small" font-weight="700" fill="#1E3A8A">Query Q</text>
+
+  <!-- Exact distance lines -->
+  <line x1="190" y1="220" x2="232" y2="181" stroke="#059669" stroke-width="1.6"/>
+  <line x1="191" y1="227" x2="258" y2="270" stroke="#059669" stroke-width="1.6"/>
+  <!-- Lower bound arrow from Q.bbox right edge to N2 left edge -->
+  <line x1="204" y1="212" x2="362" y2="212" stroke="#DC2626" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr)"/>
+  <rect x="242" y="194" width="98" height="16" rx="4" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1"/>
+  <text x="291" y="206" text-anchor="middle" class="mono" fill="#B91C1C">BoxDist = 12.4</text>
+
+  <!-- Right Panel: Step-by-Step Algorithm -->
+  <rect x="530" y="68" width="406" height="308" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="548" y="90" class="font panel-title">Algorithm Steps (Exact &amp; Deterministic)</text>
+
+  <!-- Step 1 -->
+  <circle cx="560" cy="116" r="10" fill="#2563EB"/>
+  <text x="560" y="120" text-anchor="middle" class="font step-num">1</text>
+  <text x="578" y="114" class="font body" font-weight="700">Upfront Validation</text>
+  <text x="578" y="129" class="font small">Verify 3D framed query &amp; OGC 3D compatibility before</text>
+  <text x="578" y="142" class="font small">short-circuiting on k = 0 or empty geometry.</text>
+
+  <!-- Step 2 -->
+  <circle cx="560" cy="170" r="10" fill="#7C3AED"/>
+  <text x="560" y="174" text-anchor="middle" class="font step-num">2</text>
+  <text x="578" y="168" class="font body" font-weight="700">Fold Nonindexed Spatial Elements First</text>
+  <text x="578" y="183" class="font small">Scan once-per-cursor cached nonindexed elements (pruned</text>
+  <text x="578" y="196" class="font small">by BoxDistance3d) to seed the sorted top-k buffer.</text>
+
+  <!-- Step 3 -->
+  <circle cx="560" cy="224" r="10" fill="#D97706"/>
+  <text x="560" y="228" text-anchor="middle" class="font step-num">3</text>
+  <text x="578" y="222" class="font body" font-weight="700">Best-First R-Tree Priority Queue</text>
+  <text x="578" y="237" class="font small">MATCH iModel_spatial_distance_aabb(Q.bbox) sets</text>
+  <text x="578" y="250" class="mono">m_score = BoxDistance3d(Q.bbox, nodeBox)</text>
+  <text x="578" y="264" class="font small">SQLite pops leaves in nondecreasing lower-bound order.</text>
+
+  <!-- Step 4 -->
+  <circle cx="560" cy="294" r="10" fill="#059669"/>
+  <text x="560" y="298" text-anchor="middle" class="font step-num">4</text>
+  <text x="578" y="292" class="font body" font-weight="700">Exact ST_3DDistance &amp; Monotone Stop</text>
+  <text x="578" y="307" class="font small">Stop as soon as |topK| == k and</text>
+  <text x="578" y="322" class="mono" fill="#065F46">lowerBound &gt; topK[k-1].distance + 1e-12</text>
+  <text x="578" y="338" class="font small">Apply excludeElementId / modelId before k;</text>
+  <text x="578" y="352" class="font small">sort ties deterministically by (Distance ASC, ElementId ASC).</text>
+</svg>
