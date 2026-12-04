@@ -227,5 +227,32 @@ describe("Generic Domain", () => {
       expect(callout.drawingModel).to.be.undefined;
       expect([...callout.getReferenceIds()]).to.have.members(baseIds);
     });
+
+    it("PhysicalElement reports its PhysicalMaterial", () => {
+      const props: PhysicalElementProps = {
+        ...detailingSymbolProps,
+        classFullName: PhysicalObject.classFullName,
+        physicalMaterial: new PhysicalElementIsOfPhysicalMaterial("0x9b"),
+      };
+      expect([...new PhysicalObject(props, iModelDb).getReferenceIds()]).to.have.members(["e0x9b", ...baseIds]);
+
+      const withoutMaterial = new PhysicalObject({ ...detailingSymbolProps, classFullName: PhysicalObject.classFullName }, iModelDb);
+      expect([...withoutMaterial.getReferenceIds()]).to.have.members(baseIds);
+    });
+
+    it("PhysicalType reports its PhysicalMaterial", () => {
+      // a type has no category, so only the code scope and model are reported by the base classes
+      const typeBaseIds = ["e0x1", "m0x34"];
+      const props: PhysicalTypeProps = {
+        classFullName: GenericPhysicalType.classFullName,
+        model: "0x34",
+        code: Code.createEmpty(),
+        physicalMaterial: new PhysicalTypeIsOfPhysicalMaterial("0x9b"),
+      };
+      expect([...new GenericPhysicalType(props, iModelDb).getReferenceIds()]).to.have.members(["e0x9b", ...typeBaseIds]);
+
+      const withoutMaterial = new GenericPhysicalType({ ...props, physicalMaterial: undefined }, iModelDb);
+      expect([...withoutMaterial.getReferenceIds()]).to.have.members(typeBaseIds);
+    });
   });
 });
