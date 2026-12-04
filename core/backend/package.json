@@ -1,6 +1,6 @@
 {
   "name": "@itwin/core-backend",
-  "version": "5.17.0-dev.1",
+  "version": "5.17.0-dev.3",
   "description": "iTwin.js backend components",
   "main": "lib/cjs/core-backend.js",
   "module": "lib/esm/core-backend.js",
@@ -80,7 +80,7 @@
     "@itwin/ecsql-common": "workspace:*",
     "@itwin/eslint-plugin": "catalog:linting",
     "@itwin/object-storage-core": "catalog:imodels-clients",
-    "@opentelemetry/api": "1.0.4",
+    "@opentelemetry/api": "1.9.1",
     "@types/chai": "catalog:testing",
     "@types/chai-as-promised": "catalog:testing",
     "@types/deep-equal-in-any-order": "^1.0.4",
@@ -110,7 +110,7 @@
     "vite": "catalog:bundling"
   },
   "dependencies": {
-    "@bentley/imodeljs-native": "5.17.5",
+    "@bentley/imodeljs-native": "5.17.16",
     "@itwin/object-storage-azure": "catalog:imodels-clients",
     "@azure/storage-blob": "catalog:runtime",
     "form-data": "^4.0.6",
@@ -120,7 +120,7 @@
     "multiparty": "^4.3.0",
     "semver": "catalog:utilities",
     "touch": "^3.1.0",
-    "ws": "^7.5.11"
+    "ws": "^7.5.14"
   },
   "nyc": {
     "extends": "./node_modules/@itwin/build-tools/.nycrc"

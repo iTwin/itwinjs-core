@@ -104,7 +104,7 @@ export namespace PerModelCategoryVisibility {
   }
 
   /** Create a standalone set of overrides associated with the specified viewport's iModel.
-   * @deprecated The returned object is not consulted when rendering - to query or change the per-model category
+   * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. The returned object is not consulted when rendering - to query or change the per-model category
    * visibility actually applied to an iModel displayed in a viewport, use [[IModelDisplayReference.perModelCategoryVisibility]]
    * (e.g., via `viewport.iModelRefs.primary`).
    */

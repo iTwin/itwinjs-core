@@ -907,7 +907,7 @@ export abstract class ViewState extends ElementState {
   public abstract get defaultExtentLimits(): ExtentLimits;
 
   /** Set the [[displayStyle]] for this view.
-   * @deprecated Use [[cloneWithDisplayStyle]] to create a view with a different display style.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[cloneWithDisplayStyle]] to create a view with a different display style.
    */
   public setDisplayStyle(style: DisplayStyleState) { this.displayStyle = style; }
 
@@ -983,7 +983,7 @@ export abstract class ViewState extends ElementState {
   }
 
   /** Set the CategorySelector for this view.
-   * @deprecated Prefer updating the contents of [[categorySelector]] via [[CategorySelectorState.categories]] instead of replacing the selector.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Prefer updating the contents of [[categorySelector]] via [[CategorySelectorState.categories]] instead of replacing the selector.
    */
   public setCategorySelector(categories: CategorySelectorState) { this.categorySelector = categories; }
 

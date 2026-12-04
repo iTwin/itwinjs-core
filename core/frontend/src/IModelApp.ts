@@ -713,7 +713,7 @@ export class IModelApp {
     /** The Id for the new HTMLElement */
     id?: string;
     /** Raw HTML for the new element. Supply only trusted markup; this helper does not sanitize it.
-     * @deprecated Use `innerText` for plain text or append DOM nodes for formatted content.
+     * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use `innerText` for plain text or append DOM nodes for formatted content.
      */
     innerHTML?: string;
     /** innerText for the new HTMLElement */

@@ -1,6 +1,18 @@
 # Change Log - @itwin/core-common
 
-This log was last generated on Tue, 24 Nov 2026 18:01:14 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- Expose host-enabled main-database Cloud SQLite wait/execution timings, waited-block counts and bytes, and correct timing accounting across retries and failures.
+- Add synchronous fast path for withQueryReader() using leased native statements with read-ahead batching
+- Fix QueryOptionsBuilder.setAbbreviateBlobs documentation: blobs are not abbreviated by default.
+- ImageMapLayerSettings: `savedQueryParams` is renamed `queryParams` (matching the persisted JSON property; the old name remains as a deprecated accessor over the same value) and `unsavedQueryParams` is deprecated - inject secret or per-session parameters through a map-layer fetch handler (MapLayerFormatRegistry.addMapLayerFetchHandler in @itwin/core-frontend) instead. Both keep working until removed in the next major version.
+- Support displaying and interacting with linked iModels in a viewport.
+- Add SheetPrototypeProps, SheetBorderPrototypeProps and SheetProps.sheetPrototype
 
 ## 5.15.2
 Tue, 24 Nov 2026 18:00:26 GMT
