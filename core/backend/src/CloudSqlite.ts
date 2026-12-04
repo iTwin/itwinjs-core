@@ -54,9 +54,15 @@ export namespace CloudSqlite {
     return verifyService("BlobContainer", BlobContainer.service);
   }
 
+  function normalizeBaseUri(baseUri: string): string {
+    return baseUri.replace(/\/+$/, "").toLowerCase();
+  }
+
   /**
    * Request a new AccessToken for a cloud container using the [[BlobContainer]] service.
    * If the backend is considered offline, this returns an empty token without calling the service.
+   * @note If `args.baseUri` is supplied and it is not the baseUri the service reports for the container (or the service reports none),
+   * an empty token is returned. A container token must never be sent anywhere other than where the service says the container lives.
    */
   export async function requestToken(args: RequestTokenArgs): Promise<AccessToken> {
     // allow the userToken to be supplied via args. If not supplied, or blank, use the backend's accessToken. If that fails, use the value from the current RPC request
@@ -67,6 +73,10 @@ export namespace CloudSqlite {
       return "";
 
     const response = await getBlobService().requestToken({ ...args, userToken });
+    if (undefined !== args.baseUri && (!response?.baseUri || normalizeBaseUri(args.baseUri) !== normalizeBaseUri(response.baseUri))) {
+      logError(`Withholding token for container ${args.containerId}: requested for [${args.baseUri}], but BlobContainer service reports [${response?.baseUri ?? ""}]`);
+      return "";
+    }
     return response?.token ?? "";
   }
 
