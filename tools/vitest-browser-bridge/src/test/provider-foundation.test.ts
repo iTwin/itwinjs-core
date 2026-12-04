@@ -50,6 +50,14 @@ describe("Electron provider foundation", () => {
     });
   });
 
+  it("renders offscreen only when headless", () => {
+    // A hidden window throttles requestAnimationFrame to about 1 Hz once a canvas is shown; offscreen rendering avoids it.
+    expect(createProviderWindowOptions(undefined, true).webPreferences?.offscreen).toBe(true);
+    const visible = createProviderWindowOptions(undefined, false);
+    expect(visible.show).toBe(true);
+    expect(visible.webPreferences?.offscreen).toBeUndefined();
+  });
+
   it("creates a Vitest 4 provider with parallelism disabled", () => {
     const option = createElectronBrowserProviderOption({}, "/tmp/provider-session.js");
     expect(option.name).toBe("electron");
