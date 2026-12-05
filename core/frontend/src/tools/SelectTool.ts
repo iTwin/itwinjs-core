@@ -23,7 +23,7 @@ import { ManipulatorToolEvent } from "./ToolAdmin";
 import { ToolAssistance, ToolAssistanceImage, ToolAssistanceInputMethod, ToolAssistanceInstruction, ToolAssistanceSection } from "./ToolAssistance";
 import { IModelConnection } from "../IModelConnection";
 import { IModelDisplayReference } from "../IModelDisplayReference";
-import { getAreaOrVolumeSelectionCandidates } from "../internal/DragSelection";
+import { getAreaOrVolumeSelectionCandidates, getElementIdsForIModelConnection } from "../internal/DragSelection";
 
 // cSpell:ignore buttongroup
 
@@ -108,6 +108,10 @@ export abstract class SelectionToolBase extends PrimitiveTool {
    * @beta
    */
   protected async processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean> {
+    // Attachment references can belong to another view, but must be registered there and use an iModel in the target view.
+    if (![...this.iModels].includes(ref.iModel) || ![...ref.parent].includes(ref))
+      return false;
+
     if (!this.allowExternalIModels) {
       const primary = this.targetView?.primaryIModelRef;
       if (!primary || ref.iModel !== primary.iModel)
@@ -566,6 +570,9 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
+    if (!hit.isFromRegisteredIModel)
+      return LocateFilterStatus.Reject;
+
     if (!this.wantPickableDecorations() && !hit.isElementHit)
       return LocateFilterStatus.Reject;
 
@@ -701,12 +708,8 @@ export class SelectionTool extends SelectionToolBase {
 
   /** @beta */
   protected override async processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
-    const ref = this.targetView?.primaryIModelRef;
-    if (!ref)
-      return false;
-
-    const ids = elementIds.get(ref);
-    if (undefined === ids)
+    const ids = getElementIdsForIModelConnection(elementIds, this.iModel);
+    if (0 === Id64.sizeOf(ids))
       return false;
 
     return this.processSelection(ids, process);

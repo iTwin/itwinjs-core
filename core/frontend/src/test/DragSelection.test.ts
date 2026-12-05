@@ -1,18 +1,28 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { BentleyStatus } from "@itwin/core-bentley";
+import { BentleyStatus, Id64String } from "@itwin/core-bentley";
 import { EmptyLocalization, GeometryClass } from "@itwin/core-common";
-import { ClipPlane, ClipPlaneContainment, ClipPrimitive, ClipVector, ConvexClipPlaneSet, Range3d, Vector3d } from "@itwin/core-geometry";
+import { ClipPlane, ClipPlaneContainment, ClipPrimitive, ClipVector, ConvexClipPlaneSet, Point3d, Range3d, Vector3d } from "@itwin/core-geometry";
 import { IModelApp } from "../IModelApp";
 import { IModelDisplayReference } from "../IModelDisplayReference";
 import { getAreaOrVolumeSelectionCandidates } from "../internal/DragSelection";
 import { Pixel } from "../render/Pixel";
-import { ElementSetTool } from "../tools/ElementSetTool";
+import { ElementSetTool, ModifyElementSource } from "../tools/ElementSetTool";
 import { SelectionMethod } from "../tools/SelectTool";
 import { ToolSettings } from "../tools/ToolSettings";
 import { ReadPixelsArgs, ScreenViewport } from "../Viewport";
 import { ViewRect } from "../common/ViewRect";
 import { createBlankConnection } from "./createBlankConnection";
 import { openBlankViewport } from "./openBlankViewport";
+
+class TestDragTool extends ElementSetTool {
+  public override async onRestartTool() { }
+  public override isElementIdValid(id: Id64String, source: ModifyElementSource): boolean {
+    return super.isElementIdValid(id, source);
+  }
+  public async candidates(vp: ScreenViewport) {
+    return this.getDragSelectCandidates(vp, new Point3d(0, 0), new Point3d(10, 10), SelectionMethod.Box, true);
+  }
+}
 
 describe("Drag selection", () => {
   let vp: ScreenViewport;
@@ -51,20 +61,30 @@ describe("Drag selection", () => {
   const corner = { x: 10, y: 10 };
 
   it("gates linked pixels and keeps box outlines separate for matching IDs", async () => {
-    const linked = Object.create(vp.primaryIModelRef) as IModelDisplayReference;
-    pixels((x, y) => x === 5 && y === 5 ? pixel(vp.primaryIModelRef) : x === 0 && y === 0 ? pixel(linked) : new Pixel.Data());
+    const linkedIModel = createBlankConnection();
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected spatial references.");
 
-    const primaryOnly = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, false, false);
-    expect([...primaryOnly.get(vp.primaryIModelRef) ?? []]).toEqual(["0x1"]);
-    expect(primaryOnly.has(linked)).toBe(false);
-    const primaryOverlaps = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, false);
-    expect(primaryOverlaps.has(linked)).toBe(false);
+      const linked = refs.link({ iModel: linkedIModel });
+      pixels((x, y) => x === 5 && y === 5 ? pixel(vp.primaryIModelRef) : x === 0 && y === 0 ? pixel(linked) : new Pixel.Data());
 
-    const all = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, false, true);
-    expect([...all.get(vp.primaryIModelRef) ?? []]).toEqual(["0x1"]);
-    expect(all.has(linked)).toBe(false);
-    const overlaps = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, true);
-    expect([...overlaps.get(linked) ?? []]).toEqual(["0x1"]);
+      const primaryOnly = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, false, false);
+      expect([...primaryOnly.get(vp.primaryIModelRef) ?? []]).toEqual(["0x1"]);
+      expect(primaryOnly.has(linked)).toBe(false);
+      const primaryOverlaps = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, false);
+      expect(primaryOverlaps.has(linked)).toBe(false);
+
+      const all = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, false, true);
+      expect([...all.get(vp.primaryIModelRef) ?? []]).toEqual(["0x1"]);
+      expect(all.has(linked)).toBe(false);
+      const overlaps = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, true);
+      expect([...overlaps.get(linked) ?? []]).toEqual(["0x1"]);
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
   });
 
   it.each([
@@ -72,8 +92,13 @@ describe("Drag selection", () => {
     { inSectionDrawingAttachment: true },
     { viewAttachmentId: "0x9", inSectionDrawingAttachment: true },
   ])("normalizes same-connection attachment pixels for single-model selection: %j", async (attachment) => {
-    const firstRef = Object.create(vp.primaryIModelRef) as IModelDisplayReference;
-    const secondRef = Object.create(vp.primaryIModelRef) as IModelDisplayReference;
+    if (!vp.iModel.isBlankConnection())
+      throw new Error("Expected a blank connection.");
+
+    using first = openBlankViewport({ iModel: vp.iModel });
+    using second = openBlankViewport({ iModel: vp.iModel });
+    const firstRef = first.primaryIModelRef;
+    const secondRef = second.primaryIModelRef;
     pixels((x, y) => {
       if (x === 5 && y === 5)
         return pixel(vp.primaryIModelRef);
@@ -87,7 +112,7 @@ describe("Drag selection", () => {
 
     const result = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, false);
     expect(result).toEqual(new Map([[vp.primaryIModelRef, new Set(["0x1", "0x4", "0x5"])]]));
-    expect(await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true)).toEqual(new Set(["0x1", "0x4", "0x5"]));
+    expect(await new TestDragTool().candidates(vp)).toEqual(new Set(["0x1", "0x4", "0x5"]));
 
     const all = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, true);
     expect(all.get(vp.primaryIModelRef)).toEqual(new Set(["0x1"]));
@@ -117,20 +142,42 @@ describe("Drag selection", () => {
     }
   });
 
+  it("only accepts attachment pixels from iModels linked to the target view", async () => {
+    const otherIModel = createBlankConnection();
+    try {
+      using attached = openBlankViewport({ iModel: otherIModel });
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected spatial references.");
+      const linked = refs.link({ iModel: otherIModel });
+      pixels((x, y) => x === 5 && y === 5 ? new Pixel.Data({
+        feature: pixel(attached.primaryIModelRef).feature,
+        viewAttachmentId: "0x9",
+      }) : new Pixel.Data());
+      expect(await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, true))
+        .toEqual(new Map([[attached.primaryIModelRef, new Set(["0x1"])]]));
+      refs.unlink(linked);
+      expect(await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, true)).toEqual(new Map());
+    } finally {
+      otherIModel.closeSync();
+    }
+  });
+
   it("ElementSetTool ignores linked pixels even when they use the primary iModel", async () => {
     const linked = Object.create(vp.primaryIModelRef) as IModelDisplayReference;
     IModelApp.locateManager.options.allowExternalIModels = true;
     pixels((x, y) => x === 5 && y === 5 ? pixel(linked) : new Pixel.Data());
-    const filter = vi.fn(() => true);
-    expect(await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, filter)).toEqual(new Set());
+    const tool = new TestDragTool();
+    const filter = vi.spyOn(tool, "isElementIdValid").mockReturnValue(true);
+    expect(await tool.candidates(vp)).toEqual(new Set());
     expect(filter).not.toHaveBeenCalled();
 
     pixels((x, y) => x === 5 && y === 5 ? pixel(vp.primaryIModelRef) : new Pixel.Data());
     filter.mockReturnValue(false);
-    expect(await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, filter)).toEqual(new Set());
-    expect(filter).toHaveBeenCalledWith({ id: "0x1", iModelRef: vp.primaryIModelRef });
+    expect(await tool.candidates(vp)).toEqual(new Set());
+    expect(filter).toHaveBeenCalledWith("0x1", ModifyElementSource.DragSelect);
     filter.mockReturnValue(true);
-    expect(await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, filter)).toEqual(new Set(["0x1"]));
+    expect(await tool.candidates(vp)).toEqual(new Set(["0x1"]));
   });
 
   function volumeQuery(ref: IModelDisplayReference) {
@@ -170,7 +217,7 @@ describe("Drag selection", () => {
       expect(linkedQuery).toHaveBeenCalledOnce();
       expect(result.get(linked)).toEqual(new Set(["0x1", "0x4", "0x5"]));
       IModelApp.locateManager.options.allowExternalIModels = true;
-      expect(await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true)).toEqual(new Set(["0x1", "0x4", "0x5"]));
+      expect(await new TestDragTool().candidates(vp)).toEqual(new Set(["0x1", "0x4", "0x5"]));
       refs.unlink(linked);
     } finally {
       linkedIModel.closeSync();
@@ -194,7 +241,7 @@ describe("Drag selection", () => {
     const planes = ConvexClipPlaneSet.createEmpty();
     planes.addPlaneToConvexSet(ClipPlane.createNormalAndDistance(Vector3d.unitX(), -100));
     vi.spyOn(vp.view, "getViewClip").mockReturnValue(ClipVector.createCapture([ClipPrimitive.createCapture(planes)]));
-    expect(await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true)).toEqual(new Set(["0x5"]));
+    expect(await new TestDragTool().candidates(vp)).toEqual(new Set(["0x5"]));
     expect(candidates).toEqual([["0x1", "0x4", "0x5"], ["0x4", "0x5"]]);
   });
 

@@ -8,7 +8,7 @@
 
 import { CompressedId64Set, Id64, Id64Arg, Id64Array, Id64String, OrderedId64Array } from "@itwin/core-bentley";
 import { ColorDef, QueryRowFormat } from "@itwin/core-common";
-import { Point3d, XAndY } from "@itwin/core-geometry";
+import { Point3d } from "@itwin/core-geometry";
 import { AccuDrawHintBuilder } from "../AccuDraw";
 import { LocateFilterStatus, LocateResponse } from "../ElementLocateManager";
 import { HitDetail } from "../HitDetail";
@@ -18,6 +18,7 @@ import { NotifyMessageDetails, OutputMessagePriority } from "../NotificationMana
 import { SelectionSet } from "../SelectionSet";
 import { DecorateContext } from "../ViewContext";
 import { Viewport } from "../Viewport";
+import { _implementationProhibited } from "../common/internal/Symbols";
 import { PrimitiveTool } from "./PrimitiveTool";
 import { SelectionMethod } from "./SelectTool";
 import { BeButton, BeButtonEvent, BeModifierKeys, CoreTools, EventHandled } from "./Tool";
@@ -271,42 +272,35 @@ export class ElementAgenda {
   }
 }
 
-/** The ElementSetTool class is a specialization of [[PrimitiveTool]] designed to unify operations on sets of elements.
- * Use to query or modify existing elements as well as to create new elements from existing elements.
- * Basic tool sequence:
- * - Populate [[ElementSetTool.agenda]] with the element ids to query or modify.
- * - Gather any additional input and if requested, enable dynamics to preview result.
- * - Call [[ElementSetTool.processAgenda]] to apply operation to [[ElementSetTool.agenda]].
- * - Call [[ElementSetTool.onProcessComplete]] to restart or exit.
- * Common element sources:
- * - Pre-selected elements from an active [[SelectionSet]].
- * - Clicking in a view to identify elements using [[ElementLocateManager]].
- * - Drag box and crossing line selection.
- * Default behavior:
- * - Identify a single element with left-click.
- * - Immediately apply operation.
- * - Restart.
- * Sub-classes are required to opt-in to additional element sources, dynamics, AccuSnap, additional input, etc.
+/** Shared interaction and tool settings for tools that operate on sets of elements.
+ * Subclass [[ElementSetTool]] or [[MultiIModelElementSetTool]] instead of this class.
  * @public
  */
-export abstract class ElementSetTool extends PrimitiveTool {
-  private _agenda?: ElementAgenda;
-  private _useSelectionSet: boolean = false;
+export abstract class ElementSetToolBase extends PrimitiveTool {
+  /** Prevent direct implementations so the shared base can eventually be merged into [[MultiIModelElementSetTool]].
+   * After [[ElementSetTool]] is deprecated and removed, the base can be deprecated separately, with consumers
+   * directed to use [[MultiIModelElementSetTool]] for types and `instanceof` checks.
+   * @internal
+   */
+  protected abstract readonly [_implementationProhibited]: unknown;
+
   private _processDataButtonUp: boolean = false;
+  private _useSelectionSet: boolean = false;
   /** The accept point for a selection set, drag select, or final located element. */
   protected anchorPoint?: Point3d;
   /** The button down location that initiated box or crossing line selection. */
   protected dragStartPoint?: Point3d;
 
-  /** Get the [[ElementAgenda]] the tool will operate on. */
-  protected get agenda(): ElementAgenda {
-    if (undefined === this._agenda)
-      this._agenda = new ElementAgenda(this.iModel);
-    return this._agenda;
-  }
+  /** The agenda manipulated by the tool.
+   * @internal
+   */
+  protected abstract get agenda(): Pick<ElementAgenda, "isEmpty" | "popGroup" | "add" | "setSource">;
 
-  /** Convenience method to get current count from [[ElementSetTool.agenda]]. */
-  protected get currentElementCount(): number { return undefined !== this._agenda ? this._agenda.count : 0; }
+  /** The number of elements currently in the agenda. */
+  protected abstract get currentElementCount(): number;
+
+  /** Clear the agenda, if one has been created. */
+  protected abstract clearAgenda(): void;
 
   /** Minimum required number of elements for tool to be able to complete.
    * @return number to compare with [[ElementSetTool.currentElementCount]] to determine if more elements remain to be identified.
@@ -333,12 +327,12 @@ export abstract class ElementSetTool extends PrimitiveTool {
    */
   protected get allowSelectionSet(): boolean { return false; }
 
-  /** Whether to clear the active selection set for tools that return false for [[ElementSetTool.allowSelectionSet]].
+  /** Whether to clear selection sets in the target view when the tool cannot use them.
    * @return true to clear unsupported selection sets (desired default behavior).
    * @note It is expected that the selection set be cleared before using [[ElementLocateManager]] to identify elements.
    * This allows the element hilite to be a visual representation of the [[ElementSetTool.agenda]] contents.
    */
-  protected get clearSelectionSet(): boolean { return !this.allowSelectionSet; }
+  protected get clearSelectionSet(): boolean { return true; }
 
   /** Whether a selection set should be processed immediately upon installation or require a data button to accept.
    * @return false only for tools without settings or a need for confirmation.
@@ -356,6 +350,11 @@ export abstract class ElementSetTool extends PrimitiveTool {
    * @return true when [[ElementSetTool.allowSelectionSet]] and active selection set count >= [[ElementSetTool.requiredElementCount]].
    */
   protected get isSelectionSetModify(): boolean { return this._useSelectionSet; }
+
+  /** Whether the active selection set is valid for the tool to operate on.
+   * @return true to populate the tool's agenda from the selection set.
+   */
+  protected abstract get isSelectionSetValid(): boolean;
 
   /** Whether drag box or crossing line selection is currently active.
    * @return true when [[ElementSetTool.allowDragSelect]] and corner points are currently being defined.
@@ -410,27 +409,40 @@ export abstract class ElementSetTool extends PrimitiveTool {
    */
   protected wantProcessAgenda(_ev: BeButtonEvent): boolean { return !this.wantAdditionalInput; }
 
+  private _haveActiveSelectionSet(): boolean {
+    for (const iModel of this.iModels) {
+      if (iModel.selectionSet.isActive)
+        return true;
+    }
+
+    return false;
+  }
+
+  private _clearAllSelectionSets(): void {
+    for (const iModel of this.iModels)
+      iModel.selectionSet.emptyAll();
+  }
+
   /** Whether tool should operate on an existing selection set or instead prompt user to identity elements.
    * Unsupported selection sets will be cleared when [[ElementSetTool.clearSelectionSet]] is true.
   */
   protected setPreferredElementSource(): void {
     this._useSelectionSet = false;
-    if (!this.iModel.selectionSet.isActive)
+    if (!this._haveActiveSelectionSet())
       return;
 
-    const isSelectionSetValid = (): boolean => {
-      if (0 === this.iModel.selectionSet.elements.size) {
-        IModelApp.notifications.outputMessage(new NotifyMessageDetails(OutputMessagePriority.Info, CoreTools.translate("ElementSet.Error.ActiveSSWithoutElems")));
-        return false;
+    if (this.allowSelectionSet) {
+      if (this.isSelectionSetValid) {
+        this._useSelectionSet = true;
+        return;
       }
 
-      return (this.iModel.selectionSet.elements.size >= this.requiredElementCount);
-    };
+      const message = IModelApp.localization.getLocalizedString(`${CoreTools.tools}ElementSet.Error.ActiveSSWithoutElems`, { requiredCount: this.requiredElementCount });
+      IModelApp.notifications.outputMessage(new NotifyMessageDetails(OutputMessagePriority.Info, message));
+    }
 
-    if (this.allowSelectionSet && isSelectionSetValid())
-      this._useSelectionSet = true;
-    else if (this.clearSelectionSet)
-      this.iModel.selectionSet.emptyAll();
+    if (this.clearSelectionSet)
+      this._clearAllSelectionSets();
   }
 
   /** Get element ids to process from the active selection set.
@@ -463,19 +475,18 @@ export abstract class ElementSetTool extends PrimitiveTool {
   }
 
   /** If the supplied element is part of an assembly, return all member ids. */
-  protected async getGroupIds(id: Id64String): Promise<Id64Arg> {
-    const ids = new Set<Id64String>();
-    ids.add(id);
+  protected abstract getGroupIds(id: Id64String): Promise<Id64Arg>;
 
-    try {
-      // When assembly parent is selected, pick all geometric elements with it as the parent.
-      // When assembly member is selected, pick the parent as well as all the other members.
-      const ecsql = `SELECT ECInstanceId as id, Parent.Id as parentId FROM BisCore.GeometricElement WHERE Parent.Id IN (SELECT Parent.Id as parentId FROM BisCore.GeometricElement WHERE (parent.Id IS NOT NULL AND ECInstanceId IN (${id})) OR parent.Id IN (${id}))`;
-      for await (const row of this.iModel.createQueryReader(ecsql, undefined, { rowFormat: QueryRowFormat.UseECSqlPropertyNames })) {
-        ids.add(row.parentId as Id64String);
-        ids.add(row.id as Id64String);
-      }
-    } catch { }
+  /** Query assembly members in an iModel, adding them to `ids`.
+   * @note If the query fails, `ids` may contain members obtained before the failure.
+   */
+  protected async getElementGroupIds(iModel: IModelConnection, id: Id64String, ids = new Set<Id64String>([id])): Promise<Set<Id64String>> {
+    // When an assembly member is selected, include its parent and siblings; otherwise include its children.
+    const ecsql = `SELECT ECInstanceId as id, Parent.Id as parentId FROM BisCore.GeometricElement WHERE Parent.Id IN (SELECT Parent.Id as parentId FROM BisCore.GeometricElement WHERE (parent.Id IS NOT NULL AND ECInstanceId IN (${id})) OR parent.Id IN (${id}))`;
+    for await (const row of iModel.createQueryReader(ecsql, undefined, { rowFormat: QueryRowFormat.UseECSqlPropertyNames })) {
+      ids.add(row.parentId as Id64String);
+      ids.add(row.id as Id64String);
+    }
 
     return ids;
   }
@@ -483,73 +494,26 @@ export abstract class ElementSetTool extends PrimitiveTool {
   /** Get element id(s) to process from a [[HitDetail]] already accepted by [[ElementSetTool.isElementValidForOperation]].
    * Sub-classes may override to support selection scopes.
    */
-  protected async getLocateCandidates(hit: HitDetail): Promise<Id64Arg> {
-    if (!this.allowGroups)
-      return hit.sourceId;
-
-    return this.getGroupIds(hit.sourceId);
-  }
+  protected abstract getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
 
   /** Populate [[ElementSetTool.agenda]] from a [[HitDetail]].
    * @see [[ElementSetTool.getLocateCandidates]] to add additional elements.
    */
-  protected async buildLocateAgenda(hit: HitDetail): Promise<boolean> {
-    if (this.agenda.find(hit.sourceId)) {
-      if (this.isControlDown && this.controlKeyInvertsSelection && this.agenda.remove(hit.sourceId)) {
-        await this.onAgendaModified();
-        return true;
-      }
-      return false;
-    }
-
-    const candidates = await this.getLocateCandidates(hit);
-
-    if (!this.agenda.add(candidates))
-      return false;
-
-    this.agenda.setSource(ModifyElementSource.Selected);
-    await this.onAgendaModified();
-    return true;
-  }
-
-  /** Get ids of elements to process from drag box or crossing line selection.
-   * @internal
-   */
-  public static async getAreaOrVolumeSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, filter?: (elem: SelectionCandidate) => boolean, includeDecorationsForVolume?: boolean): Promise<Set<Id64String>> {
-    // ###TODO No point checking IModelApp.locateManager.options.allowExternalIModels until ElementAgenda is enhanced or has a replacement to support non-primary references...
-    const allowExternalIModels = false;
-    const contents = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, method, allowOverlaps, allowExternalIModels, filter, includeDecorationsForVolume);
-    return contents.get(vp.primaryIModelRef) ?? new Set<Id64String>();
-  }
+  protected abstract buildLocateAgenda(hit: HitDetail): Promise<boolean>;
 
   /** Get element ids to process from drag box or crossing line selection.
    * Sub-classes may override to support selection scopes or apply tool specific filtering.
    */
   protected async getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg> {
     const filter = (elem: SelectionCandidate) => { return this.isElementIdValid(elem.id, ModifyElementSource.DragSelect); };
-    return ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, method, overlap, filter, IModelApp.locateManager.options.allowDecorations);
+    const contents = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, method, overlap, false, filter, IModelApp.locateManager.options.allowDecorations);
+    return contents.get(vp.primaryIModelRef) ?? new Set<Id64String>();
   }
 
   /** Populate [[ElementSetTool.agenda]] by drag box or crossing line information.
    * @see [[ElementSetTool.getDragSelectCandidates]] to filter or augment the set of elements.
    */
-  protected async buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean> {
-    const candidates = await this.getDragSelectCandidates(vp, origin, corner, method, overlap);
-
-    if (!this.isControlDown || !this.controlKeyInvertsSelection) {
-      if (!this.agenda.add(candidates))
-        return false;
-    } else {
-      if (!this.agenda.invert(candidates))
-        return false;
-    }
-
-    if (ModifyElementSource.Unknown === this.agenda.getSource())
-      this.agenda.setSource(ModifyElementSource.DragSelect); // Don't set source if invert only removed entries...
-
-    await this.onAgendaModified();
-    return true;
-  }
+  protected abstract buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
 
   /** Quick id validity check. Sub-classes that wish to allow pickable decorations from selection sets can override. */
   protected isElementIdValid(id: Id64String, source: ModifyElementSource): boolean {
@@ -571,17 +535,10 @@ export abstract class ElementSetTool extends PrimitiveTool {
   }
 
   /** Called from [[ElementSetTool.doLocate]] as well as auto-locate to accept or reject elements under the cursor. */
-  public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
-    // Support deselect using control key and don't show "not" cursor over an already selected element...
-    if (undefined !== this._agenda && this._agenda.find(hit.sourceId)) {
-      const status = (this.isControlDown || !this.controlKeyInvertsSelection) ? LocateFilterStatus.Accept : LocateFilterStatus.Reject;
-      if (out && LocateFilterStatus.Reject === status)
-        out.explanation = CoreTools.translate(`ElementSet.Error.AlreadySelected`);
-      return status;
-    }
+  public abstract override filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
 
-    return await this.isElementValidForOperation(hit, out) ? LocateFilterStatus.Accept : LocateFilterStatus.Reject;
-  }
+  /** Whether the agenda contains the element identified by a hit. */
+  protected abstract agendaHasHit(hit: HitDetail): boolean;
 
   /** Identify an element and update the element agenda.
    * @param newSearch true to locate new elements, false to cycle between elements within locate tolerance from a previous locate.
@@ -591,14 +548,14 @@ export abstract class ElementSetTool extends PrimitiveTool {
     const hit = await IModelApp.locateManager.doLocate(new LocateResponse(), newSearch, ev.point, ev.viewport, ev.inputSource);
 
     if (newSearch)
-      return (undefined !== hit && this.buildLocateAgenda(hit));
+      return undefined !== hit && this.buildLocateAgenda(hit);
 
     // If next element is already in agenda (part of a group, etc.) don't re-add group...
-    const addNext = (undefined !== hit && !this.agenda.has(hit.sourceId));
+    const addNext = undefined !== hit && !this.agendaHasHit(hit);
     this.agenda.popGroup();
 
     if (!addNext || !await this.buildLocateAgenda(hit))
-      await this.onAgendaModified(); // only change was popGroup...
+      await this.onAgendaModified();
 
     return true;
   }
@@ -756,7 +713,7 @@ export abstract class ElementSetTool extends PrimitiveTool {
         const autoHit = IModelApp.accuSnap.currHit;
 
         // Choose next using auto-locate or normal locate?
-        if (undefined !== autoHit && (undefined === lastHit || !autoHit.isSameHit(lastHit)))
+        if (undefined !== autoHit && !autoHit.isSameHit(lastHit))
           autoLocateChooseNext = true;
       }
 
@@ -930,8 +887,7 @@ export abstract class ElementSetTool extends PrimitiveTool {
   /** Make sure elements from [[ElementSetTool.agenda]] that aren't also from [[SelectionSet]] aren't left hilited. */
   public override async onCleanup() {
     await super.onCleanup();
-    if (undefined !== this._agenda)
-      this._agenda.clear();
+    this.clearAgenda();
   }
 
   /** Exit and start default tool when [[ElementSetTool.isSelectionSetModify]] is true to allow [[SelectionSet]] to be modified,
@@ -1033,4 +989,111 @@ export abstract class ElementSetTool extends PrimitiveTool {
     const instructions = ToolAssistance.createInstructions(mainInstruction, sections);
     IModelApp.notifications.setToolAssistance(instructions);
   }
+}
+
+/** The ElementSetTool class is a specialization of [[PrimitiveTool]] designed to unify operations on sets of elements.
+ * Use to query or modify existing elements as well as to create new elements from existing elements.
+ * Basic tool sequence:
+ * - Populate [[ElementSetTool.agenda]] with the element ids to query or modify.
+ * - Gather any additional input and if requested, enable dynamics to preview result.
+ * - Call [[ElementSetTool.processAgenda]] to apply operation to [[ElementSetTool.agenda]].
+ * - Call [[ElementSetTool.onProcessComplete]] to restart or exit.
+ * Common element sources:
+ * - Pre-selected elements from an active [[SelectionSet]].
+ * - Clicking in a view to identify elements using [[ElementLocateManager]].
+ * - Drag box and crossing line selection.
+ * Default behavior:
+ * - Identify a single element with left-click.
+ * - Immediately apply operation.
+ * - Restart.
+ * Sub-classes are required to opt-in to additional element sources, dynamics, AccuSnap, additional input, etc.
+ * @public
+ */
+export abstract class ElementSetTool extends ElementSetToolBase {
+  /** @internal */
+  protected override readonly [_implementationProhibited] = undefined;
+  private _agenda?: ElementAgenda;
+
+  /** Get the [[ElementAgenda]] the tool will operate on. */
+  protected override get agenda(): ElementAgenda {
+    if (undefined === this._agenda)
+      this._agenda = new ElementAgenda(this.iModel);
+    return this._agenda;
+  }
+
+  /** Convenience method to get current count from [[ElementSetTool.agenda]]. */
+  protected override get currentElementCount(): number { return this._agenda?.count ?? 0; }
+
+  protected override clearAgenda(): void { this._agenda?.clear(); }
+
+  protected override get isSelectionSetValid(): boolean {
+    return (this.iModel.selectionSet.elements.size >= this.requiredElementCount);
+  }
+
+  protected override async getGroupIds(id: Id64String): Promise<Id64Arg> {
+    const ids = new Set<Id64String>([id]);
+    try {
+      await this.getElementGroupIds(this.iModel, id, ids);
+    } catch { }
+
+    return ids;
+  }
+
+  protected override async getLocateCandidates(hit: HitDetail): Promise<Id64Arg> {
+    if (!this.allowGroups)
+      return hit.sourceId;
+
+    return this.getGroupIds(hit.sourceId);
+  }
+
+  protected override async buildLocateAgenda(hit: HitDetail): Promise<boolean> {
+    if (this.agenda.find(hit.sourceId)) {
+      if (this.isControlDown && this.controlKeyInvertsSelection && this.agenda.remove(hit.sourceId)) {
+        await this.onAgendaModified();
+        return true;
+      }
+      return false;
+    }
+
+    const candidates = await this.getLocateCandidates(hit);
+
+    if (!this.agenda.add(candidates))
+      return false;
+
+    this.agenda.setSource(ModifyElementSource.Selected);
+    await this.onAgendaModified();
+    return true;
+  }
+
+  protected override async buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean> {
+    const candidates = await this.getDragSelectCandidates(vp, origin, corner, method, overlap);
+
+    if (!this.isControlDown || !this.controlKeyInvertsSelection) {
+      if (!this.agenda.add(candidates))
+        return false;
+    } else {
+      if (!this.agenda.invert(candidates))
+        return false;
+    }
+
+    if (ModifyElementSource.Unknown === this.agenda.getSource())
+      this.agenda.setSource(ModifyElementSource.DragSelect); // Don't set source if invert only removed entries...
+
+    await this.onAgendaModified();
+    return true;
+  }
+
+  public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
+    // Support deselect using control key and don't show "not" cursor over an already selected element...
+    if (this._agenda?.find(hit.sourceId)) {
+      const status = (this.isControlDown || !this.controlKeyInvertsSelection) ? LocateFilterStatus.Accept : LocateFilterStatus.Reject;
+      if (out && LocateFilterStatus.Reject === status)
+        out.explanation = CoreTools.translate(`ElementSet.Error.AlreadySelected`);
+      return status;
+    }
+
+    return await this.isElementValidForOperation(hit, out) ? LocateFilterStatus.Accept : LocateFilterStatus.Reject;
+  }
+
+  protected override agendaHasHit(hit: HitDetail): boolean { return this.agenda.has(hit.sourceId); }
 }

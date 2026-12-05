@@ -3142,32 +3142,60 @@ export class ElementPicker {
 }
 
 // @public
-export abstract class ElementSetTool extends PrimitiveTool {
+export abstract class ElementSetTool extends ElementSetToolBase {
+    // @internal (undocumented)
+    protected readonly [_implementationProhibited]: undefined;
     protected get agenda(): ElementAgenda;
+    // (undocumented)
+    protected agendaHasHit(hit: HitDetail): boolean;
+    // (undocumented)
+    protected buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
+    // (undocumented)
+    protected buildLocateAgenda(hit: HitDetail): Promise<boolean>;
+    // (undocumented)
+    protected clearAgenda(): void;
+    protected get currentElementCount(): number;
+    // (undocumented)
+    filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
+    // (undocumented)
+    protected getGroupIds(id: Id64String): Promise<Id64Arg>;
+    // (undocumented)
+    protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
+    // (undocumented)
+    protected get isSelectionSetValid(): boolean;
+}
+
+// @public
+export abstract class ElementSetToolBase extends PrimitiveTool {
+    // @internal
+    protected abstract readonly [_implementationProhibited]: unknown;
+    // @internal
+    protected abstract get agenda(): Pick<ElementAgenda, "isEmpty" | "popGroup" | "add" | "setSource">;
+    protected abstract agendaHasHit(hit: HitDetail): boolean;
     protected get allowDragSelect(): boolean;
     protected get allowGroups(): boolean;
     protected get allowSelectionSet(): boolean;
     protected anchorPoint?: Point3d;
-    protected buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
-    protected buildLocateAgenda(hit: HitDetail): Promise<boolean>;
+    protected abstract buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
+    protected abstract buildLocateAgenda(hit: HitDetail): Promise<boolean>;
     protected buildSelectionSetAgenda(ss: SelectionSet): Promise<boolean>;
     protected chooseNextHit(ev: BeButtonEvent): Promise<EventHandled>;
+    protected abstract clearAgenda(): void;
     protected get clearSelectionSet(): boolean;
     protected get controlKeyContinuesSelection(): boolean;
     protected get controlKeyInvertsSelection(): boolean;
-    protected get currentElementCount(): number;
+    protected abstract get currentElementCount(): number;
     decorate(context: DecorateContext): void;
     protected doLocate(ev: BeButtonEvent, newSearch: boolean): Promise<boolean>;
     protected doProcessSelectionSetImmediate(): Promise<void>;
     protected dragStartPoint?: Point3d;
-    filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
+    abstract filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
     protected gatherElements(ev: BeButtonEvent): Promise<EventHandled | undefined>;
     protected gatherInput(ev: BeButtonEvent): Promise<EventHandled | undefined>;
-    // @internal
-    static getAreaOrVolumeSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, filter?: (elem: SelectionCandidate) => boolean, includeDecorationsForVolume?: boolean): Promise<Set<Id64String>>;
     protected getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg>;
-    protected getGroupIds(id: Id64String): Promise<Id64Arg>;
-    protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
+    protected getElementGroupIds(iModel: IModelConnection, id: Id64String, ids?: Set<string>): Promise<Set<Id64String>>;
+    protected abstract getGroupIds(id: Id64String): Promise<Id64Arg>;
+    protected abstract getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
     protected getSelectionSetCandidates(ss: SelectionSet): Promise<Id64Arg>;
     // (undocumented)
     protected initAgendaDynamics(): Promise<boolean>;
@@ -3175,6 +3203,7 @@ export abstract class ElementSetTool extends PrimitiveTool {
     protected isElementValidForOperation(hit: HitDetail, _out?: LocateResponse): Promise<boolean>;
     protected get isSelectByPoints(): boolean;
     protected get isSelectionSetModify(): boolean;
+    protected abstract get isSelectionSetValid(): boolean;
     protected onAgendaModified(): Promise<void>;
     onCleanup(): Promise<void>;
     // (undocumented)
@@ -4879,6 +4908,8 @@ export class HitDetail {
     get isClassifier(): boolean | undefined;
     get isElementHit(): boolean;
     get isExternalIModelHit(): boolean;
+    // @internal
+    get isFromRegisteredIModel(): boolean;
     // (undocumented)
     get isMapHit(): boolean;
     // (undocumented)
@@ -7721,6 +7752,80 @@ export enum ModifyElementSource {
 }
 
 // @beta
+export class MultiIModelElementAgenda {
+    constructor(iModel: IModelConnection);
+    add(arg: Id64Arg, iModelRef?: IModelDisplayReference): boolean;
+    add(arg: ReadonlyMap<IModelDisplayReference | undefined, Id64Arg>): boolean;
+    clear(): void;
+    compressIds(iModel?: IModelConnection): CompressedId64Set;
+    get count(): number;
+    readonly elements: Id64Array;
+    find(id: Id64String, iModel?: IModelConnection): boolean;
+    getElementIds(iModel?: IModelConnection): Iterable<Id64String>;
+    getEntries(): MultiIModelElementAgendaEntry[];
+    getEntry(index: number): MultiIModelElementAgendaEntry;
+    getOperationSets(): Map<IModelConnection, MultiIModelTransformedElementSet>;
+    getSource(): ModifyElementSource;
+    getTransformToParent(iModel?: IModelConnection): Transform | undefined;
+    get groupMarks(): ReadonlyArray<Readonly<GroupMark>>;
+    has(id: Id64String, iModel?: IModelConnection): boolean;
+    // (undocumented)
+    readonly iModel: IModelConnection;
+    get iModels(): Iterable<IModelConnection>;
+    invert(arg: Id64Arg, iModelRef?: IModelDisplayReference): boolean;
+    invert(arg: ReadonlyMap<IModelDisplayReference | undefined, Id64Arg>): boolean;
+    get isEmpty(): boolean;
+    get length(): number;
+    manageHiliteState: boolean;
+    orderIds(iModel?: IModelConnection): OrderedId64Array;
+    popGroup(): void;
+    remove(arg: Id64Arg, iModel: IModelConnection): boolean;
+    remove(arg: Id64Arg, iModelRef?: IModelDisplayReference): boolean;
+    remove(arg: ReadonlyMap<IModelDisplayReference | undefined, Id64Arg>): boolean;
+    setSource(source: ModifyElementSource): void;
+}
+
+// @beta
+export interface MultiIModelElementAgendaEntry {
+    // (undocumented)
+    readonly elementId: Id64String;
+    readonly iModel: IModelConnection;
+    readonly iModelRef?: IModelDisplayReference;
+}
+
+// @beta
+export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
+    // @internal (undocumented)
+    protected readonly [_implementationProhibited]: undefined;
+    protected get agenda(): MultiIModelElementAgenda;
+    // (undocumented)
+    protected agendaHasHit(hit: HitDetail): boolean;
+    protected get allowExternalIModels(): boolean;
+    // (undocumented)
+    protected buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
+    // (undocumented)
+    protected buildLocateAgenda(hit: HitDetail): Promise<boolean>;
+    protected buildSelectionSetAgenda(ss: SelectionSet): Promise<boolean>;
+    // (undocumented)
+    protected clearAgenda(): void;
+    // (undocumented)
+    protected get currentElementCount(): number;
+    // (undocumented)
+    filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
+    protected getAgendaIModelRef(hit: HitDetail): IModelDisplayReference | undefined;
+    protected getGroupIds(id: Id64String, iModelRef?: IModelDisplayReference): Promise<Id64Arg>;
+    // (undocumented)
+    protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
+    protected getMultiIModelDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<ReadonlyMap<IModelDisplayReference, Id64Arg>>;
+    // (undocumented)
+    initLocateElements(enableLocate?: boolean, enableSnap?: boolean, cursor?: string, coordLockOvr?: CoordinateLockOverrides): void;
+    // (undocumented)
+    isCompatibleViewport(vp: Viewport | undefined, isSelectedViewChange: boolean): boolean;
+    // (undocumented)
+    protected get isSelectionSetValid(): boolean;
+}
+
+// @beta
 export class MultiIModelSelectionTool extends SelectionToolBase {
     // (undocumented)
     protected get allowExternalIModels(): boolean;
@@ -7734,6 +7839,12 @@ export class MultiIModelSelectionTool extends SelectionToolBase {
     static toolId: string;
     // (undocumented)
     updateSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): boolean;
+}
+
+// @beta
+export interface MultiIModelTransformedElementSet {
+    readonly elementIds: Set<Id64String>;
+    readonly transformToParent?: Transform;
 }
 
 // @public

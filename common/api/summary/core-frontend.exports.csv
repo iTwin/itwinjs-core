@@ -175,6 +175,7 @@ public;class;ElementAgenda
 public;class;ElementLocateManager
 public;class;ElementPicker
 public;class;ElementSetTool
+public;class;ElementSetToolBase
 public;class;ElementState
 beta;interface;ElevationProvider
 public;class;EllipsoidTerrainProvider
@@ -478,7 +479,11 @@ public;class;ModelSelectorState
 public;class;ModelState
 public;type;ModelSubCategoryHiliteMode
 public;enum;ModifyElementSource
+beta;class;MultiIModelElementAgenda
+beta;interface;MultiIModelElementAgendaEntry
+beta;class;MultiIModelElementSetTool
 beta;class;MultiIModelSelectionTool
+beta;interface;MultiIModelTransformedElementSet
 public;class;MutableChangeFlags
 public;class;NativeApp
 internal;class;NativeAppLogger
