@@ -4908,8 +4908,6 @@ export class HitDetail {
     get isClassifier(): boolean | undefined;
     get isElementHit(): boolean;
     get isExternalIModelHit(): boolean;
-    // @internal
-    get isFromRegisteredIModel(): boolean;
     // (undocumented)
     get isMapHit(): boolean;
     // (undocumented)
@@ -7812,8 +7810,7 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
     protected get currentElementCount(): number;
     // (undocumented)
     filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
-    protected getAgendaIModelRef(hit: HitDetail): IModelDisplayReference | undefined;
-    protected getGroupIds(id: Id64String, iModelRef?: IModelDisplayReference): Promise<Id64Arg>;
+    protected getGroupIds(id: Id64String, iModel?: IModelConnection): Promise<Id64Arg>;
     // (undocumented)
     protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
     protected getMultiIModelDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<ReadonlyMap<IModelDisplayReference, Id64Arg>>;
@@ -7823,6 +7820,8 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
     isCompatibleViewport(vp: Viewport | undefined, isSelectedViewChange: boolean): boolean;
     // (undocumented)
     protected get isSelectionSetValid(): boolean;
+    // (undocumented)
+    protected get selectionIModels(): Iterable<IModelConnection>;
 }
 
 // @beta

@@ -20,6 +20,7 @@ class TestDragTool extends ElementSetTool {
     return super.isElementIdValid(id, source);
   }
   public async candidates(vp: ScreenViewport) {
+    this.targetView = vp;
     return this.getDragSelectCandidates(vp, new Point3d(0, 0), new Point3d(10, 10), SelectionMethod.Box, true);
   }
 }
@@ -91,7 +92,7 @@ describe("Drag selection", () => {
     { viewAttachmentId: "0x9" },
     { inSectionDrawingAttachment: true },
     { viewAttachmentId: "0x9", inSectionDrawingAttachment: true },
-  ])("normalizes same-connection attachment pixels for single-model selection: %j", async (attachment) => {
+  ])("preserves same-connection attachment references for single-model selection: %j", async (attachment) => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
@@ -111,7 +112,11 @@ describe("Drag selection", () => {
     });
 
     const result = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, false);
-    expect(result).toEqual(new Map([[vp.primaryIModelRef, new Set(["0x1", "0x4", "0x5"])]]));
+    expect(result).toEqual(new Map([
+      [vp.primaryIModelRef, new Set(["0x1"])],
+      [firstRef, new Set(["0x4"])],
+      [secondRef, new Set(["0x5"])],
+    ]));
     expect(await new TestDragTool().candidates(vp)).toEqual(new Set(["0x1", "0x4", "0x5"]));
 
     const all = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, SelectionMethod.Box, true, true);
@@ -120,7 +125,7 @@ describe("Drag selection", () => {
     expect(all.get(secondRef)).toEqual(new Set(["0x5"]));
   });
 
-  it("does not normalize attachment pixels from another connection", async () => {
+  it("excludes attachment pixels from another connection unless linked selection is enabled", async () => {
     const linkedIModel = createBlankConnection();
     try {
       const refs = vp.iModelRefs;
@@ -163,14 +168,14 @@ describe("Drag selection", () => {
     }
   });
 
-  it("ElementSetTool ignores linked pixels even when they use the primary iModel", async () => {
+  it("ElementSetTool accepts other references to the primary iModel and applies its filter", async () => {
     const linked = Object.create(vp.primaryIModelRef) as IModelDisplayReference;
     IModelApp.locateManager.options.allowExternalIModels = true;
     pixels((x, y) => x === 5 && y === 5 ? pixel(linked) : new Pixel.Data());
     const tool = new TestDragTool();
     const filter = vi.spyOn(tool, "isElementIdValid").mockReturnValue(true);
-    expect(await tool.candidates(vp)).toEqual(new Set());
-    expect(filter).not.toHaveBeenCalled();
+    expect(await tool.candidates(vp)).toEqual(new Set(["0x1"]));
+    expect(filter).toHaveBeenCalledWith("0x1", ModifyElementSource.DragSelect);
 
     pixels((x, y) => x === 5 && y === 5 ? pixel(vp.primaryIModelRef) : new Pixel.Data());
     filter.mockReturnValue(false);

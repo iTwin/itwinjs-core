@@ -23,8 +23,7 @@ import { PrimitiveTool } from "./PrimitiveTool";
 import { SelectionMethod } from "./SelectTool";
 import { BeButton, BeButtonEvent, BeModifierKeys, CoreTools, EventHandled } from "./Tool";
 import { ToolAssistance, ToolAssistanceImage, ToolAssistanceInputMethod, ToolAssistanceInstruction, ToolAssistanceSection } from "./ToolAssistance";
-
-import { getAreaOrVolumeSelectionCandidates, SelectionCandidate } from "../internal/DragSelection";
+import { getAreaOrVolumeSelectionCandidates, getElementIdsForIModelConnection, SelectionCandidate } from "../internal/DragSelection";
 
 /** Identifies the source of the elements in the agenda.
  * @public
@@ -507,7 +506,7 @@ export abstract class ElementSetToolBase extends PrimitiveTool {
   protected async getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg> {
     const filter = (elem: SelectionCandidate) => { return this.isElementIdValid(elem.id, ModifyElementSource.DragSelect); };
     const contents = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, method, overlap, false, filter, IModelApp.locateManager.options.allowDecorations);
-    return contents.get(vp.primaryIModelRef) ?? new Set<Id64String>();
+    return getElementIdsForIModelConnection(contents, this.iModel);
   }
 
   /** Populate [[ElementSetTool.agenda]] by drag box or crossing line information.

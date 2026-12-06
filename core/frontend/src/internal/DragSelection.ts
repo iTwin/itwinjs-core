@@ -53,9 +53,7 @@ class ElementSet {
 
 function getAreaSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, allowExternalIModels: boolean, filter?: (elem: SelectionCandidate) => boolean): ElementIdsByIModelDisplayRef {
   let result: ElementIdsByIModelDisplayRef | undefined;
-  const refs = new Set(vp.iModelRefs);
-  const iModels = new Set(vp.iModelRefs.iModels);
-  const attachmentRefs = new Map<IModelDisplayReference, boolean>();
+  const iModels = new Set(allowExternalIModels ? vp.iModelRefs.iModels : [vp.iModel]);
 
   const pts: Point2d[] = [];
   pts[0] = new Point2d(Math.floor(origin.x + 0.5), Math.floor(origin.y + 0.5));
@@ -89,32 +87,11 @@ function getAreaSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, 
       if (undefined === feature || !vp.isPixelSelectable(pixel))
         return undefined; // reality model, terrain, etc - not selectable
 
-      if (!refs.has(feature.iModelRef)) {
-        if (!pixel.viewAttachmentId && !pixel.inSectionDrawingAttachment)
-          return undefined;
-
-        // Attachment references belong to the attached view; foreign references are not registered in their parent.
-        let isAttachedRef = attachmentRefs.get(feature.iModelRef);
-        if (undefined === isAttachedRef) {
-          isAttachedRef = iModels.has(feature.iModelRef.iModel) && [...feature.iModelRef.parent].includes(feature.iModelRef);
-          attachmentRefs.set(feature.iModelRef, isAttachedRef);
-        }
-
-        if (!isAttachedRef)
-          return undefined;
-      }
-
-      if (!allowExternalIModels) {
-        if (feature.iModelRef.iModel !== vp.iModel)
-          return undefined;
-
-        // Attachments use their own view's reference; allow their geometry from the primary connection, but exclude ordinary linked references.
-        if (feature.iModelRef !== vp.primaryIModelRef && !pixel.viewAttachmentId && !pixel.inSectionDrawingAttachment)
-          return undefined;
-      }
+      if (!iModels.has(feature.iModelRef.iModel))
+        return undefined;
 
       const element = {
-        iModelRef: allowExternalIModels ? feature.iModelRef : vp.primaryIModelRef,
+        iModelRef: feature.iModelRef,
         id: pixel.elementId,
       };
 

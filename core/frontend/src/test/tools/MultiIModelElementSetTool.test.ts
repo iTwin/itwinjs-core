@@ -36,7 +36,6 @@ class TestMultiTool extends MultiIModelElementSetTool {
   public modified = 0;
   public restarted = 0;
   public reinitialized = 0;
-  public retainAttachmentRefs = false;
   public singleDragCandidates?: Id64Arg;
   public multiDragCandidates?: ReadonlyMap<IModelDisplayReference, Id64Arg>;
   public get testAgenda() { return this.agenda; }
@@ -48,9 +47,6 @@ class TestMultiTool extends MultiIModelElementSetTool {
   protected override get requiredElementCount() { return this.required; }
   protected override get controlKeyInvertsSelection() { return true; }
   protected override async onAgendaModified() { ++this.modified; }
-  protected override getAgendaIModelRef(hit: HitDetail): IModelDisplayReference | undefined {
-    return this.retainAttachmentRefs && hit.path ? hit.feature.iModelRef : super.getAgendaIModelRef(hit);
-  }
   protected override async getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg> {
     return this.singleDragCandidates ?? super.getDragSelectCandidates(vp, origin, corner, method, overlap);
   }
@@ -205,7 +201,7 @@ describe("MultiIModelElementSetTool", () => {
     ev.viewport = vp;
     expect(await tool.locate(ev, false)).toBe(true);
     expect(locate).toHaveBeenCalled();
-    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1")]);
+    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", vp.primaryIModelRef)]);
   });
 
   it("cycles to a linked element even when its ID exists in the primary agenda", async () => {
@@ -217,7 +213,7 @@ describe("MultiIModelElementSetTool", () => {
     ev.viewport = vp;
     expect(await tool.locate(ev, false)).toBe(true);
     expect(tool.testAgenda.getEntries()).toEqual([
-      entry("0x1"),
+      entry("0x1", vp.primaryIModelRef),
       entry("0x1", linked),
     ]);
   });
@@ -232,7 +228,7 @@ describe("MultiIModelElementSetTool", () => {
     const otherHit = hit(other.primaryIModelRef, "0x1", other);
     expect(await tool.filterHit(otherHit)).toBe(LocateFilterStatus.Accept);
     expect(await tool.buildHit(otherHit)).toBe(true);
-    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1")]);
+    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", other.primaryIModelRef)]);
     expect(await tool.filterHit(hit(vp.primaryIModelRef))).toBe(LocateFilterStatus.Reject);
     expect(await tool.buildHit(hit(vp.primaryIModelRef))).toBe(false);
   });
@@ -262,23 +258,26 @@ describe("MultiIModelElementSetTool", () => {
     expect(tool.testAgenda.isEmpty).toBe(true);
   });
 
-  it.each([false, true])("rejects foreign hits with linked support: %s", async (linkedSupport) => {
+  it.each([false, true])("accepts foreign hits only for supported connections (linked support: %s)", async (linkedSupport) => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
     tool.linked = linkedSupport;
     const primaryForeign = getForeignIModelDisplayReference(vp.iModelRefs, vp.iModel);
     const linkedForeign = getForeignIModelDisplayReference(vp.iModelRefs, linkedIModel);
-    expect(await tool.filterHit(hit(primaryForeign))).toBe(LocateFilterStatus.Reject);
-    expect(await tool.filterHit(hit(linkedForeign))).toBe(LocateFilterStatus.Reject);
+    expect(await tool.filterHit(hit(primaryForeign))).toBe(LocateFilterStatus.Accept);
+    expect(await tool.filterHit(hit(linkedForeign))).toBe(linkedSupport ? LocateFilterStatus.Accept : LocateFilterStatus.Reject);
+    using unrelated = openBlankViewport();
+    const unrelatedForeign = getForeignIModelDisplayReference(vp.iModelRefs, unrelated.iModel);
+    expect(await tool.filterHit(hit(unrelatedForeign))).toBe(LocateFilterStatus.Reject);
 
     using attached = openBlankViewport({ iModel: vp.iModel });
     const attachedForeign = getForeignIModelDisplayReference(attached.iModelRefs, vp.iModel);
     const attachmentHit = hit(attachedForeign, "0x1", vp, { viewAttachment: { viewport: attached, id: "0x9" } });
-    expect(await tool.filterHit(attachmentHit)).toBe(LocateFilterStatus.Reject);
+    expect(await tool.filterHit(attachmentHit)).toBe(LocateFilterStatus.Accept);
   });
 
-  it.each(["single", "multi"])("%s selection tool rejects foreign hits but accepts registered attachments", async (kind) => {
+  it.each(["single", "multi"])("%s selection tool accepts foreign hits from supported connections and attachments", async (kind) => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
@@ -286,11 +285,11 @@ describe("MultiIModelElementSetTool", () => {
     selectionTool.targetView = vp;
     const foreign = getForeignIModelDisplayReference(vp.iModelRefs, vp.iModel);
     const foreignHit = hit(foreign, "0x1");
-    expect(await selectionTool.filterHit(foreignHit)).toBe(LocateFilterStatus.Reject);
+    expect(await selectionTool.filterHit(foreignHit)).toBe(LocateFilterStatus.Accept);
     const ev = new BeButtonEvent();
     ev.viewport = vp;
     await selectionTool.processHit(ev, foreignHit);
-    expect(vp.iModel.selectionSet.isActive).toBe(false);
+    expect(vp.iModel.selectionSet.elements.has("0x1")).toBe(true);
     expect(await selectionTool.filterHit(hit(vp.primaryIModelRef))).toBe(LocateFilterStatus.Accept);
 
     using attached = openBlankViewport({ iModel: vp.iModel });
@@ -298,7 +297,7 @@ describe("MultiIModelElementSetTool", () => {
     expect(await selectionTool.filterHit(attachmentHit)).toBe(LocateFilterStatus.Accept);
     const attachedForeign = getForeignIModelDisplayReference(attached.iModelRefs, vp.iModel);
     const foreignAttachmentHit = hit(attachedForeign, "0x5", vp, { viewAttachment: { viewport: attached, id: "0x9" } });
-    expect(await selectionTool.filterHit(foreignAttachmentHit)).toBe(LocateFilterStatus.Reject);
+    expect(await selectionTool.filterHit(foreignAttachmentHit)).toBe(LocateFilterStatus.Accept);
     await selectionTool.processHit(ev, attachmentHit);
     expect(vp.iModel.selectionSet.elements.has("0x4")).toBe(true);
   });
@@ -324,17 +323,19 @@ describe("MultiIModelElementSetTool", () => {
     expect(linkedIModel.selectionSet.isActive).toBe(false);
   });
 
-  it("multi-iModel selection accepts linked pixels but rejects foreign pixels", async () => {
+  it("multi-iModel selection accepts foreign pixels only from supported connections", async () => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
     using attached = openBlankViewport({ iModel: vp.iModel });
+    using unrelated = openBlankViewport();
     const selectionTool = new TestMultiSelectionTool();
     selectionTool.targetView = vp;
     const foreign = getForeignIModelDisplayReference(vp.iModelRefs, linkedIModel);
     const attachedForeign = getForeignIModelDisplayReference(attached.iModelRefs, vp.iModel);
+    const unrelatedForeign = getForeignIModelDisplayReference(vp.iModelRefs, unrelated.iModel);
     expect(await selectionTool.filterHit(hit(linked))).toBe(LocateFilterStatus.Accept);
-    expect(await selectionTool.filterHit(hit(foreign))).toBe(LocateFilterStatus.Reject);
+    expect(await selectionTool.filterHit(hit(foreign))).toBe(LocateFilterStatus.Accept);
     vi.spyOn(vp, "cssPixelsToDevicePixels").mockImplementation((value) => value);
     vi.spyOn(vp, "readPixels").mockImplementation((args: ViewRect | ReadPixelsArgs, _selector?: Pixel.Selector, receiver?: Pixel.Receiver) => {
       const receive = args instanceof ViewRect ? receiver : args.receiver;
@@ -342,12 +343,12 @@ describe("MultiIModelElementSetTool", () => {
         if (y !== 5)
           return new Pixel.Data();
 
-        const refs = [vp.primaryIModelRef, linked, foreign, attached.primaryIModelRef, attachedForeign];
+        const refs = [vp.primaryIModelRef, linked, foreign, attached.primaryIModelRef, attachedForeign, unrelatedForeign];
         const ref = refs[x - 4];
         if (!ref)
           return new Pixel.Data();
 
-        const elementId = ["0x1", "0x4", "0x5", "0x6", "0x7"][x - 4];
+        const elementId = ["0x1", "0x4", "0x5", "0x6", "0x7", "0x8"][x - 4];
         return new Pixel.Data({
           feature: { iModelRef: ref, elementId, modelId: "0x2", subCategoryId: "0x3", geometryClass: GeometryClass.Primary },
           viewAttachmentId: ref === attached.primaryIModelRef || ref === attachedForeign ? "0x9" : undefined,
@@ -356,8 +357,9 @@ describe("MultiIModelElementSetTool", () => {
     });
 
     expect(await selectionTool.selectBox(vp)).toBe(true);
-    expect([...vp.iModel.selectionSet.elements]).toEqual(["0x1", "0x6"]);
-    expect([...linkedIModel.selectionSet.elements]).toEqual(["0x4"]);
+    expect([...vp.iModel.selectionSet.elements]).toEqual(["0x1", "0x6", "0x7"]);
+    expect([...linkedIModel.selectionSet.elements]).toEqual(["0x4", "0x5"]);
+    expect(unrelated.iModel.selectionSet.isActive).toBe(false);
   });
 
   it("does not area-select foreign graphics from another version of the same iModel", async () => {
@@ -427,11 +429,11 @@ describe("MultiIModelElementSetTool", () => {
     expect(tool.targetView).toBe(other);
     if (createAgenda) {
       expect(tool.testAgenda.iModel).toBe(vp.iModel);
-      expect(tool.testAgenda.getEntries()).toEqual([entry("0x1")]);
+      expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", vp.primaryIModelRef)]);
     }
   });
 
-  it.each([false, true])("normalizes attachment hits independently of linked support: %s", async (linkedSupport) => {
+  it.each([false, true])("retains section attachment references independently of linked support: %s", async (linkedSupport) => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
@@ -440,7 +442,7 @@ describe("MultiIModelElementSetTool", () => {
     const attachmentHit = hit(attached.primaryIModelRef, "0x1", vp, { sectionDrawingAttachment: { viewport: attached } });
     expect(await tool.filterHit(attachmentHit)).toBe(LocateFilterStatus.Accept);
     expect(await tool.buildHit(attachmentHit)).toBe(true);
-    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1")]);
+    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", attached.primaryIModelRef)]);
     vi.spyOn(IModelApp.locateManager, "doLocate").mockResolvedValue(attachmentHit);
     const ev = new BeButtonEvent();
     ev.viewport = vp;
@@ -448,13 +450,12 @@ describe("MultiIModelElementSetTool", () => {
     expect(tool.testAgenda.isEmpty).toBe(true);
   });
 
-  it.each([false, true])("allows subclasses to retain an attachment reference with linked support: %s", async (linkedSupport) => {
+  it.each([false, true])("retains view attachment references with linked support: %s", async (linkedSupport) => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
     using attached = openBlankViewport({ iModel: vp.iModel });
     tool.linked = linkedSupport;
-    tool.retainAttachmentRefs = true;
     const attachmentHit = hit(attached.primaryIModelRef, "0x1", vp, { viewAttachment: { viewport: attached, id: "0x9" } });
     expect(await tool.filterHit(attachmentHit)).toBe(LocateFilterStatus.Accept);
     expect(await tool.buildHit(attachmentHit)).toBe(true);
@@ -610,7 +611,7 @@ describe("MultiIModelElementSetTool", () => {
     tool.linked = true;
     expect(await tool.buildDrag(vp)).toBe(true);
     expect(tool.testAgenda.getEntries()).toEqual([
-      entry("0x1"),
+      entry("0x1", vp.primaryIModelRef),
       entry("0x1", linked),
     ]);
     expect(tool.testAgenda.groupMarks).toEqual([{ start: 0, source: ModifyElementSource.DragSelect }]);
@@ -639,13 +640,13 @@ describe("MultiIModelElementSetTool", () => {
     tool.multiDragCandidates = new Map<IModelDisplayReference, Id64Arg>([[other.primaryIModelRef, "0x1"], [otherLinked, "0x2"]]);
     expect(await tool.buildDrag(other)).toBe(true);
     expect(tool.testAgenda.getEntries()).toEqual([
-      entry("0x1"),
+      entry("0x1", other.primaryIModelRef),
       entry("0x2", otherLinked),
     ]);
     expect(await tool.filterHit(hit(linked, "0x2"))).toBe(LocateFilterStatus.Reject);
   });
 
-  it("merges primary and registered attachment candidates without accepting foreign references", async () => {
+  it("retains primary, attachment, and foreign references from the same connection", async () => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
@@ -672,33 +673,37 @@ describe("MultiIModelElementSetTool", () => {
 
     expect(await tool.buildDrag(vp)).toBe(true);
     expect(tool.testAgenda.getEntries()).toEqual([
-      entry("0x1"),
-      entry("0x2"),
+      entry("0x1", vp.primaryIModelRef),
+      entry("0x2", attached.primaryIModelRef),
+      entry("0x3", foreign),
     ]);
   });
 
-  it("ignores drag candidates from another view or an unlinked reference", async () => {
+  it("accepts linked candidates from the interacted view even if absent from the target view", async () => {
+    if (!vp.iModel.isBlankConnection())
+      throw new Error("Expected a blank connection.");
+
     tool.linked = true;
-    using other = openBlankViewport();
-    const refs = vp.iModelRefs;
+    using other = openBlankViewport({ iModel: vp.iModel });
+    using unrelated = openBlankViewport();
+    const refs = other.iModelRefs;
     if (!refs.isSpatial)
       throw new Error("Expected spatial references.");
 
-    refs.unlink(linked);
-    tool.multiDragCandidates = new Map<IModelDisplayReference, Id64Arg>([
-      [other.primaryIModelRef, "0x1"],
-      [linked, "0x2"],
-      [vp.primaryIModelRef, "0x3"],
-    ]);
-    expect(await tool.buildDrag(vp)).toBe(true);
-    expect(tool.testAgenda.getEntries()).toEqual([entry("0x3")]);
-
-    tool.multiDragCandidates = new Map([[other.primaryIModelRef, "0x1"], [linked, "0x2"]]);
-    expect(await tool.buildDrag(vp)).toBe(false);
-    expect(tool.testAgenda.elements).toEqual(["0x3"]);
+    const otherLinked = refs.link({ iModel: unrelated.iModel });
+    vi.spyOn(other, "cssPixelsToDevicePixels").mockImplementation((value) => value);
+    vi.spyOn(other, "readPixels").mockImplementation((args: ViewRect | ReadPixelsArgs, _selector?: Pixel.Selector, receiver?: Pixel.Receiver) => {
+      const receive = args instanceof ViewRect ? receiver : args.receiver;
+      receive?.({ getPixel: (x, y) => x === 5 && y === 5 ? new Pixel.Data({
+        feature: { iModelRef: otherLinked, elementId: "0x1", modelId: "0x4", subCategoryId: "0x3", geometryClass: GeometryClass.Primary },
+      }) : new Pixel.Data() });
+    });
+    expect(await tool.buildDrag(other)).toBe(true);
+    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", otherLinked)]);
+    tool.testAgenda.clear();
   });
 
-  it.each(["pixels", "override"])("ignores foreign drag candidates from %s", async (source) => {
+  it.each(["pixels", "override"])("accepts foreign drag candidates from supported connections via %s", async (source) => {
     tool.linked = true;
     const foreign = getForeignIModelDisplayReference(vp.iModelRefs, linkedIModel);
     if (source === "override") {
@@ -719,7 +724,7 @@ describe("MultiIModelElementSetTool", () => {
     }
 
     expect(await tool.buildDrag(vp)).toBe(true);
-    expect(tool.testAgenda.getEntries()).toEqual([entry("0x2")]);
+    expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", foreign), entry("0x2", vp.primaryIModelRef)]);
   });
 
   it("uses viewport compatibility to restart on a selected viewport change", async () => {

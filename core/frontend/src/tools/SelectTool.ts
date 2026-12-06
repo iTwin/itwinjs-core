@@ -108,17 +108,8 @@ export abstract class SelectionToolBase extends PrimitiveTool {
    * @beta
    */
   protected async processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean> {
-    // Attachment references can belong to another view, but must be registered there and use an iModel in the target view.
-    if (![...this.iModels].includes(ref.iModel) || ![...ref.parent].includes(ref))
+    if (![...this.selectionIModels].includes(ref.iModel))
       return false;
-
-    if (!this.allowExternalIModels) {
-      const primary = this.targetView?.primaryIModelRef;
-      if (!primary || ref.iModel !== primary.iModel)
-        return false;
-
-      ref = primary;
-    }
 
     return this.processSelections(new Map([[ref, ids]]), process);
   }
@@ -570,7 +561,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
-    if (!hit.isFromRegisteredIModel)
+    if (![...this.selectionIModels].includes(hit.iModel))
       return LocateFilterStatus.Reject;
 
     if (!this.wantPickableDecorations() && !hit.isElementHit)

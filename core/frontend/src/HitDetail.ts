@@ -416,16 +416,6 @@ export class HitDetail {
   public get isExternalIModelHit(): boolean {
     return this.iModel !== this.viewport.iModel;
   }
-
-  /** Whether the reference is registered in the viewport or attached view and its iModel is primary or linked in the viewport.
-   * @internal
-   */
-  public get isFromRegisteredIModel(): boolean {
-    const refs = this.path?.sectionDrawingAttachment?.viewport.iModelRefs
-      ?? this.path?.viewAttachment?.viewport.iModelRefs
-      ?? this.viewport.iModelRefs;
-    return [...refs].includes(this.feature.iModelRef) && [...this.viewport.iModelRefs.iModels].includes(this.iModel);
-  }
 }
 
 /** A SnapDetail is generated from the result of a snap request. In addition to the HitDetail about the reason the element was *picked*,

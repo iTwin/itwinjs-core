@@ -21,6 +21,7 @@ import { ElementSetToolBase, ModifyElementSource } from "./ElementSetTool";
 import { MultiIModelElementAgenda } from "./MultiIModelElementAgenda";
 import { SelectionMethod } from "./SelectTool";
 import { CoordinateLockOverrides, CoreTools } from "./Tool";
+import { IModelConnection } from "../IModelConnection";
 
 /** An element-set tool that can opt in to selecting elements through linked iModel references.
  * By default only the target view's primary iModel is used, preserving the unqualified Id path. Override
@@ -40,6 +41,7 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
 
   /** Whether to identify and process elements from linked iModels. Defaults to false. */
   protected get allowExternalIModels(): boolean { return false; }
+  protected get selectionIModels(): Iterable<IModelConnection> { return this.allowExternalIModels ? this.iModels : [this.iModel]; }
 
   /** The tool's reference-qualified agenda. */
   protected override get agenda(): MultiIModelElementAgenda {
@@ -58,13 +60,8 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
 
   protected override get isSelectionSetValid(): boolean {
     let count = 0;
-    if (this.allowExternalIModels) {
-      for (const iModel of this.iModels)
-        count += iModel.selectionSet.elements.size;
-    } else {
-      count = this.iModel.selectionSet.elements.size;
-    }
-
+    for (const iModel of this.selectionIModels)
+      count += iModel.selectionSet.elements.size;
     return (count >= this.requiredElementCount);
   }
 
@@ -100,30 +97,18 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
   }
 
   /** Query assembly members in the specified reference's iModel or the agenda's default iModel. */
-  protected override async getGroupIds(id: Id64String, iModelRef?: IModelDisplayReference): Promise<Id64Arg> {
-    return this.getElementGroupIds(iModelRef?.iModel ?? this.agenda.iModel, id);
-  }
-
-  /** The reference used for a located hit in the agenda.
-   * Hits from the primary iModel default to no reference; override to retain an attachment reference.
-   * Attachment reference transforms are relative to the attached view, not necessarily the target view.
-   */
-  protected getAgendaIModelRef(hit: HitDetail): IModelDisplayReference | undefined {
-    if (hit.iModel === this.iModel)
-      return undefined;
-
-    return hit.feature.iModelRef;
+  protected override async getGroupIds(id: Id64String, iModel?: IModelConnection): Promise<Id64Arg> {
+    return this.getElementGroupIds(iModel ?? this.agenda.iModel, id);
   }
 
   protected override async getLocateCandidates(hit: HitDetail): Promise<Id64Arg> {
-    return this.allowGroups ? this.getGroupIds(hit.sourceId, this.getAgendaIModelRef(hit)) : hit.sourceId;
+    return this.allowGroups ? this.getGroupIds(hit.sourceId, hit.iModel) : hit.sourceId;
   }
 
   protected override async buildLocateAgenda(hit: HitDetail): Promise<boolean> {
     const agenda = this.agenda;
-    const ref = this.getAgendaIModelRef(hit);
-    if (agenda.has(hit.sourceId, ref?.iModel ?? agenda.iModel)) {
-      if (this.isControlDown && this.controlKeyInvertsSelection && agenda.remove(hit.sourceId, ref)) {
+    if (agenda.has(hit.sourceId, hit.iModel)) {
+      if (this.isControlDown && this.controlKeyInvertsSelection && agenda.remove(hit.sourceId, hit.iModel)) {
         await this.onAgendaModified();
         return true;
       }
@@ -132,7 +117,7 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
     }
 
     const candidates = await this.getLocateCandidates(hit);
-    if (!agenda.add(candidates, ref))
+    if (!agenda.add(candidates, hit.feature.iModelRef))
       return false;
 
     agenda.setSource(ModifyElementSource.Selected);
@@ -141,10 +126,7 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
-    if (!hit.isFromRegisteredIModel)
-      return LocateFilterStatus.Reject;
-
-    if (this.allowExternalIModels ? ![...this.iModels].includes(hit.iModel) : hit.iModel !== this.iModel)
+    if (![...this.selectionIModels].includes(hit.iModel))
       return LocateFilterStatus.Reject;
 
     if (this._agenda?.has(hit.sourceId, hit.iModel)) {
@@ -164,8 +146,7 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
 
   /** Obtain reference-qualified drag-selection candidates.
    * Override to apply reference-specific filtering. When linked support is disabled, [[ElementSetToolBase.getDragSelectCandidates]]
-   * is used instead. References must be registered in their parent views and their iModels must be displayed
-   * in both the viewport and the target view.
+   * is used instead.
    */
   protected async getMultiIModelDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<ReadonlyMap<IModelDisplayReference, Id64Arg>> {
     const filter = (elem: SelectionCandidate) => { return this.isElementIdValid(elem.id, ModifyElementSource.DragSelect); };
@@ -179,25 +160,8 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
     const agenda = this.agenda;
     let changed: boolean;
     if (this.allowExternalIModels) {
-      const candidates = await this.getMultiIModelDragSelectCandidates(vp, origin, corner, method, overlap);
-      const validCandidates = new Map<IModelDisplayReference | undefined, Set<Id64String>>();
-      const viewRefs = new Set(vp.iModelRefs);
-      const viewIModels = new Set(vp.iModelRefs.iModels);
-      const targetIModels = new Set(this.iModels);
-      for (const [ref, ids] of candidates) {
-        if (!viewIModels.has(ref.iModel) || !targetIModels.has(ref.iModel) || (!viewRefs.has(ref) && ![...ref.parent].includes(ref)))
-          continue;
-
-        const agendaRef = ref.iModel === agenda.iModel ? undefined : ref;
-        let validIds = validCandidates.get(agendaRef);
-        if (!validIds)
-          validCandidates.set(agendaRef, validIds = new Set());
-
-        for (const id of Id64.iterable(ids))
-          validIds.add(id);
-      }
-
-      changed = this.isControlDown && this.controlKeyInvertsSelection ? agenda.invert(validCandidates) : agenda.add(validCandidates);
+      const ids = await this.getMultiIModelDragSelectCandidates(vp, origin, corner, method, overlap);
+      changed = this.isControlDown && this.controlKeyInvertsSelection ? agenda.invert(ids) : agenda.add(ids);
     } else {
       const ids = await this.getDragSelectCandidates(vp, origin, corner, method, overlap);
       changed = this.isControlDown && this.controlKeyInvertsSelection ? agenda.invert(ids) : agenda.add(ids);
