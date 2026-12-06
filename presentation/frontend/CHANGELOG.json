@@ -2,6 +2,12 @@
   "name": "@itwin/presentation-frontend",
   "entries": [
     {
+      "version": "5.16.0",
+      "tag": "@itwin/presentation-frontend_v5.16.0",
+      "date": "Thu, 03 Dec 2026 12:54:42 GMT",
+      "comments": {}
+    },
+    {
       "version": "5.15.2",
       "tag": "@itwin/presentation-frontend_v5.15.2",
       "date": "Tue, 24 Nov 2026 18:00:26 GMT",

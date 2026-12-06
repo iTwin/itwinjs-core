@@ -1,0 +1,18 @@
+{
+  "extends": "./node_modules/@itwin/build-tools/tsconfig-base.json",
+  "compilerOptions": {
+    "outDir": "./lib/cjs",
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "rootDir": "./src"
+  },
+  "include": [
+    "src/callbacks/backend.ts",
+    "src/callbacks/http.ts",
+    "src/electron/bridge-preload.ts",
+    "src/electron/frame-routing.ts",
+    "src/electron/provider-session.ts",
+    "src/ports.ts",
+    "src/test/fixtures/**/*.ts"
+  ]
+}
