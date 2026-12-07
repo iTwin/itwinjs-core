@@ -33,6 +33,8 @@ import { HitDetail } from '@itwin/core-frontend';
 import { Id64Arg } from '@itwin/core-bentley';
 import { Id64String } from '@itwin/core-bentley';
 import { IModelConnection } from '@itwin/core-frontend';
+import { IModelDisplayReference } from '@itwin/core-frontend';
+import { IModelDisplayReferenceFeatureOverrideProvider } from '@itwin/core-frontend';
 import { JsonGeometryStream } from '@itwin/core-common';
 import { LocateResponse } from '@itwin/core-frontend';
 import { MultiIModelElementSetTool } from '@itwin/core-frontend';
@@ -218,9 +220,96 @@ export abstract class ModifyElementTool extends ElementSetTool {
 }
 
 // @beta
+export abstract class ModifyElementToolBase extends MultiIModelElementSetTool {
+    // (undocumented)
+    protected acceptElementForOperation(id: Id64String, iModel?: IModelConnection): Promise<boolean>;
+    // (undocumented)
+    protected allowView(_vp: Viewport): boolean;
+    // (undocumented)
+    protected applyAgendaOperation(ev: BeButtonEvent): Promise<boolean>;
+    // (undocumented)
+    protected beginChanges(): Promise<void>;
+    // (undocumented)
+    protected readonly _checkedIds: Map<IModelConnection, Map<string, boolean>>;
+    protected doAcceptElementForOperation(_id: Id64String, _iModel: IModelConnection): Promise<boolean>;
+    // (undocumented)
+    protected doUpdateElement(_props: GeometricElementProps): Promise<boolean>;
+    // (undocumented)
+    protected endChanges(): Promise<void>;
+    // (undocumented)
+    protected getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg>;
+    // (undocumented)
+    protected abstract getElementProps(ev: BeButtonEvent): GeometricElementProps | undefined;
+    // (undocumented)
+    protected abstract getGeometryProps(ev: BeButtonEvent, isAccept: boolean): JsonGeometryStream | FlatBufferGeometryStream | undefined;
+    // (undocumented)
+    protected getGroupIds(id: Id64String, iModel?: IModelConnection): Promise<Id64Arg>;
+    // (undocumented)
+    protected getMultiIModelDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<ReadonlyMap<IModelDisplayReference, Id64Arg>>;
+    // (undocumented)
+    protected getSelectionSetCandidates(ss: SelectionSet): Promise<Id64Arg>;
+    // (undocumented)
+    isCompatibleViewport(vp: Viewport | undefined, isSelectedViewChange: boolean): boolean;
+    // (undocumented)
+    protected isElementValidForOperation(hit: HitDetail, out?: LocateResponse): Promise<boolean>;
+    // (undocumented)
+    protected onGeometryFilterChanged(): void;
+    // (undocumented)
+    protected postFilterIds(arg: Id64Arg, iModel?: IModelConnection): Promise<Id64Arg>;
+    // (undocumented)
+    processAgenda(ev: BeButtonEvent): Promise<void>;
+    // (undocumented)
+    protected setupAccuDraw(): void;
+    // (undocumented)
+    protected setupAndPromptForNextAction(): void;
+}
+
+// @beta
 export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool implements FeatureOverrideProvider {
     // (undocumented)
     addFeatureOverrides(overrides: FeatureSymbology.Overrides, _vp: Viewport): void;
+    // (undocumented)
+    protected agendaAppearance(isDynamics: boolean): FeatureAppearance;
+    // (undocumented)
+    protected _agendaAppearanceDefault?: FeatureAppearance;
+    // (undocumented)
+    protected _agendaAppearanceDynamic?: FeatureAppearance;
+    // (undocumented)
+    protected clearGraphics(): void;
+    // (undocumented)
+    protected createGraphics(ev: BeButtonEvent): Promise<void>;
+    // (undocumented)
+    protected _firstResult: boolean;
+    // (undocumented)
+    protected _graphicsProvider?: DynamicGraphicsProvider;
+    // (undocumented)
+    protected onAgendaModified(): Promise<void>;
+    // (undocumented)
+    onCleanup(): Promise<void>;
+    // (undocumented)
+    onDynamicFrame(_ev: BeButtonEvent, context: DynamicsContext): void;
+    // (undocumented)
+    onMouseMotion(ev: BeButtonEvent): Promise<void>;
+    // (undocumented)
+    onPostInstall(): Promise<void>;
+    // (undocumented)
+    onSuspend(): Promise<void>;
+    // (undocumented)
+    onUnsuspend(): Promise<void>;
+    // (undocumented)
+    protected updateAgendaAppearanceProvider(drop?: true): void;
+    // (undocumented)
+    protected get wantAccuSnap(): boolean;
+    // (undocumented)
+    protected get wantAgendaAppearanceOverride(): boolean;
+    // (undocumented)
+    protected get wantDynamics(): boolean;
+}
+
+// @beta
+export abstract class ModifyElementWithDynamicsToolBase extends ModifyElementToolBase implements IModelDisplayReferenceFeatureOverrideProvider {
+    // (undocumented)
+    addFeatureOverrides(overrides: FeatureSymbology.Overrides, iModelRef: IModelDisplayReference): void;
     // (undocumented)
     protected agendaAppearance(isDynamics: boolean): FeatureAppearance;
     // (undocumented)

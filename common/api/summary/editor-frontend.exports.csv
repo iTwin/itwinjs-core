@@ -10,7 +10,9 @@ beta;namespace;EditTools
 beta;class;EditTools
 beta;function;makeEditToolIpc
 beta;class;ModifyElementTool
+beta;class;ModifyElementToolBase
 beta;class;ModifyElementWithDynamicsTool
+beta;class;ModifyElementWithDynamicsToolBase
 beta;class;ProjectExtentsClipDecoration
 beta;class;ProjectGeolocationMoveTool
 beta;class;ProjectGeolocationNorthTool
