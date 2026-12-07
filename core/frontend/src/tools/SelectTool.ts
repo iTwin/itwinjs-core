@@ -276,7 +276,8 @@ export abstract class SelectionToolBase extends PrimitiveTool {
 
   protected processMiss(_ev: BeButtonEvent): boolean {
     let changed = false;
-    for (const iModel of this.selectionIModels) {
+    // Miss should clear ALL selections, intentionally not iterating selectionIModels...
+    for (const iModel of this.iModels) {
       if (iModel.selectionSet.isActive) {
         iModel.selectionSet.emptyAll();
         changed = true;
@@ -687,6 +688,16 @@ export class SelectionTool extends SelectionToolBase {
         break;
       default:
         return false;
+    }
+
+    // Replace ALL selections, not just primary...
+    if (SelectionProcessing.ReplaceSelectionWithElement === process) {
+      for (const iModel of this.iModels) {
+        if (iModel !== this.iModel && iModel.selectionSet.isActive) {
+          iModel.selectionSet.emptyAll();
+          returnValue = true;
+        }
+      }
     }
 
     if (returnValue)

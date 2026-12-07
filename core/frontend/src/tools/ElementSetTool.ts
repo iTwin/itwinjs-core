@@ -478,6 +478,7 @@ export abstract class ElementSetToolBase extends PrimitiveTool {
 
   /** Query assembly members in an iModel, adding them to `ids`.
    * @note If the query fails, `ids` may contain members obtained before the failure.
+   * @internal
    */
   protected async getElementGroupIds(iModel: IModelConnection, id: Id64String, ids = new Set<Id64String>([id])): Promise<Set<Id64String>> {
     // When an assembly member is selected, include its parent and siblings; otherwise include its children.

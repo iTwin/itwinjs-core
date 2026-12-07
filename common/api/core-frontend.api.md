@@ -3198,6 +3198,7 @@ export abstract class ElementSetToolBase extends PrimitiveTool {
     protected gatherElements(ev: BeButtonEvent): Promise<EventHandled | undefined>;
     protected gatherInput(ev: BeButtonEvent): Promise<EventHandled | undefined>;
     protected getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg>;
+    // @internal
     protected getElementGroupIds(iModel: IModelConnection, id: Id64String, ids?: Set<string>): Promise<Set<Id64String>>;
     protected abstract getGroupIds(id: Id64String): Promise<Id64Arg>;
     protected abstract getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
