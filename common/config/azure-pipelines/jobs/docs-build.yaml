@@ -48,7 +48,7 @@ jobs:
     workspace:
       clean: all
     pool:
-      name: iModelTechMacArm
+      name: TestMacARM
       demands: Agent.OS -equals Darwin
     steps:
       - checkout: ${{ parameters.checkout }}
