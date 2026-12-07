@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { assert } from "chai";
 import { BentleyError, Logger, LogLevel } from "@itwin/core-bentley";
-import { BeButtonEvent, FrontendLoggerCategory, ScreenViewport } from "@itwin/core-frontend";
+import { BeButtonEvent, FrontendLoggerCategory, IModelApp, ScreenViewport } from "@itwin/core-frontend";
 import { Angle, AxisIndex, Matrix3d, Point3d, Transform } from "@itwin/core-geometry";
 import { Element, G, Matrix, Svg, SVG, Text } from "@svgdotjs/svg.js";
 import { sanitizeSvg, sanitizeSvgContent } from "../internal/SanitizeSvg";
@@ -409,5 +409,49 @@ describe("Markup sanitizing", () => {
     tool.startEditor();
     assert.equal(tool.editor!.value, value);
     tool.editDiv!.remove();
+  });
+
+  it("clears failed session in MarkupApp.start when markup svg is invalid", async () => {
+    class TestMarkupApp extends MarkupApp {
+      public static override async initialize() {}
+    }
+
+    const origToolAdmin = Object.getOwnPropertyDescriptor(IModelApp, "toolAdmin")!;
+    Object.defineProperty(IModelApp, "toolAdmin", {
+      configurable: true,
+      value: { markupView: undefined, defaultToolId: "", startDefaultTool: async () => true },
+    });
+
+    const vpDiv = document.createElement("div");
+    vpDiv.style.width = vpDiv.style.height = "200px";
+    document.body.appendChild(vpDiv);
+    const vp = {
+      vpDiv,
+      addNewDiv: () => {
+        const div = document.createElement("div");
+        div.style.position = "absolute";
+        div.style.top = div.style.left = "0px";
+        div.style.width = div.style.height = "200px";
+        vpDiv.appendChild(div);
+        return div;
+      },
+    } as unknown as ScreenViewport;
+
+    try {
+      const rect = { width: 200, height: 200 };
+      await TestMarkupApp.start(vp, { rect, svg: "<svg></svg>" });
+      assert.isFalse(TestMarkupApp.isActive, "failed start should not leave MarkupApp active");
+      assert.equal(vpDiv.childElementCount, 0, "failed start should remove markupDiv");
+
+      const validSvg = `<svg xmlns="http://www.w3.org/2000/svg" class="${MarkupApp.containerClass}" viewBox="0 0 200 200"><g class="${MarkupApp.markupSvgClass}"></g></svg>`;
+      await TestMarkupApp.start(vp, { rect, svg: validSvg });
+      assert.isTrue(TestMarkupApp.isActive, "subsequent start with valid svg should activate MarkupApp");
+      assert.isDefined(TestMarkupApp.markup?.svgMarkup);
+    } finally {
+      Object.defineProperty(IModelApp, "toolAdmin", origToolAdmin);
+      TestMarkupApp.markup?.destroy();
+      TestMarkupApp.markup = undefined;
+      vpDiv.remove();
+    }
   });
 });
