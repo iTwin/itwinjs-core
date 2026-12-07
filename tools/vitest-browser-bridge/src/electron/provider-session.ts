@@ -42,7 +42,7 @@ export function createProviderWindowOptions(preload: string | undefined, headles
       // Chromium then drops requestAnimationFrame to about 1 Hz, which stalls iTwin.js's render loop and
       // tile loading. Offscreen rendering paints into a bitmap instead of the hidden window and keeps
       // frames at the normal rate. A visible (debug) window renders normally.
-      ...(headless ? { offscreen: true } : {}),
+      offscreen: headless,
     },
   };
 }

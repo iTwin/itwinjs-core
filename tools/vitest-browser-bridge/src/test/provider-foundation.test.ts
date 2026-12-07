@@ -55,7 +55,7 @@ describe("Electron provider foundation", () => {
     expect(createProviderWindowOptions(undefined, true).webPreferences?.offscreen).toBe(true);
     const visible = createProviderWindowOptions(undefined, false);
     expect(visible.show).toBe(true);
-    expect(visible.webPreferences?.offscreen).toBeUndefined();
+    expect(visible.webPreferences?.offscreen).toBe(false);
   });
 
   it("creates a Vitest 4 provider with parallelism disabled", () => {
