@@ -70,8 +70,7 @@ jobs:
         Renderer_Windows_x64_node_26_x:
           imageName: windows-latest
           poolName:
-          # Pinned: Node 26.14.0 (npm 11.21.3) breaks `npx` bin shims on Windows during rush install.
-          nodeVersion: 26.13.1
+          nodeVersion: 26.x
         Renderer_MacOS_arm64_node_26_x:
           imageName: macos-latest
           poolName: "iModelTechMacArm"

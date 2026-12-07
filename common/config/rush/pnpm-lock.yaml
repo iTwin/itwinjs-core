@@ -13,8 +13,8 @@ catalogs:
       specifier: ^0.24.0
       version: 0.24.0
     '@itwin/oidc-signin-tool':
-      specifier: ^6.2.0
-      version: 6.2.0
+      specifier: ^6.2.1
+      version: 6.2.1
     '@itwin/service-authorization':
       specifier: ^2.1.3
       version: 2.1.3
@@ -2114,7 +2114,7 @@ importers:
         version: 6.1.1(eslint@9.39.5)(typescript@5.6.3)
       '@itwin/oidc-signin-tool':
         specifier: catalog:auth-clients
-        version: 6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
+        version: 6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/service-authorization':
         specifier: catalog:auth-clients
         version: 2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)
@@ -2554,7 +2554,7 @@ importers:
         version: 3.1.3
       '@itwin/oidc-signin-tool':
         specifier: catalog:auth-clients
-        version: 6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
+        version: 6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/perf-tools':
         specifier: workspace:*
         version: link:../../tools/perf-tools
@@ -2730,7 +2730,7 @@ importers:
         version: 3.1.3
       '@itwin/oidc-signin-tool':
         specifier: catalog:auth-clients
-        version: 6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
+        version: 6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/service-authorization':
         specifier: catalog:auth-clients
         version: 2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)
@@ -2838,7 +2838,7 @@ importers:
         version: 3.1.3
       '@itwin/oidc-signin-tool':
         specifier: catalog:auth-clients
-        version: 6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
+        version: 6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/service-authorization':
         specifier: catalog:auth-clients
         version: 2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)
@@ -3206,7 +3206,7 @@ importers:
         version: 3.1.3
       '@itwin/oidc-signin-tool':
         specifier: catalog:auth-clients
-        version: 6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
+        version: 6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/presentation-common':
         specifier: workspace:*
         version: link:../../presentation/common
@@ -3705,7 +3705,7 @@ importers:
         version: 3.1.3
       '@itwin/oidc-signin-tool':
         specifier: catalog:auth-clients
-        version: 6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
+        version: 6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/reality-data-client':
         specifier: catalog:reality-capture
         version: 1.6.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/core-geometry@..+core+geometry)
@@ -5466,8 +5466,8 @@ packages:
       reflect-metadata:
         optional: true
 
-  '@itwin/oidc-signin-tool@6.2.0':
-    resolution: {integrity: sha512-GatlijYLaHKK/UcHZDVdezrOCbTn4vNGwft3yJWWxc+R201Yx/xy3LXT423AZdplHpsJbeKRrfaqIfDRU98/aw==}
+  '@itwin/oidc-signin-tool@6.2.1':
+    resolution: {integrity: sha512-38HqE2BYoJgL/XZ4pTAgxFo8cZ3rndv9+dtg2YunZXXXtR2upTPGbjL8H/2169pa5zm5B2gEzbX+2CtDFyblxg==}
     peerDependencies:
       '@itwin/core-bentley': workspace:*
       '@itwin/core-common': workspace:*
@@ -12017,7 +12017,7 @@ snapshots:
       - encoding
       - supports-color
 
-  '@itwin/oidc-signin-tool@6.2.0(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))':
+  '@itwin/oidc-signin-tool@6.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))':
     dependencies:
       '@itwin/certa': link:../../tools/certa
       '@itwin/core-bentley': link:../../core/bentley

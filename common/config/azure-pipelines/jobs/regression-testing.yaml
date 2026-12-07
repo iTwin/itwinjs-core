@@ -66,9 +66,7 @@ jobs:
           OS: windows-latest
           platform: Windows_NT
           name: $(win_pool)
-          # Pinned: Node 24.23.0 (npm 11.21.3) breaks `npx` bin shims on Windows during rush install.
-          # See https://github.com/npm/cli/issues/10344
-          node_version: 24.22.3
+          node_version: 24.x
         "Linux_Node_24":
           OS: ubuntu-latest
           platform: Linux
