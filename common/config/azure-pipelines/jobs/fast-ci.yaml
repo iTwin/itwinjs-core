@@ -18,7 +18,7 @@ variables:
   - name: linuxARM64_pool
     value: "Platform-Debian12-ARM"
   - name: mac_pool
-    value: "iModelTechMacArm"
+    value: "TestMacARM"
   - name: BUILD_URL
     value: "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)"
 

@@ -22,7 +22,7 @@ jobs:
       - name: linuxARM64_pool
         value: "Platform-Debian12-ARM"
       - name: mac_pool
-        value: iModelTechMacArm
+        value: TestMacARM
       - name: win_pool
         value: imodelNative-Win11-VS2022
 
