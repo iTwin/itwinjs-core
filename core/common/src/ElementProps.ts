@@ -318,7 +318,7 @@ export interface SubjectProps extends ElementProps {
 
 /** Properties of a [SheetBorderTemplate]($backend)
  * @beta
- * @deprecated Use [SheetBorderPrototypeProps]($common) instead.
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [SheetBorderPrototypeProps]($common) instead.
  */
 export interface SheetBorderTemplateProps extends ElementProps {
   height?: number;
@@ -327,7 +327,7 @@ export interface SheetBorderTemplateProps extends ElementProps {
 
 /** Properties of a [SheetTemplate]($backend)
  * @beta
- * @deprecated Use [SheetPrototypeProps]($common) instead.
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [SheetPrototypeProps]($common) instead.
  */
 export interface SheetTemplateProps extends ElementProps {
   height?: number;
@@ -344,7 +344,7 @@ export interface SheetProps extends ElementProps {
   height?: number;
   scale?: number;
   /** The [SheetTemplate]($backend) this sheet was created from, if any.
-   * @deprecated Use [[SheetProps.sheetPrototype]] instead.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-03-03. Use [[SheetProps.sheetPrototype]] instead.
    */
   sheetTemplate?: Id64String;
   /** The [SheetPrototype]($backend) this sheet was created from, if any.

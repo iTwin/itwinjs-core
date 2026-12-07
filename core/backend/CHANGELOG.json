@@ -2,6 +2,60 @@
   "name": "@itwin/core-backend",
   "entries": [
     {
+      "version": "5.16.0",
+      "tag": "@itwin/core-backend_v5.16.0",
+      "date": "Thu, 03 Dec 2026 12:54:41 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "`EditTxn.deleteElements` is now all-or-nothing: if any element in the expanded delete set is still referenced from outside the set, nothing is deleted and the status is `ConstraintViolation`. `BulkDeleteElementsStatus.PartialSuccess` has been removed. `BulkDeleteElementsResult.failures` reports each blocking element with a `BulkDeleteFailureReason`. Deprecated `skipFKConstraintValidations` (now ignored) and `failedIds`. Successful deletes invalidate instance caches, including surviving elements whose navigation references were cleared."
+          },
+          {
+            "comment": "Add the host-wide IModelHost collectCloudSqliteStats startup option to expose main-database Cloud SQLite timings, waited-block counts and bytes through all asynchronous query readers."
+          },
+          {
+            "comment": "Add beta EditTxn.insertAspects, updateAspects and deleteAspects for bulk ElementAspect writes. Each call throws on the first problem, and the caller must abandon the txn."
+          },
+          {
+            "comment": "Limit the number of Ids the backend expands from compressed Id sets in ViewStore render timelines and array-form Ids."
+          },
+          {
+            "comment": "Fix a stack overflow when a text annotation field's value changes as a consequence of updating the annotation."
+          },
+          {
+            "comment": "Add synchronous fast path for withQueryReader() using leased native statements with read-ahead batching"
+          },
+          {
+            "comment": "Add optional iModelId to BlobContainer.MetadataResponse."
+          },
+          {
+            "comment": "Add support for Node.js 26"
+          },
+          {
+            "comment": "Add TxnManager.onChangesDiscarded, raised after BriefcaseDb.discardChanges discards all local changes."
+          },
+          {
+            "comment": "clean cache after failed schema imports"
+          },
+          {
+            "comment": "reduce changeset conflict handler memory usage"
+          },
+          {
+            "comment": "write data-supplied names as own properties"
+          },
+          {
+            "comment": "Expose raw SQLite changeset apply flags, a no-local-changes conflict policy, and custom conflict handlers through SQLiteDb.applyChangeset."
+          },
+          {
+            "comment": "Assert the changeset size delta contributed by element inserts instead of total changeset size"
+          },
+          {
+            "comment": "Add SheetPrototype and SheetBorderPrototype elements and Sheet.sheetPrototype (requires BisCore 01.00.27)"
+          }
+        ]
+      }
+    },
+    {
       "version": "5.15.2",
       "tag": "@itwin/core-backend_v5.15.2",
       "date": "Tue, 24 Nov 2026 18:00:26 GMT",
