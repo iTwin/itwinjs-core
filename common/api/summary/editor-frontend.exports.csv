@@ -22,6 +22,7 @@ beta;class;ProjectLocationSaveTool
 beta;class;ProjectLocationShowTool
 beta;class;RedoTool
 beta;class;TransformElementsTool
+beta;class;TransformElementsToolBase
 beta;interface;TransformGraphicsData
 beta;class;TransformGraphicsProvider
 beta;class;UndoAllTool

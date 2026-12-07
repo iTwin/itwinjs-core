@@ -9,7 +9,7 @@
 
 import { BentleyError, Id64, Id64Arg, Id64String, IModelStatus } from "@itwin/core-bentley";
 import { GeometricElementProps, isPlacement2dProps, PersistentGraphicsRequestProps, Placement, Placement2d, Placement3d } from "@itwin/core-common";
-import { AccuDrawHintBuilder, BeButtonEvent, DynamicsContext, ElementSetTool, GraphicBranch, IModelApp, IModelConnection, IpcApp, ModifyElementSource, NotifyMessageDetails, OutputMessagePriority, readElementGraphics, RenderGraphic, RenderGraphicOwner, Viewport } from "@itwin/core-frontend";
+import { AccuDrawHintBuilder, BeButtonEvent, DynamicsContext, ElementSetTool, GraphicBranch, IModelApp, IModelConnection, IpcApp, ModifyElementSource, MultiIModelElementSetTool, NotifyMessageDetails, OutputMessagePriority, readElementGraphics, RenderGraphic, RenderGraphicOwner, Viewport } from "@itwin/core-frontend";
 import { Transform } from "@itwin/core-geometry";
 import { editorBuiltInCmdIds } from "@itwin/editor-common";
 import { EditTools } from "./EditTool";
@@ -379,3 +379,181 @@ export abstract class TransformElementsTool extends ElementSetTool {
   }
 }
 
+/** Base class for transforming elements in the primary iModel.
+ * Linked iModels are not assumed to be writable. By default, graphics and
+ * the example operation use only primary-iModel agenda entries.
+ *
+ * Subclasses may opt in to linked elements, for example to copy them into
+ * the primary iModel. They must handle linked entries and their transforms
+ * explicitly, including any linked-element dynamics.
+ *
+ * Example of a tool that would translate elements:
+ * ```ts
+ * export const sampleManipulationIpc = makeEditToolIpc<BasicManipulationCommandIpc>();
+ *
+ * class SampleMoveElementsTool extends TransformElementsToolBase {
+ *   public static override toolId = "SampleMoveElements";
+ *   public static override iconSpec = "icon-move";
+ *
+ *   protected override calculateTransform(ev: BeButtonEvent): Transform | undefined {
+ *     return (this.anchorPoint ? Transform.createTranslation(ev.point.minus(this.anchorPoint)) : undefined);
+ *   }
+ *
+ *   protected override async beginChanges(): Promise<void> {
+ *     await EditTools.startCommand<string>({ commandId: editorBuiltInCmdIds.cmdBasicManipulation, iModelKey: this.iModel.key });
+ *   }
+ *
+ *   protected override async endChanges(): Promise<void> {
+ *     return sampleManipulationIpc.saveChanges(this.flyover);
+ *   }
+ *
+ *   protected override async transformAndCopyAgenda(_transform: Transform): Promise<Id64Arg | undefined> { return undefined; }
+ *
+ *   protected override async transformAgenda(transform: Transform): Promise<void> {
+ *     await sampleManipulationIpc.transformPlacement(this.agenda.compressIds(), transform.toJSON());
+ *   }
+ *
+ *   public override async onRestartTool(): Promise<void> {
+ *     const tool = new SampleMoveElementsTool();
+ *     if (!await tool.run()) return this.exitTool();
+ *   }
+ * }
+ * ```
+ * @beta
+ */
+export abstract class TransformElementsToolBase extends MultiIModelElementSetTool {
+  protected override get allowSelectionSet(): boolean { return true; }
+  protected override get allowGroups(): boolean { return true; }
+  protected override get allowDragSelect(): boolean { return true; }
+  protected override get controlKeyContinuesSelection(): boolean { return true; }
+  protected override get wantAccuSnap(): boolean { return true; }
+  protected override get wantDynamics(): boolean { return true; }
+  protected get wantMakeCopy(): boolean { return false; }
+  protected get wantRepeatOperation(): boolean { return this.wantMakeCopy && !this.agenda.isEmpty; }
+  protected _graphicsProvider?: TransformGraphicsProvider;
+
+  protected abstract calculateTransform(ev: BeButtonEvent): Transform | undefined;
+
+  protected async createAgendaGraphics(changed: boolean): Promise<void> {
+    if (changed) {
+      if (undefined === this._graphicsProvider)
+        return; // Not yet needed...
+    } else {
+      if (undefined !== this._graphicsProvider)
+        return; // Use existing graphics...
+    }
+
+    if (undefined === this._graphicsProvider)
+      this._graphicsProvider = new TransformGraphicsProvider(this.iModel, this.toolId);
+    else
+      await this._graphicsProvider.cleanupGraphics();
+
+    const ids = [...this.agenda.getElementIds()];
+    if (1 === ids.length) {
+      await this._graphicsProvider.createSingleGraphic(ids[0]);
+      return;
+    }
+
+    this._graphicsProvider.createGraphics(ids);
+  }
+
+  protected async clearAgendaGraphics(): Promise<void> {
+    if (undefined === this._graphicsProvider)
+      return;
+    await this._graphicsProvider.cleanupGraphics();
+    this._graphicsProvider = undefined;
+  }
+
+  protected override async onAgendaModified(): Promise<void> {
+    await this.createAgendaGraphics(true);
+  }
+
+  protected override async initAgendaDynamics(): Promise<boolean> {
+    await this.createAgendaGraphics(false);
+    return super.initAgendaDynamics();
+  }
+
+  protected transformAgendaDynamics(transform: Transform, context: DynamicsContext): void {
+    if (undefined !== this._graphicsProvider)
+      this._graphicsProvider.addGraphics(transform, context);
+  }
+
+  public override onDynamicFrame(ev: BeButtonEvent, context: DynamicsContext): void {
+    const transform = this.calculateTransform(ev);
+    if (undefined === transform)
+      return;
+    this.transformAgendaDynamics(transform, context);
+  }
+
+  protected updateAnchorLocation(transform: Transform): void {
+    // Update anchor point to support creating additional copies (repeat vs. restart)...
+    if (undefined === this.anchorPoint)
+      return;
+
+    transform.multiplyPoint3d(this.anchorPoint, this.anchorPoint);
+
+    const hints = new AccuDrawHintBuilder();
+    hints.setOrigin(this.anchorPoint);
+    hints.sendHints();
+  }
+
+  protected async replaceAgenda(newIds: Id64Arg | undefined): Promise<void> {
+    this.agenda.clear();
+
+    if (undefined !== newIds)
+      this.agenda.add(newIds);
+
+    if (this.isSelectionSetModify) {
+      // Replace or empty ALL selections, not just primary...
+      for (const iModel of this.iModels) {
+        if (iModel === this.agenda.iModel && !this.agenda.isEmpty)
+          iModel.selectionSet.replace(this.agenda.elements);
+        else
+          iModel.selectionSet.emptyAll();
+      }
+
+      this.agenda.setSource(ModifyElementSource.SelectionSet);
+      this.setPreferredElementSource(); // Update "use selection set" flag...
+    }
+
+    return this.onAgendaModified();
+  }
+
+  protected abstract transformAndCopyAgenda(_transform: Transform): Promise<Id64Arg | undefined>;
+  protected abstract transformAgenda(_transform: Transform): Promise<void>;
+
+  protected async beginChanges(): Promise<void> { }
+  protected async endChanges(): Promise<void> { }
+
+  public override async processAgenda(ev: BeButtonEvent): Promise<void> {
+    const transform = this.calculateTransform(ev);
+    if (undefined === transform)
+      return;
+
+    await this.beginChanges();
+
+    let newIds;
+    if (this.wantMakeCopy)
+      newIds = await this.transformAndCopyAgenda(transform);
+    else
+      await this.transformAgenda(transform);
+
+    await this.endChanges();
+
+    if (this.wantMakeCopy)
+      await this.replaceAgenda(newIds);
+
+    this.updateAnchorLocation(transform);
+  }
+
+  public override async onProcessComplete(): Promise<void> {
+    if (this.wantRepeatOperation)
+      return; // Continue with current agenda instead of restarting (ex. create additional copies)
+    return super.onProcessComplete();
+  }
+
+  public override async onCleanup() {
+    await this.clearAgendaGraphics();
+    return super.onCleanup();
+  }
+}

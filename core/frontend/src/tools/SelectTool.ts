@@ -683,21 +683,17 @@ export class SelectionTool extends SelectionToolBase {
         returnValue = this.iModel.selectionSet.invert(ids);
         break;
       case SelectionProcessing.ReplaceSelectionWithElement:
-        this.iModel.selectionSet.replace(ids);
+        // Replace ALL selections, not just primary...
+        for (const iModel of this.iModels) {
+          if (iModel === this.iModel)
+            iModel.selectionSet.replace(ids);
+          else
+            iModel.selectionSet.emptyAll();
+        }
         returnValue = true;
         break;
       default:
         return false;
-    }
-
-    // Replace ALL selections, not just primary...
-    if (SelectionProcessing.ReplaceSelectionWithElement === process) {
-      for (const iModel of this.iModels) {
-        if (iModel !== this.iModel && iModel.selectionSet.isActive) {
-          iModel.selectionSet.emptyAll();
-          returnValue = true;
-        }
-      }
     }
 
     if (returnValue)

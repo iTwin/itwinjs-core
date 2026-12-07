@@ -35,6 +35,7 @@ import { Id64String } from '@itwin/core-bentley';
 import { IModelConnection } from '@itwin/core-frontend';
 import { JsonGeometryStream } from '@itwin/core-common';
 import { LocateResponse } from '@itwin/core-frontend';
+import { MultiIModelElementSetTool } from '@itwin/core-frontend';
 import { PickAsyncMethods } from '@itwin/core-bentley';
 import { Placement } from '@itwin/core-common';
 import { PlacementProps } from '@itwin/core-common';
@@ -646,6 +647,60 @@ export abstract class TransformElementsTool extends ElementSetTool {
     protected transformAgendaDynamics(transform: Transform, context: DynamicsContext): void;
     // (undocumented)
     protected transformAndCopyAgenda(_transform: Transform): Promise<Id64Arg | undefined>;
+    // (undocumented)
+    protected updateAnchorLocation(transform: Transform): void;
+    // (undocumented)
+    protected get wantAccuSnap(): boolean;
+    // (undocumented)
+    protected get wantDynamics(): boolean;
+    // (undocumented)
+    protected get wantMakeCopy(): boolean;
+    // (undocumented)
+    protected get wantRepeatOperation(): boolean;
+}
+
+// @beta
+export abstract class TransformElementsToolBase extends MultiIModelElementSetTool {
+    // (undocumented)
+    protected get allowDragSelect(): boolean;
+    // (undocumented)
+    protected get allowGroups(): boolean;
+    // (undocumented)
+    protected get allowSelectionSet(): boolean;
+    // (undocumented)
+    protected beginChanges(): Promise<void>;
+    // (undocumented)
+    protected abstract calculateTransform(ev: BeButtonEvent): Transform | undefined;
+    // (undocumented)
+    protected clearAgendaGraphics(): Promise<void>;
+    // (undocumented)
+    protected get controlKeyContinuesSelection(): boolean;
+    // (undocumented)
+    protected createAgendaGraphics(changed: boolean): Promise<void>;
+    // (undocumented)
+    protected endChanges(): Promise<void>;
+    // (undocumented)
+    protected _graphicsProvider?: TransformGraphicsProvider;
+    // (undocumented)
+    protected initAgendaDynamics(): Promise<boolean>;
+    // (undocumented)
+    protected onAgendaModified(): Promise<void>;
+    // (undocumented)
+    onCleanup(): Promise<void>;
+    // (undocumented)
+    onDynamicFrame(ev: BeButtonEvent, context: DynamicsContext): void;
+    // (undocumented)
+    onProcessComplete(): Promise<void>;
+    // (undocumented)
+    processAgenda(ev: BeButtonEvent): Promise<void>;
+    // (undocumented)
+    protected replaceAgenda(newIds: Id64Arg | undefined): Promise<void>;
+    // (undocumented)
+    protected abstract transformAgenda(_transform: Transform): Promise<void>;
+    // (undocumented)
+    protected transformAgendaDynamics(transform: Transform, context: DynamicsContext): void;
+    // (undocumented)
+    protected abstract transformAndCopyAgenda(_transform: Transform): Promise<Id64Arg | undefined>;
     // (undocumented)
     protected updateAnchorLocation(transform: Transform): void;
     // (undocumented)
