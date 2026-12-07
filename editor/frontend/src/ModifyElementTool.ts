@@ -239,7 +239,17 @@ export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool im
   }
 }
 
-/** Edit tool base class for updating existing elements.
+/** Base class for modifying the geometry of existing elements.
+ * Subclasses provide the updated geometry and element properties, implement the update, and manage any
+ * edit command or transaction using [[beginChanges]] and [[endChanges]].
+ *
+ * Override [[doAcceptElementForOperation]] to identify acceptable elements; its default implementation
+ * rejects all elements. Results are cached by iModel connection and element Id. Call [[onGeometryFilterChanged]]
+ * when the acceptance criteria change.
+ *
+ * Only the primary iModel is selectable by default. Subclasses can opt in to linked iModels for read-only
+ * inputs, such as a cutting element, but must handle their references and transforms explicitly.
+ * [[ModifyElementWithDynamicsToolBase]] adds a dynamic preview for an element in the primary iModel.
  * @beta
  */
 export abstract class ModifyElementToolBase extends MultiIModelElementSetTool {
