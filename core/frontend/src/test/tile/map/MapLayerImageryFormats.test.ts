@@ -84,7 +84,8 @@ describe("MapLayerImageryFormats", () => {
     const testValidateSource = async (source: MapLayerSource, url: string) => {
       const stub = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
       const urlObj = new URL(url);
-      await IModelApp.mapLayerFormatRegistry.validateSource({source});
+      // Bypass the capabilities caches, which other test files in the same page may already have filled for this URL.
+      await IModelApp.mapLayerFormatRegistry.validateSource({ source, ignoreCache: true });
       expect(stub).toHaveBeenCalled();
       const firstCall = stub.mock.calls[0][0];
       if (firstCall instanceof URL) {

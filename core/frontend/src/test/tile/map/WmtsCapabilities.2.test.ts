@@ -22,7 +22,7 @@ describe("WmtsCapabilities2", () => {
     const text = await response.text();
     fakeTextFetch(text);
 
-    const capabilities = await WmtsCapabilities.create("https://fake/url2");
+    const capabilities = await WmtsCapabilities.create("https://fake/wmts-resource-url");
     // I check only things that are different from other datasets
 
     //  Check the layer styles

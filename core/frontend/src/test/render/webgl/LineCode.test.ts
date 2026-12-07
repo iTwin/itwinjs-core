@@ -3,11 +3,14 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { LinePixels } from "@itwin/core-common";
 import { LineCode } from "../../../internal/render/webgl/LineCode";
 
 describe("LineCode", () => {
+  // Line codes are assigned from module state shared by every file in the page; start each test from the defaults.
+  beforeEach(() => LineCode.initializeCapacity(LineCode.capacity()));
+
   it("valueFromLinePixels correctly converts a LinePixel into a LineCode", () => {
     expect(LineCode.valueFromLinePixels(LinePixels.Code0)).toEqual(0);
     expect(LineCode.valueFromLinePixels(LinePixels.Code1)).toEqual(1);

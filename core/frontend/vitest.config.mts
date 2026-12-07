@@ -72,7 +72,10 @@ export default defineConfig({
       reportsDirectory: "./lib/cjs/test/coverage",
     },
     minWorkers: 1,
-    maxWorkers: 3
+    maxWorkers: 3,
+    // Run all test files assigned to a worker in one tester page instead of a fresh page per file. The setup file
+    // shuts down any IModelApp a file leaves running. Set VITEST_ISOLATE=true to give each file a fresh page.
+    isolate: process.env.VITEST_ISOLATE === "true",
   },
   publicDir: testPublicDir,
   resolve: {
