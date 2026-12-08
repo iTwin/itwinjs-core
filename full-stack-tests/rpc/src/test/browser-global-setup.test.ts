@@ -22,8 +22,9 @@ const cancelCurrentRun = vi.fn(async () => {});
 const closeBrowser = vi.fn(async () => {});
 const browserApi = { port: 3020 as unknown };
 const provide = vi.fn();
+const providedContext: { rpcEnvironment?: string } = {};
 const project = {
-  isRootProject: () => true,
+  getProvidedContext: () => providedContext,
   provide,
   config: { browser: { api: browserApi } },
   vitest: { state: { catchError }, cancelCurrentRun, projects: [{ browser: { provider: { close: closeBrowser } } }] },
@@ -52,7 +53,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.clearAllMocks();
   browserApi.port = 3020;
-  vi.stubEnv("VITEST_RPC_ENVIRONMENT", "http");
+  providedContext.rpcEnvironment = "http";
   vi.stubEnv("VITEST_RPC_DEBUG", "0");
   vi.stubGlobal("fetch", vi.fn(async () => new Response("Success", {
     headers: { "x-vitest-rpc-backend-id": vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env?.VITEST_RPC_BACKEND_ID ?? "" },
@@ -80,9 +81,25 @@ afterEach(() => {
 });
 
 describe("RPC browser backend lifecycle", () => {
-  it("does not spawn another backend for inherited browser projects", async () => {
-    await setup({ ...project, isRootProject: () => false } as TestProject);
+  it("does not start a backend for projects without an RPC transport", async () => {
+    delete providedContext.rpcEnvironment;
+    await expect(setup(project)).resolves.toBeUndefined();
     expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown RPC transport before starting a backend", async () => {
+    providedContext.rpcEnvironment = "electron";
+    await expect(setup(project)).rejects.toThrow("Unsupported RPC browser environment: electron.");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("starts the backend for the transport its project provides", async () => {
+    providedContext.rpcEnvironment = "websocket";
+    const pending = setup(project);
+    notifyReady({ environment: "websocket" });
+    const stop = await pending;
+    expect(vi.mocked(spawn).mock.calls.at(-1)?.[1]?.at(-1)).toMatch(/websocket\.js$/);
+    await stop!();
   });
 
   it("starts the backend for the page port Vitest resolved", async () => {
