@@ -3580,6 +3580,8 @@ export class ExternalSourceAttachment extends InformationReferenceElement {
     attaches?: ExternalSourceAttachmentAttachesSource;
     // @internal (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static createCode(iModelDb: IModelDb, scopeElementId: Id64String, codeValue: string): Code;
     static ensureCodeSpec(txn: EditTxn): Id64String;
     // @deprecated (undocumented)
@@ -5869,6 +5871,8 @@ export class PhysicalElementIsOfType extends GeometricElement3dHasTypeDefinition
 export abstract class PhysicalMaterial extends DefinitionElement {
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static create<T extends PhysicalMaterial>(iModelDb: IModelDb, definitionModelId: CodeScopeProps, name: string): T;
     static createCode(iModel: IModelDb, definitionModelId: CodeScopeProps, name: string): Code;
 }
@@ -6637,6 +6641,8 @@ export class SectionDrawing extends Drawing {
     protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     displaySpatialView: boolean;
     drawingBoundaryClip?: ClipVector;
     // (undocumented)
@@ -6654,6 +6660,8 @@ export class SectionDrawingLocation extends SpatialLocationElement {
     constructor(props: SectionDrawingLocationProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     sectionView: RelatedElement;
     // (undocumented)
     toJSON(): SectionDrawingLocationProps;

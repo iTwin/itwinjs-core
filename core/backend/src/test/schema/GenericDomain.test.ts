@@ -10,10 +10,10 @@ import {
   RelatedElement, TypeDefinitionElementProps, ViewAttachmentLabelProps,
 } from "@itwin/core-common";
 import {
-  DefinitionModel, DocumentListModel, ECSqlStatement, GenericDocument, GenericGraphicalModel3d, GenericGraphicalType2d, GenericPhysicalMaterial,
+  DefinitionModel, DocumentListModel, ECSqlStatement, Element, ExternalSourceAttachment, GenericDocument, GenericGraphicalModel3d, GenericGraphicalType2d, GenericPhysicalMaterial,
   GenericPhysicalType, GenericSchema, Graphic3d, GraphicalPartition3d, Group, GroupInformationPartition, GroupModel, IModelDb, IModelJsFs,
   PhysicalElementIsOfPhysicalMaterial, PhysicalElementIsOfType, PhysicalModel, PhysicalObject, PhysicalTypeIsOfPhysicalMaterial,
-  SectionCallout, SnapshotDb, SpatialCategory, SubjectOwnsPartitionElements, ViewAttachmentLabel,
+  SectionCallout, SectionDrawing, SectionDrawingLocation, Sheet, SnapshotDb, SpatialCategory, SubjectOwnsPartitionElements, ViewAttachmentLabel,
 } from "../../core-backend";
 import { IModelTestUtils } from "../IModelTestUtils";
 
@@ -254,5 +254,22 @@ describe("Generic Domain", () => {
       const withoutMaterial = new GenericPhysicalType({ ...props, physicalMaterial: undefined }, iModelDb);
       expect([...withoutMaterial.getReferenceIds()]).to.have.members(typeBaseIds);
     });
+
+    const navigationProperties: Array<[typeof Element, string, string]> = [
+      [SectionDrawingLocation, "sectionView", "BisCore.SectionDrawingLocationRefersToSectionView"],
+      [SectionDrawing, "spatialView", "BisCore.SectionDrawingGeneratedFromSpatialView"],
+      [ExternalSourceAttachment, "attaches", "BisCore.ExternalSourceAttachmentAttachesSource"],
+      [GenericPhysicalMaterial, "renderMaterial", "BisCore.RenderMaterialSupportsDisplayOfPhysicalMaterial"],
+      [Sheet, "sheetPrototype", "BisCore.SheetHasSheetPrototype"],
+    ];
+    for (const [elementClass, propertyName, relClassName] of navigationProperties) {
+      it(`${elementClass.className} reports its ${propertyName}`, () => {
+        const props: ElementProps & { [propertyName: string]: unknown } = { ...detailingSymbolProps, classFullName: elementClass.classFullName };
+        const getReferenceIds = (value?: unknown) => [...iModelDb.elements.createElement({ ...props, [propertyName]: value }).getReferenceIds()];
+        expect(getReferenceIds({ id: "0x9b", relClassName })).to.include("e0x9b");
+        expect(getReferenceIds()).not.to.include("e0x9b");
+        expect(getReferenceIds(RelatedElement.none)).to.have.members(getReferenceIds());
+      });
+    }
   });
 });

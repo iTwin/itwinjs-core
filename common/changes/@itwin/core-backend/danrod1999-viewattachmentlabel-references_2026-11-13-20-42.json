@@ -2,7 +2,7 @@
   "changes": [
     {
       "packageName": "@itwin/core-backend",
-      "comment": "ViewAttachmentLabel, Callout, PhysicalElement, and PhysicalType now report their ViewAttachment, DrawingModel, and PhysicalMaterial references from getReferenceIds.",
+      "comment": "getReferenceIds now reports navigation properties that handwritten classes previously omitted: ViewAttachmentLabel.viewAttachment, Callout.drawingModel, PhysicalElement and PhysicalType physicalMaterial, PhysicalMaterial.renderMaterial, SectionDrawing.spatialView, SectionDrawingLocation.sectionView, ExternalSourceAttachment.attaches, and Sheet.sheetPrototype.",
       "type": "none"
     }
   ],

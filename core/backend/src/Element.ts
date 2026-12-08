@@ -1292,6 +1292,12 @@ export class SectionDrawingLocation extends SpatialLocationElement {
       sectionView: this.sectionView.toJSON(),
     };
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (Id64.isValidId64(this.sectionView.id))
+      referenceIds.addElement(this.sectionView.id);
+  }
 }
 
 /** Information Content Element is an abstract base class for modeling pure information entities. Only the
@@ -1567,6 +1573,12 @@ export class SectionDrawing extends Drawing {
 
     return props;
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (Id64.isValidId64(this.spatialView.id))
+      referenceIds.addElement(this.spatialView.id);
+  }
 }
 
 /** The template for a SheetBorder
@@ -1628,6 +1640,13 @@ export class Sheet extends Document {
     super.collectReferenceIds(referenceIds);
     if (undefined !== this.sheetTemplate)
       referenceIds.addElement(this.sheetTemplate);
+    // SheetPrototype is a navigation property with no typed member on this class.
+    const sheetPrototype = this.asAny.sheetPrototype;
+    if (sheetPrototype) {
+      const sheetPrototypeId = RelatedElement.idFromJson(sheetPrototype);
+      if (Id64.isValidId64(sheetPrototypeId))
+        referenceIds.addElement(sheetPrototypeId);
+    }
   }
 
   /** A Sheet must be sub-modeled by a [[SheetModel]].
