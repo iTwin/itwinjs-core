@@ -220,6 +220,23 @@ export class MultiIModelElementAgenda {
     if (!this.manageHiliteState)
       return;
 
+    if (this._ids.size === 1) {
+      const iModel = this._ids.keys().next().value;
+      assert(undefined !== iModel);
+      const elements: Id64Array = [];
+      const selected = iModel.selectionSet.elements;
+      for (let i = start; i < end; ++i) {
+        const id = this.elements[i];
+        if (!selected.has(id))
+          elements.push(id);
+      }
+
+      if (elements.length > 0)
+        iModel.hilited[on ? "add" : "remove"]({ elements });
+
+      return;
+    }
+
     const byIModel = new Map<IModelConnection, Set<Id64String>>();
     for (let i = start; i < end; ++i) {
       const id = this.elements[i];
@@ -239,6 +256,15 @@ export class MultiIModelElementAgenda {
   }
 
   private erase(start: number, end: number): void {
+    this.setEntriesHiliteState(false, start, end);
+
+    if (start === 0 && end === this.length) {
+      this._ids.clear();
+      this.elements.length = 0;
+      this._iModelRefs = undefined;
+      return;
+    }
+
     for (let i = start; i < end; ++i) {
       const iModel = this._iModelRefs?.[i]?.iModel ?? this.iModel;
       const ids = this._ids.get(iModel);
@@ -248,7 +274,6 @@ export class MultiIModelElementAgenda {
         this._ids.delete(iModel);
     }
 
-    this.setEntriesHiliteState(false, start, end);
     this.elements.splice(start, end - start);
     this._iModelRefs?.splice(start, end - start);
     if (this._iModelRefs && !this._iModelRefs.some((ref) => undefined !== ref))
