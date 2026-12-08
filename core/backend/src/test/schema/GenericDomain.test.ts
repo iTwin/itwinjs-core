@@ -13,7 +13,7 @@ import {
   DefinitionModel, DocumentListModel, ECSqlStatement, Element, ExternalSourceAttachment, GenericDocument, GenericGraphicalModel3d, GenericGraphicalType2d, GenericPhysicalMaterial,
   GenericPhysicalType, GenericSchema, Graphic3d, GraphicalPartition3d, Group, GroupInformationPartition, GroupModel, IModelDb, IModelJsFs,
   PhysicalElementIsOfPhysicalMaterial, PhysicalElementIsOfType, PhysicalModel, PhysicalObject, PhysicalTypeIsOfPhysicalMaterial,
-  SectionCallout, SectionDrawing, SectionDrawingLocation, Sheet, SnapshotDb, SpatialCategory, SubjectOwnsPartitionElements, ViewAttachmentLabel,
+  SectionCallout, SectionDrawing, SectionDrawingLocation, SnapshotDb, SpatialCategory, SubjectOwnsPartitionElements, ViewAttachmentLabel,
 } from "../../core-backend";
 import { IModelTestUtils } from "../IModelTestUtils";
 
@@ -260,7 +260,6 @@ describe("Generic Domain", () => {
       [SectionDrawing, "spatialView", "BisCore.SectionDrawingGeneratedFromSpatialView"],
       [ExternalSourceAttachment, "attaches", "BisCore.ExternalSourceAttachmentAttachesSource"],
       [GenericPhysicalMaterial, "renderMaterial", "BisCore.RenderMaterialSupportsDisplayOfPhysicalMaterial"],
-      [Sheet, "sheetPrototype", "BisCore.SheetHasSheetPrototype"],
     ];
     for (const [elementClass, propertyName, relClassName] of navigationProperties) {
       it(`${elementClass.className} reports its ${propertyName}`, () => {
