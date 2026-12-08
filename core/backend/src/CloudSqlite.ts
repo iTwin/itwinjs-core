@@ -55,7 +55,7 @@ export namespace CloudSqlite {
   }
 
   function normalizeBaseUri(baseUri: string): string {
-    return baseUri.replace(/\/+$/, "").toLowerCase();
+    return baseUri.replace(/\/$/, "").toLowerCase();
   }
 
   /**
