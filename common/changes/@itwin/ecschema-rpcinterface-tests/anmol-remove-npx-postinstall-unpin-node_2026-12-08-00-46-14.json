@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Bump @itwin/oidc-signin-tool to ^6.2.1.",
+      "type": "none",
+      "packageName": "@itwin/ecschema-rpcinterface-tests"
+    }
+  ],
+  "packageName": "@itwin/ecschema-rpcinterface-tests",
+  "email": "anmolshres98@users.noreply.github.com"
+}

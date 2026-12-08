@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Run playwright directly in postinstall instead of through npx.",
+      "type": "none",
+      "packageName": "@itwin/certa"
+    }
+  ],
+  "packageName": "@itwin/certa",
+  "email": "anmolshres98@users.noreply.github.com"
+}
