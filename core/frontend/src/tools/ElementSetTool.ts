@@ -51,6 +51,7 @@ export interface GroupMark {
  * and to manage their hilite state.
  * @see [[ElementSetTool]]
  * @public
+ * @deprecated Use [[MultiIModelElementAgenda]] instead.
 */
 export class ElementAgenda {
   /** The IDs of the elements in this agenda.
@@ -293,6 +294,7 @@ export abstract class ElementSetToolBase extends PrimitiveTool {
   /** The agenda manipulated by the tool.
    * @internal
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   protected abstract get agenda(): Pick<ElementAgenda, "isEmpty" | "popGroup" | "add" | "setSource">;
 
   /** The number of elements currently in the agenda. */
@@ -1008,15 +1010,19 @@ export abstract class ElementSetToolBase extends PrimitiveTool {
  * - Restart.
  * Sub-classes are required to opt-in to additional element sources, dynamics, AccuSnap, additional input, etc.
  * @public
+ * @deprecated Use [[MultiIModelElementSetTool]] instead.
  */
 export abstract class ElementSetTool extends ElementSetToolBase {
   /** @internal */
   protected override readonly [_implementationProhibited] = undefined;
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   private _agenda?: ElementAgenda;
 
   /** Get the [[ElementAgenda]] the tool will operate on. */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   protected override get agenda(): ElementAgenda {
     if (undefined === this._agenda)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this._agenda = new ElementAgenda(this.iModel);
     return this._agenda;
   }

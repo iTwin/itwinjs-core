@@ -15,11 +15,14 @@ import { computeChordToleranceFromPoint, DynamicGraphicsProvider } from "./Creat
 
 /** Edit tool base class for updating existing elements.
  * @beta
+ * @deprecated Use [[ModifyElementToolBase]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export abstract class ModifyElementTool extends ElementSetTool {
   protected readonly _checkedIds = new Map<Id64String, boolean>();
 
   protected allowView(_vp: Viewport) { return true; }
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public override isCompatibleViewport(vp: Viewport | undefined, isSelectedViewChange: boolean): boolean { return (super.isCompatibleViewport(vp, isSelectedViewChange) && undefined !== vp && this.allowView(vp)); }
 
   protected onGeometryFilterChanged(): void { this._checkedIds.clear(); }
@@ -44,6 +47,7 @@ export abstract class ModifyElementTool extends ElementSetTool {
   }
 
   protected override async isElementValidForOperation(hit: HitDetail, out?: LocateResponse): Promise<boolean> {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     if (!await super.isElementValidForOperation(hit, out))
       return false;
 
@@ -62,14 +66,17 @@ export abstract class ModifyElementTool extends ElementSetTool {
   }
 
   protected override async getGroupIds(id: Id64String): Promise<Id64Arg> {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return this.postFilterIds(await super.getGroupIds(id));
   }
 
   protected override async getSelectionSetCandidates(ss: SelectionSet): Promise<Id64Arg> {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return this.postFilterIds(await super.getSelectionSetCandidates(ss));
   }
 
   protected override async getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg> {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return this.postFilterIds(await super.getDragSelectCandidates(vp, origin, corner, method, overlap));
   }
 
@@ -77,6 +84,7 @@ export abstract class ModifyElementTool extends ElementSetTool {
 
   protected override setupAndPromptForNextAction(): void {
     this.setupAccuDraw();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     super.setupAndPromptForNextAction();
   }
 
@@ -111,7 +119,9 @@ export abstract class ModifyElementTool extends ElementSetTool {
 
 /** Edit tool base class for updating existing elements that use dynamics to show intermediate results.
  * @beta
+ * @deprecated Use [[ModifyElementWithDynamicsToolBase]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool implements FeatureOverrideProvider {
   protected _graphicsProvider?: DynamicGraphicsProvider;
   protected _firstResult = true;
@@ -154,8 +164,11 @@ export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool im
         continue;
 
       if (drop || this.agenda.isEmpty)
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         vp.dropFeatureOverrideProvider(this);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       else if (!vp.addFeatureOverrideProvider(this))
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         vp.setFeatureOverrideProviderChanged();
     }
   }
@@ -202,6 +215,7 @@ export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool im
   protected override async onAgendaModified(): Promise<void> {
     if (!this._firstResult)
       this.updateAgendaAppearanceProvider(); // When Reset cycles between elements, recompute feature overrides...
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.onAgendaModified();
   }
 
@@ -217,16 +231,19 @@ export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool im
   public override async onUnsuspend(): Promise<void> {
     if (!this._firstResult)
       this.updateAgendaAppearanceProvider();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.onUnsuspend();
   }
 
   public override async onSuspend(): Promise<void> {
     if (!this._firstResult)
       this.updateAgendaAppearanceProvider(true);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.onSuspend();
   }
 
   public override async onPostInstall(): Promise<void> {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     await super.onPostInstall();
     if (this.wantAgendaAppearanceOverride)
       this.agenda.manageHiliteState = false;
@@ -235,6 +252,7 @@ export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool im
   public override async onCleanup(): Promise<void> {
     this.clearGraphics();
     this.updateAgendaAppearanceProvider(true);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.onCleanup();
   }
 }

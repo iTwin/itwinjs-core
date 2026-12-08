@@ -179,7 +179,7 @@ export class EditTools {
 // @beta
 export function makeEditToolIpc<K extends EditCommandIpc>(): PickAsyncMethods<K>;
 
-// @beta
+// @beta @deprecated
 export abstract class ModifyElementTool extends ElementSetTool {
     // (undocumented)
     protected acceptElementForOperation(id: Id64String): Promise<boolean>;
@@ -264,7 +264,7 @@ export abstract class ModifyElementToolBase extends MultiIModelElementSetTool {
     protected setupAndPromptForNextAction(): void;
 }
 
-// @beta
+// @beta @deprecated
 export abstract class ModifyElementWithDynamicsTool extends ModifyElementTool implements FeatureOverrideProvider {
     // (undocumented)
     addFeatureOverrides(overrides: FeatureSymbology.Overrides, _vp: Viewport): void;
@@ -694,7 +694,7 @@ export class RedoTool extends Tool {
     static toolId: string;
 }
 
-// @beta
+// @beta @deprecated
 export abstract class TransformElementsTool extends ElementSetTool {
     // (undocumented)
     protected get allowDragSelect(): boolean;

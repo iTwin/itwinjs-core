@@ -1262,6 +1262,7 @@ describe("Viewport", () => {
   describe("EmphasizeElements change notifications", () => {
     it("raises feature override events when provider state changes", () => {
       testBlankViewport((viewport) => {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         const emph = EmphasizeElements.getOrCreate(viewport);
         viewport.renderFrame(); // flush the change flags produced by registering the provider
 
@@ -1301,6 +1302,7 @@ describe("Viewport", () => {
         for (const removal of removals)
           removal();
 
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         EmphasizeElements.clear(viewport);
       });
     });
@@ -1308,6 +1310,7 @@ describe("Viewport", () => {
     it("applies an overridden createDefaultAppearance when no appearance is supplied", () => {
       testBlankViewport((viewport) => {
         const customAppearance = FeatureAppearance.fromJSON({ transparency: 0.25, nonLocatable: true });
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         class CustomEmphasize extends EmphasizeElements {
           public override createDefaultAppearance(): FeatureAppearance {
             return customAppearance;
@@ -1324,6 +1327,7 @@ describe("Viewport", () => {
           expect(emph.emphasizeElements("0x3", viewport, explicit)).toBe(true);
           expect(emph.defaultAppearance).toBe(explicit);
         } finally {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated
           EmphasizeElements.clear(viewport);
         }
       });
@@ -1621,18 +1625,21 @@ describe("Viewport", () => {
   });
 
   describe("FeatureOverrideProvider", () => {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     function hasProxy(ref: IModelDisplayReference, provider: FeatureOverrideProvider): boolean {
       return [...ref.featureOverrideProviders].some((overrider) => "proxiedProvider" in overrider && overrider.proxiedProvider === provider);
     }
 
     it("moves the proxy across primary references for the same iModel connection", () => {
       using viewport = openBlankViewport();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const provider: FeatureOverrideProvider = { addFeatureOverrides: () => undefined };
       const previousRef = viewport.primaryIModelRef;
       const nextView = SpatialViewState.createBlank(viewport.iModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
       const nextRef = nextView.iModelRefs.primary;
 
       expect(nextRef).not.toBe(previousRef);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       expect(viewport.addFeatureOverrideProvider(provider)).toBe(true);
       expect(hasProxy(previousRef, provider)).toBe(true);
 
@@ -1640,7 +1647,9 @@ describe("Viewport", () => {
 
       expect(hasProxy(previousRef, provider)).toBe(false);
       expect(hasProxy(nextRef, provider)).toBe(true);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       expect([...viewport.featureOverrideProviders]).toContain(provider);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       expect(viewport.dropFeatureOverrideProvider(provider)).toBe(true);
       expect(hasProxy(nextRef, provider)).toBe(false);
     });
@@ -1649,18 +1658,22 @@ describe("Viewport", () => {
       const viewport = openBlankViewport();
       const originalIModel = viewport.iModel;
       const otherIModel = createBlankConnection();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const provider: FeatureOverrideProvider = { addFeatureOverrides: () => undefined };
       const previousRef = viewport.primaryIModelRef;
       const nextView = SpatialViewState.createBlank(otherIModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
       const nextRef = nextView.iModelRefs.primary;
 
       try {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         viewport.addFeatureOverrideProvider(provider);
         viewport.changeView(nextView);
 
         expect(hasProxy(previousRef, provider)).toBe(false);
         expect(hasProxy(nextRef, provider)).toBe(false);
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         expect([...viewport.featureOverrideProviders]).not.toContain(provider);
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         expect(viewport.dropFeatureOverrideProvider(provider)).toBe(false);
       } finally {
         viewport[Symbol.dispose]();
@@ -1671,15 +1684,18 @@ describe("Viewport", () => {
 
     it("removes proxies when the viewport is disposed", () => {
       using viewport = openBlankViewport();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const provider: FeatureOverrideProvider = { addFeatureOverrides: () => undefined };
       const ref = viewport.primaryIModelRef;
 
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       viewport.addFeatureOverrideProvider(provider);
       expect(hasProxy(ref, provider)).toBe(true);
 
       viewport[Symbol.dispose]();
 
       expect(hasProxy(ref, provider)).toBe(false);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       expect([...viewport.featureOverrideProviders]).toHaveLength(0);
     });
   });
@@ -3567,6 +3583,7 @@ describe("Viewport", () => {
     });
 
     it("are invalidated when symbology overrides change", () => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       test(true, () => vp.setFeatureOverrideProviderChanged());
     });
 

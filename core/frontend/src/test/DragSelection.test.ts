@@ -14,9 +14,11 @@ import { ViewRect } from "../common/ViewRect";
 import { createBlankConnection } from "./createBlankConnection";
 import { openBlankViewport } from "./openBlankViewport";
 
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 class TestDragTool extends ElementSetTool {
   public override async onRestartTool() { }
   public override isElementIdValid(id: Id64String, source: ModifyElementSource): boolean {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.isElementIdValid(id, source);
   }
   public async candidates(vp: ScreenViewport) {

@@ -10,6 +10,9 @@ publish: false
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
     - [Sheet prototypes](#sheet-prototypes)
     - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
+  - [API deprecations](#api-deprecations)
+    - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
+    - [Connection-aware element tools](#connection-aware-element-tools)
 
 ## Backend
 
@@ -77,3 +80,35 @@ briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
   deleteUnpushedLocalResults(briefcase, parentChangeset);
 });
 ```
+
+## API deprecations
+
+### Viewport-scoped feature overrides
+
+[FeatureOverrideProvider]($frontend) and the viewport methods for managing these providers are deprecated. Implement the `@beta` [IModelDisplayReferenceFeatureOverrideProvider]($frontend) instead, and add or remove it using [IModelDisplayReference.featureOverrideProviders]($frontend). Call [IModelDisplayReference.invalidateSymbologyOverrides]($frontend) when the provider's state changes.
+
+The new callback receives the display reference instead of the viewport. If the provider needs viewport-specific state, retain access to the appropriate viewport separately. A provider belongs to a particular reference: unlike the legacy viewport provider, it does not automatically follow changes to the viewport's primary reference. Manage registration and cleanup when references change.
+
+[EmphasizeElements]($frontend) is deprecated in favor of the `@beta` [EmphasizeIModelElements]($frontend). Pass the desired reference, such as `viewport.primaryIModelRef`, to its `getOrCreate`, `get`, or `clear` methods. Most instance methods use the reference associated with the provider and no longer take a viewport; methods operating on a selection set take a reference.
+
+The legacy frontend-devtools emphasis and isolation tools are deprecated in favor of reference-scoped tools. The replacements act on all displayed iModels; see the frontend-devtools README for their key-ins. Subclasses of `EmphasizeElementsTool` can migrate to `EmphasizeIModelElementsTool` and operate on the display references in the supplied viewport.
+
+### Connection-aware element tools
+
+The following legacy classes are deprecated in favor of `@beta` replacements:
+
+| Deprecated | Replacement |
+| --- | --- |
+| [ElementAgenda]($frontend) | [MultiIModelElementAgenda]($frontend) |
+| [ElementSetTool]($frontend) | [MultiIModelElementSetTool]($frontend) |
+| [TransformElementsTool]($editor-frontend) | [TransformElementsToolBase]($editor-frontend) |
+| [ModifyElementTool]($editor-frontend) | [ModifyElementToolBase]($editor-frontend) |
+| [ModifyElementWithDynamicsTool]($editor-frontend) | [ModifyElementWithDynamicsToolBase]($editor-frontend) |
+
+The new tool bases select only the primary iModel by default. Override `allowExternalIModels` to accept linked inputs, for example to copy from a link or use a linked element as a read-only cutting element. Linked iModels are not assumed writable; tools that edit them must validate that explicitly. The default transform and modify dynamics operate on primary-iModel elements.
+
+An agenda entry is identified by its iModel connection and element Id. The `elements` array contains Ids from all connections in operation order and must not be modified directly. For linked-aware operations, use `getEntries` or `getEntry` to obtain the retained references, and `getElementIds` to iterate a particular connection's Ids. `getOperationSets` groups Ids by connection and uses that connection's first retained reference's transform; it does not distinguish multiple placements of the same connection. Reference transforms are relative to their parent views. Unqualified Ids and connection arguments omitted from `getElementIds` or `compressIds` refer to the agenda's primary iModel.
+
+When migrating editor tools, manage edit-command startup and saving through `beginChanges` and `endChanges`, or preserve equivalent logic in a `processAgenda` override. The new transform base requires implementations of both `transformAgenda` and `transformAndCopyAgenda`, and replaces the copy agenda after `endChanges`. For a selection-set operation, it replaces or clears the primary selection and clears selections in the target view's other iModels. Modify-tool acceptance is cached by connection and Id; pass the connection through custom filtering and update any subclass cache that depended on the old `_checkedIds` shape. A dynamics tool's custom feature override callback must accept a display reference instead of a viewport.
+
+When group selection is enabled, assembly query failures now propagate instead of returning a potentially incomplete group.

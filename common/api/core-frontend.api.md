@@ -3060,7 +3060,7 @@ export namespace EditManipulator {
 // @internal (undocumented)
 export const ELEMENT_MARKED_FOR_REMOVAL: unique symbol;
 
-// @public
+// @public @deprecated
 export class ElementAgenda {
     constructor(iModel: IModelConnection);
     add(arg: Id64Arg): boolean;
@@ -3146,7 +3146,7 @@ export class ElementPicker {
     viewport?: Viewport;
 }
 
-// @public
+// @public @deprecated
 export abstract class ElementSetTool extends ElementSetToolBase {
     // @internal (undocumented)
     protected readonly [_implementationProhibited]: undefined;
@@ -3283,7 +3283,7 @@ export class EllipsoidTerrainProvider extends TerrainMeshProvider {
     get tilingScheme(): MapTilingScheme;
 }
 
-// @public
+// @public @deprecated
 export class EmphasizeElements implements FeatureOverrideProvider {
     addFeatureOverrides(overrides: FeatureSymbology.Overrides, vp: Viewport): void;
     static clear(vp: Viewport, inactiveOnly?: boolean): void;
@@ -3568,7 +3568,7 @@ export class FeatureGraphicsRenderer extends FeatureGeometryBaseRenderer impleme
     protected stroke(): Promise<void>;
 }
 
-// @public
+// @public @deprecated
 export interface FeatureOverrideProvider {
     addFeatureOverrides(overrides: FeatureSymbology.Overrides, viewport: Viewport): void;
 }
@@ -7137,7 +7137,7 @@ export abstract class MapTilingScheme {
     readonly numberOfLevelZeroTilesX: number;
     readonly numberOfLevelZeroTilesY: number;
     // @alpha (undocumented)
-    get rootLevel(): 0 | -1;
+    get rootLevel(): -1 | 0;
     readonly rowZeroAtNorthPole: boolean;
     tileBordersNorthPole(row: number, level: number): boolean;
     tileBordersSouthPole(row: number, level: number): boolean;
@@ -14003,6 +14003,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // @internal
     protected constructor(target: RenderTarget);
     protected addDecorations(_decorations: Decorations): void;
+    // @deprecated
     addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @internal (undocumented)
     addFeatureOverrides(ovrs: FeatureSymbology.Overrides): void;
@@ -14083,6 +14084,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // @internal
     get drawingToSheetTransform(): Transform | undefined;
     set drawingToSheetTransform(_: Transform | undefined);
+    // @deprecated
     dropFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @deprecated
     dropModelAppearanceOverride(id: Id64String): void;
@@ -14091,8 +14093,11 @@ export abstract class Viewport implements Disposable, TileUser {
     dropTiledGraphicsProvider(provider: TiledGraphicsProvider): void;
     get emphasisSettings(): Hilite.Settings;
     set emphasisSettings(settings: Hilite.Settings);
+    // @deprecated
     get featureOverrideProviders(): Iterable<FeatureOverrideProvider>;
+    // @deprecated
     findFeatureOverrideProvider(predicate: (provider: FeatureOverrideProvider) => boolean): FeatureOverrideProvider | undefined;
+    // @deprecated
     findFeatureOverrideProviderOfType<T>(type: Constructor<T>): T | undefined;
     get flashedElement(): IModelAndElementId | undefined;
     set flashedElement(flashed: IModelAndElementId | undefined);
@@ -14278,6 +14283,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // @deprecated
     setAlwaysDrawn(ids: Id64Set, exclusive?: boolean): void;
     setAnimator(animator?: Animator): void;
+    // @deprecated
     setFeatureOverrideProviderChanged(): void;
     // (undocumented)
     setLightSettings(settings: LightSettings): void;

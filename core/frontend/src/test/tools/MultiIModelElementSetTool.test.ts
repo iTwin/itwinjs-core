@@ -63,6 +63,7 @@ class TestMultiTool extends MultiIModelElementSetTool {
   public setup() { this.setupAndPromptForNextAction(); }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 class TestLegacyTool extends ElementSetTool {
   public groups = false;
   public selection = false;
@@ -72,6 +73,7 @@ class TestLegacyTool extends ElementSetTool {
   public get selectionModify() { return this.isSelectionSetModify; }
   protected override get allowGroups() { return this.groups; }
   protected override get allowSelectionSet() { return this.selection; }
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   protected override get clearSelectionSet() { return this.clearSelection ?? super.clearSelectionSet; }
   protected override get requiredElementCount() { return this.required; }
   public override async onRestartTool() { }

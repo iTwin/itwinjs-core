@@ -238,7 +238,9 @@ export class TransformGraphicsProvider {
  * }
  * ```
  * @beta
+ * @deprecated Use [[TransformElementsToolBase]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export abstract class TransformElementsTool extends ElementSetTool {
   protected override get allowSelectionSet(): boolean { return true; }
   protected override get allowGroups(): boolean { return true; }
@@ -288,6 +290,7 @@ export abstract class TransformElementsTool extends ElementSetTool {
 
   protected override async initAgendaDynamics(): Promise<boolean> {
     await this.createAgendaGraphics(false);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.initAgendaDynamics();
   }
 
@@ -370,11 +373,13 @@ export abstract class TransformElementsTool extends ElementSetTool {
   public override async onProcessComplete(): Promise<void> {
     if (this.wantRepeatOperation)
       return; // Continue with current agenda instead of restarting (ex. create additional copies)
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.onProcessComplete();
   }
 
   public override async onCleanup() {
     await this.clearAgendaGraphics();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return super.onCleanup();
   }
 }
