@@ -144,8 +144,9 @@ export default defineConfig({
     hookTimeout: 240000,
     fileParallelism: false,
     // Run every test file in one tester page, as Certa did; the suites start and shut down the frontend themselves.
-    // Set VITEST_ISOLATE=true to give each file a fresh page when tracking down state leaking between files.
-    isolate: process.env.VITEST_ISOLATE === "true",
+    // Pass --isolate (e.g. `npm run test:chrome:vitest -- --isolate`) to give each file a fresh page when tracking down
+    // state leaking between files.
+    isolate: false,
     reporters: [
       "default",
       ["junit", { outputFile: process.env.VITEST_CORE_JUNIT_FILE ?? "lib/test/junit_results_chrome.xml" }],
