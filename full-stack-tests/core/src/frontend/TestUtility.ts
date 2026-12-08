@@ -2,19 +2,17 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { assert } from "chai";
-import { AccessToken, GuidString, Logger, ProcessDetector } from "@itwin/core-bentley";
+import { expect } from "vitest";
+import { GuidString, Logger, ProcessDetector } from "@itwin/core-bentley";
 import { ITwin } from "@itwin/itwins-client";
 import { AuthorizationClient } from "@itwin/core-common";
-import { ElectronRendererAuthorization } from "@itwin/electron-authorization/Renderer";
-import { ElectronApp } from "@itwin/core-electron/renderer";
 import { IModelApp, IModelAppOptions, IModelConnection, LocalhostIpcApp, NativeApp } from "@itwin/core-frontend";
-import { MockRender } from "@itwin/core-frontend/lib/cjs/internal/render/MockRender"
-import { getAccessTokenFromBackend, TestBrowserAuthorizationClientConfiguration, TestUserCredentials } from "@itwin/oidc-signin-tool/lib/cjs/frontend";
-import { IModelHubUserMgr } from "../common/IModelHubUserMgr";
+import type { MockRender } from "@itwin/core-frontend/lib/cjs/internal/test-support";
+import type { TestUserCredentials } from "@itwin/oidc-signin-tool/lib/cjs/frontend";
+import { IModelHubUserMgr } from "./IModelHubUserMgr";
+import { backendPortFor, parseFrontendPort } from "@itwin/vitest-browser-bridge/ports";
 import { rpcInterfaces } from "../common/RpcInterfaces";
 import { ITwinPlatformAbstraction, ITwinPlatformCloudEnv } from "./hub/ITwinPlatformEnv";
-import { setBackendAccessToken } from "../certa/certaCommon";
 
 export class TestUtility {
   private static readonly _openIModels = new Set<IModelConnection>();
@@ -112,10 +110,6 @@ export class TestUtility {
 
   public static iTwinPlatformEnv: ITwinPlatformAbstraction;
 
-  public static async getAccessToken(user: TestUserCredentials, oidcConfig?: TestBrowserAuthorizationClientConfiguration): Promise<AccessToken> {
-    return getAccessTokenFromBackend(user, oidcConfig);
-  }
-
   /** The initialize methods wraps creating and setting up all of the clients needed to perform integrations tests. If a user is provided,
    * a headless sign-in will be attempted in both Web and Electron setups.
    *
@@ -130,14 +124,16 @@ export class TestUtility {
 
     let authorizationClient: AuthorizationClient | undefined;
     if (NativeApp.isValid) {
+      const { ElectronRendererAuthorization: electronRendererAuthorization } = await import("@itwin/electron-authorization/Renderer");
       const clientId = process.env.IMJS_OIDC_ELECTRON_TEST_CLIENT_ID;
       if (!clientId)
         throw new Error("missing IMJS_OIDC_ELECTRON_TEST_CLIENT_ID");
 
-      authorizationClient = new ElectronRendererAuthorization(
+      authorizationClient = new electronRendererAuthorization(
         { clientId },
       );
       IModelApp.authorizationClient = authorizationClient;
+      const { setBackendAccessToken } = await import("./testCallbacks.mjs");
       const accessToken = await setBackendAccessToken(user);
       if ("" === accessToken)
         throw new Error("no access token");
@@ -159,14 +155,15 @@ export class TestUtility {
       throw new Error("no access token");
 
     const iTwin: ITwin = await this.iTwinPlatformEnv.iTwinMgr.getITwinByName(accessToken, iTwinName);
-    assert(iTwin && iTwin.id);
+    if (!iTwin?.id)
+      throw new Error("Test iTwin has no id");
     return iTwin.id;
   }
 
   public static async queryIModelIdByName(iTwinId: string, iModelName: string): Promise<string> {
     const accessToken = await IModelApp.getAccessToken();
     const iModelId = await this.iTwinPlatformEnv.hubAccess.queryIModelByName({ accessToken, iTwinId, iModelName });
-    assert.isDefined(iModelId);
+    expect(iModelId).toBeDefined();
     if (!iModelId)
       throw new Error("no access token");
     return iModelId;
@@ -201,8 +198,23 @@ export class TestUtility {
     return (IModelApp.renderSystem as unknown as { context?: WebGL2RenderingContext }).context;
   }
 
+  private static _mockRender: typeof MockRender | undefined;
   public static systemFactory: MockRender.SystemFactory = () => TestUtility.createDefaultRenderSystem();
-  private static createDefaultRenderSystem() { return new MockRender.System(); }
+
+  private static createDefaultRenderSystem(): MockRender.System {
+    if (this._mockRender === undefined)
+      throw new Error("MockRender must be loaded before creating a render system");
+    return new this._mockRender.System();
+  }
+
+  private static async loadMockRender(): Promise<typeof MockRender> {
+    if (this._mockRender === undefined) {
+      // Vitest maps the CJS-shaped internal specifier to core-frontend's ESM build.
+      const mockRenderModule = await import("@itwin/core-frontend/lib/cjs/internal/test-support");
+      this._mockRender = mockRenderModule.MockRender;
+    }
+    return this._mockRender;
+  }
 
   /** Helper around the different startup workflows for different app types.
    * If running in an Electron render process (via ProcessDetector.isElectronAppFrontend), the ElectronApp.startup is called.
@@ -213,22 +225,25 @@ export class TestUtility {
     this.trackOpenIModels();
     const iopts = { ...TestUtility.iModelAppOptions, ...opts };
     TestUtility.setupLogging();
-    if (mockRender)
+    if (mockRender) {
+      await this.loadMockRender();
       iopts.renderSys = this.systemFactory();
+    }
 
     if (ProcessDetector.isElectronAppFrontend) {
-      // electron version of certa does not serve assets like worker scripts.
+      // The Electron provider does not serve assets like worker scripts.
       if (iopts.tileAdmin)
         iopts.tileAdmin.decodeImdlInWorker = false;
       else
         iopts.tileAdmin = { decodeImdlInWorker: false };
 
-      return ElectronApp.startup({ iModelApp: iopts });
+      const { ElectronApp: electronApp } = await import("@itwin/core-electron/renderer");
+      return electronApp.startup({ iModelApp: iopts });
     }
 
     if (enableWebEdit) {
       let socketUrl = new URL(window.location.toString());
-      socketUrl.port = (parseInt(socketUrl.port, 10) + 2000).toString();
+      socketUrl.port = backendPortFor(parseFrontendPort(socketUrl.port, "The Vitest page port")).toString();
       socketUrl = LocalhostIpcApp.buildUrlForSocket(socketUrl);
 
       return LocalhostIpcApp.startup({ iModelApp: iopts, localhostIpcApp: { socketUrl } });
@@ -245,8 +260,10 @@ export class TestUtility {
     this._expectedOpenIModels.clear();
     await this.cleanupOpenIModels();
 
-    if (ProcessDetector.isElectronAppFrontend)
-      return ElectronApp.shutdown();
+    if (ProcessDetector.isElectronAppFrontend) {
+      const { ElectronApp: electronApp } = await import("@itwin/core-electron/renderer");
+      return electronApp.shutdown();
+    }
 
     return IModelApp.shutdown();
   }

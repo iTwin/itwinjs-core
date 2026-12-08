@@ -2,6 +2,39 @@
   "name": "@itwin/core-common",
   "entries": [
     {
+      "version": "5.16.0",
+      "tag": "@itwin/core-common_v5.16.0",
+      "date": "Thu, 03 Dec 2026 12:54:41 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Expose host-enabled main-database Cloud SQLite wait/execution timings, waited-block counts and bytes, and correct timing accounting across retries and failures."
+          },
+          {
+            "comment": "Add synchronous fast path for withQueryReader() using leased native statements with read-ahead batching"
+          },
+          {
+            "comment": "Fix QueryOptionsBuilder.setAbbreviateBlobs documentation: blobs are not abbreviated by default."
+          },
+          {
+            "comment": "ImageMapLayerSettings: `savedQueryParams` is renamed `queryParams` (matching the persisted JSON property; the old name remains as a deprecated accessor over the same value) and `unsavedQueryParams` is deprecated - inject secret or per-session parameters through a map-layer fetch handler (MapLayerFormatRegistry.addMapLayerFetchHandler in @itwin/core-frontend) instead. Both keep working until removed in the next major version."
+          },
+          {
+            "comment": "Support displaying and interacting with linked iModels in a viewport."
+          },
+          {
+            "comment": "Add SheetPrototypeProps, SheetBorderPrototypeProps and SheetProps.sheetPrototype"
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.15.2",
+      "tag": "@itwin/core-common_v5.15.2",
+      "date": "Tue, 24 Nov 2026 18:00:26 GMT",
+      "comments": {}
+    },
+    {
       "version": "5.15.1",
       "tag": "@itwin/core-common_v5.15.1",
       "date": "Mon, 09 Nov 2026 16:52:11 GMT",

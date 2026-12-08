@@ -907,7 +907,7 @@ export abstract class ViewState extends ElementState {
   public abstract get defaultExtentLimits(): ExtentLimits;
 
   /** Set the [[displayStyle]] for this view.
-   * @deprecated Use [[cloneWithDisplayStyle]] to create a view with a different display style.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[cloneWithDisplayStyle]] to create a view with a different display style.
    */
   public setDisplayStyle(style: DisplayStyleState) { this.displayStyle = style; }
 
@@ -983,7 +983,7 @@ export abstract class ViewState extends ElementState {
   }
 
   /** Set the CategorySelector for this view.
-   * @deprecated Prefer updating the contents of [[categorySelector]] via [[CategorySelectorState.categories]] instead of replacing the selector.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Prefer updating the contents of [[categorySelector]] via [[CategorySelectorState.categories]] instead of replacing the selector.
    */
   public setCategorySelector(categories: CategorySelectorState) { this.categorySelector = categories; }
 
@@ -2441,13 +2441,13 @@ export abstract class ViewState2d extends ViewState {
   public readonly angle: Angle;
   protected _baseModelId: Id64String;
   public get baseModelId(): Id64String { return this._baseModelId; }
-  readonly #iModelRefs: IModelDisplayReferences2d;
+  #iModelRefs?: IModelDisplayReferences2d;
 
   /** The set of iModels displayed by this view.
    * @beta
    */
   public override get iModelRefs(): IModelDisplayReferences2d {
-    return this.#iModelRefs;
+    return this.#iModelRefs ??= createIModelDisplayReferences2d(this);
   }
 
   public constructor(props: ViewDefinition2dProps, iModel: IModelConnection, categories: CategorySelectorState, displayStyle: DisplayStyle2dState) {
@@ -2460,8 +2460,6 @@ export abstract class ViewState2d extends ViewState {
     this._baseModelId = Id64.fromJSON(resolveNavPropId(props.baseModel, props.baseModelId));
 
     this._details = new ViewDetails(this.jsonProperties);
-
-    this.#iModelRefs = createIModelDisplayReferences2d(this);
   }
 
   public override toJSON(): ViewDefinition2dProps {

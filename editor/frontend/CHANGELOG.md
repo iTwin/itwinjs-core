@@ -1,6 +1,18 @@
 # Change Log - @itwin/editor-frontend
 
-This log was last generated on Mon, 09 Nov 2026 16:53:07 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:42 GMT
+
+### Updates
+
+- `UndoAllTool` now uses `ToolAdmin.doUndoAllOperation`, so failures are reported through `ToolAdmin.onTxnOperationError` and an unsuccessful status makes the tool return `false`.
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+_Version update only_
 
 ## 5.15.1
 Mon, 09 Nov 2026 16:52:11 GMT

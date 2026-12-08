@@ -2,6 +2,30 @@
   "name": "@itwin/map-layers-formats",
   "entries": [
     {
+      "version": "5.16.0",
+      "tag": "@itwin/map-layers-formats_v5.16.0",
+      "date": "Thu, 03 Dec 2026 12:54:42 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Upgrade google-protobuf to 4.0.3 to fix CVE-2026-89418 (unbounded recursion when decoding PBF responses)."
+          },
+          {
+            "comment": "OGC API Features validation and ArcGIS Feature requests now honor the map-layer fetch handlers registered via MapLayerFormatRegistry.addMapLayerFetchHandler (custom authentication headers/query parameters, transparent retries); ArcGIS Feature extent requests bypass their URL-keyed cache while a handler is registered."
+          },
+          {
+            "comment": "MapFeatureInfoTool identifies features inside polygons with a transparent fill."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.15.2",
+      "tag": "@itwin/map-layers-formats_v5.15.2",
+      "date": "Tue, 24 Nov 2026 18:00:26 GMT",
+      "comments": {}
+    },
+    {
       "version": "5.15.1",
       "tag": "@itwin/map-layers-formats_v5.15.1",
       "date": "Mon, 09 Nov 2026 16:52:11 GMT",

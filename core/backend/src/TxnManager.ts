@@ -34,7 +34,7 @@ export type TxnIdString = string;
  * @public @preview
  */
 export interface ValidationError {
-  /** If true, txn is aborted. */
+  /** If true, saving the changes fails and they must be abandoned. Otherwise the error is a warning and the changes are saved. */
   fatal: boolean;
   /** The type of error. */
   errorType: string;
@@ -1140,6 +1140,14 @@ export class TxnManager {
     IpcHost.notifyTxns(this._iModel, "notifyPulledChanges", changeset);
   }
 
+  /** @internal */
+  // eslint-disable-next-line @typescript-eslint/naming-convention
+  public _onChangesDiscarded(changeset: ChangesetIndexAndId) {
+    this.touchWatchFile();
+    this.onChangesDiscarded.raiseEvent(changeset);
+    IpcHost.notifyTxns(this._iModel, "notifyChangesDiscarded", changeset);
+  }
+
   private _onRebaseLocalTxnConflict(internalArg: DbRebaseChangesetConflictArgs): DbConflictResolution {
     const args = new RebaseChangesetConflictArgs(internalArg, this._iModel);
 
@@ -1279,7 +1287,7 @@ export class TxnManager {
   }
 
   /** Dependency handlers may call method this to report a validation error.
-   * @param error The error. If error.fatal === true, the transaction will cancel rather than commit.
+   * @param error The error. If error.fatal === true, saving the changes fails. Otherwise the error is a warning and the changes are saved.
    */
   public reportError(error: ValidationError) {
     this.validationErrors.push(error);
@@ -1375,6 +1383,12 @@ export class TxnManager {
    */
   public readonly onChangesPushed = new BeEvent<(parentChangeset: ChangesetIndexAndId) => void>();
 
+  /** Event raised after [[BriefcaseDb.discardChanges]] permanently discards all of the briefcase's local (unpushed) changes.
+   * @see [[BriefcaseDb.discardChanges]].
+   * @beta
+   */
+  public readonly onChangesDiscarded = new BeEvent<(parentChangeset: ChangesetIndexAndId) => void>();
+
   /**
    * if handler is set and it does not return undefined then default handler will not be called
    * @internal
@@ -1436,6 +1450,7 @@ export class TxnManager {
    */
   public reverseTxns(numOperations: number): IModelStatus {
     if (this._nativeDb.hasUnsavedChanges()) {
+      this._iModel.clearCaches({ instanceCachesOnly: true });
       this._nativeDb.abandonChanges();
       this._iModel[_refreshGeographicCoordinateSystem]();
     }

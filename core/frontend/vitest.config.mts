@@ -82,7 +82,7 @@ export default defineConfig({
   },
   optimizeDeps: {
     include: includePackages,
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     esbuildOptions: {
       target: "es2022",
     },

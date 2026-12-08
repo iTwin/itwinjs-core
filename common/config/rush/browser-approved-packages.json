@@ -355,6 +355,10 @@
       "allowedCategories": [ "frontend", "internal" ]
     },
     {
+      "name": "@itwin/vitest-browser-bridge",
+      "allowedCategories": [ "backend", "internal" ]
+    },
+    {
       "name": "@itwin/webgl-compatibility",
       "allowedCategories": [ "frontend", "internal" ]
     },
@@ -376,7 +380,7 @@
     },
     {
       "name": "@opentelemetry/api",
-      "allowedCategories": [ "backend", "common" ]
+      "allowedCategories": [ "backend", "common", "tools" ]
     },
     {
       "name": "@sinonjs/fake-timers",
@@ -391,8 +395,12 @@
       "allowedCategories": [ "internal" ]
     },
     {
+      "name": "@vitest/browser",
+      "allowedCategories": [ "backend", "internal", "tools" ]
+    },
+    {
       "name": "@vitest/browser-playwright",
-      "allowedCategories": [ "frontend" ]
+      "allowedCategories": [ "frontend", "internal" ]
     },
     {
       "name": "@vitest/coverage-v8",
@@ -533,6 +541,10 @@
     {
       "name": "detect-port",
       "allowedCategories": [ "tools" ]
+    },
+    {
+      "name": "dompurify",
+      "allowedCategories": [ "frontend" ]
     },
     {
       "name": "dotenv",
@@ -772,7 +784,7 @@
     },
     {
       "name": "playwright",
-      "allowedCategories": [ "frontend", "tools" ]
+      "allowedCategories": [ "frontend", "internal", "tools" ]
     },
     {
       "name": "prettier",
@@ -932,7 +944,7 @@
     },
     {
       "name": "vitest",
-      "allowedCategories": [ "backend", "common", "frontend" ]
+      "allowedCategories": [ "backend", "common", "frontend", "internal", "tools" ]
     },
     {
       "name": "webpack",

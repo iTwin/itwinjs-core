@@ -5,7 +5,7 @@ parameters:
   # Controls which Core full-stack integration suites run:
   #   full        - Chrome and Electron suites, including graphics-heavy (#graphics) tests.
   #   no-graphics - Chrome and Electron suites, excluding #graphics-tagged suites.
-  #   graphics    - Only #graphics-tagged suites, in Chrome and Electron; build/rebundle
+  #   graphics    - Only #graphics-tagged suites, in Chrome (they are Chrome-only); build/rebundle
   #                 only Core full-stack tests and omit secrets and unrelated suites.
   #   node-compat - Chrome suite only, excluding #graphics-tagged suites. Retains the
   #                 cross-layer contracts that exercise the host Node backend (remote iModel
@@ -22,13 +22,16 @@ parameters:
       - graphics
       - node-compat
 
-  # Rush build-cache reads. Cache entries are keyed [os]-[arch]-[hash] with no
-  # Node-version contribution, so lanes that exist to prove a specific Node version
-  # can build the packages must pass 0 to avoid restoring output built under a
-  # different Node version.
+  # Shared caller input: native and compatibility lanes use 0 for fresh builds.
   - name: rushBuildCacheEnabled
     type: number
     default: 1
+  - name: cacheMode
+    type: string
+    default: "read"
+    values:
+      - "off"
+      - "read"
 
 steps:
   - ${{ if ne(parameters.coreFullStackTests, 'graphics') }}:
@@ -48,60 +51,46 @@ steps:
   - script: node ./common/scripts/install-run-rush install
     displayName: rush install
 
+  # Electron 42+ installs lazily; prepare it before concurrent consumers can race extraction.
+  - script: node node_modules/electron/install.js
+    displayName: "Ensure Electron binary is downloaded"
+    workingDirectory: "tools/vitest-browser-bridge"
+    timeoutInMinutes: 5
+    retryCountOnTaskFailure: 1
+
   # Build every package needed by the integration test suites in a single Rush
-  # invocation. Each frontend test package (and @itwin/core-electron) already runs
-  # webpack:test as part of its normal build script, but cached bundles must be
-  # rebundled below to embed this job's integration-test environment variables.
+  # invocation. Keep rebundling with this job's environment even after a restore;
+  # secret-bearing Core bundles are excluded from caching altogether.
   #
-  # The build cache is READ-ONLY here (RUSH_BUILD_CACHE_WRITE_ALLOWED: 0): these
+  # Static job variables also allow cache-off requests from callers of older templates.
+  # The shared build cache is read-only here: these
   # pipelines can be queued manually against arbitrary refs, so they must never
   # publish to the shared cache. Cache entries are written only by trusted
   # master/release CI builds (see core-build.yaml).
   - ${{ if eq(parameters.coreFullStackTests, 'graphics') }}:
-      - script: node ./common/scripts/install-run-rush build -v --to core-full-stack-tests
-        displayName: "Rush build"
-        env:
-          RUSH_BUILD_CACHE_CREDENTIAL: $(RushBuildCacheSAS)
-          RUSH_BUILD_CACHE_ENABLED: ${{ parameters.rushBuildCacheEnabled }}
-          RUSH_BUILD_CACHE_WRITE_ALLOWED: 0
+      - template: rush-build-step.yaml
+        parameters:
+          cacheMode: ${{ iif(or(eq(parameters.rushBuildCacheEnabled, 0), eq(parameters.cacheMode, 'off')), 'off', 'read') }}
+          args: -v --to core-full-stack-tests
 
-      - script: npm run -s webpack:test
+      - script: npm run -s --if-present webpack:test
         workingDirectory: full-stack-tests/core
         displayName: "Rebundle integration tests with current environment"
 
   - ${{ if ne(parameters.coreFullStackTests, 'graphics') }}:
-      - script: >
-          node ./common/scripts/install-run-rush build -v
-          --to backend-integration-tests
-          --to core-full-stack-tests
-          --to @itwin/ecschema-rpcinterface-tests
-          --to rpc-full-stack-tests
-          --to rpcinterface-full-stack-tests
-        displayName: "Rush build"
-        env:
-          RUSH_BUILD_CACHE_CREDENTIAL: $(RushBuildCacheSAS)
-          RUSH_BUILD_CACHE_ENABLED: ${{ parameters.rushBuildCacheEnabled }}
-          RUSH_BUILD_CACHE_WRITE_ALLOWED: 0
+      - template: rush-build-step.yaml
+        parameters:
+          cacheMode: ${{ iif(or(eq(parameters.rushBuildCacheEnabled, 0), eq(parameters.cacheMode, 'off')), 'off', 'read') }}
+          args: >
+            -v
+            --to backend-integration-tests
+            --to core-full-stack-tests
+            --to @itwin/ecschema-rpcinterface-tests
+            --to rpc-full-stack-tests
+            --to rpcinterface-full-stack-tests
 
       - script: node ./common/scripts/install-run-rush webpack:test -v
         displayName: "Rebundle integration tests with current environment"
-
-  # Electron 42+ no longer downloads the binary during npm install (postinstall removed).
-  # Ensure the binary is present before configuring the AppArmor profile.
-  - script: |
-      ELECTRON_DIR=$(find $PWD/common/temp/node_modules/.pnpm -path "*/electron@*/node_modules/electron" -type d 2>/dev/null | head -n 1)
-      if [ ! -d "$ELECTRON_DIR" ]; then
-        echo "##vso[task.logissue type=warning]Unable to find Electron package directory"
-      elif [ -f "$ELECTRON_DIR/dist/electron" ]; then
-        echo "Electron binary already present"
-      elif [ -f "$ELECTRON_DIR/install.js" ]; then
-        echo "Downloading Electron binary..."
-        node "$ELECTRON_DIR/install.js"
-      else
-        echo "##vso[task.logissue type=warning]Unable to find Electron install script at $ELECTRON_DIR/install.js"
-      fi
-    displayName: "Ensure Electron binary is downloaded"
-    condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
   # Starting Ubuntu 24.04, unprivileged user namespaces are restricted by default via AppArmor.
   # Electron's sandbox requires user namespaces, so we create an AppArmor profile that grants the 'userns' permission to the Electron binary.
@@ -278,7 +267,7 @@ steps:
       - task: PublishTestResults@2
         displayName: "Publish RPC Full Stack Test Results"
         inputs:
-          testResultsFiles: "full-stack-tests/rpc/lib/test/junit_results.xml"
+          testResultsFiles: "full-stack-tests/rpc/lib/test/*_junit_results.xml"
           testRunTitle: "RPC Full Stack - ${{ parameters.nodeVersion }}"
         condition: succeededOrFailed()
 
@@ -304,12 +293,11 @@ steps:
         condition: succeededOrFailed()
 
   - ${{ if eq(parameters.coreFullStackTests, 'graphics') }}:
-      - ${{ each runner in split('chrome,electron', ',') }}:
-          - task: PublishTestResults@2
-            displayName: "Publish Core Graphics Integration Test Results (${{ runner }})"
-            inputs:
-              testResultsFiles: "full-stack-tests/core/lib/test/junit_results_graphics_${{ runner }}.xml"
-              testRunTitle: "Core - Graphics Integration Tests (${{ runner }}) - $(Agent.OS) - $(System.JobName) - ${{ parameters.nodeVersion }}"
-              failTaskOnFailedTests: true
-              failTaskOnMissingResultsFile: true
-            condition: succeededOrFailed()
+      - task: PublishTestResults@2
+        displayName: "Publish Core Graphics Integration Test Results (chrome)"
+        inputs:
+          testResultsFiles: "full-stack-tests/core/lib/test/junit_results_graphics_chrome.xml"
+          testRunTitle: "Core - Graphics Integration Tests (chrome) - $(Agent.OS) - $(System.JobName) - ${{ parameters.nodeVersion }}"
+          failTaskOnFailedTests: true
+          failTaskOnMissingResultsFile: true
+        condition: succeededOrFailed()

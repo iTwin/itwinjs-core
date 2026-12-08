@@ -3,8 +3,6 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import "./RpcImpl";
-// Sets up certa to allow a method on the frontend to get an access token
-import "@itwin/oidc-signin-tool/lib/cjs/certa/certaBackend";
 
 import {
   BriefcaseDb, CategorySelector, DefinitionModel, DefinitionPartition, DisplayStyle2d, DocumentListModel, DocumentPartition, Drawing, DrawingCategory, DrawingViewDefinition, EditTxn, FileNameResolver, IModelDb, IModelHost, IModelHostOptions, IpcHandler, IpcHost, LocalhostIpcHost, PhysicalModel, PhysicalPartition,
@@ -16,19 +14,22 @@ import { BentleyCloudRpcManager, ChannelControlError, Code, CodeProps, Conflicti
 import { ElectronHost } from "@itwin/core-electron/main";
 import { ECSchemaRpcImpl } from "@itwin/ecschema-rpcinterface-impl";
 import { BasicManipulationCommand, EditCommandAdmin } from "@itwin/editor-backend";
-import { ElectronMainAuthorization } from "@itwin/electron-authorization/Main";
-import { WebEditServer } from "@itwin/express-server";
 import { BackendIModelsAccess } from "@itwin/imodels-access-backend";
 import { AzureClientStorage, BlockBlobClientWrapperFactory } from "@itwin/object-storage-azure";
 import { IModelsClient } from "@itwin/imodels-client-authoring";
 import * as fs from "fs";
 import * as path from "path";
-import { exposeBackendCallbacks } from "../certa/certaBackend";
+import { exposeBackendCallbacks, TestElectronMainAuthorization } from "./testCallbacks";
 import { fullstackIpcChannel, FullStackTestIpc } from "../common/FullStackTestIpc";
 import { rpcInterfaces } from "../common/RpcInterfaces";
 import * as testCommands from "./TestEditCommands";
 import { Range2d } from "@itwin/core-geometry";
 import { AzuriteTest } from "./AzuriteTest";
+import { TestServer } from "./TestServer";
+import { resolveTestAssetPath } from "./testAssets";
+import { ChromeBackendReadyMessage, fullStackTestPing } from "../common/ChromeTestBackend";
+import { readBackendCallbackToken } from "@itwin/vitest-browser-bridge/callbacks/http";
+import { backendPortFor, frontendPortEnvVar, parseFrontendPort } from "@itwin/vitest-browser-bridge/ports";
 
 /* eslint-disable no-console */
 
@@ -46,22 +47,47 @@ function loadEnv(envFile: string) {
   dotenvExpand(envResult);
 }
 
-let electronAuth: ElectronMainAuthorization;
+let electronAuth: TestElectronMainAuthorization;
 
 function shouldLogToConsole(): boolean {
   return process.env.ITWINJS_CORE_FULL_STACK_BACKEND_LOG_TO_CONSOLE === "1";
 }
 
 class FullStackTestIpcHandler extends IpcHandler implements FullStackTestIpc {
+  private readonly _tempBimCopies = new Set<string>();
+
   public get channelName() { return fullstackIpcChannel; }
 
   public async ping(): Promise<{ commandId: string, version: string }> {
-    return { commandId: "full-stack-tests", version: "1.0.0" };
+    return { ...fullStackTestPing };
   }
 
   public async closeAndReopenDb(key: string): Promise<void> {
     const iModel = BriefcaseDb.findByKey(key);
     return iModel.executeWritable(async () => undefined);
+  }
+
+  public async createTempBimCopy(sourcePath: string): Promise<string> {
+    sourcePath = resolveTestAssetPath(sourcePath);
+    const directory = fs.mkdtempSync(path.join(IModelHost.cacheDir, "bim-copy-"));
+    const filePath = path.join(directory, path.basename(sourcePath));
+    try {
+      fs.copyFileSync(sourcePath, filePath);
+      this._tempBimCopies.add(filePath);
+      return filePath;
+    } catch (error) {
+      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+      throw error;
+    }
+  }
+
+  public async deleteTempBimCopy(filePath: string): Promise<void> {
+    if (!this._tempBimCopies.has(filePath))
+      throw new Error("Cannot delete an iModel copy not created by this test backend");
+
+    // Each copy owns its directory, including any SQLite sidecar files.
+    fs.rmSync(path.dirname(filePath), { recursive: true, force: true, maxRetries: 3 });
+    this._tempBimCopies.delete(filePath);
   }
 
   public async throwChannelError(errorKey: ChannelControlError.Key, message: string, channelKey: string) {
@@ -273,17 +299,18 @@ async function init() {
   const iModelHost: IModelHostOptions = { implicitWriteEnforcement: "throw" };
   const iModelClient = new IModelsClient({ cloudStorage: new AzureClientStorage(new BlockBlobClientWrapperFactory()), api: { baseUrl: `https://${process.env.IMJS_URL_PREFIX ?? ""}api.bentley.com/imodels` } });
   iModelHost.hubAccess = new BackendIModelsAccess(iModelClient);
-  iModelHost.cacheDir = path.join(__dirname, ".cache");  // Set local cache dir
+  iModelHost.cacheDir = process.env.VITEST_BACKEND_CACHE_DIR ?? path.join(__dirname, ".cache");
 
   let shutdown: undefined | (() => Promise<void>);
+  let testServer: TestServer | undefined;
 
   if (ProcessDetector.isElectronAppBackend) {
-    exposeBackendCallbacks();
-    electronAuth = new ElectronMainAuthorization({
+    electronAuth = new TestElectronMainAuthorization({
       clientId: process.env.IMJS_OIDC_ELECTRON_TEST_CLIENT_ID ?? "testClientId",
       redirectUris: process.env.IMJS_OIDC_ELECTRON_TEST_REDIRECT_URI !== undefined ? [process.env.IMJS_OIDC_ELECTRON_TEST_REDIRECT_URI] : ["testRedirectUri"],
       scopes: process.env.IMJS_OIDC_ELECTRON_TEST_SCOPES ?? "testScope",
     });
+    exposeBackendCallbacks(electronAuth);
     await electronAuth.signInSilent();
     iModelHost.authorizationClient = electronAuth;
     await ElectronHost.startup({ electronHost: { rpcInterfaces }, iModelHost });
@@ -294,12 +321,13 @@ async function init() {
     EditCommandAdmin.register(testCommands.FullStackTestEditCommand);
     FullStackTestIpcHandler.register();
   } else {
+    exposeBackendCallbacks();
     const rpcConfig = BentleyCloudRpcManager.initializeImpl({ info: { title: "full-stack-test", version: "v1.0" } }, rpcInterfaces);
 
     // create a basic express web server
-    const port = Number(process.env.CERTA_PORT || 3011) + 2000;
-    const webEditServer = new WebEditServer(rpcConfig.protocol);
-    const httpServer = await webEditServer.initialize(port);
+    const port = backendPortFor(parseFrontendPort(process.env[frontendPortEnvVar], frontendPortEnvVar));
+    testServer = new TestServer(rpcConfig.protocol, readBackendCallbackToken(process.env));
+    const httpServer = await testServer.initialize(port);
     console.log(`Web backend for full-stack-tests listening on port ${port}`);
 
     await LocalhostIpcHost.startup({ iModelHost, localhostIpcHost: { noServer: true } });
@@ -321,6 +349,13 @@ async function init() {
     Logger.initializeToConsole();
   else
     Logger.initialize();
+
+  const backendId = process.env.VITEST_CORE_BACKEND_ID;
+  if (testServer && backendId && process.send) {
+    testServer.backendId = backendId;
+    const ready: ChromeBackendReadyMessage = { type: "core-chrome-ready", backendId, pid: process.pid };
+    process.send(ready);
+  }
   return shutdown;
 }
 
