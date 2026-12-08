@@ -862,7 +862,7 @@ describe("InteractiveRebase", () => {
     chai.expect(conflict.ours!.federationGuid).not.to.equal(newGuid);
   });
 
-  it("reports concurrent CodeSpec name collisions and preserves references", async () => {
+  it("reports concurrent CodeSpec name collisions", async () => {
     const insert = async (briefcase: BriefcaseDb, name: string, reserveId = false) => withEditTxn(briefcase, async (txn) => {
       // CodeSpec IDs are server-issued; reserve a local ID to exercise a name collision independently of an ID collision.
       const reservedId = reserveId ? briefcase.codeSpecs.insert(txn, "TemporarySpec", CodeScopeSpec.Type.Repository) : undefined;

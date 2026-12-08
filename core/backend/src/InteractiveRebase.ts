@@ -717,20 +717,6 @@ export class InteractiveRebase {
     });
   }
 
-  /** Uses raw EC property names for classes outside the registered Entity hierarchies, such as CodeSpec.
-   * @internal
-   */
-  public getConflictClass(classFullName: string): typeof Entity {
-    let schemaClass = this._schemaView.findClass(classFullName);
-    assert(schemaClass !== undefined, `Class ${classFullName} must exist in the schema view.`);
-    while (schemaClass !== undefined) {
-      if (this._db.jsClassMap.get(schemaClass.fullName.toLowerCase()) !== undefined || ClassRegistry.findRegisteredClass(schemaClass.fullName) !== undefined)
-        return this._db.getJsClass(classFullName);
-      schemaClass = schemaClass.baseClass;
-    }
-    return Entity;
-  }
-
   /** @internal */
   public initializeTxns(txns: TxnProps[]): void {
     this._txns = txns;
@@ -805,6 +791,10 @@ export class InteractiveRebase {
    */
   public get iModel(): IModelDb {
     return this._db;
+  }
+
+  public get schemaView(): SchemaView {
+    return this._schemaView;
   }
 
   /**
@@ -1820,7 +1810,7 @@ export class InteractiveRebase {
       if (effect.action !== "set-null")
         continue;
       const props: RebaseConflictProperties = { id: effect.affectedId, classFullName: effect.affectedClassFullName };
-      const classDef = this.getConflictClass(effect.affectedClassFullName);
+      const classDef = lookupClass(this, effect.affectedClassFullName);
       for (const reference of effect.references)
         setPropertyValue(props, classDef.toInstanceAccessString(reference.navigationProperty), null);
       try {
@@ -2153,8 +2143,8 @@ export class InteractiveRebase {
        WHERE i.IsUnique=1 ORDER BY i.Id, ic.Ordinal`,
       (stmt) => {
         stmt.bindId(1, classId);
-         let status: DbResult;
-         while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
+        let status: DbResult;
+        while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
           const id = stmt.getValueId(0);
           let index = indexes.get(id);
           if (index === undefined) {
@@ -2199,8 +2189,8 @@ export class InteractiveRebase {
        WHERE c.UniqueConstraint=1`,
       (stmt) => {
         stmt.bindId(1, classId);
-         let status: DbResult;
-         while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
+        let status: DbResult;
+        while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
           const columnId = stmt.getValueId(0);
           const tableId = stmt.getValueId(1);
           const accessString = stmt.isValueNull(2) ? undefined : stmt.getValueString(2);
@@ -2405,7 +2395,7 @@ export class InteractiveRebase {
     if (schemaClassDef === undefined)
       return [];
 
-    const jsClassDef = this.getConflictClass(classFullName);
+    const jsClassDef = lookupClass(this, classFullName);
     const broken: BrokenRelationshipDetail[] = [];
     for (const prop of schemaClassDef.getProperties()) {
       if (!prop.isNavigation())
@@ -2756,14 +2746,28 @@ function applyResolution(
   if (properties.length === 0)
     return;
 
-  const classDef = rebase.iModel.getJsClass<typeof Element>(conflict.classFullName);
+  const classDef = lookupClass(rebase, conflict.classFullName);
   const updateProps: RebaseConflictProperties = { id: conflict.id, classFullName: conflict.classFullName };
   for (const prop of properties) {
-    const instanceAccessString = classDef.toInstanceAccessString(prop);
+    const instanceAccessString = lookupClass(rebase, conflict.classFullName).toInstanceAccessString(prop);
     const value = getPropertyValue(source, instanceAccessString);
     setPropertyValue(updateProps, instanceAccessString, value === undefined ? null : value);
   }
   rebase.applyConflictResolution(conflict, updateProps, properties);
+}
+
+/** Uses raw EC property names for classes outside the registered Entity hierarchies, such as CodeSpec.
+ * @internal
+ */
+function lookupClass(rebase: InteractiveRebase, classFullName: string): typeof Entity {
+  let schemaClass = rebase.schemaView.findClass(classFullName);
+  assert(schemaClass !== undefined, `Class ${classFullName} must exist in the schema view.`);
+  while (schemaClass !== undefined) {
+    if (rebase.iModel.jsClassMap.get(schemaClass.fullName.toLowerCase()) !== undefined || ClassRegistry.findRegisteredClass(schemaClass.fullName) !== undefined)
+      return rebase.iModel.getJsClass(classFullName);
+    schemaClass = schemaClass.baseClass;
+  }
+  return Entity;
 }
 
 abstract class DeletionEffectImpl implements DeletionEffectDetails {
@@ -2778,7 +2782,7 @@ abstract class DeletionEffectImpl implements DeletionEffectDetails {
     this.affectedInstanceKey = entry.instanceKey;
     this.affectedId = entry.id;
     this.affectedClassFullName = entry.classFullName;
-    const classDef = this._rebase.getConflictClass(entry.classFullName);
+    const classDef = lookupClass(this._rebase, entry.classFullName);
     this.references = entry.references.map(({ property, target }) => ({
       navigationProperty: classDef.toPropsAccessString(property.navigationPropertyJsName),
       relationshipClass: property.relationshipClass,
@@ -2795,7 +2799,7 @@ abstract class DeletionEffectImpl implements DeletionEffectDetails {
   public get affectedConflict(): RebaseConflict | undefined { return this._rebase.conflicts.find((conflict) => conflict.instanceKey === this.affectedInstanceKey); }
 
   protected deserialize(raw: RebaseConflictProperties): RebaseConflictProperties {
-    return this._rebase.getConflictClass(this.affectedClassFullName).deserialize({ row: raw, iModel: this._rebase.iModel });
+    return lookupClass(this._rebase, this.affectedClassFullName).deserialize({ row: raw, iModel: this._rebase.iModel });
   }
 }
 
@@ -2874,7 +2878,7 @@ class RebaseConflictImpl implements RebaseConflict {
 
   public static recordReplayError(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, original: RebaseConflictProperties | undefined, theirs: RebaseConflictProperties | undefined, ours: RebaseConflictProperties, error: unknown): void {
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, ours.id, ours.classFullName);
-    const classDef = rebase.getConflictClass(ours.classFullName);
+    const classDef = lookupClass(rebase, ours.classFullName);
     if (original !== undefined) {
       const ourChanges = computeChangedProperties(original, ours);
       addPropsAccessStrings(conflict.ourModifiedProperties, classDef, ourChanges);
@@ -2898,7 +2902,7 @@ class RebaseConflictImpl implements RebaseConflict {
   private deserialize(raw: RebaseConflictProperties | undefined): RebaseConflictProperties | undefined {
     if (raw === undefined)
       return undefined;
-    return this._rebase.getConflictClass(this.classFullName).deserialize({ row: raw, iModel: this._rebase.iModel });
+    return lookupClass(this._rebase, this.classFullName).deserialize({ row: raw, iModel: this._rebase.iModel });
   }
 
   /** The raw (native, not yet deserialized) form of `side`, for internal write-back paths that would
@@ -2912,7 +2916,7 @@ class RebaseConflictImpl implements RebaseConflict {
 
   /** Both the incoming (their) changes and the local (our) changes modified the same instance. */
   public static recordUpdate(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, original: RebaseConflictProperties, theirs: RebaseConflictProperties, ours: RebaseConflictProperties, conflictingProperties: string[]): void {
-    const classDef = rebase.iModel.getJsClass<typeof Element>(original.classFullName);
+    const classDef = lookupClass(rebase, original.classFullName);
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, original.id, original.classFullName);
 
     addPropsAccessStrings(conflict.conflictingProperties, classDef, conflictingProperties);
@@ -2927,7 +2931,7 @@ class RebaseConflictImpl implements RebaseConflict {
 
   /** The incoming (their) changes modified properties on an instance that was deleted by the local (our) changes. */
   public static recordTheirUpdateOurDelete(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, original: RebaseConflictProperties, theirs: RebaseConflictProperties): RebaseConflictImpl {
-    const classDef = rebase.getConflictClass(original.classFullName);
+    const classDef = lookupClass(rebase, original.classFullName);
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, original.id, original.classFullName);
 
     addPropsAccessStrings(conflict.theirModifiedProperties, classDef, computeChangedProperties(original, theirs));
@@ -2939,7 +2943,7 @@ class RebaseConflictImpl implements RebaseConflict {
 
   /** The incoming (their) changes deleted an instance that was modified by the local (our) changes. */
   public static recordTheirDeleteOurUpdate(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, original: RebaseConflictProperties, ours: RebaseConflictProperties): void {
-    const classDef = rebase.iModel.getJsClass<typeof Element>(original.classFullName);
+    const classDef = lookupClass(rebase, original.classFullName);
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, original.id, original.classFullName);
 
     addPropsAccessStrings(conflict.ourModifiedProperties, classDef, computeChangedProperties(original, ours));
@@ -2957,7 +2961,7 @@ class RebaseConflictImpl implements RebaseConflict {
 
   /** Both the incoming (their) changes and the local (our) changes inserted an instance with the same id. */
   public static recordInsert(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, ours: RebaseConflictProperties, theirs: RebaseConflictProperties): void {
-    const classDef = rebase.iModel.getJsClass<typeof Element>(ours.classFullName);
+    const classDef = lookupClass(rebase, ours.classFullName);
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, ours.id, ours.classFullName);
 
     addPropsAccessStrings(conflict.differentProperties, classDef, computeChangedProperties(ours, theirs));
@@ -3058,12 +3062,12 @@ class RebaseConflictImpl implements RebaseConflict {
   }
 
   private getConstraintPropertyValue(props: RebaseConflictProperties, property: string): any {
-    const value = getPropertyValue(props, this._rebase.getConflictClass(this.classFullName).toInstanceAccessString(property));
+    const value = getPropertyValue(props, lookupClass(this._rebase, this.classFullName).toInstanceAccessString(property));
     return typeof value === "object" && value !== null && "id" in value ? value.id : value;
   }
 
   private setConstraintPropertyValue(props: RebaseConflictProperties, property: string, value: any): void {
-    const accessString = this._rebase.getConflictClass(this.classFullName).toInstanceAccessString(property);
+    const accessString = lookupClass(this._rebase, this.classFullName).toInstanceAccessString(property);
     const current = getPropertyValue(props, accessString);
     const navigation = typeof current === "object" && current !== null && "id" in current
       || this._rebase.isNavigationProperty(this.classFullName, accessString);
@@ -3071,7 +3075,7 @@ class RebaseConflictImpl implements RebaseConflict {
   }
 
   public stageRestoredReferences(id: Id64String): boolean {
-    const classDef = this._rebase.getConflictClass(this.classFullName);
+    const classDef = lookupClass(this._rebase, this.classFullName);
     let staged = false;
     for (const relationship of this.brokenRelationships) {
       const value = getPropertyValue(this._ours ?? {}, classDef.toInstanceAccessString(relationship.navigationProperty));
@@ -3089,7 +3093,7 @@ class RebaseConflictImpl implements RebaseConflict {
    * rather than appending, since {@link uniqueConstraintViolations} describes the instance's current state.
    */
   public upsertUniqueConstraintViolation(detail: UniqueConstraintConflictDetail): UniqueConstraintViolation {
-    const classDef = this._rebase.getConflictClass(this.classFullName);
+    const classDef = lookupClass(this._rebase, this.classFullName);
 
     const uniqueConstraintProperties: string[] = [];
     addPropsAccessStrings(uniqueConstraintProperties, classDef, detail.uniqueConstraintProperties);
@@ -3179,7 +3183,7 @@ class UniqueConstraintViolationImpl implements UniqueConstraintViolation {
   }
 
   public get conflictingInstance(): RebaseConflictProperties {
-    return this._rebase.getConflictClass(this._conflictingInstance.classFullName).deserialize({ row: this._conflictingInstance, iModel: this._rebase.iModel });
+    return lookupClass(this._rebase, this._conflictingInstance.classFullName).deserialize({ row: this._conflictingInstance, iModel: this._rebase.iModel });
   }
 
   /** Updates the raw conflicting-instance row when this same constraint is re-violated (see
