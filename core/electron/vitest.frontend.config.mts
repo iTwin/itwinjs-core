@@ -14,7 +14,7 @@ const debug = process.env.VITEST_ELECTRON_DEBUG === "1";
 export default defineConfig({
   esbuild: { target: "esnext" },
   optimizeDeps: {
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     include: ["@itwin/core-bentley", "@itwin/core-common", "@itwin/core-frontend"],
     exclude: ["electron"],
     esbuildOptions: { target: "esnext" },

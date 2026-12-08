@@ -86,29 +86,24 @@ export default defineConfig({
         replacement: require.resolve("path-browserify"),
       },
       {
-        find: "@itwin/core-frontend/lib/cjs/internal/test-support",
-        replacement: path.resolve(packageRoot, "../../core/frontend/lib/esm/internal/test-support.js"),
-      },
-      {
         find: /^@itwin\/core-frontend\/lib\/cjs\//,
-        replacement: `${path.resolve(packageRoot, "../../core/frontend/lib/esm")}/`,
-      },
-      {
-        find: "@itwin/core-frontend",
-        replacement: path.resolve(packageRoot, "../../core/frontend/lib/esm/core-frontend.js"),
-      },
-      {
-        find: "../../package.json",
-        replacement: path.resolve(packageRoot, "../../core/frontend/package.json"),
+        replacement: "@itwin/core-frontend/lib/esm/",
       },
     ],
   },
   esbuild: { target: "esnext" },
   optimizeDeps: {
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     include: [
       "@itwin/core-bentley",
       "@itwin/core-common",
+      "@itwin/core-frontend",
+      "@itwin/core-frontend/lib/esm/internal/test-support",
+      "@itwin/core-frontend/lib/esm/internal/tile/DynamicIModelTile",
+      "@itwin/core-frontend/lib/esm/internal/tile/IModelTileTree",
+      "@itwin/core-frontend/lib/esm/internal/tile/ThreeDTileFormatInterpreter",
+      "@itwin/core-frontend/lib/esm/tile/TileAdmin",
+      "@itwin/core-frontend/lib/esm/tile/internal",
       "@itwin/core-geometry",
       "@itwin/core-quantity",
       "@itwin/ecschema-metadata",
@@ -118,9 +113,6 @@ export default defineConfig({
     exclude: ["electron", "@itwin/imodels-access-frontend", "@itwin/electron-authorization/Renderer"],
     esbuildOptions: {
       target: "esnext",
-      alias: {
-        "@itwin/core-frontend": path.resolve(packageRoot, "../../core/frontend/lib/esm/core-frontend.js"),
-      },
     },
   },
   server: {

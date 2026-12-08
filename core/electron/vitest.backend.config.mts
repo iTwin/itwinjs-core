@@ -12,7 +12,7 @@ const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   esbuild: { target: "esnext" },
   optimizeDeps: {
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     include: ["@itwin/core-backend", "@itwin/core-bentley", "@itwin/core-common"],
     exclude: ["electron"],
     esbuildOptions: { target: "esnext" },

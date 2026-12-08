@@ -21,5 +21,5 @@ export function sanitizeHtml(html: string): DocumentFragment {
     FORBID_ATTR: ["style"],
     RETURN_DOM_FRAGMENT: true,
     /* eslint-enable @typescript-eslint/naming-convention */
-  });
+  }) ?? document.createDocumentFragment();
 }
