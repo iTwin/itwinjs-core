@@ -19,7 +19,7 @@ import { SpatialViewState } from "../../SpatialViewState";
 import { ElementSetTool, ModifyElementSource } from "../../tools/ElementSetTool";
 import { MultiIModelElementSetTool } from "../../tools/MultiIModelElementSetTool";
 import { MultiIModelSelectionTool } from "../../tools/MultiIModelSelectionTool";
-import { SelectionMethod, SelectionProcessing, SelectionTool } from "../../tools/SelectTool";
+import { SelectionMethod, SelectionMode, SelectionProcessing, SelectionTool } from "../../tools/SelectTool";
 import { BeButtonEvent } from "../../tools/Tool";
 import { ToolSettings } from "../../tools/ToolSettings";
 import { ReadPixelsArgs, ScreenViewport, Viewport } from "../../Viewport";
@@ -302,6 +302,23 @@ describe("MultiIModelElementSetTool", () => {
     expect(await selectionTool.filterHit(foreignAttachmentHit)).toBe(LocateFilterStatus.Accept);
     await selectionTool.processHit(ev, attachmentHit);
     expect(vp.iModel.selectionSet.elements.has("0x4")).toBe(true);
+  });
+
+  it.each(["single", "multi"])("%s selection tool filters hover hits using the interacted viewport", async (kind) => {
+    using other = openBlankViewport();
+    const selectionTool = kind === "single" ? new SelectionTool() : new MultiIModelSelectionTool();
+    selectionTool.targetView = vp;
+    expect(selectionTool.isCompatibleViewport(other, false)).toBe(true);
+    expect(selectionTool.targetView).toBe(vp);
+
+    const otherHit = hit(other.primaryIModelRef, "0x1", other);
+    expect(await selectionTool.filterHit(otherHit)).toBe(LocateFilterStatus.Accept);
+    selectionTool.selectionMode = SelectionMode.Add;
+    expect(await selectionTool.filterHit(otherHit)).toBe(LocateFilterStatus.Accept);
+    other.iModel.selectionSet.add("0x1");
+    expect(await selectionTool.filterHit(otherHit)).toBe(LocateFilterStatus.Reject);
+    selectionTool.selectionMode = SelectionMode.Remove;
+    expect(await selectionTool.filterHit(otherHit)).toBe(LocateFilterStatus.Accept);
   });
 
   it("only accepts attachment hits from iModels linked to the target view", async () => {

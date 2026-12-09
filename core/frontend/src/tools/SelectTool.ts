@@ -98,9 +98,6 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   }
 
   protected isHitSelected(hit: HitDetail): boolean {
-    if (!this.allowExternalIModels && hit.iModel !== this.iModel)
-      return false;
-
     return hit.iModel.selectionSet.elements.has(hit.sourceId);
   }
 
@@ -562,7 +559,9 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
-    if (![...this.selectionIModels].includes(hit.iModel))
+    // NOTE: Filter foreign connections using hit’s viewport, not selectionIModels...
+    const iModels = this.allowExternalIModels ? hit.viewport.iModelRefs.iModels : [hit.viewport.iModel];
+    if (![...iModels].includes(hit.iModel))
       return LocateFilterStatus.Reject;
 
     if (!this.wantPickableDecorations() && !hit.isElementHit)
