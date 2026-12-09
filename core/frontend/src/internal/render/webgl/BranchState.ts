@@ -20,6 +20,12 @@ import { EdgeSettings } from "./EdgeSettings";
 import { IModelDisplayReference } from "../../../IModelDisplayReference";
 import { resolveIModelDisplayReference } from "../../ForeignIModelRef";
 
+/** Supplies the symbology overrides for a branch's [GraphicBranch.symbologyOverridesSource]($frontend), or undefined to inherit
+ * the overrides of the enclosing branch.
+ * @internal
+ */
+export type SymbologyOverridesResolver = (source: IModelDisplayReference) => FeatureSymbology.Overrides | undefined;
+
 /** Options used to construct a BranchState.
  * @internal
  */
@@ -97,7 +103,7 @@ export class BranchState {
   }
 
   /** Create a BranchState from a Branch. Any properties not explicitly specified by the new Branch are inherited from the previous BranchState. */
-  public static fromBranch(prev: BranchState, branch: Branch): BranchState {
+  public static fromBranch(prev: BranchState, branch: Branch, resolveSymbologyOverrides?: SymbologyOverridesResolver): BranchState {
     // Resolve the deprecated GraphicBranchOptions.iModel / transformFromIModel attribution now that the view's iModel
     // references are accessible through the previous state's reference. The legacy fields were inherited independently:
     // a child branch could supply only transformFromIModel, inheriting the parent's iModel - so an explicit legacy
@@ -115,10 +121,16 @@ export class BranchState {
     const refViewFlags = branchIModelRef?.overrides.viewFlags;
     const baseViewFlags = refViewFlags ? prev.viewFlags.override(refViewFlags) : prev.viewFlags;
     const refHiddenLine = branchIModelRef?.isSpatial() ? branchIModelRef.overrides.hiddenLineSettings : undefined;
+
+    // Overrides supplied by the branch replace the enclosing branch's; otherwise its source reference's overrides are looked up now.
+    const ownOverrides = branch.branch.symbologyOverrides;
+    const source = ownOverrides ? undefined : branch.branch.symbologyOverridesSource;
+    const sourceOverrides = source ? resolveSymbologyOverrides?.(source) : undefined;
+    const replacesOverrides = undefined !== ownOverrides || (undefined !== sourceOverrides && sourceOverrides !== prev.symbologyOverrides);
     return new BranchState({
       viewFlags: branch.branch.getViewFlags(baseViewFlags),
       transform: prev.transform.multiplyTransformTransform(branch.localToWorldTransform),
-      symbologyOverrides: branch.branch.symbologyOverrides ?? prev.symbologyOverrides,
+      symbologyOverrides: ownOverrides ?? sourceOverrides ?? prev.symbologyOverrides,
       iModelRef: branchIModelRef ?? prev.iModelRef,
       planarClassifier: (undefined !== branch.planarClassifier && undefined !== branch.planarClassifier.texture) ? branch.planarClassifier : prev.planarClassifier,
       textureDrape: branch.textureDrape ?? prev.textureDrape,
@@ -129,7 +141,7 @@ export class BranchState {
       frustumScale: branch.frustum?.scale ?? prev.frustumScale,
       secondaryClassifiers: branch.secondaryClassifiers ?? prev.secondaryClassifiers,
       // The branch can augment the symbology overrides. If it doesn't want to, allow its parent to do so, unless this branch supplies its own symbology overrides.
-      appearanceProvider: branch.appearanceProvider ?? (branch.branch.symbologyOverrides ? undefined : prev.appearanceProvider),
+      appearanceProvider: branch.appearanceProvider ?? (replacesOverrides ? undefined : prev.appearanceProvider),
       realityModelDisplaySettings: branch.branch.realityModelDisplaySettings ?? prev.realityModelDisplaySettings,
       viewAttachmentId: branch.viewAttachmentId ?? prev.viewAttachmentId,
       inSectionDrawingAttachment: branch.inSectionDrawingAttachment ?? prev.inSectionDrawingAttachment,

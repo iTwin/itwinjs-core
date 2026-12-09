@@ -32,8 +32,7 @@ import {
 import { composeSourcePlacement } from "./RealityModelTileTree";
 import { _backingView, _getModelClip, _scheduleScriptReference } from "../../common/internal/Symbols";
 import { IModelDisplayReference, SpatialIModelDisplayReference } from "../../IModelDisplayReference";
-import { FeatureSymbology } from "../../render/FeatureSymbology";
-import { getTileSymbologyOverrides } from "../IModelDisplayReferenceImpl";
+import { getTileSymbologyOverridesSource } from "../IModelDisplayReferenceImpl";
 
 interface PrimaryTreeId {
   treeId: PrimaryTileTreeId;
@@ -210,9 +209,8 @@ class PrimaryTreeReference extends TileTreeReference {
     return this._viewFlagOverrides;
   }
 
-  protected override getSymbologyOverrides(_tree: TileTree, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-    // Only the drawing viewport's own primary can inherit its target snapshot without a scene rebuild.
-    return getTileSymbologyOverrides(this.iModelRef, context);
+  protected override getSymbologyOverridesSource(_tree: TileTree, context: SceneContext): IModelDisplayReference | undefined {
+    return getTileSymbologyOverridesSource(this.iModelRef, context);
   }
 
   protected override getAppearanceProvider(_tree: TileTree): FeatureAppearanceProvider | undefined {

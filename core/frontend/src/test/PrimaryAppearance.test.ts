@@ -17,6 +17,8 @@ import { OffScreenViewport } from "../Viewport";
 import { SpatialViewState } from "../SpatialViewState";
 import { ViewRect } from "../common/ViewRect";
 import { createPrimaryTileTreeReference } from "../internal/tile/PrimaryTileTree";
+import { Target } from "../internal/render/webgl/Target";
+import { Scene } from "../render/Scene";
 import { openBlankViewport } from "./openBlankViewport";
 import { createBlankConnection } from "./createBlankConnection";
 
@@ -103,7 +105,46 @@ describe("Primary appearance changes", () => {
       expect(overrides.getModelOverridesById("0x123")?.transparency).toBe(0.5);
   });
 
-  it("still rebuilds scenes for linked reference appearance changes", async () => {
+  for (const shadows of [false, true]) {
+    it(`${shadows ? "rebuilds the shadowed scene" : "redraws without rebuilding the scene"} for linked reference appearance changes`, async () => {
+      using vp = openBlankViewport();
+      const other = createBlankConnection();
+      try {
+        const refs = vp.iModelRefs;
+        if (!refs.isSpatial)
+          throw new Error("Expected spatial references");
+
+        vi.spyOn(vp.displayStyle, "wantShadows", "get").mockReturnValue(shadows);
+        const linked = refs.link({ iModel: other });
+        await vi.waitFor(() => expect(linked.isLoadingComplete).toBe(true));
+        const target = vp.target as Target;
+        const createScene = vi.spyOn(vp.view, "createScene");
+        for (const mutate of [
+          () => linked.invalidateSymbologyOverrides(),
+          () => linked.neverDrawnElements.add("0x123"),
+          () => linked.alwaysDrawnElements.add("0x123"),
+          () => linked.isAlwaysDrawnExclusive = true,
+          () => linked.subCategoryOverrides.set("0x321", SubCategoryOverride.fromJSON({ color: 0xff })),
+          () => linked.modelAppearanceOverrides.set("0x123", FeatureAppearance.fromJSON({ transparency: 0.5 })),
+          () => linked.viewedCategories.add("0x456"),
+        ]) {
+          vp.renderFrame();
+          const drawn = target.getSymbologyOverrides(linked);
+          createScene.mockClear();
+          mutate();
+          expect(vp.sceneValid).toBe(!shadows);
+          expect(target.getSymbologyOverrides(linked)).not.toBe(drawn);
+          expect(target.getSymbologyOverrides(linked)).toBe(linked.getSymbologyOverrides());
+          vp.renderFrame();
+          expect(createScene).toHaveBeenCalledTimes(shadows ? 1 : 0);
+        }
+      } finally {
+        other.closeSync();
+      }
+    });
+  }
+
+  it("does not recompute primary overrides for linked appearance override changes", async () => {
     using vp = openBlankViewport();
     const other = createBlankConnection();
     try {
@@ -113,22 +154,31 @@ describe("Primary appearance changes", () => {
 
       const linked = refs.link({ iModel: other });
       await vi.waitFor(() => expect(linked.isLoadingComplete).toBe(true));
+      vp.renderFrame();
+      const primary = vi.spyOn(vp.primaryIModelRef, "getSymbologyOverrides");
+      const linkedInvalidated = vi.fn();
+      linked.onSymbologyOverridesInvalidated.addListener(linkedInvalidated);
+      const changed = vi.fn();
+      vp.onViewportChanged.addListener((_vp, flags) => changed(flags.displayStyle));
       for (const mutate of [
-        () => linked.invalidateSymbologyOverrides(),
-        () => linked.neverDrawnElements.add("0x123"),
-        () => linked.alwaysDrawnElements.add("0x123"),
-        () => linked.isAlwaysDrawnExclusive = true,
+        () => linked.subCategoryOverrides.set("0x321", SubCategoryOverride.fromJSON({ color: 0xff })),
+        () => linked.modelAppearanceOverrides.set("0x123", FeatureAppearance.fromJSON({ transparency: 0.5 })),
       ]) {
-        vp.setAllValid();
+        linkedInvalidated.mockClear();
+        changed.mockClear();
         mutate();
-        expect(vp.sceneValid).toBe(false);
+        expect(linkedInvalidated).toHaveBeenCalledOnce();
+        vp.renderFrame();
+        expect(changed).toHaveBeenLastCalledWith(true);
       }
+
+      expect(primary).not.toHaveBeenCalled();
     } finally {
       other.closeSync();
     }
   });
 
-  it("inherits target overrides for primary native tiles but retains linked branch overrides", () => {
+  it("inherits target overrides for primary native tiles but looks up linked overrides when drawn", () => {
     using vp = openBlankViewport();
     const other = createBlankConnection();
     try {
@@ -140,8 +190,9 @@ describe("Primary appearance changes", () => {
       for (const ref of [refs.primary, linked]) {
         const model = new GeometricModel3dState({ id: "0x123", classFullName: "BisCore:PhysicalModel", modeledElement: { id: "0x123" } }, ref.iModel);
         const treeRef = createPrimaryTileTreeReference(ref, model);
-        const overrides = (treeRef as any).getSymbologyOverrides(undefined, new SceneContext(vp));
-        expect(overrides).toBe(ref === refs.primary ? undefined : linked.getSymbologyOverrides());
+        const context = new SceneContext(vp);
+        expect((treeRef as any).getSymbologyOverrides(undefined, context)).toBeUndefined();
+        expect((treeRef as any).getSymbologyOverridesSource(undefined, context)).toBe(ref === refs.primary ? undefined : linked);
       }
     } finally {
       other.closeSync();
@@ -167,16 +218,19 @@ describe("Primary appearance changes", () => {
     owner.neverDrawnElements.add("0x55");
     const model = new GeometricModel3dState({ id: "0x123", classFullName: "BisCore:PhysicalModel", modeledElement: { id: "0x123" } }, owner.iModel);
     const ref = createPrimaryTileTreeReference(owner, model);
-    const otherTree = createPrimaryTileTreeReference(owner, model);
+    expect((ref as any).getSymbologyOverridesSource(undefined, new SceneContext(vp))).toBe(owner);
+
+    // The target snapshots the owner's overrides once per scene, independently of the viewport's own primary.
     const provider = { addFeatureOverrides: vi.fn() };
     owner.featureOverrideProviders.add(provider);
-    const context = new SceneContext(vp);
-    const snapshot = (ref as any).getSymbologyOverrides(undefined, context) as FeatureSymbology.Overrides;
+    const target = vp.target as Target;
+    const snapshot = target.getSymbologyOverrides(owner)!;
     expect(snapshot.neverDrawn.hasId("0x55")).toBe(true);
-    expect((otherTree as any).getSymbologyOverrides(undefined, context)).toBe(snapshot);
+    expect(target.getSymbologyOverrides(owner)).toBe(snapshot);
     expect(provider.addFeatureOverrides).toHaveBeenCalledOnce();
     owner.neverDrawnElements.clear();
-    const next = (ref as any).getSymbologyOverrides(undefined, new SceneContext(vp)) as FeatureSymbology.Overrides;
+    target.changeScene(new Scene());
+    const next = target.getSymbologyOverrides(owner)!;
     expect(next.neverDrawn.hasId("0x55")).toBe(false);
     expect(provider.addFeatureOverrides).toHaveBeenCalledTimes(2);
     expect(vp.primaryIModelRef.getSymbologyOverrides().neverDrawn.hasId("0x55")).toBe(false);

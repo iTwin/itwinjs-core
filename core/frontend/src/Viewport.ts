@@ -71,7 +71,7 @@ import { GraphicType } from "./common/render/GraphicType";
 import { compareMapLayer } from "./internal/render/webgl/MapLayerParams";
 import { IModelDisplayReferences } from "./IModelDisplayReferences";
 import { IModelDisplayReference } from "./IModelDisplayReference";
-import { _attachToViewport, _detachFromViewport } from "./common/internal/Symbols";
+import { _attachToViewport, _detachFromViewport, _invalidateRenderedSymbologyOverrides } from "./common/internal/Symbols";
 
 // cSpell:Ignore rect's ovrs subcat subcats unmounting UI's
 
@@ -525,6 +525,18 @@ export abstract class Viewport implements Disposable, TileUser {
   public requestRedraw(): void {
     this._redrawPending = true;
     IModelApp.requestNextAnimation();
+  }
+
+  /** Discard the renderer's symbology overrides for a non-primary iModel reference and redraw. The renderer looks up a reference's
+   * overrides when drawing, so the scene need not be recreated.
+   * @internal
+   */
+  public [_invalidateRenderedSymbologyOverrides](source: IModelDisplayReference): void {
+    if (this.isDisposed)
+      return;
+
+    this.target.invalidateSymbologyOverrides(source);
+    this.requestRedraw();
   }
 
   private _animator?: Animator;
@@ -1396,14 +1408,12 @@ export abstract class Viewport implements Disposable, TileUser {
     // are rebound on replacement. Linked references own those objects directly, so bind them here.
     const isPrimary = ref === this.iModelRefs.primary;
 
-    // Metadata completion can change appearance without changing the selector.
+    // Metadata completion can change appearance without changing the selector. Linked references also invalidate their symbology overrides.
     const categoriesChanged = () => {
-      if (isPrimary) {
+      if (isPrimary)
         this._changeFlags.setViewedCategories();
-        this.maybeInvalidateScene();
-      } else {
-        this.invalidateScene();
-      }
+
+      this.maybeInvalidateScene();
     };
 
     removals.push(ref.onViewedCategoriesLoaded.addListener(categoriesChanged));
@@ -1420,10 +1430,11 @@ export abstract class Viewport implements Disposable, TileUser {
         if (this._movingProviderProxy)
           return; // The pending attachment snapshot will include this unchanged viewport provider.
         this._primaryOverridesUpdate = "change";
-        this.maybeInvalidateScene();
       } else {
-        this.invalidateScene();
+        this[_invalidateRenderedSymbologyOverrides](ref);
       }
+
+      this.maybeInvalidateScene();
     }));
     removals.push(ref.onModelDisplayTransformProviderChanged.addListener(invalidateScene));
     removals.push(ref.perModelCategoryVisibility.onChanged.addListener(() => this.setViewedCategoriesPerModelChanged()));
@@ -1431,19 +1442,11 @@ export abstract class Viewport implements Disposable, TileUser {
     removals.push(ref.alwaysDrawnElements.onChanged.addListener(() => this._changeFlags.setAlwaysDrawn()));
     removals.push(ref.onIsAlwaysDrawnExclusiveChanged.addListener(() => this._changeFlags.setAlwaysDrawn()));
 
-    const styleAndOverridesChanged = () => {
-      this.invalidateRenderPlan();
-      this._changeFlags.setDisplayStyle();
-      this._changeFlags.setFeatureOverrideProvider();
-      // Invalidate the owning reference's cached overrides - setFeatureOverrideProviderChanged would invalidate only the primary's,
-      // even when the changed map belongs to a linked reference.
-      ref.invalidateSymbologyOverrides();
-      this.invalidateScene();
-    };
-
     if (!isPrimary) {
-      removals.push(ref.subCategoryOverrides.onChanged.addListener(styleAndOverridesChanged));
-      removals.push(ref.modelAppearanceOverrides.onChanged.addListener(styleAndOverridesChanged));
+      // The reference invalidates its own symbology overrides when these change. Only notify viewport listeners.
+      const appearanceChanged = () => this._changeFlags.setDisplayStyle();
+      removals.push(ref.subCategoryOverrides.onChanged.addListener(appearanceChanged));
+      removals.push(ref.modelAppearanceOverrides.onChanged.addListener(appearanceChanged));
     }
 
     if (ref.isSpatial()) {

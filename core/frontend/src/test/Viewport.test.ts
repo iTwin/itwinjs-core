@@ -38,7 +38,7 @@ import { PerModelCategoryVisibility } from "../PerModelCategoryVisibility";
 import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, TileGraphicType, TileTree, TileTreeReference } from "../tile/internal";
 import { RealityDataSource } from "../RealityDataSource";
 import { GeometricModel3dState, type GeometricModelState } from "../ModelState";
-import { ExtentLimits, ViewState3d } from "../ViewState";
+import { ExtentLimits, ViewState, ViewState3d } from "../ViewState";
 import type { SpatialClassifiersState } from "../SpatialClassifiersState";
 import { computeSectionCutForIModelCoords, createPrimaryTileTreeReference } from "../internal/tile/PrimaryTileTree";
 import { computeIModelRefDisplayTransform } from "../internal/IModelDisplayReferenceImpl";
@@ -967,19 +967,20 @@ describe("Viewport", () => {
         });
 
         // A linked persistent reality model is placed, and uses the linked reference's symbology overrides.
+        const context = new SceneContext(viewport);
         const linkedReality = makeRealityRef(linkedRef);
         expectPlacement(linkedReality, true);
-        expect((linkedReality as any).getSymbologyOverrides(stubTree)).toBe(linkedRef.getSymbologyOverrides());
+        expect((linkedReality as any).getSymbologyOverridesSource(stubTree, context)).toBe(linkedRef);
 
         // The primary reference's placement is the identity; it inherits the target's overrides.
         const primaryReality = makeRealityRef(refs.primary);
         expectPlacement(primaryReality, false);
-        expect((primaryReality as any).getSymbologyOverrides(stubTree, new SceneContext(viewport))).toBeUndefined();
+        expect((primaryReality as any).getSymbologyOverridesSource(stubTree, context)).toBeUndefined();
 
         // A context reality model (owned by the display style) is not placed and inherits the viewport's overrides.
         const contextReality = makeRealityRef(viewport.view.displayStyle);
         expectPlacement(contextReality, false);
-        expect((contextReality as any).getSymbologyOverrides(stubTree)).toBeUndefined();
+        expect((contextReality as any).getSymbologyOverridesSource(stubTree, context)).toBeUndefined();
 
         // Classifier and mask tree references for linked models are placed too.
         const classifiers = { active: undefined, activeClassifier: undefined } as unknown as SpatialClassifiersState;
@@ -2136,6 +2137,93 @@ describe("Viewport", () => {
     }
   });
 
+  describe("linked references in attached views", () => {
+    const props = { model: "0x1", code: Code.createEmpty().toJSON() };
+    const viewProps = { ...props, categorySelectorId: "0x2", displayStyleId: "0x3", origin: { x: 0, y: 0 }, delta: { x: 1, y: 1 }, angle: 0 };
+    const categories = (iModel: IModelConnection) => new CategorySelectorState({ ...props, id: "0x2", classFullName: CategorySelectorState.classFullName, categories: ["0x10"] }, iModel);
+    const style = (iModel: IModelConnection) => new DisplayStyle2dState({ ...props, id: "0x3", classFullName: DisplayStyle2dState.classFullName }, iModel);
+
+    async function createSectionDrawing(model: IModelConnection): Promise<DrawingViewState> {
+      const spatial = SpatialViewState.createBlank(model, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+      spatial.turnCameraOff();
+      const drawing = new DrawingViewState({ ...viewProps, id: "0x51", classFullName: DrawingViewState.classFullName, baseModelId: "0x44" }, model, categories(model), style(model), Range3d.createNull(), { spatialView: "0x53", displaySpatialView: true });
+      vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValueOnce(spatial);
+      // eslint-disable-next-line @typescript-eslint/dot-notation -- Hydrate the section's spatial view without a backend.
+      await drawing["postload"]({ spatialViewProps: spatial.toProps() });
+      return drawing;
+    }
+
+    async function createSheet(model: IModelConnection, attached: ViewState): Promise<SheetViewState> {
+      const sheet = new SheetViewState({ ...viewProps, id: "0x52", classFullName: SheetViewState.classFullName, baseModelId: "0x45" }, model, categories(model), style(model), { ...props, classFullName: "BisCore:Sheet", width: 1, height: 1, scale: 1 }, ["0x22"]);
+      vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValue(attached);
+      // eslint-disable-next-line @typescript-eslint/dot-notation -- Supply the protected hydration response without a backend.
+      await sheet["postload"]({ sheetViewViews: [attached.toProps()], sheetViewAttachmentProps: [{
+        ...props, classFullName: "BisCore:ViewAttachment", category: "0x10", id: "0x22", view: { id: attached.id },
+        placement: { origin: { x: 0, y: 0 }, angle: 0, bbox: { low: { x: 0, y: 0 }, high: { x: 1, y: 1 } } },
+      }] });
+      return sheet;
+    }
+
+    // The attached view's graphics are drawn by the top-level viewport, whose target must look up the linked reference's new overrides.
+    async function expectRedrawnByTopLevelViewport(view: ViewState, getSpatialViewport: () => Viewport, linkedIModel: IModelConnection): Promise<void> {
+      using parent = OffScreenViewport.create({ view, viewRect: new ViewRect(0, 0, 32, 32) });
+      const refs = getSpatialViewport().iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial attachment");
+
+      const linked = refs.link({ iModel: linkedIModel });
+      await vi.waitFor(() => expect(linked.isLoadingComplete).toBe(true));
+      parent.renderFrame();
+      expect(parent.sceneValid).toBe(true);
+
+      const target = parent.target as Target;
+      const drawn = target.getSymbologyOverrides(linked);
+      linked.neverDrawnElements.add("0xa");
+      expect(parent.sceneValid).toBe(true);
+      expect(target.getSymbologyOverrides(linked)).not.toBe(drawn);
+      expect(target.getSymbologyOverrides(linked)).toBe(linked.getSymbologyOverrides());
+      refs.unlink(linked);
+    }
+
+    it("forwards a section's linked appearance changes to the drawing", async () => {
+      const model = createBlankConnection();
+      const linkedIModel = createBlankConnection();
+      try {
+        const drawing = await createSectionDrawing(model);
+        await expectRedrawnByTopLevelViewport(drawing, () => [...drawing.secondaryViewports][0], linkedIModel);
+      } finally {
+        linkedIModel.closeSync();
+        model.closeSync();
+      }
+    });
+
+    it.each([false, true])("forwards an orthographic attachment's linked appearance changes to the sheet (nested section: %s)", async (nested) => {
+      const model = createBlankConnection();
+      const linkedIModel = createBlankConnection();
+      try {
+        let attached: ViewState;
+        if (nested) {
+          attached = await createSectionDrawing(model);
+        } else {
+          const spatial = SpatialViewState.createBlank(model, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+          spatial.turnCameraOff();
+          attached = spatial;
+        }
+
+        const sheet = await createSheet(model, attached);
+        const getSpatialViewport = () => {
+          const [child] = sheet.secondaryViewports;
+          return nested ? [...child.view.secondaryViewports][0] : child;
+        };
+
+        await expectRedrawnByTopLevelViewport(sheet, getSpatialViewport, linkedIModel);
+      } finally {
+        linkedIModel.closeSync();
+        model.closeSync();
+      }
+    });
+  });
+
   it("rasterizes a warm drawing after metadata completes without a new scene selection", async () => {
     using vp = openBlankViewport();
     const props = { model: "0x1", code: Code.createEmpty().toJSON() };
@@ -2670,14 +2758,14 @@ describe("Viewport", () => {
       await vi.waitFor(() => expect(primary.isLoadingComplete).toBe(true));
       const model = new GeometricModel3dState({ id: "0x123", classFullName: "BisCore:PhysicalModel", modeledElement: { id: "0x123" } }, vp.iModel);
       const treeRef = createPrimaryTileTreeReference(primary, model);
-      const treeOverrides = (treeRef as any).getSymbologyOverrides(undefined, new SceneContext(vp)) as FeatureSymbology.Overrides | undefined;
+      const treeOverridesSource = (treeRef as any).getSymbologyOverridesSource(undefined, new SceneContext(vp)) as IModelDisplayReference | undefined;
       const points = [new Point3d(0.1, 0.1, 0.5), new Point3d(0.9, 0.1, 0.5), new Point3d(0.9, 0.9, 0.5), new Point3d(0.1, 0.9, 0.5), new Point3d(0.1, 0.1, 0.5)];
       vp.npcToWorldArray(points);
       const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, pickable: { id: "0xa" }, computeChordTolerance: () => 0 });
       builder.activateFeature(new Feature("0xa", "0x11"));
       builder.addShape(points);
       const branch = new GraphicBranch(true);
-      branch.symbologyOverrides = treeOverrides;
+      branch.symbologyOverridesSource = treeOverridesSource;
       branch.add(builder.finish());
       // Retain the tile graphic while appearance changes recreate the scene decorations.
       const graphic = IModelApp.renderSystem.createGraphicOwner(IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { iModelRef: primary }));
@@ -2707,6 +2795,47 @@ describe("Viewport", () => {
       vp.renderFrame();
       expect(readUniqueFeatures(vp).contains(new Feature("0xa", "0x11"))).toBe(true);
       expect(scene).not.toHaveBeenCalled();
+    });
+
+    it("applies linked-reference appearance changes to linked graphics without rebuilding the scene", async () => {
+      using vp = openBlankViewport();
+      const other = createBlankConnection();
+      try {
+        const refs = vp.iModelRefs;
+        if (!refs.isSpatial)
+          throw new Error("Expected spatial references");
+
+        vp.view.viewFlags = vp.view.viewFlags.override({ renderMode: RenderMode.SmoothShade, lighting: false });
+        other.subcategories.add("0x10", "0x11", new SubCategoryAppearance(), true);
+        const linked = refs.link({ iModel: other, viewedCategories: ["0x10"] });
+        await vi.waitFor(() => expect(linked.isLoadingComplete).toBe(true));
+
+        const points = [new Point3d(0.1, 0.1, 0.5), new Point3d(0.9, 0.1, 0.5), new Point3d(0.9, 0.9, 0.5), new Point3d(0.1, 0.9, 0.5), new Point3d(0.1, 0.1, 0.5)];
+        vp.npcToWorldArray(points);
+        const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, pickable: { id: "0xa" }, computeChordTolerance: () => 0 });
+        builder.activateFeature(new Feature("0xa", "0x11"));
+        builder.addShape(points);
+        const branch = new GraphicBranch(true);
+        branch.symbologyOverridesSource = linked;
+        branch.add(builder.finish());
+        const graphic = IModelApp.renderSystem.createGraphicOwner(IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { iModelRef: linked }));
+        addDecorator({ decorate: (context) => context.addDecoration(GraphicType.Scene, graphic) });
+
+        vp.renderFrame();
+        expect(readUniqueFeatures(vp).contains(new Feature("0xa", "0x11"))).toBe(true);
+
+        const scene = vi.spyOn(vp.view, "createScene");
+        linked.neverDrawnElements.add("0xa");
+        vp.renderFrame();
+        expect(readUniqueFeatures(vp).length).toBe(0);
+
+        linked.neverDrawnElements.clear();
+        vp.renderFrame();
+        expect(readUniqueFeatures(vp).contains(new Feature("0xa", "0x11"))).toBe(true);
+        expect(scene).not.toHaveBeenCalled();
+      } finally {
+        other.closeSync();
+      }
     });
 
     it("can filter out specified elements", () => {

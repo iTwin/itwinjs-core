@@ -293,6 +293,7 @@ export class RealityTileTree extends TileTree {
           graphicTypeBranches.set(tileGraphicType, targetBranch = new GraphicBranch(false));
           targetBranch.setViewFlagOverrides(args.graphics.viewFlagOverrides);
           targetBranch.symbologyOverrides = args.graphics.symbologyOverrides;
+          targetBranch.symbologyOverridesSource = args.graphics.symbologyOverridesSource;
         }
       }
 

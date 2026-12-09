@@ -66,6 +66,7 @@ import { ActiveSpatialClassifier } from "../../../SpatialClassifiersState";
 import { AnimationNodeId } from "../../../common/internal/render/AnimationNodeId";
 import { _implementationProhibited } from "../../../common/internal/Symbols";
 import { IModelDisplayReference } from "../../../IModelDisplayReference";
+import { isForeignIModelDisplayReference } from "../../ForeignIModelRef";
 
 function swapImageByte(image: ImageBuffer, i0: number, i1: number) {
   const tmp = image.data[i0];
@@ -102,6 +103,9 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private _textureDrapes?: TextureDrapeMap;
   private _worldDecorations?: WorldDecorations;
   private _currPickExclusions?: Map<IModelDisplayReference, Id64.Uint32Set>;
+  // Each reference's overrides are snapshotted when first drawn after a scene change or the reference's invalidation, so that every branch and
+  // pick in a frame agrees.
+  private readonly _sceneSymbologyOverrides = new Map<IModelDisplayReference, FeatureSymbology.Overrides>();
   public readonly pickExclusionsSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private readonly _hiliteSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private _flashedElem?: FlashedElem;
@@ -190,6 +194,24 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public get hiliteSyncTarget(): SyncTarget { return this._hiliteSyncTarget; }
 
   public getPickExclusions(iModelRef: IModelDisplayReference): Id64.Uint32Set | undefined { return this._currPickExclusions?.get(iModelRef); }
+
+  /** The symbology overrides to apply to graphics whose [GraphicBranch.symbologyOverridesSource]($frontend) is `source`, or undefined
+   * to inherit the enclosing branch's. The primary reference's overrides are those supplied by [[overrideFeatureSymbology]].
+   */
+  public getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides | undefined {
+    const root = this.uniforms.branch.stack.bottom;
+    if (source === root.iModelRef)
+      return root.symbologyOverrides;
+
+    if (isForeignIModelDisplayReference(source))
+      return undefined; // Foreign graphics are styled by the viewport.
+
+    let overrides = this._sceneSymbologyOverrides.get(source);
+    if (!overrides)
+      this._sceneSymbologyOverrides.set(source, overrides = source.getSymbologyOverrides());
+
+    return overrides;
+  }
 
   public get flashedElem(): FlashedElem | undefined { return this._flashedElem; }
   public get flashIntensity(): number { return this._flashIntensity; }
@@ -420,6 +442,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public changeScene(scene: Scene) {
+    this._sceneSymbologyOverrides.clear();
     this.graphics.changeScene(scene);
 
     this.changeTextureDrapes(scene.textureDrapes);
@@ -472,6 +495,9 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public override overrideFeatureSymbology(ovr: FeatureSymbology.Overrides): void {
     this.uniforms.branch.overrideFeatureSymbology(ovr);
+  }
+  public override invalidateSymbologyOverrides(source: IModelDisplayReference): void {
+    this._sceneSymbologyOverrides.delete(source);
   }
   public override invalidateHilites(): void {
     desync(this._hiliteSyncTarget);
@@ -575,6 +601,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public override reset(realityMapLayerChanged?: boolean, primaryIModelRef?: IModelDisplayReference): void {
     this.currentBranch.iModelRef = this.decorationsState.iModelRef = primaryIModelRef;
+    this._sceneSymbologyOverrides.clear();
     this.graphics[Symbol.dispose]();
     this._worldDecorations = dispose(this._worldDecorations);
     dispose(this.uniforms.thematic);

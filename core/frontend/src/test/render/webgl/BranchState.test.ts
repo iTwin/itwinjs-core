@@ -5,11 +5,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dispose } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
-import { EmptyLocalization, HiddenLine, RenderMode, ViewFlagOverrides } from "@itwin/core-common";
+import { EmptyLocalization, FeatureAppearanceProvider, HiddenLine, RenderMode, ViewFlagOverrides } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
 import { ViewRect } from "../../../common/ViewRect";
 import { createEmptyRenderPlan } from "../../../internal/render/RenderPlan";
+import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { GraphicBranch } from "../../../render/GraphicBranch";
+import { Scene } from "../../../render/Scene";
+import { getForeignIModelDisplayReference } from "../../../internal/ForeignIModelRef";
 import { Branch } from "../../../internal/render/webgl/Graphic";
 import { Target } from "../../../internal/render/webgl/Target";
 import { RenderPass } from "../../../internal/render/webgl/RenderFlags";
@@ -135,6 +138,67 @@ describe("BranchState", () => {
       expect(state.edgeSettings.getWeight(RenderPass.OpaqueGeneral, state.viewFlags)).toBe(5);
       target.popBranch();
 
+      refs.unlink(linkedRef);
+    } finally {
+      dispose(target);
+    }
+  });
+
+  it("resolves a branch's symbology overrides from its source reference when drawn", () => {
+    const view = SpatialViewState.createBlank(primaryIModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+    const refs = view.iModelRefs;
+    const linkedRef = refs.link({ iModel: linkedIModel });
+    const foreignRef = getForeignIModelDisplayReference(refs, secondLinkedIModel);
+
+    const target = makeTarget();
+    try {
+      target.changePrimaryIModelRef(refs.primary);
+      const rootOverrides = new FeatureSymbology.Overrides();
+      target.overrideFeatureSymbology(rootOverrides);
+
+      const provider: FeatureAppearanceProvider = { getFeatureAppearance: (ovrs, ...args) => ovrs.getAppearance(...args) };
+      const pushSourced = (source: IModelDisplayReference | undefined, overrides?: FeatureSymbology.Overrides) => {
+        const branch = new GraphicBranch();
+        branch.symbologyOverridesSource = source;
+        branch.symbologyOverrides = overrides;
+        target.pushBranch(IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { iModelRef: source ?? refs.primary }) as Branch);
+      };
+
+      target.pushBranch(IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { iModelRef: refs.primary, appearanceProvider: provider }) as Branch);
+
+      // A linked reference's overrides replace the enclosing branch's, along with its appearance provider.
+      pushSourced(linkedRef);
+      const linkedOverrides = target.currentFeatureSymbologyOverrides;
+      expect(linkedOverrides).toBe(linkedRef.getSymbologyOverrides());
+      expect(target.currentBranch.appearanceProvider).toBeUndefined();
+      target.popBranch();
+
+      // Every branch in the scene shares one snapshot until the scene changes.
+      linkedRef.invalidateSymbologyOverrides();
+      pushSourced(linkedRef);
+      expect(target.currentFeatureSymbologyOverrides).toBe(linkedOverrides);
+      target.popBranch();
+      target.changeScene(new Scene());
+      pushSourced(linkedRef);
+      expect(target.currentFeatureSymbologyOverrides).not.toBe(linkedOverrides);
+      expect(target.currentFeatureSymbologyOverrides).toBe(linkedRef.getSymbologyOverrides());
+      target.popBranch();
+
+      // The primary's overrides are the target's own; foreign graphics inherit the enclosing branch's.
+      for (const source of [refs.primary, foreignRef]) {
+        pushSourced(source);
+        expect(target.currentFeatureSymbologyOverrides).toBe(rootOverrides);
+        expect(target.currentBranch.appearanceProvider).toBe(provider);
+        target.popBranch();
+      }
+
+      // Overrides supplied by the branch itself take precedence.
+      const explicit = new FeatureSymbology.Overrides();
+      pushSourced(linkedRef, explicit);
+      expect(target.currentFeatureSymbologyOverrides).toBe(explicit);
+      target.popBranch();
+
+      target.popBranch();
       refs.unlink(linkedRef);
     } finally {
       dispose(target);

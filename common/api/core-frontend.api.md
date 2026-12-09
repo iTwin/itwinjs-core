@@ -4111,7 +4111,7 @@ export interface GetPixelDataWorldPointArgs {
 export function getQuantityTypeKey(type: QuantityTypeArg): QuantityTypeKey;
 
 // @internal
-export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined;
+export function getTileSymbologyOverridesSource(ref: IModelDisplayReference, context: SceneContext): IModelDisplayReference | undefined;
 
 // @public
 export interface GlobalAlignmentOptions {
@@ -4629,6 +4629,8 @@ export class GraphicBranch implements Disposable {
     setViewFlagOverrides(ovr: ViewFlagOverrides): void;
     setViewFlags(flags: ViewFlags): void;
     symbologyOverrides?: FeatureSymbology.Overrides;
+    // @internal
+    symbologyOverridesSource?: IModelDisplayReference;
     viewFlagOverrides: ViewFlagOverrides;
 }
 
@@ -9876,6 +9878,8 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     getTextureDrape(_id: Id64String): RenderTextureDrape | undefined;
     // @internal (undocumented)
     invalidateHilites(): void;
+    // @internal
+    invalidateSymbologyOverrides(_source: IModelDisplayReference): void;
     // @internal (undocumented)
     onBeforeRender(_viewport: Viewport, _setSceneNeedRedraw: (redraw: boolean) => void): void;
     // @internal (undocumented)
@@ -11296,6 +11300,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
         name: string;
         count: number;
     }>;
+    getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides | undefined;
     // (undocumented)
     getTextureDrape(id: Id64String): RenderTextureDrape | undefined;
     // (undocumented)
@@ -11306,6 +11311,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     get hiliteSyncTarget(): SyncTarget;
     // (undocumented)
     invalidateHilites(): void;
+    // (undocumented)
+    invalidateSymbologyOverrides(source: IModelDisplayReference): void;
     // (undocumented)
     get is2d(): boolean;
     // (undocumented)
@@ -12000,6 +12007,8 @@ export interface TileDrawArgParams {
     now: BeTimePoint;
     parentsAndChildrenExclusive: boolean;
     symbologyOverrides: FeatureSymbology.Overrides | undefined;
+    // @internal
+    symbologyOverridesSource?: IModelDisplayReference;
     tree: TileTree;
     viewFlagOverrides: ViewFlagOverrides;
 }
@@ -12429,6 +12438,8 @@ export abstract class TileTreeReference {
     // @alpha
     getMapFeatureInfo(_hit: HitDetail, _options?: MapFeatureInfoOptions): Promise<MapLayerFeatureInfo[] | undefined>;
     protected getSymbologyOverrides(_tree: TileTree, _context?: SceneContext): FeatureSymbology.Overrides | undefined;
+    // @internal
+    protected getSymbologyOverridesSource(_tree: TileTree, _context: SceneContext): IModelDisplayReference | undefined;
     // @internal (undocumented)
     getTerrainHeight(_terrainHeights: Range1d): void;
     getToolTip(_hit: HitDetail): Promise<HTMLElement | string | undefined>;
@@ -13998,6 +14009,8 @@ export abstract class ViewManip extends ViewTool {
 
 // @public
 export abstract class Viewport implements Disposable, TileUser {
+    // @internal
+    [_invalidateRenderedSymbologyOverrides](source: IModelDisplayReference): void;
     // (undocumented)
     [Symbol.dispose](): void;
     // @internal

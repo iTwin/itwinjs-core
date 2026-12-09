@@ -12,7 +12,6 @@ import { SubCategoryAppearance, SubCategoryOverride } from "@itwin/core-common";
 import { Transform } from "@itwin/core-geometry";
 import type { ViewState } from "../ViewState";
 import type { SceneContext } from "../ViewContext";
-import type { FeatureSymbology } from "../render/FeatureSymbology";
 import { _backingView } from "../common/internal/Symbols";
 import { modelLoadRequests, retireModelRequests } from "./ModelLoadRequests";
 
@@ -181,27 +180,13 @@ export function getSubCategoryAppearance(ref: IModelDisplayReference, id: Id64St
   return ovr?.override(app) ?? app;
 }
 
-// Scene selection fixes one snapshot per external primary, not one snapshot per tile tree or across frames.
-const externalPrimarySnapshots = new WeakMap<SceneContext, Map<IModelDisplayReference, FeatureSymbology.Overrides>>();
-
-/** Overrides to install on a tile branch, or undefined to inherit the drawing viewport's primary snapshot.
+/** The reference whose symbology overrides the renderer applies to a tile tree's graphics, or undefined to inherit the overrides of
+ * the enclosing branch. The viewport producing the scene supplies its own primary's overrides to its target - or, for a section
+ * attachment, to the branch enclosing the attachment's scene.
  * @internal
  */
-export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-  if (ref === context?.viewport.primaryIModelRef)
-    return undefined;
-  if (!context || ref !== ref.parent.primary)
-    return ref.getSymbologyOverrides(); // Linked references already maintain their own snapshots.
-
-  let snapshots = externalPrimarySnapshots.get(context);
-  if (!snapshots)
-    externalPrimarySnapshots.set(context, snapshots = new Map());
-
-  let overrides = snapshots.get(ref);
-  if (!overrides)
-    snapshots.set(ref, overrides = ref.getSymbologyOverrides());
-
-  return overrides;
+export function getTileSymbologyOverridesSource(ref: IModelDisplayReference, context: SceneContext): IModelDisplayReference | undefined {
+  return ref === context.viewport.primaryIModelRef ? undefined : ref;
 }
 
 const unlinked = new WeakSet<IModelDisplayReference>();

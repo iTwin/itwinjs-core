@@ -50,6 +50,10 @@ export interface TileDrawArgParams {
   parentsAndChildrenExclusive: boolean;
   /** Symbology overrides to apply to the tiles. */
   symbologyOverrides: FeatureSymbology.Overrides | undefined;
+  /** See [[GraphicBranch.symbologyOverridesSource]].
+   * @internal
+   */
+  symbologyOverridesSource?: IModelDisplayReference;
   /** Optionally customizes the view's symbology overrides for the tiles. */
   appearanceProvider?: FeatureAppearanceProvider;
   /** Optionally overrides the view's hidden line settings. */
@@ -282,6 +286,7 @@ export class TileDrawArgs {
 
     this.graphics.setViewFlagOverrides(viewFlagOverrides);
     this.graphics.symbologyOverrides = symbologyOverrides;
+    this.graphics.symbologyOverridesSource = params.symbologyOverridesSource;
     this.graphics.animationId = tree.modelId;
 
     this.viewingSpace = context.viewingSpace;
