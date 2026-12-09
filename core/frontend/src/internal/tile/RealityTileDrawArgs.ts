@@ -17,7 +17,7 @@ export class RealityTileDrawArgs extends TileDrawArgs {
   public override get secondaryClassifiers() { return this._secondaryClassifiers;}
 
   public constructor(args: TileDrawArgs, worldToViewMap: Map4d, frustumPlanes: FrustumPlanes, public maxSelectionCount?: number, private _secondaryClassifiers?: Map<number, RenderPlanarClassifier>) {
-    super({ ...args, viewFlagOverrides: args.viewFlagOverrides, symbologyOverrides: args.symbologyOverrides, symbologyOverridesSource: args.graphics.symbologyOverridesSource, parentsAndChildrenExclusive: false });
+    super({ ...args, viewFlagOverrides: args.viewFlagOverrides, symbologyOverrides: args.symbologyOverrides, symbologyOverridesSource: args.symbologyOverridesSource, parentsAndChildrenExclusive: false });
 
     this._worldToViewMap = worldToViewMap;
     this._frustumPlanes = frustumPlanes;

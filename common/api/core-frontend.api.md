@@ -12074,6 +12074,8 @@ export class TileDrawArgs {
     // (undocumented)
     get shouldCollectClassifierGraphics(): boolean;
     get symbologyOverrides(): FeatureSymbology.Overrides | undefined;
+    // @internal
+    get symbologyOverridesSource(): IModelDisplayReference | undefined;
     get tileSizeModifier(): number;
     // @internal
     readonly touchedTiles: Set<Tile>;

@@ -35,7 +35,7 @@ import { FeatureSymbology } from "../render/FeatureSymbology";
 import { Decorator } from "../ViewManager";
 import { CanvasDecoration, DecorationsCache } from "../core-frontend";
 import { PerModelCategoryVisibility } from "../PerModelCategoryVisibility";
-import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, TileGraphicType, TileTree, TileTreeReference } from "../tile/internal";
+import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, TileDrawArgs, TileGraphicType, TileTree, TileTreeReference } from "../tile/internal";
 import { RealityDataSource } from "../RealityDataSource";
 import { GeometricModel3dState, type GeometricModelState } from "../ModelState";
 import { ExtentLimits, ViewState, ViewState3d } from "../ViewState";
@@ -1257,6 +1257,47 @@ describe("Viewport", () => {
         expect(collectedBranch.iModelRef).toBeDefined();
         expect(collectedBranch.iModelRef!.iModel).toBe(vp.iModel);
       });
+    });
+
+    it("preserves the symbology overrides source when copying draw args", async () => {
+      const linkedIModel = createBlankConnection();
+      try {
+        await testBlankViewportAsync(async (vp) => {
+          const refs = vp.iModelRefs;
+          if (!refs.isSpatial)
+            throw new Error("Expected a spatial viewport");
+
+          const linkedRef = refs.link({ iModel: linkedIModel });
+          const makeGraphic = () => {
+            const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+            builder.addPointString([new Point3d(0, 0, 0)]);
+            return builder.finish();
+          };
+
+          const ref = TileTreeReference.createFromRenderGraphic({ iModel: vp.iModel, graphic: makeGraphic(), modelId: vp.iModel.transientIds.getNext() });
+          await ref.treeOwner.loadTree();
+          const context = new SceneContext(vp);
+          const args = ref.createDrawArgs(context)!;
+          args.graphics.symbologyOverridesSource = linkedRef;
+
+          // Solar shadow map draw args copy the scene's draw args through the TileDrawArgs constructor.
+          expect(new TileDrawArgs(args).graphics.symbologyOverridesSource).toBe(linkedRef);
+
+          // Graphics collected for planar clip masks, drapes, and classifiers must retain the linked reference's overrides.
+          const collected: RenderGraphic[] = [];
+          const sourceRef = { createDrawArgs: () => args } as unknown as TileTreeReference;
+          const collectorArgs = GraphicsCollectorDrawArgs.create(context, { addGraphic: (graphic: RenderGraphic) => collected.push(graphic) }, sourceRef,
+            FrustumPlanes.fromFrustum(vp.getFrustum()), vp.viewingSpace.worldToViewMap)!;
+          collectorArgs.graphics.add(makeGraphic());
+          collectorArgs.drawGraphics();
+          expect(collected.length).toBe(1);
+          expect((collected[0] as Branch).branch.symbologyOverridesSource).toBe(linkedRef);
+
+          refs.unlink(linkedRef);
+        });
+      } finally {
+        linkedIModel.closeSync();
+      }
     });
   });
 

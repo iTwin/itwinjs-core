@@ -123,6 +123,10 @@ export class TileDrawArgs {
   public get viewFlagOverrides(): ViewFlagOverrides { return this.graphics.viewFlagOverrides; }
   /** If defined, replaces the view's own symbology overrides when drawing the tiles. */
   public get symbologyOverrides(): FeatureSymbology.Overrides | undefined { return this.graphics.symbologyOverrides; }
+  /** See [[GraphicBranch.symbologyOverridesSource]]. Forwarded by subclasses that copy draw args via their constructor.
+   * @internal
+   */
+  public get symbologyOverridesSource(): IModelDisplayReference | undefined { return this.graphics.symbologyOverridesSource; }
   /** If defined, tiles will be culled if they do not intersect this clip. */
   public intersectionClip?: ClipVector;
   /** If defined, a bounding range in tile tree coordinates outside of which tiles should not be selected. */
