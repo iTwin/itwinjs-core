@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Add optional TileAdmin.Props.imdlWorkerUrl to configure the URL of the iMdl tile parser web worker script.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "47185728+jjbeckman13@users.noreply.github.com"
+}

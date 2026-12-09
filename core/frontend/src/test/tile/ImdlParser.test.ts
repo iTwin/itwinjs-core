@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RenderSchedule as RS, TileReadStatus } from "@itwin/core-common";
 import { ImdlTimeline } from "../../common/imdl/ParseImdlDocument";
 import { acquireImdlParser, ImdlParser } from "../../tile/internal";
@@ -486,6 +486,61 @@ describe("ImdlParser", () => {
       for (let i = 0; i < firstVertexBuffer.length; i++) {
         expect(firstVertexBuffer[i]).toEqual(expectedVertices[i]);
       }
+    }
+  });
+});
+
+describe("ImdlParser worker URL", () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (IModelApp.initialized)
+      await IModelApp.shutdown();
+  });
+
+  function spyOnWorker() {
+    return vi.spyOn(globalThis, "Worker").mockImplementation(function () {
+      return {
+        postMessage: vi.fn(),
+        terminate: vi.fn(),
+        onmessage: null,
+      } as unknown as Worker;
+    });
+  }
+
+  it("uses TileAdmin.Props.imdlWorkerUrl for default and timeline parsers", async () => {
+    const customUrl = "/assets/parse-imdl-worker.abc123.js";
+    await IModelApp.startup({ publicPath: "/custom-public/", tileAdmin: { imdlWorkerUrl: customUrl } });
+    const workerSpy = spyOnWorker();
+
+    const defaultParser = acquireImdlParser({});
+    expect(workerSpy).toHaveBeenCalledWith(customUrl);
+    defaultParser.release();
+
+    workerSpy.mockClear();
+    const timelineParser = acquireImdlParser({ timeline: RS.ModelTimeline.fromJSON({ modelId: "0x1", elementTimelines: [] }) });
+    expect(workerSpy).toHaveBeenCalledWith(customUrl);
+    timelineParser.release();
+  });
+
+  it("falls back to publicPath when imdlWorkerUrl is omitted or empty", async () => {
+    for (const tileAdmin of [undefined, {}, { imdlWorkerUrl: "" }]) {
+      const publicPath = tileAdmin === undefined ? "/fallback-1/" : tileAdmin.imdlWorkerUrl === "" ? "/fallback-3/" : "/fallback-2/";
+      const expectedUrl = `${publicPath}scripts/parse-imdl-worker.js`;
+
+      await IModelApp.startup({ publicPath, tileAdmin });
+      const workerSpy = spyOnWorker();
+
+      const defaultParser = acquireImdlParser({});
+      expect(workerSpy).toHaveBeenCalledWith(expectedUrl);
+      defaultParser.release();
+
+      workerSpy.mockClear();
+      const timelineParser = acquireImdlParser({ timeline: RS.ModelTimeline.fromJSON({ modelId: "0x1", elementTimelines: [] }) });
+      expect(workerSpy).toHaveBeenCalledWith(expectedUrl);
+      timelineParser.release();
+
+      workerSpy.mockRestore();
+      await IModelApp.shutdown();
     }
   });
 });
