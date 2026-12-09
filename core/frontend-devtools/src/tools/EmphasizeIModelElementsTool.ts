@@ -253,7 +253,7 @@ export class ClearIsolatedIModelElementsTool extends EmphasizeIModelElementsTool
   protected execute(vp: ScreenViewport): void {
     isolationByViewport.delete(vp);
     for (const ref of vp.iModelRefs)
-      EmphasizeIModelElements.get(ref)?.clearIsolatedElements();
+      EmphasizeIModelElements.getOrCreate(ref).clearIsolatedElements();
   }
 }
 
