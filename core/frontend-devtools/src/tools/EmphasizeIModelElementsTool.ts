@@ -91,7 +91,7 @@ function updateDefaultAppearances(state: EmphasisState): void {
 function getSelectedIds(vp: Viewport): Map<IModelConnection, Id64Set> {
   const idsByIModel = new Map<IModelConnection, Id64Set>();
   for (const ref of vp.iModelRefs) {
-    if (!idsByIModel.has(ref.iModel) && ref.iModel.selectionSet.isActive)
+    if (!idsByIModel.has(ref.iModel) && ref.iModel.selectionSet.elements.size > 0)
       idsByIModel.set(ref.iModel, new Set(ref.iModel.selectionSet.elements));
   }
 
