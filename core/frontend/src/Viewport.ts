@@ -536,6 +536,7 @@ export abstract class Viewport implements Disposable, TileUser {
       return;
 
     this.target.invalidateSymbologyOverrides(source);
+    this.onSceneVisibilityChanged();
     this.requestRedraw();
   }
 
