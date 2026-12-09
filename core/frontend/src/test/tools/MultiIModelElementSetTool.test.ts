@@ -235,6 +235,17 @@ describe("MultiIModelElementSetTool", () => {
     expect(await tool.buildHit(hit(vp.primaryIModelRef))).toBe(false);
   });
 
+  it("rejects hits in a view with a different primary iModel", async () => {
+    using other = openBlankViewport();
+    const refs = other.iModelRefs;
+    if (!refs.isSpatial)
+      throw new Error("Expected spatial references.");
+
+    const otherLinked = refs.link({ iModel: vp.iModel });
+    tool.linked = true;
+    expect(await tool.filterHit(hit(otherLinked, "0x1", other))).toBe(LocateFilterStatus.Reject);
+  });
+
   it("recognizes linked hits through references from different views as the same element", async () => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
@@ -254,7 +265,10 @@ describe("MultiIModelElementSetTool", () => {
 
     using unrelated = openBlankViewport();
     const otherUnrelated = otherRefs.link({ iModel: unrelated.iModel });
+    expect(await tool.filterHit(hit(otherUnrelated, "0x2", other))).toBe(LocateFilterStatus.Accept);
+    tool.linked = false;
     expect(await tool.filterHit(hit(otherUnrelated, "0x2", other))).toBe(LocateFilterStatus.Reject);
+    tool.linked = true;
     vi.spyOn(tool, "isControlDown", "get").mockReturnValue(true);
     expect(await tool.buildHit(hit(linked))).toBe(true);
     expect(tool.testAgenda.isEmpty).toBe(true);
@@ -717,9 +731,14 @@ describe("MultiIModelElementSetTool", () => {
         feature: { iModelRef: otherLinked, elementId: "0x1", modelId: "0x4", subCategoryId: "0x3", geometryClass: GeometryClass.Primary },
       }) : new Pixel.Data() });
     });
+    const otherHit = hit(otherLinked, "0x1", other);
+    expect(await tool.filterHit(otherHit)).toBe(LocateFilterStatus.Accept);
     expect(await tool.buildDrag(other)).toBe(true);
     expect(tool.testAgenda.getEntries()).toEqual([entry("0x1", otherLinked)]);
-    tool.testAgenda.clear();
+    vi.spyOn(tool, "isControlDown", "get").mockReturnValue(true);
+    expect(await tool.filterHit(otherHit)).toBe(LocateFilterStatus.Accept);
+    expect(await tool.buildHit(otherHit)).toBe(true);
+    expect(tool.testAgenda.isEmpty).toBe(true);
   });
 
   it.each(["pixels", "override"])("accepts foreign drag candidates from supported connections via %s", async (source) => {

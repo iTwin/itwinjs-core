@@ -25,8 +25,8 @@ import { IModelConnection } from "../IModelConnection";
 
 /** An element-set tool that can opt in to selecting elements through linked iModel references.
  * By default only the target view's primary iModel is used, preserving the unqualified Id path. Override
- * [[allowExternalIModels]] to opt in to linked references. Elements can be identified in other views when
- * their iModels are also displayed in the target view. Reference transforms are relative to their parent views.
+ * [[allowExternalIModels]] to opt in to linked references. Elements can be identified in other views with the
+ * same primary iModel, including their linked iModels. Reference transforms are relative to their parent views.
  *
  * A selection set is associated with an iModel, not a display reference. Preselected linked elements are attributed to
  * the corresponding references in the target view. Subclasses are responsible for handling view changes and
@@ -126,7 +126,11 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
-    if (![...this.selectionIModels].includes(hit.iModel))
+    if (hit.viewport.iModel !== (this._agenda?.iModel ?? this.iModel))
+      return LocateFilterStatus.Reject;
+
+    const iModels = this.allowExternalIModels ? hit.viewport.iModelRefs.iModels : [hit.viewport.iModel];
+    if (![...iModels].includes(hit.iModel))
       return LocateFilterStatus.Reject;
 
     if (this._agenda?.has(hit.sourceId, hit.iModel)) {
