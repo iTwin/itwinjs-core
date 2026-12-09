@@ -13,7 +13,7 @@ import { IModelNative, loadNativePlatform } from "./internal/NativePlatform";
 import * as os from "node:os";
 import { NativeLibrary } from "@bentley/imodeljs-native";
 import { AccessToken, assert, BeEvent, BentleyStatus, DbResult, Guid, GuidString, IModelStatus, Logger, Mutable, ProcessDetector } from "@itwin/core-bentley";
-import { AuthorizationClient, IModelError, ITwinSettingsError, LocalDirName, SessionProps } from "@itwin/core-common";
+import { AuthorizationClient, IModelError, LocalDirName, SessionProps } from "@itwin/core-common";
 import { AzureServerStorage, AzureServerStorageConfig, BlobServiceClientWrapper } from "@itwin/object-storage-azure";
 import { BlobServiceClient, StorageSharedKeyCredential } from "@azure/storage-blob";
 import type { ServerStorage } from "@itwin/object-storage-core";
@@ -34,13 +34,12 @@ import { IModelTileRpcImpl } from "./rpc-impl/IModelTileRpcImpl";
 import { SnapshotIModelRpcImpl } from "./rpc-impl/SnapshotIModelRpcImpl";
 import { initializeRpcBackend } from "./RpcBackend";
 import { TileStorage } from "./TileStorage";
-import { type Setting, SettingsContainer, SettingsDictionary, SettingsPriority } from "./workspace/Settings";
-import { settingsWorkspaceDbName } from "./workspace/SettingsDb";
-import { SettingsContainers, SettingsEditor } from "./workspace/SettingsEditor";
+import { SettingsContainer, SettingsPriority } from "./workspace/Settings";
+import { WorkspaceEditor } from "./workspace/WorkspaceEditor";
 import { SettingsSchemas } from "./workspace/SettingsSchemas";
-import { Workspace, WorkspaceDbLoadError, WorkspaceDbSettingsProps, WorkspaceOpts } from "./workspace/Workspace";
+import { GetITwinWorkspaceArgs, OwnedWorkspace, Workspace, WorkspaceDbLoadError, WorkspaceDbSettingsProps, WorkspaceOpts } from "./workspace/Workspace";
 import { join, normalize as normalizeDir } from "path";
-import { constructWorkspace, OwnedWorkspace, throwWorkspaceDbLoadErrors } from "./internal/workspace/WorkspaceImpl";
+import { constructWorkspace, getScopeWorkspace, ScopeWorkspaceSettings, throwWorkspaceDbLoadErrors } from "./internal/workspace/WorkspaceImpl";
 import { SettingsImpl } from "./internal/workspace/SettingsImpl";
 import { constructSettingsSchemas } from "./internal/workspace/SettingsSchemasImpl";
 import { _getHubAccess, _hubAccess, _setHubAccess } from "./internal/Symbols";
@@ -345,23 +344,6 @@ class ApplicationSettings extends SettingsImpl {
   }
 }
 
-/**
- * Settings for an iTwin. May only include settings priority for iTwin and organization.
- */
-class ITwinWorkspaceSettings extends SettingsImpl {
-  protected override verifyPriority(priority: SettingsPriority) {
-    if (priority <= SettingsPriority.application)
-      ITwinSettingsError.throwError("invalid-priority", { message: `Settings with priority ${priority} cannot be added to an iTwin workspace.` });
-    if (priority > SettingsPriority.iTwin)
-      ITwinSettingsError.throwError("invalid-priority", { message: `Settings with priority ${priority} cannot be added to an iTwin workspace.` });
-  }
-
-  public override * getSettingEntries<T extends Setting>(name: string): Iterable<{ value: T, dictionary: SettingsDictionary }> {
-    yield* super.getSettingEntries(name);
-    yield* IModelHost.appWorkspace.settings.getSettingEntries(name);
-  }
-}
-
 const definedInStartup = <T>(obj: T | undefined): T => {
   if (obj === undefined)
     throw new Error("IModelHost.startup must be called first");
@@ -448,42 +430,44 @@ export class IModelHost {
    */
   public static get appWorkspace(): Workspace { return definedInStartup(this._appWorkspace); }
 
-  /** Obtain the [[Workspace]] for an iTwin by discovering its settings containers.
-   * Named dictionary resources from the account iTwin container are loaded at [[SettingsPriority.organization]];
-   * resources from the requested iTwin's container (when different from the account iTwin) are loaded at
-   * [[SettingsPriority.iTwin]].
-   * @note This method requires an internet connection to discover the containers.
-   * To use an iTwin workspace offline, use the overload that accepts [[WorkspaceDbSettingsProps]].
-   * @note The returned workspace is caller-owned. Call `close` when finished.
+  /** Obtain the [[Workspace]] for an iTwin (and optionally an iModel in it) by discovering its settings containers.
+   * Loads the latest published settings for the organization (account iTwin) at [[SettingsPriority.organization]],
+   * the iTwin at [[SettingsPriority.iTwin]], and (when `args.iModelId` is supplied) the iModel at [[SettingsPriority.iModel]].
+   * Unset values fall back to [[IModelHost.appWorkspace]].
+   * @note Requires [[IModelHost.authorizationClient]] and [[BlobContainer.service]] to be configured.
+   * @note The caller owns the returned workspace and must call `close` (or use `using`) when finished.
+   * @beta
+   */
+  public static async getITwinWorkspace(args: GetITwinWorkspaceArgs): Promise<OwnedWorkspace>;
+  /** Obtain the [[Workspace]] for an iTwin. Shorthand for `getITwinWorkspace({ iTwinId })`.
+   * @note The caller owns the returned workspace and must call `close` (or use `using`) when finished.
    * @beta
    */
   public static async getITwinWorkspace(iTwinId: GuidString): Promise<OwnedWorkspace>;
-  /** Obtain the [[Workspace]] for an iTwin.
+  /** Obtain the [[Workspace]] for an iTwin from explicit container properties.
    * The supplied [[WorkspaceDbSettingsProps]] are passed directly to [[Workspace.loadSettingsDictionary]].
-    * @note You can derive these from the `settingsSources` property on a previously returned workspace.
-    * @note The returned workspace is caller-owned. Call `close` when finished.
+   * @note The caller owns the returned workspace and must call `close` (or use `using`) when finished.
+   * @deprecated in 5.17.0. Use `getITwinWorkspace({ iTwinId, iModelId })` (configure a persistent cache on [[BlobContainer.service]] for offline use),
+   * or [[Workspace.getWorkspaceDb]] to inspect a specific historical version.
    * @beta
    */
   public static async getITwinWorkspace(props: WorkspaceDbSettingsProps | WorkspaceDbSettingsProps[]): Promise<OwnedWorkspace>;
   /** @internal */
-  public static async getITwinWorkspace(args: GuidString | WorkspaceDbSettingsProps | WorkspaceDbSettingsProps[]): Promise<OwnedWorkspace> {
-    const isITwinId = typeof args === "string";
-    const workspace = constructWorkspace(new ITwinWorkspaceSettings());
+  public static async getITwinWorkspace(args: GetITwinWorkspaceArgs | GuidString | WorkspaceDbSettingsProps | WorkspaceDbSettingsProps[]): Promise<OwnedWorkspace> {
+    if (typeof args === "string")
+      return getScopeWorkspace({ iTwinId: args });
+    if (!Array.isArray(args) && "iTwinId" in args)
+      return getScopeWorkspace(args);
 
+    const workspace = constructWorkspace(new ScopeWorkspaceSettings());
     try {
-      const settingsSources = isITwinId ? await SettingsContainers.getITwinSettingsSources(args) : args;
-      if (undefined === settingsSources)
-        return workspace;
-
-      workspace.settingsSources = settingsSources;
+      workspace.settingsSources = args;
 
       const problems: WorkspaceDbLoadError[] = [];
-      await workspace.loadSettingsDictionary(settingsSources, problems);
+      await workspace.loadSettingsDictionary(args, problems);
 
-      if (problems.length > 0) {
-        const label = isITwinId ? `iTwin '${args}'` : "the supplied settings workspace db properties";
-        throwWorkspaceDbLoadErrors(`attempting to load workspace settings for ${label}`, problems);
-      }
+      if (problems.length > 0)
+        throwWorkspaceDbLoadErrors("attempting to load workspace settings for the supplied settings workspace db properties", problems);
 
       return workspace;
     } catch (error) {
@@ -492,46 +476,33 @@ export class IModelHost {
     }
   }
 
-  /** Save a named [[SettingsDictionary]] to the iTwin's settings container.
-   * If no iTwin settings container exists for `iTwinId`, one is created.
-   * The dictionary is stored as a named resource in the container's default [[WorkspaceDb]], where `name` is used as the resource name.
-   * @param iTwinId The iTwin whose settings container should be updated.
-   * @param name The name of the dictionary, used as the resource name in the [[WorkspaceDb]].
+  /** Save a named [[SettingsDictionary]] to the iTwin's settings container and publish a new version.
+   * If no iTwin settings container exists for `iTwinId`, this method creates one.
+   * It stores the dictionary as a named resource in the container's default [[WorkspaceDb]], using `name` as the resource name.
+   * It writes the change to a draft (a prerelease), then publishes the draft as an immutable version: `1.0.0`, then patch versions.
+   * Readers see the new version the next time they load the iTwin's settings.
+   * Saving an unchanged dictionary writes and publishes nothing unless an unpublished prerelease draft already exists in the container (in which case it publishes that draft).
+   * @param iTwinId The iTwin whose settings container to update.
+   * @param name The dictionary name (resource name in the [[WorkspaceDb]]).
    * @param settings The settings key-value pairs to store.
-   * @note uses [[IModelHost.userMoniker]] as the user name for acquiring the write lock on the settings container.
+   * @note Uses [[IModelHost.userMoniker]] as the user name for the settings container's write lock.
+   * @deprecated in 5.17.0. Use [[WorkspaceEditor.saveSettingDictionary]] with `{ iTwinId, name, settings }`.
    * @beta
    */
   public static async saveSettingDictionary(iTwinId: GuidString, name: string, settings: SettingsContainer): Promise<void> {
-    const { editor, container } = await SettingsEditor.constructForITwin(iTwinId);
-    try {
-      await container.withEditableDb(this.userMoniker, (db) => {
-        db.updateSettingsResource(settings, name);
-      }, { dbName: settingsWorkspaceDbName });
-    } finally {
-      editor.close();
-    }
+    return WorkspaceEditor.saveSettingDictionary({ iTwinId, name, settings });
   }
 
-  /** Delete a named [[SettingsDictionary]] from the iTwin's settings container.
-   * If no iTwin settings container exists, this method does nothing.
+  /** Delete a named [[SettingsDictionary]] from the iTwin's settings container, and publish the result as a new version.
+   * If no iTwin settings container exists, this method does nothing. If it has no dictionary named `name`, this method writes and publishes nothing unless an unpublished prerelease draft already exists in the container (in which case it publishes that draft).
    * @param iTwinId The iTwin whose settings container should be updated.
    * @param name The name of the dictionary (resource name) to delete.
    * @note uses [[IModelHost.userMoniker]] as the user name for acquiring the write lock on the settings container.
+   * @deprecated in 5.17.0. Use [[WorkspaceEditor.deleteSettingDictionary]] with `{ iTwinId, name }`.
    * @beta
    */
   public static async deleteSettingDictionary(iTwinId: GuidString, name: string): Promise<void> {
-    const settingsEditor = await SettingsEditor.getForITwin(iTwinId);
-    if (undefined === settingsEditor)
-      return;
-
-    const { editor, container } = settingsEditor;
-    try {
-      await container.withEditableDb(this.userMoniker, (db) => {
-        db.removeString(name);
-      }, { dbName: settingsWorkspaceDbName });
-    } finally {
-      editor.close();
-    }
+    return WorkspaceEditor.deleteSettingDictionary({ iTwinId, name });
   }
 
   /** The registry of schemas describing the [[Setting]]s for the application session.

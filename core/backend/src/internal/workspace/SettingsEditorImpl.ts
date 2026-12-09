@@ -6,21 +6,26 @@
  * @module Workspace
  */
 
+import * as semver from "semver";
 import { ITwinSettingsError } from "@itwin/core-common";
-import { GuidString } from "@itwin/core-bentley";
+import { CloudSqlite } from "../../CloudSqlite";
 import { IModelHost } from "../../IModelHost";
 import { settingsWorkspaceDbName } from "../../workspace/SettingsDb";
-import { SettingsContainers } from "../../workspace/SettingsEditor";
+import { SettingsContainers, SettingsEditor } from "../../workspace/SettingsEditor";
 import { BlobContainer } from "../../BlobContainerService";
 import { constructWorkspaceEditor } from "./WorkspaceImpl";
-import { EditableWorkspaceContainer, WorkspaceEditor } from "../../workspace/WorkspaceEditor";
+import { EditableWorkspaceContainer, EditableWorkspaceDb, WorkspaceEditor } from "../../workspace/WorkspaceEditor";
+import { SettingsScope } from "../../workspace/Workspace";
+import { Setting, SettingsContainer } from "../../workspace/Settings";
 
-/** Obtain a [[WorkspaceEditor]] targeting the single existing settings container for a given iTwin.
- * Returns `undefined` if no container exists. Throws if multiple containers are found.
+/** Obtain a [[WorkspaceEditor]] for the single existing settings container of an iTwin, or of an iModel when you supply `scope.iModelId`.
+ * Returns `undefined` if no container exists. Throws if the query finds multiple containers.
  * @internal
  */
-export async function getSettingsEditorForITwin(iTwinId: GuidString): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer } | undefined> {
-  const containerId = await SettingsContainers.getITwinContainerId(iTwinId);
+export async function getSettingsEditor(scope: SettingsScope): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer } | undefined> {
+  const containerId = undefined === scope.iModelId
+    ? await SettingsContainers.getITwinContainerId(scope.iTwinId)
+    : await SettingsContainers.getIModelContainerId(scope.iTwinId, scope.iModelId);
   if (undefined === containerId)
     return undefined;
 
@@ -29,7 +34,7 @@ export async function getSettingsEditorForITwin(iTwinId: GuidString): Promise<{ 
     const userToken = await IModelHost.getAccessToken();
     const tokenProps = await BlobContainer.service?.requestToken({ accessLevel: "write", containerId, userToken });
     if (!tokenProps)
-      ITwinSettingsError.throwError("failed-to-obtain-container-token", { message: `Failed to obtain access token for iTwin settings container '${containerId}'.`, iTwinId });
+      ITwinSettingsError.throwError("failed-to-obtain-container-token", { message: `Failed to obtain access token for settings container '${containerId}'.`, iTwinId: scope.iTwinId });
 
     const container = editor.getContainer({
       accessToken: tokenProps.token,
@@ -46,31 +51,174 @@ export async function getSettingsEditorForITwin(iTwinId: GuidString): Promise<{ 
   }
 }
 
-/** Construct a [[WorkspaceEditor]] targeting the single settings container for a given iTwin.
- * If no container exists, one is created with default metadata. Throws if multiple containers are found.
+/** Construct a [[WorkspaceEditor]] for the single settings container of an iTwin, or of an iModel when you supply `scope.iModelId`.
+ * Creates the container with default metadata if none exists. Throws if the query finds multiple containers.
  * @internal
  */
-export async function constructSettingsEditorForITwin(iTwinId: GuidString): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer }> {
-  const existing = await getSettingsEditorForITwin(iTwinId);
+export async function constructSettingsEditor(scope: SettingsScope): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer }> {
+  const existing = await getSettingsEditor(scope);
   if (existing)
     return existing;
 
+  const owner = undefined === scope.iModelId ? `iTwin ${scope.iTwinId}` : `iModel ${scope.iModelId}`;
   const editor = constructWorkspaceEditor();
   try {
     const container = await editor.createNewCloudContainer({
-      scope: { iTwinId },
+      scope: { iTwinId: scope.iTwinId, iModelId: scope.iModelId },
       metadata: {
-        label: "iTwin settings",
-        description: `Default settings container for iTwin ${iTwinId}`,
+        label: undefined === scope.iModelId ? "iTwin settings" : "iModel settings",
+        description: `Default settings container for ${owner}`,
       },
-      containerType: "settings",
+      containerType: SettingsEditor.containerType,
       dbName: settingsWorkspaceDbName,
-      manifest: { workspaceName: `iTwin ${iTwinId} settings` },
+      manifest: { workspaceName: `${owner} settings` },
     });
 
     return { editor, container };
   } catch (error) {
     editor.close();
     throw error;
+  }
+}
+
+function validateVersionType(versionType: unknown): asserts versionType is "patch" | "minor" | "major" | undefined {
+  if (undefined !== versionType && "patch" !== versionType && "minor" !== versionType && "major" !== versionType)
+    throw new Error(`Invalid versionType: ${JSON.stringify(versionType)}. Must be "patch", "minor", or "major".`);
+}
+
+/** Open the settings container's draft prerelease (`>= 1.0.0-beta.0`), creating it from the newest version when none exists.
+ * Must be called while holding the container's write lock.
+ */
+async function getDraftDbLocked(container: EditableWorkspaceContainer, cloudContainer: CloudSqlite.CloudContainer): Promise<{ db: EditableWorkspaceDb, hasExistingDraft: boolean }> {
+  const latest = CloudSqlite.parseDbFileName(CloudSqlite.querySemverMatch({ container: cloudContainer, dbName: settingsWorkspaceDbName, includePrerelease: true }));
+  const isBelowOne = semver.major(latest.version) === 0;
+  if (isBelowOne || null === semver.prerelease(latest.version)) {
+    const { newDb } = await container.createNewWorkspaceDbVersion({
+      fromProps: { dbName: settingsWorkspaceDbName, version: latest.version, includePrerelease: isBelowOne },
+      versionType: isBelowOne ? "premajor" : "prerelease",
+      identifier: "beta",
+    });
+    return { db: container.getEditableDb({ dbName: settingsWorkspaceDbName, version: newDb.version, includePrerelease: true }), hasExistingDraft: false };
+  }
+  return { db: container.getEditableDb({ dbName: settingsWorkspaceDbName, version: latest.version, includePrerelease: true }), hasExistingDraft: true };
+}
+
+/** Write a change into a staging prerelease (`>= 1.0.0-beta.0`) and publish it as a new immutable version under one write lock.
+ * Also publishes an already-existing prerelease when `operation` returns `false`.
+ * @param operation Edits the staging prerelease. Returns `false` if it changed nothing.
+ * @param versionType How to increment the published version (default `"patch"`).
+ * @returns `true` if a new version was published.
+ * @internal
+ */
+export async function publishSettingsChange(container: EditableWorkspaceContainer, user: string, operation: (db: EditableWorkspaceDb) => boolean, versionType: "patch" | "minor" | "major" = "patch"): Promise<boolean> {
+  validateVersionType(versionType);
+
+  const cloudContainer = container.cloudContainer;
+  if (undefined === cloudContainer)
+    ITwinSettingsError.throwError("no-cloud-container", { message: "Editing settings requires a cloud container." });
+
+  container.acquireWriteLock(user);
+  let abandoning = false; // avoids double-abandoning in catch if the no-op abandonChanges() throws
+  try {
+    const { db, hasExistingDraft } = await getDraftDbLocked(container, cloudContainer);
+    let changed: boolean;
+    db.open();
+    try {
+      changed = operation(db);
+    } finally {
+      db.close();
+    }
+    if (!changed && !hasExistingDraft) {
+      abandoning = true;
+      container.abandonChanges();
+      return false;
+    }
+    await cloudContainer.uploadChanges();
+    await container.createNewWorkspaceDbVersion({
+      fromProps: { dbName: settingsWorkspaceDbName, version: db.version, includePrerelease: true },
+      versionType,
+    });
+    await cloudContainer.deleteDatabase(db.dbFileName);
+    container.releaseWriteLock();
+    return true;
+  } catch (error) {
+    if (!abandoning) {
+      try {
+        container.abandonChanges();
+      } catch {
+        // preserve the original error
+      }
+    }
+    throw error;
+  }
+}
+
+/** The editor for the settings container of `scope`, created if `create` is true and it does not exist. */
+async function getScopeEditor(scope: SettingsScope, create: boolean): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer } | undefined> {
+  if (undefined === scope.iModelId)
+    return create ? SettingsEditor.constructForITwin(scope.iTwinId) : SettingsEditor.getForITwin(scope.iTwinId);
+  return create ? SettingsEditor.constructForIModel(scope.iTwinId, scope.iModelId) : SettingsEditor.getForIModel(scope.iTwinId, scope.iModelId);
+}
+
+/** Serializes in-process saves/deletes per scope so concurrent calls cannot create duplicate containers or interleave write-lock steps. */
+const pendingChangesByScope = new Map<string, Promise<void>>();
+
+type ChangeSettingDictionaryArgs = SettingsScope & {
+  readonly name: string;
+  readonly versionType?: "patch" | "minor" | "major";
+} & ({ readonly delete: true } | { readonly delete?: false, readonly settings: SettingsContainer });
+
+/** Implementation of [[WorkspaceEditor.saveSettingDictionary]] and [[WorkspaceEditor.deleteSettingDictionary]].
+ * Writes the change into a staging prerelease and publishes it as a new immutable version under one write lock.
+ * A no-op call with no pending prerelease writes and publishes nothing.
+ * @internal
+ */
+export async function changeSettingDictionary(args: ChangeSettingDictionaryArgs): Promise<void> {
+  const deleting = true === args.delete;
+  if (!deleting && undefined === args.settings)
+    throw new Error("settings must be provided when saving a setting dictionary.");
+  validateVersionType(args.versionType);
+
+  const scopeKey = `${args.iTwinId}/${args.iModelId ?? ""}`;
+  const prev = pendingChangesByScope.get(scopeKey) ?? Promise.resolve();
+  const run = prev.catch(() => { }).then(async () => doChangeSettingDictionary(args));
+  pendingChangesByScope.set(scopeKey, run);
+  try {
+    await run;
+  } finally {
+    if (pendingChangesByScope.get(scopeKey) === run)
+      pendingChangesByScope.delete(scopeKey);
+  }
+}
+
+async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Promise<void> {
+  const deleting = true === args.delete;
+  const found = await getScopeEditor(args, !deleting);
+  if (undefined === found)
+    return; // deleting from a container that does not exist
+
+  const { editor, container } = found;
+  try {
+    await SettingsEditor.publishChange(container, IModelHost.userMoniker, (db) => {
+      const existingJson = db.getString(args.name);
+      if (deleting) {
+        if (undefined === existingJson)
+          return false;
+        db.removeString(args.name);
+        return true;
+      }
+      if (undefined !== existingJson) {
+        try {
+          if (Setting.areEqual(JSON.parse(existingJson), args.settings))
+            return false;
+        } catch {
+          // existing JSON is malformed; overwrite it
+        }
+      }
+      db.updateSettingsResource(args.settings, args.name);
+      return true;
+    }, args.versionType);
+  } finally {
+    editor.close();
   }
 }

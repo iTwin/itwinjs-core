@@ -9,13 +9,17 @@ import * as path from "path";
 import * as sinon from "sinon";
 import { NativeLibrary } from "@bentley/imodeljs-native";
 import { DbResult, Guid, OpenMode } from "@itwin/core-bentley";
+import { ITwinSettingsError } from "@itwin/core-common";
 import { BlobContainer } from "../../BlobContainerService";
+import { GeoCoordConfig } from "../../core-backend";
 import { IModelHost } from "../../IModelHost";
+import { IModelNative } from "../../internal/NativePlatform";
 import { setOnlineStatus } from "../../internal/OnlineStatus";
 import { WorkspaceSqliteDb } from "../../internal/workspace/WorkspaceSqliteDb";
 import { SettingsPriority } from "../../workspace/Settings";
 import { settingsWorkspaceDbName } from "../../workspace/SettingsDb";
-import { SettingsEditor, settingsResourceName } from "../../workspace/SettingsEditor";
+import { SettingsContainers, SettingsEditor, settingsResourceName } from "../../workspace/SettingsEditor";
+import { WorkspaceEditor } from "../../workspace/WorkspaceEditor";
 import { TestUtils } from "../TestUtils";
 
 describe("ITwin Workspace", () => {
@@ -135,7 +139,7 @@ describe("ITwin Workspace", () => {
 
     await IModelHost.startup(opts);
 
-    const workspace = await IModelHost.getITwinWorkspace(iTwinId);
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
     expect(workspace.settings.getString("app/testA")).to.equal("value-a");
     expect(workspace.settings.getString("app/testB")).to.equal("value-b");
     workspace.close();
@@ -147,7 +151,7 @@ describe("ITwin Workspace", () => {
 
     await IModelHost.startup(opts);
 
-    const workspace = await IModelHost.getITwinWorkspace(iTwinId);
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
     expect(workspace.settings.dictionaries.length).to.equal(0);
     expect(workspace.settings.getString("app/testA")).to.be.undefined;
     workspace.close();
@@ -159,10 +163,10 @@ describe("ITwin Workspace", () => {
 
     await IModelHost.startup(opts);
 
-    await expect(IModelHost.getITwinWorkspace(iTwinId)).to.be.rejectedWith("Multiple iTwin settings containers were found");
+    await expect(IModelHost.getITwinWorkspace({ iTwinId })).to.be.rejectedWith("Multiple iTwin settings containers were found");
   });
 
-  it("loads iTwin workspace from container props without network calls", async () => {
+  it("the deprecated getITwinWorkspace loads from container props without network calls", async () => {
     const containerId = "itwin-settings-offline";
     createLocalSettingsDb(containerId, { "app/testA": "value-a" });
 
@@ -190,6 +194,7 @@ describe("ITwin Workspace", () => {
 
     await IModelHost.startup(opts);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const workspace = await IModelHost.getITwinWorkspace({
       baseUri: "",
       containerId,
@@ -232,91 +237,211 @@ describe("ITwin Workspace", () => {
     BlobContainer.service = createSettingsContainerService(iTwinId, [containerId]);
     await IModelHost.startup(opts);
 
-    const workspace = await IModelHost.getITwinWorkspace(iTwinId);
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
     expect(workspace.settings.getString("app/testA")).to.equal("value-a");
     expect(workspace.settings.getString("app/testB")).to.equal("value-b");
     workspace.close();
   });
 
-  it("saveSettingDictionary saves a named dictionary and closes the editor", async () => {
+  it("getITwinWorkspace registers no coordinate-system databases", async () => {
     const iTwinId = Guid.createValue();
-    const updateSettingsResource = sinon.spy();
+    const containerId = "itwin-settings-gcs";
+    const gcsDatabases = [{ baseUri: "", containerId: "gcs-data", dbName: "base", storageType: "azure", priority: 1000 }];
+    createLocalSettingsDb(containerId, { [GeoCoordConfig.settingName.databases]: gcsDatabases });
+    BlobContainer.service = createSettingsContainerService(iTwinId, [containerId]);
+    await IModelHost.startup(opts);
+
+    const addGcsWorkspaceDb = sinon.stub().returns(true);
+    const nativePlatform = { ...IModelNative.platform, addGcsWorkspaceDb };
+    sinon.stub(IModelNative, "platform").get(() => nativePlatform);
+    const loadForImodel = sinon.spy(GeoCoordConfig, "loadForImodel");
+
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
+    try {
+      expect(workspace.settings.getArray(GeoCoordConfig.settingName.databases)).to.deep.equal(gcsDatabases);
+      expect(loadForImodel.called).to.be.false;
+      expect(addGcsWorkspaceDb.called).to.be.false;
+    } finally {
+      workspace.close();
+    }
+  });
+
+  /** A fake settings db that records what the publish operation does. */
+  function fakeSettingsDb(initial: Record<string, string>) {
+    const strings = new Map(Object.entries(initial));
+    return {
+      strings,
+      getString: (name: string) => strings.get(name),
+      updateSettingsResource: (settings: Record<string, unknown>, name: string) => strings.set(name, JSON.stringify(settings)),
+      removeString: (name: string) => strings.delete(name),
+    };
+  }
+
+  /** Stub SettingsEditor.publishChange so that it runs the operation on `db` and records whether it changed. */
+  function stubPublish(db: ReturnType<typeof fakeSettingsDb>) {
+    const written: boolean[] = [];
+    const publishChange = sinon.stub(SettingsEditor, "publishChange").callsFake(async (_container, _user, operation) => {
+      const changed = operation(db as any);
+      written.push(changed);
+      return changed;
+    });
+    return { publishChange, written };
+  }
+
+  it("saveSettingDictionary publishes a changed dictionary and closes the editor", async () => {
+    const iTwinId = Guid.createValue();
     const close = sinon.spy();
+    const container = {} as any;
+    const constructStub = sinon.stub(SettingsEditor, "constructForITwin").resolves({ editor: { close } as any, container });
+    const db = fakeSettingsDb({});
+    const { publishChange, written } = stubPublish(db);
 
-    const withEditableDb = sinon.stub().callsFake(async (_user: string, operation: (db: any) => void) => {
-      operation({ updateSettingsResource });
-    });
-    const constructStub = sinon.stub(SettingsEditor, "constructForITwin").resolves({
-      editor: { close } as any,
-      container: { withEditableDb } as any,
-    });
-
-    await IModelHost.saveSettingDictionary(iTwinId, "myDict", { "app/value": 1, "app/name": "test" });
+    await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "myDict", settings: { "app/value": 1, "app/name": "test" } });
 
     expect(constructStub.calledOnceWithExactly(iTwinId)).to.be.true;
-    expect(withEditableDb.calledOnce).to.be.true;
-    expect(withEditableDb.firstCall.args[0]).to.equal(IModelHost.userMoniker);
-    expect(updateSettingsResource.calledOnce).to.be.true;
-    expect(updateSettingsResource.firstCall.args[0]).to.deep.equal({ "app/value": 1, "app/name": "test" });
-    expect(updateSettingsResource.firstCall.args[1]).to.equal("myDict");
+    expect(publishChange.calledOnce).to.be.true;
+    expect(publishChange.firstCall.args[0]).to.equal(container);
+    expect(publishChange.firstCall.args[1]).to.equal(IModelHost.userMoniker);
+    expect(written).to.deep.equal([true]);
+    expect(db.strings.get("myDict")).to.equal(JSON.stringify({ "app/value": 1, "app/name": "test" }));
     expect(close.calledOnce).to.be.true;
+  });
+
+  it("saveSettingDictionary publishes nothing when the dictionary is unchanged", async () => {
+    sinon.stub(SettingsEditor, "constructForITwin").resolves({ editor: { close: sinon.spy() } as any, container: {} as any });
+    const db = fakeSettingsDb({ myDict: JSON.stringify({ "app/value": 1 }) });
+    const { written } = stubPublish(db);
+
+    await WorkspaceEditor.saveSettingDictionary({ iTwinId: Guid.createValue(), name: "myDict", settings: { "app/value": 1 } });
+
+    expect(written).to.deep.equal([false]);
   });
 
   it("deleteSettingDictionary is a no-op when no iTwin settings container exists", async () => {
     const iTwinId = Guid.createValue();
     const getEditor = sinon.stub(SettingsEditor, "getForITwin").resolves(undefined);
     const constructStub = sinon.stub(SettingsEditor, "constructForITwin");
+    const publishChange = sinon.stub(SettingsEditor, "publishChange");
 
-    await IModelHost.deleteSettingDictionary(iTwinId, "myDict");
+    await WorkspaceEditor.deleteSettingDictionary({ iTwinId, name: "myDict" });
 
     expect(getEditor.calledOnceWithExactly(iTwinId)).to.be.true;
     expect(constructStub.called).to.be.false;
+    expect(publishChange.called).to.be.false;
   });
 
-  it("deleteSettingDictionary removes a named dictionary and closes the editor", async () => {
+  it("deleteSettingDictionary publishes the removal and closes the editor", async () => {
     const iTwinId = Guid.createValue();
-    const removeString = sinon.spy();
     const close = sinon.spy();
+    const getEditor = sinon.stub(SettingsEditor, "getForITwin").resolves({ editor: { close } as any, container: {} as any });
+    const db = fakeSettingsDb({ myDict: "{}", other: "{}" });
+    const { publishChange, written } = stubPublish(db);
 
-    const withEditableDb = sinon.stub().callsFake(async (_user: string, operation: (db: any) => void) => {
-      operation({ removeString });
-    });
-    const getEditor = sinon.stub(SettingsEditor, "getForITwin").resolves({
-      editor: { close } as any,
-      container: { withEditableDb } as any,
-    });
-
-    await IModelHost.deleteSettingDictionary(iTwinId, "myDict");
+    await WorkspaceEditor.deleteSettingDictionary({ iTwinId, name: "myDict" });
 
     expect(getEditor.calledOnceWithExactly(iTwinId)).to.be.true;
-    expect(withEditableDb.calledOnce).to.be.true;
-    expect(withEditableDb.firstCall.args[0]).to.equal(IModelHost.userMoniker);
-    expect(removeString.calledOnceWithExactly("myDict")).to.be.true;
+    expect(publishChange.firstCall.args[1]).to.equal(IModelHost.userMoniker);
+    expect(written).to.deep.equal([true]);
+    expect([...db.strings.keys()]).to.deep.equal(["other"]);
     expect(close.calledOnce).to.be.true;
   });
 
-  it("saveSettingDictionary closes editor even on error", async () => {
-    const iTwinId = Guid.createValue();
-    const close = sinon.spy();
-    sinon.stub(SettingsEditor, "constructForITwin").resolves({
-      editor: { close } as any,
-      container: { withEditableDb: sinon.stub().rejects(new Error("write failed")) } as any,
-    });
+  it("deleteSettingDictionary publishes nothing when the dictionary does not exist", async () => {
+    sinon.stub(SettingsEditor, "getForITwin").resolves({ editor: { close: sinon.spy() } as any, container: {} as any });
+    const db = fakeSettingsDb({ other: "{}" });
+    const { written } = stubPublish(db);
 
-    await expect(IModelHost.saveSettingDictionary(iTwinId, "x", {})).to.be.rejectedWith("write failed");
+    await WorkspaceEditor.deleteSettingDictionary({ iTwinId: Guid.createValue(), name: "myDict" });
+
+    expect(written).to.deep.equal([false]);
+    expect([...db.strings.keys()]).to.deep.equal(["other"]);
+  });
+
+  it("saveSettingDictionary closes editor even on error", async () => {
+    const close = sinon.spy();
+    sinon.stub(SettingsEditor, "constructForITwin").resolves({ editor: { close } as any, container: {} as any });
+    sinon.stub(SettingsEditor, "publishChange").rejects(new Error("write failed"));
+
+    await expect(WorkspaceEditor.saveSettingDictionary({ iTwinId: Guid.createValue(), name: "x", settings: {} })).to.be.rejectedWith("write failed");
     expect(close.calledOnce).to.be.true;
   });
 
   it("deleteSettingDictionary closes editor even on error", async () => {
-    const iTwinId = Guid.createValue();
     const close = sinon.spy();
-    sinon.stub(SettingsEditor, "getForITwin").resolves({
-      editor: { close } as any,
-      container: { withEditableDb: sinon.stub().rejects(new Error("delete failed")) } as any,
-    });
+    sinon.stub(SettingsEditor, "getForITwin").resolves({ editor: { close } as any, container: {} as any });
+    sinon.stub(SettingsEditor, "publishChange").rejects(new Error("delete failed"));
 
-    await expect(IModelHost.deleteSettingDictionary(iTwinId, "x")).to.be.rejectedWith("delete failed");
+    await expect(WorkspaceEditor.deleteSettingDictionary({ iTwinId: Guid.createValue(), name: "x" })).to.be.rejectedWith("delete failed");
     expect(close.calledOnce).to.be.true;
+  });
+
+  it("the deprecated IModelHost save and delete methods forward to WorkspaceEditor", async () => {
+    const iTwinId = Guid.createValue();
+    const save = sinon.stub(WorkspaceEditor, "saveSettingDictionary").resolves();
+    const remove = sinon.stub(WorkspaceEditor, "deleteSettingDictionary").resolves();
+
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    await IModelHost.saveSettingDictionary(iTwinId, "myDict", { "app/value": 1 });
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    await IModelHost.deleteSettingDictionary(iTwinId, "myDict");
+
+    expect(save.calledOnceWithExactly({ iTwinId, name: "myDict", settings: { "app/value": 1 } })).to.be.true;
+    expect(remove.calledOnceWithExactly({ iTwinId, name: "myDict" })).to.be.true;
+  });
+
+  it("finds only the settings container of the requested iModel", async () => {
+    const iTwinId = Guid.createValue();
+    const iModelId = Guid.createValue();
+    let queried: BlobContainer.QueryContainerProps | undefined;
+    const service = createSettingsContainerService(iTwinId, []);
+    service.queryContainersMetadata = async (_userToken, args) => {
+      queried = args;
+      return [
+        { containerId: "itwin-settings", containerType: "settings", label: "itwin", iTwinId },
+        { containerId: "other-imodel-settings", containerType: "settings", label: "other", iTwinId, iModelId: Guid.createValue() },
+        { containerId: "imodel-settings", containerType: "settings", label: "imodel", iTwinId, iModelId },
+      ];
+    };
+    BlobContainer.service = service;
+    await IModelHost.startup(opts);
+
+    expect(await SettingsContainers.getIModelContainerId(iTwinId, iModelId)).to.equal("imodel-settings");
+    expect(queried).to.deep.equal({ iTwinId, iModelId, containerType: "settings" });
+    expect(await SettingsContainers.getITwinContainerId(iTwinId)).to.equal("itwin-settings");
+  });
+
+  it("fails if multiple settings containers exist for the same iModel", async () => {
+    const iTwinId = Guid.createValue();
+    const iModelId = Guid.createValue();
+    const service = createSettingsContainerService(iTwinId, []);
+    service.queryContainersMetadata = async () => [
+      { containerId: "a", containerType: "settings", label: "a", iTwinId, iModelId },
+      { containerId: "b", containerType: "settings", label: "b", iTwinId, iModelId },
+    ];
+    BlobContainer.service = service;
+    await IModelHost.startup(opts);
+
+    let caught: unknown;
+    try {
+      await SettingsContainers.getIModelContainerId(iTwinId, iModelId);
+    } catch (err) {
+      caught = err;
+    }
+    expect(ITwinSettingsError.isError(caught, "multiple-imodel-settings-containers")).to.be.true;
+    expect((caught as ITwinSettingsError).iTwinId).to.equal(iTwinId);
+    expect((caught as ITwinSettingsError).iModelId).to.equal(iModelId);
+    expect((caught as Error).message).to.include(`Multiple settings containers were found for iModel '${iModelId}'`);
+  });
+
+  it("iTwin settings sources load the latest published version, not a prerelease", async () => {
+    const iTwinId = Guid.createValue();
+    BlobContainer.service = createSettingsContainerService(iTwinId, ["itwin-settings-a"]);
+    await IModelHost.startup(opts);
+
+    const sources = await SettingsContainers.getITwinSettingsSources(iTwinId);
+    expect(sources?.length).to.equal(1);
+    expect(sources?.[0].includePrerelease).to.be.undefined;
+    expect(sources?.[0].version).to.be.undefined;
   });
 
   it("loads account iTwin settings at organization priority", async () => {
@@ -335,7 +460,7 @@ describe("ITwin Workspace", () => {
     BlobContainer.service = createAccountSettingsContainerService(childITwinId, accountITwinId, ["child-settings"], ["account-settings"]);
     await IModelHost.startup(opts);
 
-    const workspace = await IModelHost.getITwinWorkspace(childITwinId);
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId: childITwinId });
     // Child iTwin setting is present.
     expect(workspace.settings.getString("app/childOnly")).to.equal("from-child");
     // Account iTwin setting is present (loaded at organization priority).
@@ -361,7 +486,7 @@ describe("ITwin Workspace", () => {
     BlobContainer.service = createAccountSettingsContainerService(iTwinId, iTwinId, ["self-account-settings"], []);
     await IModelHost.startup(opts);
 
-    const workspace = await IModelHost.getITwinWorkspace(iTwinId);
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
     try {
       expect(workspace.settings.getString("app/rootSetting")).to.equal("root-value");
       // The container's accountITwinId equals its ownerITwinId, so it loads at organization priority.
@@ -379,7 +504,7 @@ describe("ITwin Workspace", () => {
     BlobContainer.service = createAccountSettingsContainerService(childITwinId, accountITwinId, ["child-settings"], ["account-a", "account-b"]);
     await IModelHost.startup(opts);
 
-    await expect(IModelHost.getITwinWorkspace(childITwinId)).to.be.rejectedWith("Multiple iTwin settings containers were found");
+    await expect(IModelHost.getITwinWorkspace({ iTwinId: childITwinId })).to.be.rejectedWith("Multiple iTwin settings containers were found");
   });
 
   it("throws missing-container-itwinid if the service returns a container without an iTwinId", async () => {
@@ -411,6 +536,49 @@ describe("ITwin Workspace", () => {
     BlobContainer.service = service;
     await IModelHost.startup(opts);
 
-    await expect(IModelHost.getITwinWorkspace(iTwinId)).to.be.rejectedWith("has no iTwinId");
+    await expect(IModelHost.getITwinWorkspace({ iTwinId })).to.be.rejectedWith("has no iTwinId");
+  });
+
+  it("rejects saveSettingDictionary when settings is undefined instead of deleting", async () => {
+    await IModelHost.startup(opts);
+    await expect(
+      WorkspaceEditor.saveSettingDictionary({ iTwinId: Guid.createValue(), name: "app/rates", settings: undefined as any }),
+    ).to.be.rejectedWith("settings must be provided");
+  });
+
+  it("saveSettingDictionary saves even when caller passes an object with an extra delete: true property", async () => {
+    const iTwinId = Guid.createValue();
+    const close = sinon.spy();
+    sinon.stub(SettingsEditor, "constructForITwin").resolves({ editor: { close } as any, container: {} as any });
+    const db = fakeSettingsDb({ myDict: JSON.stringify({ "app/value": 1 }) });
+    const { written } = stubPublish(db);
+
+    const argsWithExtraDelete = { iTwinId, name: "myDict", settings: { "app/value": 2 }, delete: true };
+    await WorkspaceEditor.saveSettingDictionary(argsWithExtraDelete);
+
+    expect(written).to.deep.equal([true]);
+    expect(db.strings.get("myDict")).to.equal(JSON.stringify({ "app/value": 2 }));
+    expect(close.calledOnce).to.be.true;
+  });
+
+  it("OwnedWorkspace[Symbol.dispose] calls close", async () => {
+    const iTwinId = Guid.createValue();
+    BlobContainer.service = createSettingsContainerService(iTwinId, []);
+    await IModelHost.startup(opts);
+
+    const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
+    const closeSpy = sinon.spy(workspace, "close");
+    workspace[Symbol.dispose]();
+    expect(closeSpy.calledOnce).to.be.true;
+  });
+
+  it("rejects invalid versionType on saveSettingDictionary and deleteSettingDictionary", async () => {
+    await IModelHost.startup(opts);
+    await expect(
+      WorkspaceEditor.saveSettingDictionary({ iTwinId: Guid.createValue(), name: "app/rates", settings: {}, versionType: "prerelease" as any }),
+    ).to.be.rejectedWith("Invalid versionType");
+    await expect(
+      WorkspaceEditor.deleteSettingDictionary({ iTwinId: Guid.createValue(), name: "app/rates", versionType: "invalid" as any }),
+    ).to.be.rejectedWith("Invalid versionType");
   });
 });
