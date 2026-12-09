@@ -1013,6 +1013,7 @@ export interface ChangeInstanceKey {
 export interface ChangeMeta {
     changeFetchedPropNames: string[];
     changeIndexes: number[];
+    exclusiveRootClassId?: Id64String;
     instanceKey: string;
     isIndirectChange: boolean;
     op: SqliteChangeOp;

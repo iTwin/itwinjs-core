@@ -29,6 +29,7 @@ interface ChangeMeta {
   tables: string[];          // SQLite tables that contributed rows
   changeIndexes: number[];   // stream positions of those rows
   instanceKey: string;       // ECInstanceId-ECClassId key used for merging
+  exclusiveRootClassId?: Id64String; // primary table's exclusive root class ID, when available
   propFilter: PropertyFilter; // PropertyFilter.All | PropertyFilter.BisCoreElement | PropertyFilter.InstanceKey | PropertyFilter.InstanceKeyAndIdentifiers
   changeFetchedPropNames: string[]; // property names actually read from the change binary
   rowOptions?: RowFormatOptions; // the rowOptions passed when opening the reader
@@ -41,6 +42,12 @@ interface ChangeMeta {
 - An **insert** produces only a `"New"` instance.
 - A **delete** produces only an `"Old"` instance.
 - An **update** produces both a `"New"` and an `"Old"` instance.
+
+`exclusiveRootClassId` identifies the root of the changed row's primary-table family, not necessarily
+the root of its EC inheritance hierarchy. It remains an ID when `classIdsToClassNames` is enabled.
+It is undefined if the primary table has no exclusive root.
+When classes use separate tables, querying this class polymorphically can also return rows from
+subclass tables, so the class alone does not always uniquely identify a row.
 
 ### `changeFetchedPropNames` — what actually changed
 
