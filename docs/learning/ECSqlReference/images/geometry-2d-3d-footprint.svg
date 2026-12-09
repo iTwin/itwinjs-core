@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350" role="img" aria-labelledby="title desc">
+  <title id="title">2D XY vs 3D XYZ Semantics, DE-9IM Containment, and Footprint Projection</title>
+  <desc id="desc">Three-panel visual illustrating: (A) 2D ST_Intersects vs 3D ST_3DDistance on skew lines at different elevations; (B) 2D ST_Contains segment partitioning against polygon boundaries and holes; and (C) iModel_footprint orthogonal XY projection with zero-area filtering and AreaUnion hole preservation.</desc>
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12px; fill: #475569; }
+      .panel-title { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .body { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.2px; fill: #475569; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10px; fill: #1E293B; }
+    </style>
+    <marker id="arr-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="1" y="1" width="958" height="348" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="24" y="32" class="font title">OGC 2D vs 3D Semantics, DE-9IM Containment &amp; Footprint Projection</text>
+  <text x="24" y="51" class="font subtitle">Visualizing how ST_* (strict XY), ST_3D* (true XYZ), ST_Contains (boundary &amp; hole partitioning), and iModel_footprint compute results.</text>
+
+  <!-- PANEL A: 2D XY vs 3D XYZ -->
+  <rect x="24" y="68" width="292" height="258" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="38" y="90" class="font panel-title">A. 2D XY (ST_*) vs 3D (ST_3D*)</text>
+
+  <!-- Isometric XY ground plane -->
+  <polygon points="56,222 178,194 286,224 164,252" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text x="248" y="232" class="font small" fill="#1D4ED8">Z = 0</text>
+  <!-- Projected XY crossing on ground -->
+  <line x1="94" y1="216" x2="246" y2="232" stroke="#93C5FD" stroke-width="1.6" stroke-dasharray="4,2"/>
+  <line x1="128" y1="242" x2="212" y2="206" stroke="#93C5FD" stroke-width="1.6" stroke-dasharray="4,2"/>
+  <circle cx="170" cy="224" r="4" fill="#2563EB"/>
+
+  <!-- Vertical gap line -->
+  <line x1="170" y1="126" x2="170" y2="170" stroke="#D97706" stroke-width="2" stroke-dasharray="3,2"/>
+  <line x1="170" y1="170" x2="170" y2="224" stroke="#94A3B8" stroke-width="1" stroke-dasharray="2,2"/>
+  <rect x="180" y="136" width="54" height="16" rx="3" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1"/>
+  <text x="207" y="148" text-anchor="middle" class="mono" fill="#B45309">dz = 4.0</text>
+
+  <!-- Line 1 at z = 14 -->
+  <line x1="94" y1="118" x2="246" y2="134" stroke="#DC2626" stroke-width="2.6" stroke-linecap="round"/>
+  <text x="58" y="122" class="font small" font-weight="600" fill="#B91C1C">z = 14</text>
+  <!-- Line 2 at z = 10 -->
+  <line x1="128" y1="188" x2="212" y2="152" stroke="#059669" stroke-width="2.6" stroke-linecap="round"/>
+  <text x="88" y="191" class="font small" font-weight="600" fill="#047857">z = 10</text>
+
+  <text x="38" y="274" class="mono" fill="#1D4ED8">ST_Intersects = 1, ST_Distance = 0</text>
+  <text x="38" y="290" class="mono" fill="#065F46">ST_3DIntersects = 0, ST_3DDistance = 4</text>
+  <text x="38" y="309" class="font small">ST_3D* rejects mixed 2D/3D (never sets Z=0).</text>
+
+  <!-- PANEL B: ST_Contains (DE-9IM & Holes) -->
+  <rect x="334" y="68" width="292" height="258" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="348" y="90" class="font panel-title">B. ST_Contains: Boundary &amp; Holes</text>
+
+  <!-- Outer polygon A with interior hole -->
+  <path d="M 366,112 L 594,112 L 594,238 L 366,238 Z M 436,144 L 436,204 L 504,204 L 504,144 Z" fill="#D1FAE5" fill-rule="evenodd" stroke="#059669" stroke-width="1.8"/>
+  <text x="470" y="179" text-anchor="middle" class="font small" font-weight="600" fill="#64748B">Hole</text>
+  <text x="374" y="128" class="font small" font-weight="700" fill="#065F46">Polygon A</text>
+
+  <!-- Contained segment L1 (inside interior) -->
+  <line x1="384" y1="220" x2="574" y2="220" stroke="#047857" stroke-width="2.4"/>
+  <circle cx="384" cy="220" r="3" fill="#047857"/>
+  <circle cx="574" cy="220" r="3" fill="#047857"/>
+  <circle cx="479" cy="220" r="3.5" fill="#FFFFFF" stroke="#047857" stroke-width="1.8"/>
+  <text x="536" y="214" class="font small" font-weight="700" fill="#065F46">L1: IN (1)</text>
+
+  <!-- Failing segment L2 crossing hole (partitioned at crossings) -->
+  <line x1="396" y1="164" x2="562" y2="164" stroke="#DC2626" stroke-width="2.2"/>
+  <circle cx="396" cy="164" r="3" fill="#DC2626"/>
+  <circle cx="436" cy="164" r="3.5" fill="#D97706"/>
+  <circle cx="504" cy="164" r="3.5" fill="#D97706"/>
+  <circle cx="562" cy="164" r="3" fill="#DC2626"/>
+  <!-- Midpoint in hole -->
+  <text x="470" y="160" text-anchor="middle" class="font small" font-weight="700" fill="#DC2626">x</text>
+  <text x="548" y="156" text-anchor="middle" class="font small" font-weight="700" fill="#B91C1C">L2: OUT (0)</text>
+
+  <!-- Boundary-only point/segment P_bnd -->
+  <circle cx="594" cy="186" r="4.2" fill="#D97706" stroke="#FFFFFF" stroke-width="1"/>
+  <text x="584" y="190" text-anchor="end" class="font small" font-weight="600" fill="#B45309">on ∂A (0)</text>
+
+  <text x="348" y="264" class="font body">1. Union polygon atoms of A; find ∂A.</text>
+  <text x="348" y="280" class="font body">2. Split B segments at boundary crossings</text>
+  <text x="358" y="294" class="font body">&amp; test sub-segment midpoints (L2 fails).</text>
+  <text x="348" y="310" class="font body">3. Polygons: AreaDifference(B, A) == 0.</text>
+
+  <!-- PANEL C: iModel_footprint -->
+  <rect x="644" y="68" width="292" height="258" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="658" y="90" class="font panel-title">C. iModel_footprint (XY Union)</text>
+
+  <!-- 3D hollow prism at top -->
+  <polygon points="710,114 834,104 880,124 756,134" fill="#DDD6FE" stroke="#7C3AED" stroke-width="1.5"/>
+  <polygon points="710,114 756,134 756,166 710,146" fill="#C4B5FD" stroke="#7C3AED" stroke-width="1.5"/>
+  <polygon points="756,134 880,124 880,156 756,166" fill="#A78BFA" fill-opacity="0.7" stroke="#7C3AED" stroke-width="1.5"/>
+  <!-- Through hole on top face -->
+  <polygon points="762,117 820,112 838,121 780,126" fill="#FFFFFF" stroke="#6D28D9" stroke-width="1.3"/>
+  <text x="886" y="144" class="font small" fill="#5B21B6">3D Solid</text>
+
+  <!-- Projection arrows -->
+  <line x1="726" y1="158" x2="726" y2="188" stroke="#64748B" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#arr-down)"/>
+  <line x1="795" y1="166" x2="795" y2="188" stroke="#64748B" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#arr-down)"/>
+  <line x1="864" y1="160" x2="864" y2="188" stroke="#64748B" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#arr-down)"/>
+
+  <!-- 2D Projected Polygon with preserved hole -->
+  <path d="M 710,198 L 834,190 L 880,210 L 756,220 Z M 762,202 L 780,211 L 838,206 L 820,197 Z" fill="#BFDBFE" fill-rule="evenodd" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="800" y="238" text-anchor="middle" class="mono" fill="#1E40AF">2D OGC Polygon (hole preserved)</text>
+
+  <text x="658" y="264" class="font body">1. Facet / stroke with explicit tolerance.</text>
+  <text x="658" y="280" class="font body">2. Project faces to Z=0; drop vertical</text>
+  <text x="668" y="294" class="font body">zero-area triangles (|area| &lt;= 1e-12).</text>
+  <text x="658" y="310" class="font body">3. AreaUnion + ReduceToCCWAreas.</text>
+</svg>

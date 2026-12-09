@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="960" height="360" role="img" aria-labelledby="title desc">
+  <title id="title">Spatial Geometry Query Execution Pipeline</title>
+  <desc id="desc">Two-phase broad-phase to narrow-phase execution pipeline showing cheap placement BBox reads, R-tree plus cached nonindexed candidate filtering, lazy GeometryStream decoding with SQLite auxdata caching, and exact narrow-phase evaluation.</desc>
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12px; fill: #475569; }
+      .badge { font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px; }
+      .heading { font-size: 13px; font-weight: 700; fill: #0F172A; }
+      .body { font-size: 11.5px; fill: #334155; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.8px; fill: #1E293B; }
+      .note { font-size: 11px; fill: #475569; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="1" y="1" width="958" height="358" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="24" y="32" class="font title">Two-Phase Execution: Broad-Phase Pruning, Lazy Decoding &amp; Caching</text>
+  <text x="24" y="51" class="font subtitle">Placement bounding boxes prune candidates before any GeometryStream is decompressed; parsed geometries and mesh range trees are cached per statement.</text>
+
+  <!-- Stage 1: Cheap BBox Read -->
+  <rect x="24" y="72" width="196" height="196" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <rect x="36" y="84" width="108" height="20" rx="10" fill="#DBEAFE"/>
+  <text x="46" y="98" class="font badge" fill="#1D4ED8">1. ZERO DECODE</text>
+  <text x="36" y="124" class="font heading">ElementGeometry</text>
+  <text x="36" y="143" class="font body">Reads placement columns:</text>
+  <text x="36" y="162" class="mono">• FrameId, ModelId</text>
+  <text x="36" y="179" class="mono">• BBox (48B / 64B IMGB)</text>
+  <rect x="36" y="196" width="172" height="58" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="45" y="213" class="font body" font-weight="600" fill="#1E40AF">Geometry column is lazy</text>
+  <text x="45" y="229" class="font note">Skipped entirely when outer</text>
+  <text x="45" y="244" class="font note">row has 0 candidate hits.</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="220" y1="170" x2="254" y2="170" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="237" y="161" text-anchor="middle" class="mono" font-size="10">BBox</text>
+
+  <!-- Stage 2: Broad Phase -->
+  <rect x="256" y="72" width="214" height="196" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <rect x="268" y="84" width="124" height="20" rx="10" fill="#FEF3C7"/>
+  <text x="278" y="98" class="font badge" fill="#B45309">2. BROAD PHASE</text>
+  <text x="268" y="124" class="font heading">Candidates3d / 2d</text>
+  <text x="268" y="143" class="font body">Streams conservative hits:</text>
+  <rect x="268" y="153" width="190" height="46" rx="6" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1"/>
+  <text x="276" y="170" class="font body" font-weight="600">BisCore.SpatialIndex R-tree</text>
+  <text x="276" y="186" class="mono" font-size="9.8">overlap_aabb / _aabb_xy</text>
+  <rect x="268" y="207" width="190" height="48" rx="6" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1"/>
+  <text x="276" y="224" class="font body" font-weight="600">Nonindexed / Model-Local</text>
+  <text x="276" y="240" class="font note">Cached per cursor + ModelId</text>
+  <text x="276" y="252" class="font note">pushdown before joining.</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="470" y1="170" x2="504" y2="170" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="487" y="161" text-anchor="middle" class="mono" font-size="10">Id</text>
+
+  <!-- Stage 3: Lazy Decode & Cache -->
+  <rect x="506" y="72" width="206" height="196" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="518" y="84" width="136" height="20" rx="10" fill="#EDE9FE"/>
+  <text x="528" y="98" class="font badge" fill="#6D28D9">3. LAZY DECODE</text>
+  <text x="518" y="124" class="font heading">Stream -&gt; IMGQ</text>
+  <text x="518" y="143" class="font body">Only surviving rows decode:</text>
+  <text x="518" y="162" class="font body">• Decompress GeometryStream</text>
+  <text x="518" y="179" class="font body">• Deduplicate GeometryParts</text>
+  <rect x="518" y="192" width="182" height="64" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1"/>
+  <text x="526" y="209" class="font body" font-weight="600" fill="#5B21B6">PreparedGeometry Cache</text>
+  <text x="526" y="225" class="font note">SQLite auxdata reuses parsed</text>
+  <text x="526" y="239" class="font note">IMGQ + Polyface range trees</text>
+  <text x="526" y="252" class="font note">across rows in a query.</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="712" y1="170" x2="746" y2="170" stroke="#059669" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="729" y="161" text-anchor="middle" class="mono" font-size="10">IMGQ</text>
+
+  <!-- Stage 4: Exact Narrow Phase -->
+  <rect x="748" y="72" width="188" height="196" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <rect x="760" y="84" width="132" height="20" rx="10" fill="#D1FAE5"/>
+  <text x="770" y="98" class="font badge" fill="#047857">4. NARROW PHASE</text>
+  <text x="760" y="124" class="font heading">Exact Evaluation</text>
+  <text x="760" y="144" class="font body">1. Enforce matching FrameId</text>
+  <text x="760" y="162" class="font body">2. SubGraphicRange prune</text>
+  <text x="760" y="180" class="font body">3. Exact math per domain:</text>
+  <text x="768" y="199" class="mono">ST_* (2D XY)</text>
+  <text x="768" y="216" class="mono">ST_3D* (3D XYZ)</text>
+  <text x="768" y="233" class="mono">iModel_solid_* (Vol)</text>
+  <text x="768" y="250" class="mono">iModel_footprint</text>
+
+  <!-- Bottom Guardrail Bar -->
+  <rect x="24" y="284" width="912" height="58" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="38" y="305" class="font body" font-weight="700" fill="#0F172A">Safety &amp; Predictability Guarantees:</text>
+  <text x="38" y="325" class="font note">No silent tessellation (explicit chordTolerance)  •  Strict FrameId isolation (spatial3d / model3d / model2d / unframed)  •  Interrupt checks &amp; work caps</text>
+</svg>
