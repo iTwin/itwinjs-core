@@ -11,7 +11,6 @@ import { ColorDef, FeatureAppearance } from "@itwin/core-common";
 import { EmphasizeIModelElements, IModelApp, IModelConnection, IModelDisplayReference, QueryVisibleFeaturesOptions, ScreenViewport, Tool, Viewport } from "@itwin/core-frontend";
 import { parseArgs } from "./parseArgs";
 
-const emphasizedViewports = new Set<Viewport>();
 interface EmphasisState {
   emphasize: boolean;
   colorize: boolean;
@@ -21,7 +20,6 @@ interface EmphasisState {
   appearanceRefs: Set<IModelDisplayReference>;
 }
 const stateByViewport = new WeakMap<Viewport, EmphasisState>();
-const isolationByViewport = new WeakMap<Viewport, Map<IModelConnection, Id64Set>>();
 
 function configureReference(ref: IModelDisplayReference, state: EmphasisState): boolean {
   const ids = state.idsByIModel.get(ref.iModel);
@@ -41,7 +39,6 @@ function configureReference(ref: IModelDisplayReference, state: EmphasisState): 
 
 function clearEmphasis(vp: Viewport): void {
   const state = stateByViewport.get(vp);
-  isolationByViewport.delete(vp);
   for (const ref of vp.iModelRefs)
     EmphasizeIModelElements.clear(ref);
 
@@ -98,56 +95,6 @@ function getSelectedIds(vp: Viewport): Map<IModelConnection, Id64Set> {
   return idsByIModel;
 }
 
-function registerViewport(vp: Viewport): void {
-  if (!emphasizedViewports.has(vp)) {
-    emphasizedViewports.add(vp);
-    const removeLinkedListener = vp.iModelRefs.isSpatial
-      ? vp.iModelRefs.onLinked.addListener((ref) => {
-        const isolation = isolationByViewport.get(vp);
-        if (isolation) {
-          isolateReference(ref, isolation);
-          return;
-        }
-
-        const state = stateByViewport.get(vp);
-        if (!state)
-          return;
-
-        state.anyEmphasized = configureReference(ref, state) || state.anyEmphasized;
-        vp.isFadeOutActive = state.anyEmphasized;
-        updateDefaultAppearances(state);
-      })
-      : undefined;
-    const removeUnlinkedListener = vp.iModelRefs.isSpatial
-      ? vp.iModelRefs.onUnlinked.addListener((ref) => {
-        const state = stateByViewport.get(vp);
-        if (!state && !isolationByViewport.has(vp))
-          return;
-
-        EmphasizeIModelElements.clear(ref);
-        if (state) {
-          if (state.originalAppearances.has(ref))
-            ref.overrides.defaultFeatureAppearance = state.originalAppearances.get(ref);
-          state.originalAppearances.delete(ref);
-          state.appearanceRefs.delete(ref);
-          state.anyEmphasized = [...vp.iModelRefs].some((remaining) => !!state.idsByIModel.get(remaining.iModel)?.size);
-          vp.isFadeOutActive = state.anyEmphasized;
-          updateDefaultAppearances(state);
-        }
-      })
-      : undefined;
-
-    vp.onDisposed.addOnce(() => {
-      removeLinkedListener?.();
-      removeUnlinkedListener?.();
-      stateByViewport.delete(vp);
-      isolationByViewport.delete(vp);
-      emphasizedViewports.delete(vp);
-    });
-  }
-
-}
-
 /** Base for applying reference-scoped emphasis operations to the selected viewport.
  * @beta
  */
@@ -201,7 +148,6 @@ export class EmphasizeSelectedIModelElementsTool extends EmphasizeIModelElements
   }
 
   protected execute(vp: ScreenViewport): void {
-    registerViewport(vp);
     const idsByIModel = getSelectedIds(vp);
     clearEmphasis(vp);
     applyEmphasis(vp, idsByIModel, this._emphasize, this._colorize);
@@ -228,14 +174,12 @@ export class IsolateSelectedIModelElementsTool extends EmphasizeIModelElementsTo
   public static override toolId = "IsolateSelectedIModelElements";
 
   protected execute(vp: ScreenViewport): void {
-    registerViewport(vp);
     const idsByIModel = getSelectedIds(vp);
 
     if (!idsByIModel.size)
       return;
 
     clearEmphasis(vp);
-    isolationByViewport.set(vp, idsByIModel);
     for (const ref of vp.iModelRefs)
       isolateReference(ref, idsByIModel);
 
@@ -251,7 +195,6 @@ export class ClearIsolatedIModelElementsTool extends EmphasizeIModelElementsTool
   public static override toolId = "ClearIsolatedIModelElements";
 
   protected execute(vp: ScreenViewport): void {
-    isolationByViewport.delete(vp);
     for (const ref of vp.iModelRefs)
       EmphasizeIModelElements.get(ref)?.clearIsolatedElements();
   }
@@ -285,7 +228,6 @@ export class EmphasizeVisibleIModelElementsTool extends EmphasizeIModelElementsT
   }
 
   protected execute(vp: ScreenViewport): void {
-    registerViewport(vp);
     clearEmphasis(vp);
     const idsByIModel = new Map<IModelConnection, Id64Set>();
     vp.queryVisibleFeatures(this._options, (features) => {
