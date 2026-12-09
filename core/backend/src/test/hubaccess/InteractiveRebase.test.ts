@@ -912,8 +912,12 @@ describe("InteractiveRebase", () => {
     chai.expect(conflict?.replayErrors).to.be.empty;
   });
 
-  for (const localClass of ["BisCore:DrawingModel", "BisCore:SectionDrawingModel"]) {
-    it(`reports concurrent model inserts with local class ${localClass}`, async () => {
+  for (const [theirClass, localClass] of [
+    ["BisCore:DrawingModel", "BisCore:DrawingModel"],
+    ["BisCore:DrawingModel", "BisCore:SectionDrawingModel"],
+    ["BisCore:SectionDrawingModel", "BisCore:DrawingModel"],
+  ]) {
+    it(`reports concurrent model inserts with upstream class ${theirClass} and local class ${localClass}`, async () => {
       const drawingId = await withEditTxn(briefcase1, async (txn) =>
         IModelTestUtils.createAndInsertDrawingPartition(txn, Code.createEmpty()));
       await briefcase1.pushChanges({ description: "Insert drawing" });
@@ -923,7 +927,7 @@ describe("InteractiveRebase", () => {
         txn.updateElement({ id, userLabel: classFullName });
         return txn.insertModel(txn.iModel.models.createModel({ classFullName, modeledElement: { id: drawingId }, isPrivate }).toJSON());
       };
-      chai.expect(await withEditTxn(briefcase1, async (txn) => insert(txn, "BisCore:DrawingModel", false))).to.equal(drawingId);
+      chai.expect(await withEditTxn(briefcase1, async (txn) => insert(txn, theirClass, false))).to.equal(drawingId);
       chai.expect(await withEditTxn(briefcase2, async (txn) => insert(txn, localClass, true))).to.equal(drawingId);
       await briefcase1.pushChanges({ description: "Insert drawing model" });
 
@@ -935,16 +939,45 @@ describe("InteractiveRebase", () => {
       const conflict = interactive.conflicts.find((entry) => entry.id === drawingId);
       chai.expect(conflict).not.to.be.undefined;
       chai.expect(conflict!.ours?.classFullName).to.equal(localClass);
-      chai.expect(conflict!.replayErrors).to.be.empty;
-      chai.expect(conflict!.theirs?.classFullName).to.equal("BisCore:DrawingModel");
+      chai.expect(conflict!.theirs?.classFullName).to.equal(theirClass);
       chai.expect(briefcase2.models.getModelProps(drawingId).modeledElement.id).to.equal(drawingId);
-      if (localClass === "BisCore:DrawingModel") {
+      if (localClass === theirClass) {
+        chai.expect(conflict!.replayErrors).to.be.empty;
         chai.expect(briefcase2.models.getModelProps(drawingId).isPrivate).to.be.true;
         conflict!.acceptTheirs(["isPrivate"]);
         chai.expect(briefcase2.models.getModelProps(drawingId).isPrivate).not.to.be.true;
+      } else {
+        chai.expect(conflict!.replayErrors).to.have.length(1);
+        chai.expect((conflict!.replayErrors[0] as Error).message).to.include(`existing instance has class ${theirClass}`);
+        chai.expect(briefcase2.models.getModelProps(drawingId).classFullName).to.equal(theirClass);
+        chai.expect(briefcase2.models.getModelProps(drawingId).isPrivate).not.to.be.true;
+        chai.expect(() => conflict!.acceptOurs()).to.throw("Cannot resolve properties of instances with different classes");
+        chai.expect(() => conflict!.acceptTheirs()).to.throw("Cannot resolve properties of instances with different classes");
       }
     });
   }
+
+  it("does not mistake the modeled element for an existing model", async () => {
+    const drawingId = await withEditTxn(briefcase1, async (txn) =>
+      IModelTestUtils.createAndInsertDrawingPartition(txn, Code.createEmpty()));
+    await briefcase1.pushChanges({ description: "Insert drawing" });
+    await briefcase2.pullChanges();
+
+    await withEditTxn(briefcase1, async (txn) => txn.updateElement({ id, userLabel: "Upstream" }));
+    await withEditTxn(briefcase2, async (txn) => {
+      txn.updateElement({ id, userLabel: "Local" });
+      const model = txn.iModel.models.createModel({ classFullName: "BisCore:DrawingModel", modeledElement: { id: drawingId } });
+      chai.expect(txn.insertModel(model.toJSON())).to.equal(drawingId);
+    });
+    await briefcase1.pushChanges({ description: "Update unrelated element" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.filter((conflict) => conflict.id === drawingId)).to.be.empty;
+    chai.expect(briefcase2.models.getModelProps(drawingId).classFullName).to.equal("BisCore:DrawingModel");
+  });
 
   it("reports all unique collisions before applying substitutions", async () => {
     const guid = Guid.createValue();

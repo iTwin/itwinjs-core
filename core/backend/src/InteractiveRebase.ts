@@ -8,7 +8,7 @@
 
 import { BriefcaseDb, IModelDb } from "./IModelDb";
 import { EditTxn } from "./EditTxn";
-import { assert, DbResult, Guid, Id64, Id64String, IModelStatus, ITwinError } from "@itwin/core-bentley";
+import { assert, DbResult, Guid, Id64, Id64String, IModelStatus, ITwinError, Logger } from "@itwin/core-bentley";
 import { ECJsNames, IModelError, QueryBinder, TxnProps } from "@itwin/core-common";
 import { SchemaView, SchemaViewPrimitiveType, StrengthDirection, StrengthType } from "@itwin/ecschema-metadata";
 import { _activeTxn, _nativeDb } from "./internal/Symbols";
@@ -20,6 +20,7 @@ import { ClassRegistry } from "./ClassRegistry";
 import { ChangesetReader } from "./ChangesetReader";
 import { TxnIdString } from "./TxnManager";
 import { isDeepStrictEqual } from "node:util";
+import { BackendLoggerCategory } from "./BackendLoggerCategory";
 
 /** Errors originating from the server-based implementation of the [LockControl]($backend) interface.
  * @beta
@@ -65,7 +66,7 @@ export namespace InteractiveRebaseError {
  * | --- | --- | --- |
  * | Data conflict (Update) | `original`, `ours`, and `theirs` defined; `conflictingProperties` nonempty | Apply our changed properties, preserving their changes to untouched properties. |
  * | Instance doesn't exist (Update) | `original` and `ours` defined; `theirs` undefined | Leave the instance deleted; discard our update. |
- * | Instance already exists (Insert) | `original` undefined; `ours` and `theirs` defined | Update their existing instance with our values. |
+ * | Instance already exists (Insert) | `original` undefined; `ours` and `theirs` defined | Update their existing instance if the classes match; otherwise leave it unchanged and report a replay error. |
  * | Instance doesn't exist (Delete) | `original` defined; `ours` and `theirs` undefined | Leave the instance deleted. |
  * | Data conflict (Delete) | `original` and `theirs` defined; `ours` undefined; `theirModifiedProperties` nonempty | Delete the instance, discarding their changes. |
  * | Instance is referenced (Delete) | `original` defined; `ours` undefined; `deletionEffects` nonempty | If blocked, change nothing; otherwise attempt to clear outside references and delete the owned set. |
@@ -147,8 +148,8 @@ export interface RebaseConflict {
 
   /**
    * The properties that are different between the {@link theirs} and {@link ours} instances.
-   * Empty when either snapshot is undefined. For an Insert collision, these are the properties eligible
-   * for {@link acceptOurs} and {@link acceptTheirs}.
+   * Empty when either snapshot is undefined. For an Insert collision with matching classes, these are the
+   * properties eligible for {@link acceptOurs} and {@link acceptTheirs}.
    *
    * Don't confuse this with {@link conflictingProperties}. If both "theirs" and "ours" changed a property to the
    * same value, that property will appear in {@link conflictingProperties} but not in {@link differentProperties}.
@@ -566,6 +567,7 @@ export class InteractiveRebase {
   private _db: BriefcaseDb;
   private _schemaView: SchemaView;
   private readonly _uniqueIndexesByClass = new Map<string, UniqueIndex[]>();
+  private readonly _exclusiveRootsByClass = new Map<Id64String, Id64String>();
   private _editTxn: EditTxn | undefined;
   private _txns: TxnProps[];
   private _groups: TxnRebaseGroup[];
@@ -1591,14 +1593,18 @@ export class InteractiveRebase {
         const { $meta: _oldMeta, ...props } = change.old;
         oldProps = props;
       }
-      const theirs = this.tryReadCurrentInstance(newProps.id, newProps.classFullName);
+      if (oldProps === undefined && change.new.$meta.exclusiveRootClassId === undefined)
+        Logger.logWarning(BackendLoggerCategory.IModelDb, `InteractiveRebase: no exclusive root class for ${newProps.classFullName} ${newProps.id}; looking up the original class only.`);
+      const theirs = oldProps === undefined && change.new.$meta.exclusiveRootClassId !== undefined
+        ? this.tryReadCurrentInstanceInFamily(newProps.id, change.new.$meta.exclusiveRootClassId)
+        : this.tryReadCurrentInstance(newProps.id, newProps.classFullName);
       if (this._pendingSubstitutions.has(change.instanceKey))
         this._deferredBaselines.set(change.instanceKey, theirs);
       try {
         if (oldProps !== undefined)
           this.applyInteractiveUpdate(change.instanceKey, oldProps, newProps, change.changedProperties, theirs);
         else
-          this.applyInteractiveInsert(change.instanceKey, newProps);
+          this.applyInteractiveInsert(change.instanceKey, newProps, change.new.$meta.exclusiveRootClassId);
       } catch (error) {
         if (!(error instanceof ReplayWriteError))
           throw error;
@@ -1876,14 +1882,14 @@ export class InteractiveRebase {
     ));
   }
 
-  private applyInteractiveInsert(instanceKey: string, newProps: RebaseConflictProperties): void {
+  private applyInteractiveInsert(instanceKey: string, newProps: RebaseConflictProperties, exclusiveRootClassId: Id64String | undefined): void {
     const nativeDb = this._db[_nativeDb];
     this.applyOrRecordConstraintConflict(instanceKey, newProps.id, newProps.classFullName, undefined, newProps, () => {
       const id = nativeDb.insertInstance(newProps, { forceUseId: true, useJsNames: true });
       if (!Id64.isValidId64(id)) {
         throw new IModelError(IModelStatus.BadRequest, `Failed to insert instance with id ${newProps.id}`);
       }
-    });
+    }, newProps, exclusiveRootClassId);
   }
 
   /**
@@ -1891,20 +1897,24 @@ export class InteractiveRebase {
    * conflict instead of letting the exception propagate, returning `undefined` in that case. When
    * oldProps is undefined (indicating an Insert), a UNIQUE/PRIMARYKEY failure is first checked against
    * an id collision with an existing row (recorded via [[RebaseConflictImpl.recordInsert]] and retried as
-   * an Update) before diagnosing and recording UNIQUE constraint violations;
+   * an Update when the classes match) before diagnosing and recording UNIQUE constraint violations;
    * Update retries overlay only `propsToWrite` on the current row, preserving upstream-only changes.
    * The complete `newProps` snapshot is retained for conflict reporting.
    */
-  private applyOrRecordConstraintConflict<T>(instanceKey: string, id: Id64String, classFullName: string, oldProps: RebaseConflictProperties | undefined, newProps: RebaseConflictProperties | undefined, apply: () => T, propsToWrite = newProps): T | undefined {
+  private applyOrRecordConstraintConflict<T>(instanceKey: string, id: Id64String, classFullName: string, oldProps: RebaseConflictProperties | undefined, newProps: RebaseConflictProperties | undefined, apply: () => T, propsToWrite = newProps, exclusiveRootClassId?: Id64String): T | undefined {
     try {
       return apply();
     } catch (err) {
       if (!isConstraintError(err) || newProps === undefined
         || err.errorNumber !== DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY && err.errorNumber !== DbResult.BE_SQLITE_CONSTRAINT_UNIQUE && err.errorNumber !== DbResult.BE_SQLITE_CONSTRAINT_PRIMARYKEY)
         throw new ReplayWriteError(err);
-      const current = this.tryReadCurrentInstance(id, classFullName);
+      const current = oldProps === undefined && exclusiveRootClassId !== undefined
+        ? this.tryReadCurrentInstanceInFamily(id, exclusiveRootClassId)
+        : this.tryReadCurrentInstance(id, classFullName);
       if (oldProps === undefined && current !== undefined && err.errorNumber !== DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY) {
         RebaseConflictImpl.recordInsert(this, this._conflicts, instanceKey, newProps, current);
+        if (current.classFullName !== newProps.classFullName)
+          throw new ReplayWriteError(new Error(`Cannot replay insert of ${newProps.classFullName} ${id}: existing instance has class ${current.classFullName}`));
         this.applyOrRecordConstraintConflict(instanceKey, id, classFullName, current, newProps,
           () => this.writeConstraintRetry(current, newProps));
         return undefined;
@@ -2386,6 +2396,67 @@ export class InteractiveRebase {
     return exists ? this.readCurrentInstance(id, classFullName) : undefined;
   }
 
+  private tryReadCurrentInstanceInFamily(id: Id64String, rootClassId: Id64String): RebaseConflictProperties | undefined {
+    const rootClassName = this._db[_nativeDb].classIdToName(rootClassId);
+    if (rootClassName === undefined)
+      throw new Error(`Cannot locate existing instance ${id}: exclusive root class ${rootClassId} is unknown`);
+
+    return this._db.withQueryReader(
+      `SELECT ECClassId, ec_classname(ECClassId, 's:c') FROM ${rootClassName} WHERE ECInstanceId = ?`,
+      (reader) => {
+        let found: RebaseConflictProperties | undefined;
+        while (reader.step()) {
+          const classId = reader.current[0] as Id64String;
+          // A subclass of an OwnTable class can map to a separate table (using OwnTable or starting
+          // a TPH hierarchy). Both tables can contain the same ID, but their exclusive roots differ.
+          if (this.getExclusiveRootForClass(classId) !== rootClassId)
+            continue;
+          if (found !== undefined)
+            throw new Error(`Multiple instances with id ${id} in exclusive root class ${rootClassId}`);
+          found = this.readCurrentInstance(id, reader.current[1] as string);
+        }
+        return found;
+      }, new QueryBinder().bindId(1, id),
+    );
+  }
+
+  private getExclusiveRootForClass(classId: Id64String): Id64String {
+    const cached = this._exclusiveRootsByClass.get(classId);
+    if (cached !== undefined)
+      return cached;
+
+    const root = this._db.withPreparedSqliteStatement(
+      `WITH RECURSIVE ancestors(Id, ParentTableId, ExclusiveRootClassId) AS (
+         SELECT t.Id, t.ParentTableId, t.ExclusiveRootClassId
+         FROM ec_PropertyMap pm JOIN ec_PropertyPath pp ON pp.Id=pm.PropertyPathId
+         JOIN ec_Column c ON c.Id=pm.ColumnId JOIN ec_Table t ON t.Id=c.TableId
+         WHERE pm.ClassId=? AND pp.AccessString='ECInstanceId'
+         UNION
+         SELECT t.Id, t.ParentTableId, t.ExclusiveRootClassId
+         FROM ec_Table t JOIN ancestors a ON a.ParentTableId=t.Id
+       )
+       SELECT DISTINCT ExclusiveRootClassId FROM ancestors WHERE ParentTableId IS NULL`,
+      (stmt) => {
+        stmt.bindId(1, classId);
+        let rootClassId: Id64String | undefined;
+        let status: DbResult;
+        while ((status = stmt.step()) === DbResult.BE_SQLITE_ROW) {
+          const candidate = stmt.getValueId(0);
+          if (!Id64.isValidId64(candidate) || rootClassId !== undefined && rootClassId !== candidate)
+            throw new Error(`Invalid exclusive root mapping for class ${classId}`);
+          rootClassId = candidate;
+        }
+        if (status !== DbResult.BE_SQLITE_DONE)
+          throw new IModelError(status, `Failed to find exclusive root for class ${classId}`);
+        if (rootClassId === undefined)
+          throw new Error(`No exclusive root mapping for class ${classId}`);
+        return rootClassId;
+      },
+    );
+    this._exclusiveRootsByClass.set(classId, root);
+    return root;
+  }
+
   private findBrokenRelationships(props: RebaseConflictProperties): BrokenRelationshipDetail[] {
     const classFullName = props.classFullName;
     if (typeof classFullName !== "string")
@@ -2733,6 +2804,8 @@ function applyResolution(
 ): void {
   if (conflict.theirs === undefined || conflict.ours === undefined)
     InteractiveRebaseError.throwError("not-conflicting-property", `Cannot use acceptOurs or acceptTheirs on a conflict where one side does not exist`);
+  if (conflict.theirs.classFullName !== conflict.ours.classFullName)
+    InteractiveRebaseError.throwError("not-conflicting-property", "Cannot resolve properties of instances with different classes");
   const source = conflict.getRaw(side);
   if (source === undefined)
     InteractiveRebaseError.throwError("not-conflicting-property", `Cannot accept ${side}: the source does not exist for this conflict`);
@@ -2902,7 +2975,7 @@ class RebaseConflictImpl implements RebaseConflict {
   private deserialize(raw: RebaseConflictProperties | undefined): RebaseConflictProperties | undefined {
     if (raw === undefined)
       return undefined;
-    return lookupClass(this._rebase, this.classFullName).deserialize({ row: raw, iModel: this._rebase.iModel });
+    return lookupClass(this._rebase, raw.classFullName).deserialize({ row: raw, iModel: this._rebase.iModel });
   }
 
   /** The raw (native, not yet deserialized) form of `side`, for internal write-back paths that would

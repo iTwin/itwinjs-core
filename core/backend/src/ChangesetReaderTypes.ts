@@ -5,6 +5,7 @@
 /** @packageDocumentation
  * @module ECDb
  */
+import { Id64String } from "@itwin/core-bentley";
 import { AnyDb, SqliteChangeOp, SqliteValueStage } from "./SqliteChangesetReader";
 
 // ---------------------------------------------------------------------------
@@ -95,6 +96,12 @@ export interface ChangeMeta {
    * ECInstanceId and class Id in format "<ECInstanceId>-<ECClassId>".
    */
   instanceKey: string;
+  /** The ECClassId of the exclusive root class of the primary table containing this instance.
+   * Joined and overflow tables share their primary table's root. This is a hexadecimal ID regardless
+   * of the row formatting options. Undefined if the primary table has no exclusive root class, or if a
+   * custom ChangeSource does not supply it.
+   */
+  exclusiveRootClassId?: Id64String;
   /** Reader property filter that was active when this change row was captured. */
   propFilter: PropertyFilter;
   /** EC property names fetched from the current row of changeset or transaction or any other change stream.

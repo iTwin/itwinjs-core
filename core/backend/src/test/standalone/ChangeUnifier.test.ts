@@ -154,6 +154,10 @@ function assertMatchesPartialChangeUnifier(actual: ChangeInstance[], expected: E
     assert.deepEqual(actualProps, expectedProps, `${what}: properties`);
     assert.sameMembers(Object.keys(actualMeta), Object.keys(expectedMeta), `${what}: $meta keys`);
     assert.equal(actualMeta.instanceKey, expectedMeta.instanceKey, `${what}: instanceKey`);
+    const rootClassId = tableInfo.rootClassIds.get(actualMeta.tables[0]);
+    assert.isDefined(rootClassId, `${what}: table family root`);
+    assert.equal(actualMeta.exclusiveRootClassId, Id64.fromJSON(`0x${rootClassId!.toString(16)}`), `${what}: exclusive root class`);
+    assert.equal(actualMeta.exclusiveRootClassId, expectedMeta.exclusiveRootClassId, `${what}: reader exclusive root class`);
     assert.equal(actualMeta.stage, expectedMeta.stage, `${what}: stage`);
     assert.equal(actualMeta.propFilter, expectedMeta.propFilter, `${what}: propFilter`);
     assert.deepEqual(actualMeta.rowOptions, expectedMeta.rowOptions, `${what}: rowOptions`);
@@ -418,6 +422,58 @@ describe("ChangeUnifier", () => {
         assert.equal(instance.$meta.op, "Updated");
     }
   });
+
+  for (const { primaryTable, table, fallback } of [
+    { primaryTable: "bis_ElementRefersToElements", table: "bis_ElementRefersToElements", fallback: "class id" },
+    { primaryTable: "bis_Element", table: "bis_GeometricElement2d", fallback: "joined table root" },
+  ]) {
+    it(`reports an unavailable primary root and merges using the ${fallback} fallback`, () => {
+      const iModel = db();
+      const rootClassId = tableInfo.rootClassIds.get(primaryTable);
+      assert.isDefined(rootClassId);
+      if (table !== primaryTable) {
+        iModel.withPreparedSqliteStatement("SELECT ExclusiveRootClassId FROM ec_Table WHERE Name=?", (stmt) => {
+          stmt.bindString(1, table);
+          assert.equal(stmt.step(), DbResult.BE_SQLITE_ROW);
+          assert.isTrue(Id64.isValidId64(stmt.getValueId(0)));
+        });
+      }
+      const setRoot = (value: string | undefined) => {
+        iModel.withPreparedSqliteStatement("UPDATE ec_Table SET ExclusiveRootClassId=? WHERE Name=?", (stmt) => {
+          if (value === undefined)
+            stmt.bindNull(1);
+          else
+            stmt.bindId(1, value);
+          stmt.bindString(2, primaryTable);
+          assert.equal(stmt.step(), DbResult.BE_SQLITE_DONE);
+        });
+        iModel.clearCaches();
+      };
+      try {
+        setRoot(undefined);
+        const options: ReaderOptions = { configure: (input) => input.setTableNameFilters(new Set([table])) };
+        using reader = openReader(changesets.inserts, options);
+        const rows: ChangeInstance[] = [];
+        while (reader.step()) {
+          if (reader.inserted)
+            rows.push(reader.inserted);
+        }
+        assert.isNotEmpty(rows);
+        for (const row of rows)
+          assert.isUndefined(row.$meta.exclusiveRootClassId);
+        for (const memoryBudgetBytes of [0, 1]) {
+          const instances = unifyNatively(openReaders([changesets.inserts, changesets.inserts], options), { memoryBudgetBytes });
+          assert.sameMembers(instances.map((instance) => instance.ECInstanceId), rows.map((row) => row.ECInstanceId));
+          for (const instance of instances) {
+            assert.isUndefined(instance.$meta.exclusiveRootClassId);
+            assert.deepEqual(instance.$meta.tables, [table, table]);
+          }
+        }
+      } finally {
+        setRoot(Id64.fromJSON(`0x${rootClassId!.toString(16)}`));
+      }
+    });
+  }
 
   it("keeps strings that start with the base64 header as strings", () => {
     const instances = unifyNatively(openReaders([changesets.inserts], { rowOptions: { abbreviateBlobs: false } }));
