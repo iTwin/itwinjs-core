@@ -167,7 +167,7 @@ Both deprecated write methods forward to their replacements and follow the same 
 
 ### Settings container versioning and block size rollout
 
-The workspace and settings APIs are `@beta`. Existing code still compiles, but mixed-version deployments require updating older apps before any 5.17+ save creates a 64 KiB container:
+The workspace and settings APIs are `@beta`. Existing code still compiles, but in mixed-version deployments update apps to 5.17+ before saving from 5.17+ (including through deprecated `IModelHost.saveSettingDictionary`):
 
-- **5.9–5.16 block size mismatch:** Older apps use one cache per family. They throw `block size mismatch` if they open both a 4 MiB container and a new 64 KiB settings container (in either order, even across iTwins). Pre-5.17 containers stay at 4 MiB. Update to 5.17+ before creating new 64 KiB containers.
-- **5.9–5.16 writers after `1.0.0`:** After a container publishes `1.0.0`, saves and deletes from 5.9–5.16 apps stay unpublished. Readers on 5.17+ ignore those edits until the next 5.17+ save or delete publishes them. Update writers to 5.17+.
+- **New containers (64 KiB):** Saving to a scope without a settings container creates a 64 KiB container. Older 5.9–5.16 apps use one cache per family. They throw `block size mismatch` if they open both a 64 KiB container and any 4 MiB container (in either order, even across iTwins).
+- **Existing containers (4 MiB):** Pre-5.17 containers keep 4 MiB blocks, so they do not hit `block size mismatch`. However, once a 5.17+ app publishes `1.0.0`, saves and deletes from 5.9–5.16 apps write to an unpublished prerelease. Readers on 5.9–5.16 see those edits, while 5.17+ readers ignore them until the next 5.17+ save or delete publishes them.
