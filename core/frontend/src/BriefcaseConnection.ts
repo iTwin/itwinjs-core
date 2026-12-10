@@ -198,6 +198,7 @@ class ModelChangeMonitor {
         for (const modelId of changedModels) {
           if (user.view.viewsModel(modelId)) {
             user.invalidateScene();
+            // eslint-disable-next-line @typescript-eslint/no-deprecated
             user.setFeatureOverrideProviderChanged();
             break;
           }
