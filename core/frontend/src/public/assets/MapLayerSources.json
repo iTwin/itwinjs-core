@@ -22,5 +22,11 @@
     "name": "Open Street Map (Tile Server)",
     "formatId": "TileURL",
     "transparentBackground": true
+  },
+  {
+    "url": "$CesiumIonAsset=3954:",
+    "name": "Cesium ion imagery test (asset 3954)",
+    "formatId": "CesiumIonImagery",
+    "transparentBackground": false
   }
 ]
