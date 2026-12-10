@@ -17,6 +17,8 @@ import { OffScreenViewport } from "../Viewport";
 import { SpatialViewState } from "../SpatialViewState";
 import { ViewRect } from "../common/ViewRect";
 import { createPrimaryTileTreeReference } from "../internal/tile/PrimaryTileTree";
+import { getForeignIModelDisplayReference } from "../internal/ForeignIModelRef";
+import { getTileSymbologyOverridesSource } from "../internal/TileSymbologyOverridesSource";
 import { Target } from "../internal/render/webgl/Target";
 import { Scene } from "../render/Scene";
 import { openBlankViewport } from "./openBlankViewport";
@@ -194,6 +196,9 @@ describe("Primary appearance changes", () => {
         expect((treeRef as any).getSymbologyOverrides(undefined, context)).toBeUndefined();
         expect((treeRef as any).getSymbologyOverridesSource(undefined, context)).toBe(ref === refs.primary ? undefined : linked);
       }
+
+      // Graphics attributed to an unlinked iModel are styled by the viewport.
+      expect(getTileSymbologyOverridesSource(getForeignIModelDisplayReference(refs, other), new SceneContext(vp))).toBeUndefined();
     } finally {
       other.closeSync();
     }
@@ -224,13 +229,13 @@ describe("Primary appearance changes", () => {
     const provider = { addFeatureOverrides: vi.fn() };
     owner.featureOverrideProviders.add(provider);
     const target = vp.target as Target;
-    const snapshot = target.getSymbologyOverrides(owner)!;
+    const snapshot = target.getSymbologyOverrides(owner);
     expect(snapshot.neverDrawn.hasId("0x55")).toBe(true);
     expect(target.getSymbologyOverrides(owner)).toBe(snapshot);
     expect(provider.addFeatureOverrides).toHaveBeenCalledOnce();
     owner.neverDrawnElements.clear();
     target.changeScene(new Scene());
-    const next = target.getSymbologyOverrides(owner)!;
+    const next = target.getSymbologyOverrides(owner);
     expect(next.neverDrawn.hasId("0x55")).toBe(false);
     expect(provider.addFeatureOverrides).toHaveBeenCalledTimes(2);
     expect(vp.primaryIModelRef.getSymbologyOverrides().neverDrawn.hasId("0x55")).toBe(false);

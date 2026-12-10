@@ -11300,7 +11300,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
         name: string;
         count: number;
     }>;
-    getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides | undefined;
+    getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides;
     // (undocumented)
     getTextureDrape(id: Id64String): RenderTextureDrape | undefined;
     // (undocumented)

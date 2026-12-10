@@ -11,7 +11,6 @@ import { ChangeCategoryDisplayArgs, IModelDisplayReference, SpatialIModelDisplay
 import { SubCategoryAppearance, SubCategoryOverride } from "@itwin/core-common";
 import { Transform } from "@itwin/core-geometry";
 import type { ViewState } from "../ViewState";
-import type { SceneContext } from "../ViewContext";
 import { _backingView } from "../common/internal/Symbols";
 import { modelLoadRequests, retireModelRequests } from "./ModelLoadRequests";
 
@@ -178,15 +177,6 @@ export function getSubCategoryAppearance(ref: IModelDisplayReference, id: Id64St
 
   const ovr = ref.subCategoryOverrides.get(id);
   return ovr?.override(app) ?? app;
-}
-
-/** The reference whose symbology overrides the renderer applies to a tile tree's graphics, or undefined to inherit the overrides of
- * the enclosing branch. The viewport producing the scene supplies its own primary's overrides to its target - or, for a section
- * attachment, to the branch enclosing the attachment's scene.
- * @internal
- */
-export function getTileSymbologyOverridesSource(ref: IModelDisplayReference, context: SceneContext): IModelDisplayReference | undefined {
-  return ref === context.viewport.primaryIModelRef ? undefined : ref;
 }
 
 const unlinked = new WeakSet<IModelDisplayReference>();

@@ -32,7 +32,7 @@ import {
 import { composeSourcePlacement } from "./RealityModelTileTree";
 import { _backingView, _getModelClip, _scheduleScriptReference } from "../../common/internal/Symbols";
 import { IModelDisplayReference, SpatialIModelDisplayReference } from "../../IModelDisplayReference";
-import { getTileSymbologyOverridesSource } from "../IModelDisplayReferenceImpl";
+import { getTileSymbologyOverridesSource } from "../TileSymbologyOverridesSource";
 
 interface PrimaryTreeId {
   treeId: PrimaryTileTreeId;

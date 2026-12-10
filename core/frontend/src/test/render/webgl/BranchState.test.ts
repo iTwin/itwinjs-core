@@ -12,7 +12,6 @@ import { createEmptyRenderPlan } from "../../../internal/render/RenderPlan";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { GraphicBranch } from "../../../render/GraphicBranch";
 import { Scene } from "../../../render/Scene";
-import { getForeignIModelDisplayReference } from "../../../internal/ForeignIModelRef";
 import { Branch } from "../../../internal/render/webgl/Graphic";
 import { Target } from "../../../internal/render/webgl/Target";
 import { RenderPass } from "../../../internal/render/webgl/RenderFlags";
@@ -148,7 +147,6 @@ describe("BranchState", () => {
     const view = SpatialViewState.createBlank(primaryIModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
     const refs = view.iModelRefs;
     const linkedRef = refs.link({ iModel: linkedIModel });
-    const foreignRef = getForeignIModelDisplayReference(refs, secondLinkedIModel);
 
     const target = makeTarget();
     try {
@@ -184,13 +182,11 @@ describe("BranchState", () => {
       expect(target.currentFeatureSymbologyOverrides).toBe(linkedRef.getSymbologyOverrides());
       target.popBranch();
 
-      // The primary's overrides are the target's own; foreign graphics inherit the enclosing branch's.
-      for (const source of [refs.primary, foreignRef]) {
-        pushSourced(source);
-        expect(target.currentFeatureSymbologyOverrides).toBe(rootOverrides);
-        expect(target.currentBranch.appearanceProvider).toBe(provider);
-        target.popBranch();
-      }
+      // The primary's overrides are the target's own, so its branches keep the enclosing appearance provider.
+      pushSourced(refs.primary);
+      expect(target.currentFeatureSymbologyOverrides).toBe(rootOverrides);
+      expect(target.currentBranch.appearanceProvider).toBe(provider);
+      target.popBranch();
 
       // Overrides supplied by the branch itself take precedence.
       const explicit = new FeatureSymbology.Overrides();

@@ -66,7 +66,6 @@ import { ActiveSpatialClassifier } from "../../../SpatialClassifiersState";
 import { AnimationNodeId } from "../../../common/internal/render/AnimationNodeId";
 import { _implementationProhibited } from "../../../common/internal/Symbols";
 import { IModelDisplayReference } from "../../../IModelDisplayReference";
-import { isForeignIModelDisplayReference } from "../../ForeignIModelRef";
 
 function swapImageByte(image: ImageBuffer, i0: number, i1: number) {
   const tmp = image.data[i0];
@@ -195,16 +194,13 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public getPickExclusions(iModelRef: IModelDisplayReference): Id64.Uint32Set | undefined { return this._currPickExclusions?.get(iModelRef); }
 
-  /** The symbology overrides to apply to graphics whose [GraphicBranch.symbologyOverridesSource]($frontend) is `source`, or undefined
-   * to inherit the enclosing branch's. The primary reference's overrides are those supplied by [[overrideFeatureSymbology]].
+  /** The symbology overrides to apply to graphics whose [GraphicBranch.symbologyOverridesSource]($frontend) is `source`. The primary
+   * reference's overrides are those supplied by [[overrideFeatureSymbology]].
    */
-  public getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides | undefined {
+  public getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides {
     const root = this.uniforms.branch.stack.bottom;
     if (source === root.iModelRef)
       return root.symbologyOverrides;
-
-    if (isForeignIModelDisplayReference(source))
-      return undefined; // Foreign graphics are styled by the viewport.
 
     let overrides = this._sceneSymbologyOverrides.get(source);
     if (!overrides)

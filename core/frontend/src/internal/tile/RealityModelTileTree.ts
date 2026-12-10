@@ -36,7 +36,7 @@ import { SpatialClassifiersState } from "../../SpatialClassifiersState";
 import { RealityDataSourceTilesetUrlImpl } from "../../RealityDataSourceTilesetUrlImpl";
 import { ScreenViewport } from "../../Viewport";
 import { IModelDisplayReference } from "../../IModelDisplayReference";
-import { getTileSymbologyOverridesSource } from "../IModelDisplayReferenceImpl";
+import { getTileSymbologyOverridesSource } from "../TileSymbologyOverridesSource";
 
 function getUrl(content: any) {
   return content ? (content.url ? content.url : content.uri) : undefined;

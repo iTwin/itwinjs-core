@@ -20,11 +20,10 @@ import { EdgeSettings } from "./EdgeSettings";
 import { IModelDisplayReference } from "../../../IModelDisplayReference";
 import { resolveIModelDisplayReference } from "../../ForeignIModelRef";
 
-/** Supplies the symbology overrides for a branch's [GraphicBranch.symbologyOverridesSource]($frontend), or undefined to inherit
- * the overrides of the enclosing branch.
+/** Supplies the symbology overrides for a branch's [GraphicBranch.symbologyOverridesSource]($frontend).
  * @internal
  */
-export type SymbologyOverridesResolver = (source: IModelDisplayReference) => FeatureSymbology.Overrides | undefined;
+export type SymbologyOverridesResolver = (source: IModelDisplayReference) => FeatureSymbology.Overrides;
 
 /** Options used to construct a BranchState.
  * @internal
