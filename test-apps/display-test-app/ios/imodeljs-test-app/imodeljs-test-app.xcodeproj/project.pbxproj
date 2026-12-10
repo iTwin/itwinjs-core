@@ -746,7 +746,7 @@
 			repositoryURL = "https://github.com/iTwin/mobile-native-ios";
 			requirement = {
 				kind = exactVersion;
-				version = 5.16.44;
+				version = 5.16.46;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
