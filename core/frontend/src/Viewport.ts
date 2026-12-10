@@ -305,6 +305,7 @@ export interface ReadImageToCanvasOptions {
  */
 class ProxyOverrideProvider implements IModelDisplayReferenceFeatureOverrideProvider {
   constructor(
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     public readonly proxiedProvider: FeatureOverrideProvider,
     private readonly _vp: Viewport,
   ) { }
@@ -600,6 +601,7 @@ export abstract class Viewport implements Disposable, TileUser {
   private _viewingSpace!: ViewingSpace;
   private _target?: RenderTarget;
   private _fadeOutActive = false;
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   private readonly _featureOverrideProviderRegistrations = new Map<FeatureOverrideProvider, FeatureOverrideProviderRegistration>();
   private readonly _tiledGraphicsProviders = new Set<TiledGraphicsProvider>();
   private _mapTiledGraphicsProvider?: MapTiledGraphicsProvider;
@@ -1279,6 +1281,7 @@ export abstract class Viewport implements Disposable, TileUser {
   private updateFeatureOverrideProviderRegistrations(iModelRef: IModelDisplayReference): void {
     for (const [provider, registration] of this._featureOverrideProviderRegistrations) {
       if (registration.iModelRef.iModel !== iModelRef.iModel) {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         this.dropFeatureOverrideProvider(provider);
         continue;
       }
@@ -1332,6 +1335,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // object, bind the new object, and refresh derived state. The primary IModelDisplayReference performs its own rebinding.
     removals.push(view.onDisplayStyleChanged.addListener((newStyle) => {
       this._changeFlags.setDisplayStyle();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
       this.invalidateRenderPlan();
 
@@ -1487,6 +1491,7 @@ export abstract class Viewport implements Disposable, TileUser {
 
     const styleAndOverridesChanged = () => {
       this._changeFlags.setDisplayStyle();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
     };
 
@@ -1501,6 +1506,7 @@ export abstract class Viewport implements Disposable, TileUser {
     removals.push(settings.onMonochromeModeChanged.addListener(displayStyleChanged));
     removals.push(settings.onClipStyleChanged.addListener(() => {
       displayStyleChanged();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
     }));
     removals.push(settings.onPlanarClipMaskChanged.addListener(() => {
@@ -1545,6 +1551,7 @@ export abstract class Viewport implements Disposable, TileUser {
     const scheduleChanged = () => {
       this._timePointValid = false;
       this._changeFlags.setDisplayStyle();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
       IModelApp.requestNextAnimation();
     };
@@ -1818,7 +1825,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @see [[dropFeatureOverrideProvider]] to remove the provider.
    * @see [[findFeatureOverrideProvider]] to find an existing provider.
    * @see [[FeatureSymbology.Overrides]].
+   * @deprecated Add an [[IModelDisplayReferenceFeatureOverrideProvider]] to [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean {
     if (this._featureOverrideProviderRegistrations.has(provider))
       return false;
@@ -1827,6 +1836,7 @@ export abstract class Viewport implements Disposable, TileUser {
     const proxy = new ProxyOverrideProvider(provider, this);
     this._featureOverrideProviderRegistrations.set(provider, { iModelRef, proxy });
     iModelRef.featureOverrideProviders.add(proxy);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.setFeatureOverrideProviderChanged();
     return true;
   }
@@ -1835,7 +1845,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @param provider The provider to drop.
    * @returns true if the provider was dropped, or false if it was not registered.
    * @see [[addFeatureOverrideProvider]].
+   * @deprecated Remove the provider from [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public dropFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean {
     const registration = this._featureOverrideProviderRegistrations.get(provider);
     if (!registration)
@@ -1844,6 +1856,7 @@ export abstract class Viewport implements Disposable, TileUser {
     this._featureOverrideProviderRegistrations.delete(provider);
     registration.iModelRef.featureOverrideProviders.delete(registration.proxy);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.setFeatureOverrideProviderChanged();
     return true;
   }
@@ -1853,7 +1866,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @returns The first registered provider that matches the predicate, or undefined if no providers match the predicate.
    * @see [[findFeatureOverrideProviderOfType]] to locate a provider of a specific class.
    * @see [[addFeatureOverrideProvider]] to register a provider.
+   * @deprecated Inspect [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public findFeatureOverrideProvider(predicate: (provider: FeatureOverrideProvider) => boolean): FeatureOverrideProvider | undefined {
     for (const provider of this._featureOverrideProviderRegistrations.keys())
       if (predicate(provider))
@@ -1866,7 +1881,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @see [[addFeatureOverrideProvider]] to register a new provider.
    * @see [[dropFeatureOverrideProvider]] to unregister a provider.
    * @see [[findFeatureOverrideProvider]] or [[findFeatureOverrideProviderOfType]] to find a registered provider.
+   * @deprecated Use [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public get featureOverrideProviders(): Iterable<FeatureOverrideProvider> {
     return this._featureOverrideProviderRegistrations.keys();
   }
@@ -1876,8 +1893,10 @@ export abstract class Viewport implements Disposable, TileUser {
    * const provider: EmphasizeElements = viewport.findFeatureOverrideProviderOfType<EmphasizeElements>(EmphasizeElements);
    * ```
    * @see [[findFeatureOverrideProvider]] to locate a registered provider matching any arbitrary criterion.
+   * @deprecated Inspect [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
   public findFeatureOverrideProviderOfType<T>(type: Constructor<T>): T | undefined {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const provider = this.findFeatureOverrideProvider((x) => isInstanceOf<T>(x, type));
     return asInstanceOf<T>(provider, type);
   }
@@ -1892,6 +1911,7 @@ export abstract class Viewport implements Disposable, TileUser {
    * [[FeatureSymbology.Overrides]] should be recomputed.
    * @note This invalidates the overrides of the viewport's primary [[IModelDisplayReference]] only. For a provider registered
    * with a linked reference via [[IModelDisplayReference.featureOverrideProviders]], use [[IModelDisplayReference.invalidateSymbologyOverrides]].
+   * @deprecated Use [[IModelDisplayReference.invalidateSymbologyOverrides]] instead.
    */
   public setFeatureOverrideProviderChanged(): void {
     this._changeFlags.setFeatureOverrideProvider();
@@ -1905,6 +1925,7 @@ export abstract class Viewport implements Disposable, TileUser {
    * a linked reference, use [[IModelDisplayReference.invalidateSymbologyOverrides]].
    */
   public invalidateSymbologyOverrides(): void {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.setFeatureOverrideProviderChanged();
   }
 
