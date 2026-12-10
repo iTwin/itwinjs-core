@@ -2273,7 +2273,7 @@ describe("Viewport", () => {
     vp.iModel.subcategories.add("0x10", "0x11", new SubCategoryAppearance(), true);
     vp.primaryIModelRef.viewedCategories.add("0x10");
     const drawing = new DrawingViewState({ ...props, id: "0x5", classFullName: DrawingViewState.classFullName, baseModelId: "0x4", categorySelectorId: categories.id, displayStyleId: style.id, origin: { x: 0, y: 0 }, delta: { x: 1, y: 1 }, angle: 0 }, vp.iModel, categories, style, Range3d.createNull());
-    using raster = createViewAttachmentRenderer({ view: drawing, sheetModelId: "0x124", backgroundColor: ColorDef.black, props: {
+    using raster = createViewAttachmentRenderer({ view: drawing, sheetModelId: "0x124", backgroundColor: ColorDef.black, parent: vp, props: {
       ...props, classFullName: "BisCore:ViewAttachment", category: "0x10", id: "0x22", view: { id: drawing.id },
       placement: { origin: { x: 0, y: 0 }, angle: 0, bbox: { low: { x: 0, y: 0 }, high: { x: 1, y: 1 } } },
       jsonProperties: { displayOptions: { drawAsRaster: true, preserveBackground: true } },
