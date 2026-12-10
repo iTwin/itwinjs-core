@@ -14,7 +14,10 @@ import { ScreenViewport } from "../../../../Viewport";
 import { sanitizeHtml } from "../../../SanitizeHtml";
 import {
   computeCesiumTokenTimeoutInterval,
+  credentialedFetchRedirect,
+  fetchMapLayerRequest,
   MapCartoRectangle,
+  MapLayerAuthenticationFailedError,
   MapLayerImageryProvider,
   MapLayerImageryProviderStatus,
   MapLayerSourceStatus,
@@ -226,6 +229,7 @@ function validateEndpointForImagery(assetId: string, endpoint: CesiumAssetEndpoi
 export class CesiumIonImageryProvider extends MapLayerImageryProvider {
   private _assetId = "";
   private _baseUrl = "";
+  private readonly _previousBaseUrls = new Set<string>();
   private _accessToken = "";
   private _tokenTimeOut = BeTimePoint.now();
   private _refreshPromise?: Promise<boolean>;
@@ -248,10 +252,25 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
   public override get tileSize(): number { return this._tileSize; }
 
   private applyEndpoint(endpoint: CesiumAssetEndpoint): void {
+    const nextBaseUrl = stripTrailingSlash(endpoint.url);
+    if (this._baseUrl && this._baseUrl !== nextBaseUrl)
+      this._previousBaseUrls.add(this._baseUrl);
+    this._previousBaseUrls.delete(nextBaseUrl);
+    this._baseUrl = nextBaseUrl;
     this._accessToken = endpoint.accessToken;
-    this._baseUrl = stripTrailingSlash(endpoint.url);
     this._tokenTimeOut = BeTimePoint.now().plus(computeCesiumTokenTimeoutInterval(endpoint.expiresAt));
     this._attributions = endpoint.attributions;
+  }
+
+  private rebaseUrl(url: string): string {
+    if (!this._baseUrl || url.startsWith(`${this._baseUrl}/`))
+      return url;
+
+    for (const prevBase of this._previousBaseUrls) {
+      if (url.startsWith(`${prevBase}/`))
+        return `${this._baseUrl}${url.slice(prevBase.length)}`;
+    }
+    return url;
   }
 
   private async refreshToken(): Promise<boolean> {
@@ -292,7 +311,7 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
     this.applyEndpoint(result.endpoint);
 
     const xmlUrl = `${this._baseUrl}/tilemapresource.xml`;
-    const response = await super.makeRequest(xmlUrl, undefined, `Bearer ${this._accessToken}`);
+    const response = await this.makeRequest(xmlUrl);
     if (!response.ok)
       throw new Error(`Failed to fetch tilemapresource.xml for Cesium ion asset '${assetId}' (HTTP ${response.status}).`);
 
@@ -328,12 +347,13 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
       await this.refreshToken();
 
     const tokenUsed = this._accessToken;
-    let response = await super.makeRequest(url, timeoutMs, `Bearer ${tokenUsed}`);
+    const baseUrlUsed = this._baseUrl;
+    let response = await super.makeRequest(this.rebaseUrl(url), timeoutMs, `Bearer ${tokenUsed}`);
 
     if (response.status === 401 && !this.isManagedByHandler(response)) {
-      const refreshed = this._accessToken !== tokenUsed ? true : await this.refreshToken();
+      const refreshed = (this._accessToken !== tokenUsed || this._baseUrl !== baseUrlUsed) ? true : await this.refreshToken();
       if (refreshed)
-        response = await super.makeRequest(url, timeoutMs, `Bearer ${this._accessToken}`);
+        response = await super.makeRequest(this.rebaseUrl(url), timeoutMs, `Bearer ${this._accessToken}`);
     }
 
     return response;
@@ -350,7 +370,7 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
 
       const tileResponse = await this.makeTileRequest(tileUrl);
       if (!tileResponse.ok) {
-        if (tileResponse.status === 401)
+        if (tileResponse.status === 401 && !this.isManagedByHandler(tileResponse))
           this.reportAuthenticationFailure();
         return undefined;
       }
@@ -411,18 +431,29 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
 
     const baseUrl = stripTrailingSlash(result.endpoint.url);
     const xmlUrl = `${baseUrl}/tilemapresource.xml`;
+    const headers = new Headers({ authorization: `Bearer ${result.endpoint.accessToken}` });
 
     let response: Response;
+    let managedByHandler: boolean;
     try {
-      response = await fetch(xmlUrl, {
-        method: "GET",
-        headers: { authorization: `Bearer ${result.endpoint.accessToken}` },
-      });
-    } catch {
+      ({ response, managedByHandler } = await fetchMapLayerRequest({
+        url: xmlUrl,
+        formatId: "CesiumIonImagery",
+        layerUrl: url,
+        headers,
+        send: async (request, credentialed) => fetch(request.url, {
+          method: "GET",
+          headers: request.headers,
+          redirect: credentialed ? credentialedFetchRedirect() : undefined,
+        }),
+      }));
+    } catch (err) {
+      if (err instanceof MapLayerAuthenticationFailedError)
+        return { status: MapLayerSourceStatus.RequireAuth };
       return { status: MapLayerSourceStatus.InvalidUrl };
     }
 
-    if (response.status === 401 || response.status === 403)
+    if (!managedByHandler && (response.status === 401 || response.status === 403))
       return { status: MapLayerSourceStatus.InvalidCredentials };
 
     if (!response.ok)

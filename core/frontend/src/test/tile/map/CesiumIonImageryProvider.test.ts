@@ -10,6 +10,8 @@ import { IModelApp } from "../../../IModelApp";
 import { ScreenViewport } from "../../../Viewport";
 import {
   CesiumIonImageryProvider,
+  MapLayerAuthenticationFailedError,
+  MapLayerFetchHandler,
   MapLayerImageryProviderStatus,
   MapLayerSourceStatus,
 } from "../../../tile/internal";
@@ -142,6 +144,27 @@ describe("CesiumIonImageryProvider", () => {
       const provider = new CesiumIonImageryProvider(createSettings());
       await expect(provider.initialize()).rejects.toThrow(/3DTILES/);
     });
+
+    it("refreshes endpoint and retries tilemapresource.xml on HTTP 401", async () => {
+      const getAssetEndpoint = vi.fn()
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "stale-token", url: "https://cdn-a.example/3954/" }))
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "fresh-token", url: "https://cdn-b.example/3954/" }));
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }));
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy.mock.calls[0][0]).toBe("https://cdn-a.example/3954/tilemapresource.xml");
+      expect(fetchSpy.mock.calls[1][0]).toBe("https://cdn-b.example/3954/tilemapresource.xml");
+      const retryHeaders = new Headers((fetchSpy.mock.calls[1][1] as RequestInit).headers);
+      expect(retryHeaders.get("Authorization")).toBe("Bearer fresh-token");
+    });
   });
 
   describe("token refresh and 401 retry", () => {
@@ -262,6 +285,78 @@ describe("CesiumIonImageryProvider", () => {
       expect(getAssetEndpoint).toHaveBeenCalledTimes(2); // 1 init + 1 shared refresh
     });
 
+    it("rebuilds tile URL against rotated endpoint on expiry refresh and 401 retry", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
+
+      const getAssetEndpoint = vi.fn()
+        .mockResolvedValueOnce(makeEndpoint({
+          accessToken: "token-1",
+          url: "https://cdn-1.example/3954/",
+          expiresAt: new Date("2030-01-01T00:05:00.000Z"),
+        }))
+        .mockResolvedValueOnce(makeEndpoint({
+          accessToken: "token-2",
+          url: "https://cdn-2.example/v2/3954/",
+          expiresAt: new Date("2030-01-01T01:00:00.000Z"),
+        }))
+        .mockResolvedValueOnce(makeEndpoint({
+          accessToken: "token-3",
+          url: "https://cdn-3.example/v3/3954/",
+          expiresAt: new Date("2030-01-01T02:00:00.000Z"),
+        }));
+
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
+        .mockResolvedValueOnce(makePngResponse())
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(makePngResponse());
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      // Expiry refresh rotates host/path before the first tile send.
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      expect(await provider.loadTile(0, 0, 0)).toBeDefined();
+      expect(fetchSpy.mock.calls[1][0]).toBe("https://cdn-2.example/v2/3954/0/0/0.jpg");
+      expect(new Headers((fetchSpy.mock.calls[1][1] as RequestInit).headers).get("Authorization")).toBe("Bearer token-2");
+
+      // 401 retry rotates host/path again.
+      expect(await provider.loadTile(0, 0, 0)).toBeDefined();
+      expect(fetchSpy.mock.calls[2][0]).toBe("https://cdn-2.example/v2/3954/0/0/0.jpg");
+      expect(fetchSpy.mock.calls[3][0]).toBe("https://cdn-3.example/v3/3954/0/0/0.jpg");
+      expect(new Headers((fetchSpy.mock.calls[3][1] as RequestInit).headers).get("Authorization")).toBe("Bearer token-3");
+      expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
+    });
+
+    it("does not latch RequireAuth on a handler-managed 401 tile response", async () => {
+      const getAssetEndpoint = vi.fn(async () => makeEndpoint());
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(makePngResponse());
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      const handler: MapLayerFetchHandler = async (request, fetchRequest) => fetchRequest(request);
+      const removeHandler = IModelApp.mapLayerFormatRegistry.addMapLayerFetchHandler(handler);
+      try {
+        expect(await provider.loadTile(0, 0, 0)).toBeUndefined();
+        expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
+        expect(getAssetEndpoint).toHaveBeenCalledTimes(1);
+
+        // Subsequent tile loads are not blocked.
+        expect(await provider.loadTile(0, 0, 0)).toBeDefined();
+      } finally {
+        removeHandler();
+      }
+    });
+
     it("returns undefined without asserting on HTTP 404 tile responses", async () => {
       const cesiumAccess: CesiumAccessClient = {
         getAssetEndpoint: vi.fn(async () => makeEndpoint()),
@@ -380,6 +475,61 @@ describe("CesiumIonImageryProvider", () => {
 
       expect((await CesiumIonImageryProvider.validateSource("$CesiumIonAsset=3954:")).status).toBe(MapLayerSourceStatus.InvalidFormat);
       expect((await CesiumIonImageryProvider.validateSource("$CesiumIonAsset=3954:")).status).toBe(MapLayerSourceStatus.InvalidFormat);
+    });
+
+    it("routes metadata validation through registered fetch handlers", async () => {
+      const cesiumAccess: CesiumAccessClient = {
+        getAssetEndpoint: vi.fn(async () => makeEndpoint()),
+      };
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess } });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(mercatorXml, { status: 200 }));
+      const handler: MapLayerFetchHandler = async (request, fetchRequest) => {
+        const headers = new Headers(request.headers);
+        headers.set("x-custom-proxy", "ok");
+        const searchParams = new URLSearchParams(request.searchParams);
+        searchParams.set("proxy", "1");
+        return fetchRequest({ ...request, headers, searchParams });
+      };
+
+      const removeHandler = IModelApp.mapLayerFormatRegistry.addMapLayerFetchHandler(handler);
+      try {
+        const res = await CesiumIonImageryProvider.validateSource("$CesiumIonAsset=3954:");
+        expect(res.status).toBe(MapLayerSourceStatus.Valid);
+        expect(fetchSpy.mock.calls[0][0]).toBe("https://assets.ion.cesium.com/3954/tilemapresource.xml?proxy=1");
+        const sentHeaders = new Headers((fetchSpy.mock.calls[0][1] as RequestInit).headers);
+        expect(sentHeaders.get("x-custom-proxy")).toBe("ok");
+        expect(sentHeaders.get("authorization")).toBe("Bearer token-1");
+      } finally {
+        removeHandler();
+      }
+    });
+
+    it("maps handler-thrown MapLayerAuthenticationFailedError to RequireAuth and does not classify handler-managed 401", async () => {
+      const cesiumAccess: CesiumAccessClient = {
+        getAssetEndpoint: vi.fn(async () => makeEndpoint()),
+      };
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess } });
+
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("Unauthorized", { status: 401 }));
+
+      const removeManaged401 = IModelApp.mapLayerFormatRegistry.addMapLayerFetchHandler(async (request, fetchRequest) => fetchRequest(request));
+      try {
+        const res = await CesiumIonImageryProvider.validateSource("$CesiumIonAsset=3954:");
+        expect(res.status).toBe(MapLayerSourceStatus.InvalidUrl);
+      } finally {
+        removeManaged401();
+      }
+
+      const removeAuthErr = IModelApp.mapLayerFormatRegistry.addMapLayerFetchHandler(async () => {
+        throw new MapLayerAuthenticationFailedError("handler auth failed");
+      });
+      try {
+        const res = await CesiumIonImageryProvider.validateSource("$CesiumIonAsset=3954:");
+        expect(res.status).toBe(MapLayerSourceStatus.RequireAuth);
+      } finally {
+        removeAuthErr();
+      }
     });
   });
 });
