@@ -4,8 +4,8 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { Id64String } from "@itwin/core-bentley";
-import { _implementationProhibited, Decorations, GraphicList, IModelApp, IModelDisplayReference, Pixel, RenderPlan, RenderTarget, Scene, ViewRect } from "@itwin/core-frontend";
-import { CesiumScene } from "./CesiumScene.js";
+import { _implementationProhibited, Decorations, GraphicList, IModelApp, IModelDisplayReference, Pixel, RenderPlan, RenderTarget, Scene, Viewport, ViewRect } from "@itwin/core-frontend";
+import { CesiumScene, DecorationBucket } from "./CesiumScene.js";
 import { CesiumSystem } from "./System.js";
 import { PrimitiveConverterFactory } from "./decorations/PrimitiveConverterFactory.js";
 import { CesiumCameraHelpers } from "./decorations/CesiumCameraHelpers.js";
@@ -18,7 +18,10 @@ export class CesiumOnScreenTarget extends RenderTarget {
 
   private readonly _canvas: HTMLCanvasElement;
   private readonly _scene: CesiumScene;
-  private readonly _lastDecorationCounts = new Map<string, number>();
+  private readonly _lastDecorationCounts = new Map<DecorationBucket, number>();
+  private readonly _removeKeyboardShortcuts: () => void;
+  private _viewport?: Viewport;
+  private _removeViewChangedListener?: () => void;
 
   public get renderSystem(): CesiumSystem { return CesiumSystem.instance; }
 
@@ -38,7 +41,27 @@ export class CesiumOnScreenTarget extends RenderTarget {
       }
     });
     // Add keyboard shortcuts for debugging
-    CesiumCameraHelpers.setupKeyboardShortcuts(this._scene);
+    this._removeKeyboardShortcuts = CesiumCameraHelpers.setupKeyboardShortcuts(this._scene);
+  }
+
+  public override [Symbol.dispose](): void {
+    this._removeViewChangedListener?.();
+    this._removeViewChangedListener = undefined;
+    this._viewport = undefined;
+    this._removeKeyboardShortcuts();
+    this._scene.dispose();
+  }
+
+  public override onBeforeRender(viewport: Viewport, setSceneNeedRedraw: (redraw: boolean) => void): void {
+    if (viewport !== this._viewport) {
+      this._removeViewChangedListener?.();
+      this._viewport = viewport;
+      this._removeViewChangedListener = viewport.onViewChanged.addListener(() => this._scene.syncCamera(viewport));
+      this._scene.syncCamera(viewport);
+    }
+
+    // Cesium loads tiles and imagery, and moves its own camera, without invalidating the viewport, so draw every frame.
+    setSceneNeedRedraw(true);
   }
 
   // ###TODO getters and setters
@@ -57,11 +80,6 @@ export class CesiumOnScreenTarget extends RenderTarget {
   }
 
   public changeDecorations(decorations: Decorations) {
-    // Check if scene is ready before proceeding
-    if (!this._scene?.cesiumScene) {
-      return;
-    }
-
     const converter = PrimitiveConverterFactory.getConverter();
     if (!converter) {
       return;
@@ -70,14 +88,14 @@ export class CesiumOnScreenTarget extends RenderTarget {
     const currentIModel = IModelApp.viewManager.selectedView?.iModel;
     let anyActive = false;
 
-    const processType = (type: string, graphics: GraphicList | undefined, options?: { alwaysRefresh?: boolean }) => {
+    const processType = (type: DecorationBucket, graphics: GraphicList | undefined, options?: { alwaysRefresh?: boolean }) => {
       const currentCount = graphics?.length ?? 0;
       const prevCount = this._lastDecorationCounts.get(type) ?? 0;
       const alwaysRefresh = options?.alwaysRefresh === true;
 
       if (currentCount === 0) {
         if (prevCount !== 0) {
-          converter.clearDecorationsForType(this._scene, type);
+          this._scene.clearDecorations(type);
           this._lastDecorationCounts.set(type, 0);
         }
         return;
@@ -101,7 +119,7 @@ export class CesiumOnScreenTarget extends RenderTarget {
     processType("viewOverlay", decorations.viewOverlay, { alwaysRefresh: true });
 
     if (!anyActive) {
-      converter.clearAllDecorations(this._scene);
+      this._scene.clearDecorations();
     }
   }
 
@@ -110,7 +128,7 @@ export class CesiumOnScreenTarget extends RenderTarget {
   }
 
   public drawFrame(_sceneMilSecElapsed?: number) {
-    // ###TODO Implement frame drawing logic for Cesium
+    this._scene.render();
   }
 
   public setViewRect(_rect: ViewRect, _temporary: boolean) {
@@ -118,13 +136,13 @@ export class CesiumOnScreenTarget extends RenderTarget {
   }
 
   public updateViewRect() {
-    // Cesium handles resizing
-    return false;
+    return this._scene.resize();
   }
 
-  public readPixels(_rect: ViewRect, _selector: Pixel.Selector, _receiver: Pixel.Receiver, _excludeNonLocatable: boolean, _excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>) {
+  public readPixels(_rect: ViewRect, _selector: Pixel.Selector, receiver: Pixel.Receiver, _excludeNonLocatable: boolean, _excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>) {
     // ###TODO Implement pixel reading logic for Cesium
     // NB: `rect` is specified in *CSS* pixels.
+    receiver(undefined);
   }
 }
 
@@ -184,8 +202,9 @@ export class CesiumOffScreenTarget extends RenderTarget {
     return false;
   }
 
-  public readPixels(_rect: ViewRect, _selector: Pixel.Selector, _receiver: Pixel.Receiver, _excludeNonLocatable: boolean, _excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>) {
+  public readPixels(_rect: ViewRect, _selector: Pixel.Selector, receiver: Pixel.Receiver, _excludeNonLocatable: boolean, _excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>) {
     // ###TODO Implement pixel reading logic for Cesium
     // NB: `rect` is specified in *CSS* pixels.
+    receiver(undefined);
   }
 }

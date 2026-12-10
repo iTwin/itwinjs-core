@@ -6,7 +6,7 @@ import { Cartesian3 } from "@cesium/core";
 import { Material, Polyline, PolylineCollection } from "@cesium/engine";
 import { IModelConnection, RenderGeometry } from "@itwin/core-frontend";
 import { Point3d } from "@itwin/core-geometry";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { type DepthOptions, PrimitiveConverter, type RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import type { DecorationPrimitiveEntry, LineString2dEntry, LineStringEntry } from "./DecorationTypes.js";
 
@@ -26,7 +26,7 @@ export class LineStringPrimitiveConverter extends PrimitiveConverter<LineStringC
     this.primitiveType = primitiveType;
   }
 
-  protected override getCollection(scene: CesiumScene): PolylineCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PolylineCollection {
     return scene.polylineCollection;
   }
 

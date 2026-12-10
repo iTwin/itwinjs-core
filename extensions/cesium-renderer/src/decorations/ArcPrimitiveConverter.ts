@@ -6,21 +6,21 @@ import { BoundingSphere, ColorGeometryInstanceAttribute, ComponentDatatype, Geom
 import { Material, PerInstanceColorAppearance, Polyline, Primitive, PrimitiveCollection } from "@cesium/engine";
 import { Loop, Path, Polyface, PolyfaceBuilder, StrokeOptions, SweepContour } from "@itwin/core-geometry";
 import { IModelConnection } from "@itwin/core-frontend";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { type DepthOptions, PrimitiveConverter, type RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import { DecorationPrimitiveEntry } from "./DecorationTypes.js";
 import { CesiumCoordinateConverter } from "./CesiumCoordinateConverter.js";
 
 export class ArcPrimitiveConverter extends PrimitiveConverter {
   protected readonly primitiveType: 'arc' | 'arc2d';
-  private _currentScene?: CesiumScene;
+  private _currentScene?: CesiumDecorationCollections;
 
   public constructor(primitiveType: 'arc' | 'arc2d' = 'arc') {
     super();
     this.primitiveType = primitiveType;
   }
 
-  protected override getCollection(scene: CesiumScene): PrimitiveCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PrimitiveCollection {
     this._currentScene = scene; // Store scene reference for later use
     return scene.primitivesCollection;
   }

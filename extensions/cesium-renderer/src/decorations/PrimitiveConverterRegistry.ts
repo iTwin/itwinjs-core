@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import type { GraphicList, IModelConnection } from "@itwin/core-frontend";
-import type { CesiumScene } from "../CesiumScene.js";
+import type { CesiumDecorationCollections } from "../CesiumScene.js";
 import type { DecorationPrimitiveEntry } from "./DecorationTypes.js";
 
 export type PrimitiveConverterLookup = (
@@ -14,7 +14,7 @@ export interface PrimitiveConverterLike {
   convertDecorations: (
     graphics: GraphicList,
     type: string,
-    scene: CesiumScene,
+    scene: CesiumDecorationCollections,
     iModel?: IModelConnection
   ) => void;
 }

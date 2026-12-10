@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Point3d, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
 import { IModelApp, ScreenViewport } from "@itwin/core-frontend";
 import { Cartesian3, Matrix4 } from "@cesium/core";
@@ -64,44 +64,57 @@ describe("attachCesiumTileset", () => {
     canvas.width = 64;
     canvas.height = 32;
     document.body.appendChild(canvas);
-    system.createTarget(canvas);
-    const primitives = getCesiumSceneForCanvas(canvas)!.cesiumScene.primitives;
-    const countBefore = primitives.length;
+    const target = system.createTarget(canvas);
+    const addTileset = vi.spyOn(getCesiumSceneForCanvas(canvas)!, "addTileset");
 
     const ecef = Transform.createTranslationXYZ(4e6, 1e6, 4.5e6);
     const remove = await attachCesiumTileset(makeViewport(canvas, ecef), { url: tilesetUrl });
-    expect(primitives.length).toBe(countBefore + 1);
+    expect(addTileset).toHaveBeenCalledOnce();
 
-    const tileset = primitives.get(countBefore) as Cesium3DTileset;
+    const tileset = addTileset.mock.calls[0][0];
     expect(tileset).toBeInstanceOf(Cesium3DTileset);
+    expect(tileset.isDestroyed()).toBe(false);
     expect(Matrix4.equals(tileset.modelMatrix, Matrix4.IDENTITY)).toBe(true);
 
     remove();
     remove();
-    expect(primitives.length).toBe(countBefore);
     expect(tileset.isDestroyed()).toBe(true);
+    target[Symbol.dispose]();
+    document.body.removeChild(canvas);
+  });
+
+  it("destroys the tileset with the target", async () => {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    const target = system.createTarget(canvas);
+    const addTileset = vi.spyOn(getCesiumSceneForCanvas(canvas)!, "addTileset");
+
+    const remove = await attachCesiumTileset(makeViewport(canvas), { url: tilesetUrl });
+    target[Symbol.dispose]();
+    expect(addTileset.mock.calls[0][0].isDestroyed()).toBe(true);
+    expect(() => remove()).not.toThrow();
     document.body.removeChild(canvas);
   });
 
   it("prefers an explicit modelMatrix", async () => {
     const canvas = document.createElement("canvas");
     document.body.appendChild(canvas);
-    system.createTarget(canvas);
-    const primitives = getCesiumSceneForCanvas(canvas)!.cesiumScene.primitives;
+    const target = system.createTarget(canvas);
+    const addTileset = vi.spyOn(getCesiumSceneForCanvas(canvas)!, "addTileset");
 
     const explicit = Transform.createTranslationXYZ(1, 2, 3);
     const remove = await attachCesiumTileset(makeViewport(canvas, Transform.createTranslationXYZ(9, 9, 9)), { url: tilesetUrl, modelMatrix: explicit });
-    const tileset = primitives.get(primitives.length - 1) as Cesium3DTileset;
-    expect(Matrix4.equals(tileset.modelMatrix, transformToMatrix4(explicit))).toBe(true);
+    expect(Matrix4.equals(addTileset.mock.calls[0][0].modelMatrix, transformToMatrix4(explicit))).toBe(true);
 
     remove();
+    target[Symbol.dispose]();
     document.body.removeChild(canvas);
   });
 
   it("zooms the viewport to the tileset in iModel spatial coordinates", async () => {
     const canvas = document.createElement("canvas");
     document.body.appendChild(canvas);
-    system.createTarget(canvas);
+    const target = system.createTarget(canvas);
 
     const ecef = Transform.createTranslationXYZ(4e6, 1e6, 4.5e6);
     const vp = makeViewport(canvas, ecef) as ScreenViewport & { zoomed?: Range3d };
@@ -116,6 +129,7 @@ describe("attachCesiumTileset", () => {
     expect(vp.zoomed!.xLength()).toBeCloseTo(2 * Math.sqrt(3), 6);
 
     remove();
+    target[Symbol.dispose]();
     document.body.removeChild(canvas);
   });
 });
