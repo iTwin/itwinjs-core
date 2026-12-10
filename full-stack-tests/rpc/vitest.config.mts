@@ -5,9 +5,12 @@
 import { defineConfig } from "vitest/config";
 import { rpcBrowserProject } from "./vitest.browser.config.mts";
 
-// One Vitest run for every RPC transport. Vitest runs the projects one after another, but starts every browser
-// project's server, and each Chrome project's backend, when the run starts. So each Chrome project needs its own page
-// port (backend ports are derived from it) and backend inspector port. Run one project with `--project <name>`.
+// One Vitest run for every RPC transport. Test files still run one at a time: the browser projects set
+// fileParallelism: false, so Vitest runs every project's files in one sequential group. Only startup overlaps: Vitest
+// creates all projects' Vite servers concurrently, and each Chrome project's global setup starts its backend before any
+// test runs. The time saved therefore comes from three fewer Vitest processes, not from running tests in parallel.
+// Because the servers and backends coexist for the whole run, each Chrome project needs its own page port (backend
+// ports are derived from it) and backend inspector port. Run one project with `--project <name>`.
 export default defineConfig({
   test: {
     projects: [
