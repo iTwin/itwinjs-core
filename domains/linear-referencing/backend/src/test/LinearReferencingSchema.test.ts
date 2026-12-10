@@ -134,7 +134,7 @@ describe("LinearReferencing Domain", () => {
       const linearElementProps: ILinearElementProps = {
         classFullName: "TestLinearReferencing:TestLinearElement",
         model: createdPhysicalModelId,
-        source: { id: createdLinearFeatureElementId },
+        linearElementSource: { id: createdLinearFeatureElementId },
         startValue: 0.0,
         lengthValue: 100.0,
         category: createdSpatialCategoryId,
