@@ -170,5 +170,4 @@ Both deprecated write methods forward to their replacements and follow the same 
 The workspace and settings APIs are `@beta`. Existing code still compiles, but mixed-version deployments require updating older apps before any 5.17+ save creates a 64 KiB container:
 
 - **5.9–5.16 block size mismatch:** Older apps use one cache per family. They throw `block size mismatch` if they open both a 4 MiB container and a new 64 KiB settings container (in either order, even across iTwins). Pre-5.17 containers stay at 4 MiB. Update to 5.17+ before creating new 64 KiB containers.
-- **5.9–5.14 iModel discovery:** Older apps treat an iModel settings container as an iTwin container. They throw `multiple-itwin-settings-containers` if an iTwin container (or two iModel containers) exists, or read and write a lone iModel container as iTwin settings. Update to 5.15+ for discovery, or 5.17+ to also avoid `block size mismatch`.
 - **5.9–5.16 writers after `1.0.0`:** After a container publishes `1.0.0`, saves and deletes from 5.9–5.16 apps stay unpublished. Readers on 5.17+ ignore those edits until the next 5.17+ save or delete publishes them. Update writers to 5.17+.
