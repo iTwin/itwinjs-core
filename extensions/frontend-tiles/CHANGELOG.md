@@ -1,6 +1,11 @@
 # Change Log - @itwin/frontend-tiles
 
-This log was last generated on Thu, 03 Dec 2026 12:54:42 GMT and should not be manually modified.
+This log was last generated on Thu, 10 Dec 2026 12:15:42 GMT and should not be manually modified.
+
+## 5.16.1
+Thu, 10 Dec 2026 12:15:42 GMT
+
+_Version update only_
 
 ## 5.16.0
 Thu, 03 Dec 2026 12:54:42 GMT

@@ -2,6 +2,12 @@
   "name": "@itwin/core-bentley",
   "entries": [
     {
+      "version": "5.16.1",
+      "tag": "@itwin/core-bentley_v5.16.1",
+      "date": "Thu, 10 Dec 2026 12:15:42 GMT",
+      "comments": {}
+    },
+    {
       "version": "5.16.0",
       "tag": "@itwin/core-bentley_v5.16.0",
       "date": "Thu, 03 Dec 2026 12:54:41 GMT",
