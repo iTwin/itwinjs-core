@@ -223,6 +223,8 @@ function validateEndpointForImagery(assetId: string, endpoint: CesiumAssetEndpoi
   return undefined;
 }
 
+type TokenRefreshResult = "refreshed" | "authFailed" | "unavailable";
+
 /** Map layer imagery provider for Cesium ion-hosted TMS raster imagery assets.
  * @internal
  */
@@ -232,7 +234,7 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
   private readonly _previousBaseUrls = new Set<string>();
   private _accessToken = "";
   private _tokenTimeOut = BeTimePoint.now();
-  private _refreshPromise?: Promise<boolean>;
+  private _refreshPromise?: Promise<TokenRefreshResult>;
   private _attributions?: CesiumAssetAttribution[];
 
   private _useGeographic = false;
@@ -262,35 +264,76 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
     this._attributions = endpoint.attributions;
   }
 
-  private rebaseUrl(url: string): string {
-    if (!this._baseUrl || url.startsWith(`${this._baseUrl}/`))
-      return url;
+  private extractRelativePath(url: string): string | undefined {
+    let matchedBase: string | undefined;
+    const consider = (base: string) => {
+      if (base && url.startsWith(`${base}/`) && (!matchedBase || base.length > matchedBase.length))
+        matchedBase = base;
+    };
 
-    for (const prevBase of this._previousBaseUrls) {
-      if (url.startsWith(`${prevBase}/`))
-        return `${this._baseUrl}${url.slice(prevBase.length)}`;
-    }
-    return url;
+    consider(this._baseUrl);
+    for (const prevBase of this._previousBaseUrls)
+      consider(prevBase);
+
+    return matchedBase ? url.slice(matchedBase.length) : undefined;
   }
 
-  private async refreshToken(): Promise<boolean> {
+  private async refreshToken(): Promise<TokenRefreshResult> {
     if (this._refreshPromise)
       return this._refreshPromise;
 
-    this._refreshPromise = (async () => {
+    this._refreshPromise = (async (): Promise<TokenRefreshResult> => {
       try {
         const result = await resolveCesiumAssetEndpoint(this._assetId);
         if ("failure" in result)
-          return false;
+          return result.failure === "unavailable" ? "unavailable" : "authFailed";
 
         this.applyEndpoint(result.endpoint);
-        return true;
+        return "refreshed";
       } finally {
         this._refreshPromise = undefined;
       }
     })();
 
     return this._refreshPromise;
+  }
+
+  private async sendAuthenticatedRequest(buildUrl: () => string, timeoutMs?: number): Promise<Response> {
+    let proactiveRefreshResult: TokenRefreshResult | undefined;
+    if (BeTimePoint.now().milliseconds >= this._tokenTimeOut.milliseconds)
+      proactiveRefreshResult = await this.refreshToken();
+
+    const tokenUsed = this._accessToken;
+    const baseUrlUsed = this._baseUrl;
+    let response = await super.makeRequest(buildUrl(), timeoutMs, `Bearer ${tokenUsed}`);
+
+    if (response.status === 401 && !this.isManagedByHandler(response)) {
+      const endpointUpdated = this._accessToken !== tokenUsed || this._baseUrl !== baseUrlUsed;
+      const refreshResult: TokenRefreshResult = endpointUpdated
+        ? "refreshed"
+        : (proactiveRefreshResult ?? await this.refreshToken());
+
+      if (refreshResult === "unavailable")
+        throw new Error(`Cesium ion endpoint refresh for asset '${this._assetId}' is temporarily unavailable.`);
+
+      if (refreshResult === "refreshed")
+        response = await super.makeRequest(buildUrl(), timeoutMs, `Bearer ${this._accessToken}`);
+    }
+
+    return response;
+  }
+
+  private async makeSerializedEndpointRequest(relativePath: string): Promise<Response> {
+    if (!this._firstRequestPromise)
+      this._firstRequestPromise = new Promise<void>((resolve) => this.onFirstRequestCompleted.addOnce(() => resolve()));
+    else
+      await this._firstRequestPromise;
+
+    try {
+      return await this.sendAuthenticatedRequest(() => `${this._baseUrl}${relativePath}`);
+    } finally {
+      this.onFirstRequestCompleted.raiseEvent();
+    }
   }
 
   public override async initialize(): Promise<void> {
@@ -310,8 +353,7 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
 
     this.applyEndpoint(result.endpoint);
 
-    const xmlUrl = `${this._baseUrl}/tilemapresource.xml`;
-    const response = await this.makeRequest(xmlUrl);
+    const response = await this.sendAuthenticatedRequest(() => `${this._baseUrl}/tilemapresource.xml`);
     if (!response.ok)
       throw new Error(`Failed to fetch tilemapresource.xml for Cesium ion asset '${assetId}' (HTTP ${response.status}).`);
 
@@ -331,44 +373,34 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
     this.cartoRange = metadata.cartoRange;
   }
 
+  private getTileRelativePath(row: number, column: number, zoomLevel: number): string {
+    const y = this.tilingScheme.getNumberOfYTilesAtLevel(zoomLevel) - 1 - row;
+    return `/${zoomLevel}/${column}/${y}.${this._tileExtension}`;
+  }
+
   public override async constructUrl(row: number, column: number, zoomLevel: number): Promise<string> {
     if (!this._baseUrl)
       return "";
 
-    const y = this.tilingScheme.getNumberOfYTilesAtLevel(zoomLevel) - 1 - row;
-    return `${this._baseUrl}/${zoomLevel}/${column}/${y}.${this._tileExtension}`;
+    return `${this._baseUrl}${this.getTileRelativePath(row, column, zoomLevel)}`;
   }
 
   public override async makeRequest(url: string, timeoutMs?: number, authorization?: string): Promise<Response> {
     if (authorization !== undefined)
       return super.makeRequest(url, timeoutMs, authorization);
 
-    if (BeTimePoint.now().milliseconds >= this._tokenTimeOut.milliseconds)
-      await this.refreshToken();
-
-    const tokenUsed = this._accessToken;
-    const baseUrlUsed = this._baseUrl;
-    let response = await super.makeRequest(this.rebaseUrl(url), timeoutMs, `Bearer ${tokenUsed}`);
-
-    if (response.status === 401 && !this.isManagedByHandler(response)) {
-      const refreshed = (this._accessToken !== tokenUsed || this._baseUrl !== baseUrlUsed) ? true : await this.refreshToken();
-      if (refreshed)
-        response = await super.makeRequest(this.rebaseUrl(url), timeoutMs, `Bearer ${this._accessToken}`);
-    }
-
-    return response;
+    const relativePath = this.extractRelativePath(url);
+    const buildUrl = relativePath !== undefined ? () => `${this._baseUrl}${relativePath}` : () => url;
+    return this.sendAuthenticatedRequest(buildUrl, timeoutMs);
   }
 
   public override async loadTile(row: number, column: number, zoomLevel: number): Promise<ImageSource | undefined> {
-    if (this.status === MapLayerImageryProviderStatus.RequireAuth)
+    if (this.status === MapLayerImageryProviderStatus.RequireAuth || !this._baseUrl)
       return undefined;
 
     try {
-      const tileUrl = await this.constructUrl(row, column, zoomLevel);
-      if (tileUrl.length === 0)
-        return undefined;
-
-      const tileResponse = await this.makeTileRequest(tileUrl);
+      const relativePath = this.getTileRelativePath(row, column, zoomLevel);
+      const tileResponse = await this.makeSerializedEndpointRequest(relativePath);
       if (!tileResponse.ok) {
         if (tileResponse.status === 401 && !this.isManagedByHandler(tileResponse))
           this.reportAuthenticationFailure();

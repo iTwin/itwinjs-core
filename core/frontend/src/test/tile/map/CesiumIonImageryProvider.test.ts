@@ -331,6 +331,61 @@ describe("CesiumIonImageryProvider", () => {
       expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
     });
 
+    it("rebuilds retried URLs when endpoint refresh rotates to a parent path", async () => {
+      const getAssetEndpoint = vi.fn()
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-1", url: "https://cdn.example/3954/v2/" }))
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-2", url: "https://cdn.example/3954/" }))
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-3", url: "https://cdn.example/" }));
+
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(makePngResponse());
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      expect(fetchSpy.mock.calls[0][0]).toBe("https://cdn.example/3954/v2/tilemapresource.xml");
+      expect(fetchSpy.mock.calls[1][0]).toBe("https://cdn.example/3954/tilemapresource.xml");
+
+      // Direct makeRequest also rebases cleanly when rotating to an ancestor path.
+      const res = await provider.makeRequest("https://cdn.example/3954/0/0/0.jpg");
+      expect(res.status).toBe(200);
+      expect(fetchSpy.mock.calls[2][0]).toBe("https://cdn.example/3954/0/0/0.jpg");
+      expect(fetchSpy.mock.calls[3][0]).toBe("https://cdn.example/0/0/0.jpg");
+      expect(new Headers((fetchSpy.mock.calls[3][1] as RequestInit).headers).get("Authorization")).toBe("Bearer token-3");
+    });
+
+    it("treats temporarily unavailable endpoint refresh as transient and recovers on later tile loads", async () => {
+      const getAssetEndpoint = vi.fn()
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-1" }))
+        .mockRejectedValueOnce(new Error("temporary outage"))
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-2" }));
+
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(makePngResponse());
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      // Refresh fails transiently: tile load fails, but RequireAuth is not latched.
+      expect(await provider.loadTile(0, 0, 0)).toBeUndefined();
+      expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
+
+      // Once endpoint resolution recovers, subsequent tile loads refresh and succeed.
+      expect(await provider.loadTile(0, 0, 0)).toBeDefined();
+      expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(3);
+    });
+
     it("does not latch RequireAuth on a handler-managed 401 tile response", async () => {
       const getAssetEndpoint = vi.fn(async () => makeEndpoint());
       await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
