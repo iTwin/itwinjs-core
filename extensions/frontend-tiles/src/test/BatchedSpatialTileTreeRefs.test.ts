@@ -161,25 +161,32 @@ describe("BatchedSpatialTileTreeReferences", () => {
 
       using viewport = OffScreenViewport.create({ view, viewRect: new ViewRect(0, 0, 32, 32) });
       const context = new SceneContext(viewport);
-      expect(primaryBatchedRef.createDrawArgs(context)!.symbologyOverrides).to.be.undefined;
+      const primaryArgs = primaryBatchedRef.createDrawArgs(context)!;
+      expect(primaryArgs.symbologyOverrides).to.be.undefined;
+      expect(primaryArgs.graphics.symbologyOverridesSource).to.be.undefined;
+
+      // Another viewport displaying these tiles applies the owning view's primary overrides, looked up by the renderer.
       using otherViewport = OffScreenViewport.create({ view: view.clone(), viewRect: viewport.viewRect });
-      const otherContext = new SceneContext(otherViewport);
-      const otherOverrides = primaryBatchedRef.createDrawArgs(otherContext)!.symbologyOverrides!;
-      expect(otherOverrides.isSubCategoryIdVisible("0x11")).to.be.true;
-      expect(primaryBatchedRef.createDrawArgs(otherContext)!.symbologyOverrides).to.equal(otherOverrides);
-      expect(primaryBatchedRef.createDrawArgs(new SceneContext(otherViewport))!.symbologyOverrides).not.to.equal(otherOverrides);
+      const otherArgs = primaryBatchedRef.createDrawArgs(new SceneContext(otherViewport))!;
+      expect(otherArgs.symbologyOverrides).to.be.undefined;
+      expect(otherArgs.graphics.symbologyOverridesSource).to.equal(view.iModelRefs.primary);
+
+      const linkedArgs = linkedBatchedRef.createDrawArgs(context)!;
+      expect(linkedArgs.symbologyOverrides).to.be.undefined;
+      expect(linkedArgs.graphics.symbologyOverridesSource).to.equal(linkedRef);
+
       const primarySymbology = view.iModelRefs.primary.getSymbologyOverrides();
-      const linkedSymbology = linkedBatchedRef.createDrawArgs(context)!.symbologyOverrides;
+      const linkedSymbology = linkedRef.getSymbologyOverrides();
       expect(primarySymbology).not.to.be.undefined;
       expect(linkedSymbology).not.to.be.undefined;
 
       expect(primarySymbology.isSubCategoryIdVisible("0x11")).to.be.true;
       expect(primarySymbology.isSubCategoryIdVisible("0x21")).to.be.false;
-      expect(linkedSymbology!.isSubCategoryIdVisible("0x21")).to.be.true;
-      expect(linkedSymbology!.isSubCategoryIdVisible("0x11")).to.be.false;
+      expect(linkedSymbology.isSubCategoryIdVisible("0x21")).to.be.true;
+      expect(linkedSymbology.isSubCategoryIdVisible("0x11")).to.be.false;
 
       expect(primarySymbology.defaultOverrides).to.equal(FeatureAppearance.defaults);
-      expect(linkedSymbology!.defaultOverrides).to.equal(linkedAppearance);
+      expect(linkedSymbology.defaultOverrides).to.equal(linkedAppearance);
 
       // Changing the linked reference's viewed models after the batched tileset has loaded must refresh the batched
       // collection's model visibility and fit ranges.
