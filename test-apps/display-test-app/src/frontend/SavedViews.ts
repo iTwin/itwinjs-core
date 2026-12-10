@@ -3,9 +3,9 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Id64Arg } from "@itwin/core-bentley";
+import { BeEvent, Id64Arg } from "@itwin/core-bentley";
 import { createButton, createTextBox, deserializeViewState, serializeViewState } from "@itwin/frontend-devtools";
-import { IModelConnection, Viewport, ViewState } from "@itwin/core-frontend";
+import { IModelApp, IModelConnection, MessageBoxIconType, MessageBoxType, NotifyMessageDetails, OutputMessagePriority, Tool, Viewport, ViewState } from "@itwin/core-frontend";
 import { DtaRpcInterface } from "../common/DtaRpcInterface";
 import { Provider } from "./FeatureOverrides";
 import { NamedViewStatePropsString, NamedVSPSList } from "./NamedViews";
@@ -17,6 +17,20 @@ export interface ApplySavedView {
 }
 
 export class SavedViewPicker extends ToolBarDropDown {
+  // External saved views explicitly loaded for an iModel (e.g. a V2 checkpoint, which has no ESV file next to it).
+  private static readonly _loadedViews = new WeakMap<IModelConnection, string>();
+  private static readonly _onViewsLoaded = new BeEvent<(imodel: IModelConnection) => void>();
+  // Files picked through the browser; saved views for these iModels are written back to the file rather than next to the iModel.
+  private static readonly _fileHandles = new WeakMap<IModelConnection, FileSystemFileHandle>();
+
+  public static loadViews(imodel: IModelConnection, esvString: string, fileHandle?: FileSystemFileHandle): void {
+    this._loadedViews.set(imodel, esvString);
+    if (fileHandle)
+      this._fileHandles.set(imodel, fileHandle);
+
+    this._onViewsLoaded.raiseEvent(imodel);
+  }
+
   private readonly _vp: Viewport;
   private readonly _element: HTMLElement;
   private _imodel: IModelConnection;
@@ -38,6 +52,11 @@ export class SavedViewPicker extends ToolBarDropDown {
     this._vp = vp;
     this._imodel = vp.iModel;
     this._viewer = viewer;
+
+    SavedViewPicker._onViewsLoaded.addListener(async (imodel) => {
+      if (imodel === this._imodel)
+        await this.populate();
+    });
 
     this._element = document.createElement("div");
     this._element.className = "toolMenu";
@@ -68,8 +87,7 @@ export class SavedViewPicker extends ToolBarDropDown {
     if (!this._imodel.isOpen)
       return;
 
-    const filename = this._imodel.key;
-    const esvString = await DtaRpcInterface.getClient().readExternalSavedViews(filename);
+    const esvString = SavedViewPicker._loadedViews.get(this._imodel) ?? await DtaRpcInterface.getClient().readExternalSavedViews(this._imodel.key);
     this._views.loadFromString(esvString);
     this.populateFromViewList();
   }
@@ -159,6 +177,15 @@ export class SavedViewPicker extends ToolBarDropDown {
       inline: true,
     }).button;
 
+    createButton({
+      parent: buttonDiv,
+      id: "btn_loadExternalSavedViews",
+      value: "Load...",
+      handler: async () => this.browseForExternalSavedViews(),
+      tooltip: "Load an external saved views file",
+      inline: true,
+    });
+
     this._element.appendChild(buttonDiv);
 
     this._onSelectedViewChanged = () => {
@@ -176,6 +203,42 @@ export class SavedViewPicker extends ToolBarDropDown {
     };
 
     newButton.disabled = recallButton.disabled = updateButton.disabled = deleteButton.disabled = true;
+  }
+
+  private async browseForExternalSavedViews(): Promise<void> {
+    // The File System Access API (Chromium) provides a handle we can write back to; otherwise fall back to a read-only <input>.
+    const showOpenFilePicker = (window as { showOpenFilePicker?: (options: object) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
+    let fileHandle: FileSystemFileHandle | undefined;
+    let file: File | undefined;
+    if (showOpenFilePicker) {
+      try {
+        [fileHandle] = await showOpenFilePicker.call(window, { types: [{ description: "External saved views", accept: { "application/json": [".json", ".esv"], "text/plain": [".txt"] } }] });
+        file = await fileHandle.getFile();
+      } catch {
+        return; // Picker cancelled.
+      }
+    } else {
+      file = await new Promise<File | undefined>((resolve) => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".json,.esv,application/json,text/plain";
+        input.onchange = () => resolve(input.files?.[0]);
+        input.oncancel = () => resolve(undefined);
+        input.click();
+      });
+    }
+
+    if (undefined === file)
+      return;
+
+    const esvString = await file.text();
+    if (0 === esvString.length) {
+      await IModelApp.notifications.openMessageBox(MessageBoxType.MediumAlert, `File is empty: ${file.name}`, MessageBoxIconType.Warning);
+      return;
+    }
+
+    SavedViewPicker.loadViews(this._imodel, esvString, fileHandle);
+    IModelApp.notifications.outputMessage(new NotifyMessageDetails(OutputMessagePriority.Info, `External saved views loaded from ${file.name}`));
   }
 
   private async recallView(): Promise<void> {
@@ -272,16 +335,52 @@ export class SavedViewPicker extends ToolBarDropDown {
   }
 
   private async saveNamedViews(): Promise<void> {
+    const namedViews = this._views.getPrintString();
+    const fileHandle = SavedViewPicker._fileHandles.get(this._imodel);
+    if (fileHandle) {
+      const writable = await fileHandle.createWritable();
+      await writable.write(namedViews);
+      await writable.close();
+      SavedViewPicker._loadedViews.set(this._imodel, namedViews);
+      return;
+    }
+
     const filename = this._vp.view.iModel.key;
     if (undefined === filename)
       return;
 
-    const namedViews = this._views.getPrintString();
     await DtaRpcInterface.getClient().writeExternalSavedViews(filename, namedViews);
   }
 
   private findView(name: string): NamedViewStatePropsString | undefined {
     const index = this._views.findName(name);
     return -1 !== index ? this._views.get(index)! : undefined;
+  }
+}
+
+/** Loads an external saved views (ESV) file for the selected viewport's iModel, e.g. one that lives next to a local bim file but is needed with a checkpoint. */
+export class LoadExternalSavedViewsTool extends Tool {
+  public static override toolId = "LoadExternalSavedViews";
+  public static override get minArgs() { return 1; }
+  public static override get maxArgs() { return 1; }
+
+  public override async run(filename: string): Promise<boolean> {
+    const imodel = IModelApp.viewManager.selectedView?.iModel;
+    if (undefined === imodel)
+      return false;
+
+    const esvString = await DtaRpcInterface.getClient().readExternalFile(filename);
+    if (0 === esvString.length) {
+      await IModelApp.notifications.openMessageBox(MessageBoxType.MediumAlert, `File not found or empty: ${filename}`, MessageBoxIconType.Warning);
+      return false;
+    }
+
+    SavedViewPicker.loadViews(imodel, esvString);
+    IModelApp.notifications.outputMessage(new NotifyMessageDetails(OutputMessagePriority.Info, "External saved views loaded"));
+    return true;
+  }
+
+  public override async parseAndRun(...args: string[]): Promise<boolean> {
+    return this.run(args[0]);
   }
 }
