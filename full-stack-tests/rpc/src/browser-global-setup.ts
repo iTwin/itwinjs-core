@@ -38,6 +38,10 @@ export default async function setup(project: TestProject) {
   // Use the page port Vitest actually resolved so the backend and its allowed origin always match the page.
   const frontendPort = parseFrontendPort(project.config.browser.api.port, "Vitest browser.api.port");
   const debugging = process.env.VITEST_RPC_DEBUG === "1";
+  // The Chrome projects' backends run in the same Vitest run, so each needs its own inspector port.
+  const inspectorPort = project.getProvidedContext().rpcBackendInspectorPort;
+  if (debugging && !Number.isInteger(inspectorPort))
+    throw new Error(`The ${environment} project must provide rpcBackendInspectorPort to debug its backend.`);
   const backendId = randomUUID();
   // The page and backend of this project share this run's token.
   const callbackToken = createBackendCallbackToken();
@@ -45,7 +49,7 @@ export default async function setup(project: TestProject) {
   const cacheDir = path.join(packageRoot, "lib/backend/.cache", `browser-${environment}`);
   fs.rmSync(cacheDir, { recursive: true, force: true });
   const backend = spawn(process.execPath, [
-    ...(debugging ? [`--inspect=${loopbackHost}:5858`] : []),
+    ...(debugging ? [`--inspect=${loopbackHost}:${inspectorPort}`] : []),
     path.resolve(packageRoot, `lib/backend/${environment}.js`),
   ], {
     cwd: packageRoot,

@@ -22,7 +22,7 @@ const cancelCurrentRun = vi.fn(async () => {});
 const closeBrowser = vi.fn(async () => {});
 const browserApi = { port: 3020 as unknown };
 const provide = vi.fn();
-const providedContext: { rpcEnvironment?: string } = {};
+const providedContext: { rpcEnvironment?: string, rpcBackendInspectorPort?: number } = {};
 const project = {
   getProvidedContext: () => providedContext,
   provide,
@@ -54,6 +54,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   browserApi.port = 3020;
   providedContext.rpcEnvironment = "http";
+  providedContext.rpcBackendInspectorPort = 5858;
   vi.stubEnv("VITEST_RPC_DEBUG", "0");
   vi.stubGlobal("fetch", vi.fn(async () => new Response("Success", {
     headers: { "x-vitest-rpc-backend-id": vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env?.VITEST_RPC_BACKEND_ID ?? "" },
@@ -174,6 +175,25 @@ describe("RPC browser backend lifecycle", () => {
     expect(vi.mocked(spawn).mock.calls.at(-1)?.[1]).toContain("--inspect=127.0.0.1:5858");
     notifyReady();
     await (await debugging)!();
+  });
+
+  it("debugs each project's backend on the inspector port that project provides", async () => {
+    vi.stubEnv("VITEST_RPC_DEBUG", "1");
+    providedContext.rpcBackendInspectorPort = 5859;
+    const debugging = setup(project);
+    notifyReady();
+    const stop = await debugging;
+    const args = vi.mocked(spawn).mock.calls.at(-1)?.[1];
+    expect(args).toContain("--inspect=127.0.0.1:5859");
+    expect(args).not.toContain("--inspect=127.0.0.1:5858");
+    await stop!();
+  });
+
+  it("requires an inspector port to debug the backend", async () => {
+    vi.stubEnv("VITEST_RPC_DEBUG", "1");
+    delete providedContext.rpcBackendInspectorPort;
+    await expect(setup(project)).rejects.toThrow("The http project must provide rpcBackendInspectorPort to debug its backend.");
+    expect(spawn).not.toHaveBeenCalled();
   });
 
   it("preserves a spawn error as the startup failure", async () => {

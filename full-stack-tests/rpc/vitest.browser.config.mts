@@ -17,9 +17,11 @@ export type RpcBrowserEnvironment = "http" | "websocket";
 
 /** Create the Chrome project for one RPC transport.
  * @param frontendPort Port of the Vitest page. The global setup reads the port Vitest resolved and derives the
- * backend ports from it, so the projects need distinct ports to run concurrently.
+ * backend ports from it. Vitest starts every browser project's server when the run starts, so projects need distinct ports.
+ * @param backendInspectorPort Node inspector port for the backend when `VITEST_RPC_DEBUG=1`. Each project's backend
+ * stays alive for the whole run, so projects need distinct inspector ports.
  */
-export function rpcBrowserProject(environment: RpcBrowserEnvironment, frontendPort: number) {
+export function rpcBrowserProject(environment: RpcBrowserEnvironment, frontendPort: number, backendInspectorPort: number) {
   return defineProject({
     define: { "process.env.VITEST_RPC_ENVIRONMENT": JSON.stringify(environment) },
     esbuild: { target: "es2022" },
@@ -53,7 +55,7 @@ export function rpcBrowserProject(environment: RpcBrowserEnvironment, frontendPo
           ? ["**/IpcInvoke.test.ts"]
           : ["**/Mobile.test.ts", "**/Routing.test.ts", "**/security.test.ts"]),
       ],
-      provide: { rpcEnvironment: environment },
+      provide: { rpcEnvironment: environment, rpcBackendInspectorPort: backendInspectorPort },
       setupFiles: [path.resolve(packageRoot, "src/frontend/vitest.browser.setup.ts")],
       globalSetup: path.resolve(packageRoot, "src/browser-global-setup.ts"),
       globals: true,
