@@ -21,6 +21,7 @@ describe("Legacy display compatibility", () => {
   afterAll(async () => IModelApp.shutdown());
   afterEach(() => vi.restoreAllMocks());
 
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   class ProtectedElements extends EmphasizeElements {
     public override hideElements() { return false; }
     public override isolateElements() { return false; }
@@ -46,6 +47,7 @@ describe("Legacy display compatibility", () => {
 
   it("uses subclass override keys for explicit and deserialized overrides", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class NoOverrides extends EmphasizeElements {
       public override createOverrideKey() { return undefined; }
     }
@@ -58,6 +60,7 @@ describe("Legacy display compatibility", () => {
   for (const referenceSpecific of [false, true]) {
     it(`does not resurrect old colors after replacing overrides (${referenceSpecific ? "reference" : "legacy"} provider)`, () => {
       using vp = openBlankViewport();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const legacy = new EmphasizeElements();
       const reference = EmphasizeIModelElements.getOrCreate(vp.primaryIModelRef);
       const provider = referenceSpecific ? reference : legacy;
@@ -81,6 +84,7 @@ describe("Legacy display compatibility", () => {
 
   it("retains setter and getter hooks in the legacy operations", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class NoVisibilityChanges extends EmphasizeElements {
       public override setNeverDrawnElements() { return false; }
       public override setAlwaysDrawnElements() { return false; }
@@ -102,6 +106,7 @@ describe("Legacy display compatibility", () => {
 
   it("renders color overrides through an overridden emphasis property", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class PropertyProvider extends EmphasizeElements {
       public override wantEmphasis = false;
     }
@@ -116,6 +121,7 @@ describe("Legacy display compatibility", () => {
 
   it("round-trips and renders an overridden default-appearance accessor", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class AccessorProvider extends EmphasizeElements {
       private _appearance?: FeatureAppearance;
       public override get defaultAppearance() { return this._appearance; }
@@ -144,6 +150,7 @@ describe("Legacy display compatibility", () => {
 
   it("uses the same custom key decoder for rendering and JSON", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class CustomKeys extends EmphasizeElements {
       public override createOverrideKey() { return 7; }
       public override getOverrideFromKey() { return { color: ColorDef.red, overrideType: FeatureOverrideType.ColorOnly }; }
@@ -158,6 +165,7 @@ describe("Legacy display compatibility", () => {
 
   it("notifies once when clearing isolation changes the provider's emphasized set", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const provider = EmphasizeElements.getOrCreate(vp);
     provider.isolateElements(["0x1", "0x2"], vp);
     provider.emphasizeElements(["0x1"], vp);
@@ -171,6 +179,7 @@ describe("Legacy display compatibility", () => {
 
   it("uses subclass appearance hooks when building overrides", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class CustomAppearance extends EmphasizeElements {
       public override wantEmphasis = true;
       protected override createAppearanceFromKey() { return FeatureAppearance.fromJSON({ transparency: 0.9, emphasized: this.wantEmphasis || undefined }); }
@@ -209,6 +218,7 @@ describe("Legacy display compatibility", () => {
 
   it("reuses override arguments across large emphasis and color sets", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const provider = new EmphasizeElements();
     const emphasized = Array.from({ length: 1000 }, (_, i) => `0x${(i + 1).toString(16)}`);
     const colored = Array.from({ length: 1000 }, (_, i) => `0x${(i + 0x10000).toString(16)}`);
@@ -232,7 +242,9 @@ describe("Legacy display compatibility", () => {
   it("retains nested clearing, ID-set, and serialization hooks", () => {
     using vp = openBlankViewport();
     const update = vi.fn().mockReturnValue(undefined);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class CustomIdSet extends EmphasizeElements {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       protected override updateIdSet(...args: Parameters<EmphasizeElements["updateIdSet"]>) { return update(...args); }
     }
     const provider = new CustomIdSet();
@@ -259,7 +271,9 @@ describe("Legacy display compatibility", () => {
 
   it("preserves existing visibility sets returned by an overridden ID-set hook", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class ExistingIdSet extends EmphasizeElements {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       protected override updateIdSet(_ids: Parameters<EmphasizeElements["updateIdSet"]>[0], _replace: boolean, existing?: Set<string>) { return existing; }
     }
     const provider = new ExistingIdSet();
@@ -274,8 +288,10 @@ describe("Legacy display compatibility", () => {
 
   it("renders and serializes just the subclass's emphasized isolated IDs", () => {
     using vp = openBlankViewport();
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     class Filtered extends EmphasizeElements {
       public override getEmphasizedIsolatedElements() {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         const ids = super.getEmphasizedIsolatedElements();
         return ids ? new Set([...ids].slice(0, 1)) : undefined;
       }
@@ -293,6 +309,7 @@ describe("Legacy display compatibility", () => {
   it("round-trips empty exclusive visibility for both provider APIs", () => {
     using vp = openBlankViewport();
     const ref = vp.primaryIModelRef;
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const legacy = EmphasizeElements.getOrCreate(vp);
     const reference = EmphasizeIModelElements.getOrCreate(ref);
     expect(reference.setAlwaysDrawnElements(["0x321"], false)).toBe(true);
@@ -315,7 +332,9 @@ describe("Legacy display compatibility", () => {
       expect(restore()).toBe(false);
       expect(api === legacy ? legacy.isActive(vp) : reference.isActive).toBe(true);
       if (api === legacy) {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         EmphasizeElements.clear(vp, true);
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         expect(EmphasizeElements.get(vp)).toBe(legacy);
         expect(legacy.clearAlwaysDrawnElements(vp)).toBe(true);
       } else {
@@ -350,6 +369,7 @@ describe("Legacy display compatibility", () => {
     ref.perModelCategoryVisibility.clearOverrides();
     expect([...ref.perModelCategoryVisibility]).toEqual([]);
     expect(ref.isAlwaysDrawnExclusive).toBe(false);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const provider = new EmphasizeElements();
     expect(provider.getNeverDrawnElements(second)).toBeUndefined();
     expect(provider.getAlwaysDrawnElements(second)).toBeUndefined();
