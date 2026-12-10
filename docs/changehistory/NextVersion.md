@@ -18,7 +18,7 @@ publish: false
     - [Connection-aware element tools](#connection-aware-element-tools)
     - [IModelHost settings workspace methods](#imodelhost-settings-workspace-methods)
   - [Breaking changes](#breaking-changes)
-    - [Settings container versioning and block size rollout](#settings-container-versioning-and-block-size-rollout)
+    - [Settings container versioning rollout](#settings-container-versioning-rollout)
 
 ## Backend
 
@@ -111,8 +111,6 @@ await WorkspaceEditor.deleteSettingDictionary({ iTwinId, iModelId, name: "myApp"
 
 Each save or delete that changes a dictionary publishes a new immutable version under one write lock, with same-process calls serialized per scope. The first publish (for a new container or an existing `0.0.0` container) is always `1.0.0`. Later changes increment by `versionType` (`"patch"` by default, `"minor"`, or `"major"`). Unchanged saves and deletes of absent dictionaries publish nothing. `getITwinWorkspace` loads the latest published version of each container (containers with only `0.0.0` still load).
 
-New settings containers use 64 KiB blocks instead of 4 MiB, storing only changed 64 KiB blocks per publish. Existing settings containers and resource `WorkspaceDb` containers keep 4 MiB blocks. A Cloud SQLite cache accepts one block size. When block sizes differ, `Workspace` (reads) and `WorkspaceEditor` (writes) open additional caches (`Workspace-1`, `WorkspaceEditor-1`, up to 4 per family, `20G` each).
-
 See [Workspaces and settings]($docs/learning/backend/Workspace.md#itwin-and-imodel-settings) for full details.
 
 ## Common
@@ -165,9 +163,6 @@ Both deprecated write methods forward to their replacements and follow the same 
 
 ## Breaking changes
 
-### Settings container versioning and block size rollout
+### Settings container versioning rollout
 
-The workspace and settings APIs are `@beta`. Existing code still compiles, but in mixed-version deployments update apps to 5.17+ before saving from 5.17+ (including through deprecated `IModelHost.saveSettingDictionary`):
-
-- **New containers (64 KiB):** Saving to a scope without a settings container creates a 64 KiB container. Older 5.9–5.16 apps use one cache per family. They throw `block size mismatch` if they open both a 64 KiB container and any 4 MiB container (in either order, even across iTwins).
-- **Existing containers (4 MiB):** Pre-5.17 containers keep 4 MiB blocks, so they do not hit `block size mismatch`. However, once a 5.17+ app publishes `1.0.0`, saves and deletes from 5.9–5.16 apps write to an unpublished prerelease. Readers on 5.9–5.16 see those edits, while 5.17+ readers ignore them until the next 5.17+ save or delete publishes them.
+The workspace and settings APIs are `@beta`. Existing code still compiles, but in mixed-version deployments update apps that write settings to 5.17+ before saving from 5.17+. Once a 5.17+ app publishes `1.0.0` in a settings container, saves and deletes from 5.9–5.16 apps write to an unpublished prerelease. Readers on 5.9–5.16 see those edits, while 5.17+ readers ignore them until the next 5.17+ save or delete publishes them.

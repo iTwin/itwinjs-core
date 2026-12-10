@@ -18,7 +18,7 @@ import { SQLiteDb } from "../../SQLiteDb";
 import { SqliteStatement } from "../../SqliteStatement";
 import { Setting, SettingName, Settings, SettingsContainer, SettingsDictionary, SettingsDictionaryProps, SettingsPriority } from "../../workspace/Settings";
 import { isSettingsDb, queryStringResourceNames } from "../../workspace/SettingsDb";
-import { SettingsContainers, SettingsEditor, settingsResourceName } from "../../workspace/SettingsEditor";
+import { SettingsContainers, settingsResourceName } from "../../workspace/SettingsEditor";
 import type { IModelJsNative } from "@bentley/imodeljs-native";
 import {
   GetITwinWorkspaceArgs, GetWorkspaceContainerArgs, OwnedWorkspace, Workspace, WorkspaceContainer, WorkspaceContainerId, WorkspaceContainerProps, WorkspaceDb, WorkspaceDbCloudProps, WorkspaceDbFullName, WorkspaceDbLoadError,
@@ -72,16 +72,7 @@ function getContainerFullId(props: WorkspaceContainerProps) {
   return `${props.baseUri}/${props.containerId}`;
 }
 
-const maxWorkspaceCloudCacheCount = 4;
-
-// Native CloudCache does not expose its block size or a distinct error code on mismatch; covered by SettingsVersioning.test.ts.
-function isBlockSizeMismatch(error: unknown): boolean {
-  return error instanceof Error && /block size mismatch/i.test(error.message);
-}
-
-function getWorkspaceCloudContainer(props: CloudSqlite.ContainerAccessProps, workspace: WorkspaceImpl) {
-  // The registry of shared containers lives on the workspace's first cache, whichever cache a container connects to.
-  const cache = workspace.getCloudCache();
+function getWorkspaceCloudContainer(props: CloudSqlite.ContainerAccessProps, cache: WorkspaceCloudCache) {
   const id = getContainerFullId(props);
   let cloudContainer = cache.workspaceContainers.get(id);
   if (undefined !== cloudContainer)
@@ -94,7 +85,7 @@ function getWorkspaceCloudContainer(props: CloudSqlite.ContainerAccessProps, wor
     const firstConnection = this.connectCount === 0;
     if (firstConnection) {
       try {
-        workspace.connectCloudContainer(this);
+        this.connect(cache);
       } catch (error) {
         cache.workspaceContainers.delete(id);
         throw error;
@@ -157,7 +148,7 @@ class WorkspaceContainerImpl implements WorkspaceContainer {
     this.fromProps = props;
 
     if (props.baseUri !== "")
-      this._cloudContainer = getWorkspaceCloudContainer(props, this.workspace);
+      this._cloudContainer = getWorkspaceCloudContainer(props, this.workspace.getCloudCache());
 
     this.filesDir = join(this.dirName, "Files");
 
@@ -378,25 +369,6 @@ class WorkspaceImpl implements OwnedWorkspace {
     return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: this.cloudCacheName, cacheSize: "20G" });
   }
 
-  /** Connect a cloud container to the first of this workspace's caches that accepts its block size.
-   * All CloudContainers connected to one CloudCache must share a block size, set by the first one connected.
-   * Settings containers use 64 KiB blocks and other workspace containers 4 MiB, so a workspace may need more than one cache.
-   * The first cache keeps the workspace's cache name; additional caches are named `${cacheName}-${index}`.
-   * Each cache keeps the `"20G"` sparse cap because a 64 KiB container may claim cache 0, placing 4 MiB resource containers in cache 1.
-   */
-  public connectCloudContainer(container: CloudSqlite.CloudContainer): void {
-    for (let index = 0; ; ++index) {
-      const cache = 0 === index ? this.getCloudCache() : CloudSqlite.CloudCaches.getCache({ cacheName: `${this.cloudCacheName}-${index}`, cacheSize: "20G" });
-      try {
-        container.connect(cache);
-        return;
-      } catch (error) {
-        if (!isBlockSizeMismatch(error) || index + 1 >= maxWorkspaceCloudCacheCount)
-          throw error;
-      }
-    }
-  }
-
   public constructor(settings: Settings, opts?: WorkspaceOpts) {
     this.settings = settings;
     this.containerDir = opts?.containerDir ?? join(IModelHost.cacheDir, "Workspace");
@@ -572,16 +544,13 @@ class EditorImpl implements WorkspaceEditor {
     if (undefined === IModelHost.authorizationClient)
       throw new Error("Authorization Client is not configured");
 
-    // Settings containers use 64 KiB blocks: each published version keeps only the blocks its change touched.
-    // Other workspace containers keep 4 MiB blocks, which suit large databases that change rarely.
-    const blockSize = args.containerType === SettingsEditor.containerType ? 64 * 1024 : 4 * 1024 * 1024;
     const userToken = await IModelHost.authorizationClient.getAccessToken();
     const created = await BlobContainer.service.create({ scope: args.scope, metadata: { ...args.metadata, containerType: args.containerType ?? "workspace" }, userToken });
     const cloudContainer: CloudSqlite.ContainerProps = { baseUri: created.baseUri, containerId: created.containerId, storageType: created.provider };
     const accessToken = await CloudSqlite.requestToken({ ...cloudContainer, accessLevel: "write", userToken });
     const container = CloudSqlite.createCloudContainer({ ...cloudContainer, writeable: true, accessToken });
-    container.initializeContainer({ blockSize });
-    this.workspace.connectCloudContainer(container);
+    container.initializeContainer({ blockSize: 4 * 1024 * 1024 });
+    container.connect(this.workspace.getCloudCache());
     try {
       const dbFullName = CloudSqlite.makeSemverName(workspaceDbNameWithDefault(args.dbName), "0.0.0");
       await CloudSqlite.withWriteLock({ user: "initialize", container }, async () => {

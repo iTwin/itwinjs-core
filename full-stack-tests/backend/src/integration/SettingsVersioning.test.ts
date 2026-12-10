@@ -14,7 +14,6 @@ import { Guid, OpenMode } from "@itwin/core-bentley";
 import { AzuriteTest } from "./AzuriteTest";
 
 describe("Versioned settings containers", () => {
-  const kib64 = 64 * 1024;
   const mib4 = 4 * 1024 * 1024;
 
   const settingsDbs = (container: EditableWorkspaceContainer) => {
@@ -79,7 +78,6 @@ describe("Versioned settings containers", () => {
 
     const { editor, container } = (await SettingsEditor.getForITwin(iTwinId))!;
     try {
-      expect(container.cloudContainer!.blockSize).equal(kib64);
       expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0"]);
       expect(await readSetting(iTwinId, "app/rate")).deep.equal({ value: 112, versions: ["1.0.0"] });
 
@@ -174,60 +172,8 @@ describe("Versioned settings containers", () => {
     const { editor, container } = (await SettingsEditor.getForITwin(iTwinId))!;
     try {
       expect(container.cloudProps!.containerId).equal(containerId);
-      expect(container.cloudContainer!.blockSize).equal(mib4); // existing containers keep their block size
       expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0"]);
     } finally {
-      editor.close();
-    }
-  });
-
-  it("one workspace and one editor use 4 MiB and 64 KiB containers together", async () => {
-    // organization: an existing 4 MiB container; project: a new 64 KiB container; a 4 MiB resource container
-    const accountITwinId = Guid.createValue();
-    const iTwinId = Guid.createValue();
-    await makeLegacySettingsContainer(accountITwinId, { "org/defaults": { "app/rate": 100, "app/tax": 0.1 } });
-    await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "project/rates", settings: { "app/rate": 112 } });
-
-    const editor = WorkspaceEditor.construct();
-    try {
-      const resources = await editor.createNewCloudContainer({ scope: { iTwinId }, metadata: { label: "resources" }, manifest: { workspaceName: "resources" } });
-      expect(resources.cloudContainer!.blockSize).equal(mib4);
-      resources.acquireWriteLock("admin");
-      const version = (await resources.createNewWorkspaceDbVersion({ versionType: "major" })).newDb;
-      const resourceDb = resources.getEditableDb(version);
-      resourceDb.open();
-      resourceDb.updateString("app/resource", "from a 4 MiB container");
-      resourceDb.close();
-      resources.releaseWriteLock();
-
-      // the same editor also writes to the 64 KiB settings container
-      const found = (await SettingsEditor.getForITwin(iTwinId))!;
-      const settingsProps = found.container.cloudProps!;
-      found.editor.close();
-      const settings = await editor.getContainerAsync({ ...settingsProps, writeable: true });
-      expect(settings.cloudContainer!.blockSize).equal(kib64);
-      expect(await SettingsEditor.publishChange(settings, "admin", (db) => {
-        db.updateSettingsResource({ "app/rate": 112, "app/note": 1 }, "project/rates");
-        return true;
-      })).true;
-      expect(CloudSqlite.querySemverMatch({ container: settings.cloudContainer!, dbName: settingsWorkspaceDbName })).equal("settings-db:1.0.1");
-
-      AzuriteTest.setParentITwin(iTwinId, accountITwinId);
-      const workspace = await IModelHost.getITwinWorkspace({ iTwinId });
-      try {
-        expect(workspace.settings.getNumber("app/rate")).equal(112); // project overrides organization
-        expect(workspace.settings.getNumber("app/tax")).equal(0.1);
-        expect(workspace.settings.getNumber("app/note")).equal(1);
-        const resourceDb2 = await workspace.getWorkspaceDb({ ...resources.cloudProps!, version: "^1" });
-        expect(resourceDb2.getString("app/resource")).equal("from a 4 MiB container");
-        // each family of caches needed a second cache for the other block size
-        expect(CloudSqlite.CloudCaches.findCache("Workspace-1")).not.undefined;
-        expect(CloudSqlite.CloudCaches.findCache("WorkspaceEditor-1")).not.undefined;
-      } finally {
-        workspace.close();
-      }
-    } finally {
-      AzuriteTest.clearParentITwins();
       editor.close();
     }
   });
@@ -240,7 +186,6 @@ describe("Versioned settings containers", () => {
 
     const created = await SettingsEditor.constructForIModel(iTwinId, iModelId);
     try {
-      expect(created.container.cloudContainer!.blockSize).equal(kib64);
       expect(await SettingsEditor.publishChange(created.container, "admin", (db) => {
         db.updateSettingsResource({ "app/rate": 130 }, "imodel/rates");
         return true;
