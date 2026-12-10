@@ -23,7 +23,7 @@ import { ManipulatorToolEvent } from "./ToolAdmin";
 import { ToolAssistance, ToolAssistanceImage, ToolAssistanceInputMethod, ToolAssistanceInstruction, ToolAssistanceSection } from "./ToolAssistance";
 import { IModelConnection } from "../IModelConnection";
 import { IModelDisplayReference } from "../IModelDisplayReference";
-import { getAreaOrVolumeSelectionCandidates } from "../internal/DragSelection";
+import { getAreaOrVolumeSelectionCandidates, getElementIdsForIModelConnection } from "../internal/DragSelection";
 
 // cSpell:ignore buttongroup
 
@@ -98,9 +98,6 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   }
 
   protected isHitSelected(hit: HitDetail): boolean {
-    if (!this.allowExternalIModels && hit.iModel !== this.iModel)
-      return false;
-
     return hit.iModel.selectionSet.elements.has(hit.sourceId);
   }
 
@@ -108,13 +105,8 @@ export abstract class SelectionToolBase extends PrimitiveTool {
    * @beta
    */
   protected async processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean> {
-    if (!this.allowExternalIModels) {
-      const primary = this.targetView?.primaryIModelRef;
-      if (!primary || ref.iModel !== primary.iModel)
-        return false;
-
-      ref = primary;
-    }
+    if (![...this.selectionIModels].includes(ref.iModel))
+      return false;
 
     return this.processSelections(new Map([[ref, ids]]), process);
   }
@@ -281,7 +273,8 @@ export abstract class SelectionToolBase extends PrimitiveTool {
 
   protected processMiss(_ev: BeButtonEvent): boolean {
     let changed = false;
-    for (const iModel of this.selectionIModels) {
+    // Miss should clear ALL selections, intentionally not iterating selectionIModels...
+    for (const iModel of this.iModels) {
       if (iModel.selectionSet.isActive) {
         iModel.selectionSet.emptyAll();
         changed = true;
@@ -566,6 +559,11 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
+    // NOTE: Filter foreign connections using hit’s viewport, not selectionIModels...
+    const iModels = this.allowExternalIModels ? hit.viewport.iModelRefs.iModels : [hit.viewport.iModel];
+    if (![...iModels].includes(hit.iModel))
+      return LocateFilterStatus.Reject;
+
     if (!this.wantPickableDecorations() && !hit.isElementHit)
       return LocateFilterStatus.Reject;
 
@@ -684,7 +682,13 @@ export class SelectionTool extends SelectionToolBase {
         returnValue = this.iModel.selectionSet.invert(ids);
         break;
       case SelectionProcessing.ReplaceSelectionWithElement:
-        this.iModel.selectionSet.replace(ids);
+        // Replace ALL selections, not just primary...
+        for (const iModel of this.iModels) {
+          if (iModel === this.iModel)
+            iModel.selectionSet.replace(ids);
+          else
+            iModel.selectionSet.emptyAll();
+        }
         returnValue = true;
         break;
       default:
@@ -701,12 +705,8 @@ export class SelectionTool extends SelectionToolBase {
 
   /** @beta */
   protected override async processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
-    const ref = this.targetView?.primaryIModelRef;
-    if (!ref)
-      return false;
-
-    const ids = elementIds.get(ref);
-    if (undefined === ids)
+    const ids = getElementIdsForIModelConnection(elementIds, this.iModel);
+    if (0 === Id64.sizeOf(ids))
       return false;
 
     return this.processSelection(ids, process);
