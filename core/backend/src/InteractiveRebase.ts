@@ -82,8 +82,8 @@ export interface RebaseConflict {
   /** The unique instance key, distinguishing instances such as a model and its modeled element that share an id. */
   instanceKey: string;
 
-  /** The local instance's ECInstanceId. For a unique-aspect Insert collision, {@link theirs} may have a different id
-   * that identifies the surviving instance.
+  /** The local instance's ECInstanceId. For a unique-aspect Insert collision or a later change to that aspect,
+   * {@link theirs} may have a different id that identifies the surviving instance.
    */
   id: Id64String;
   /** The instance's schema-qualified EC class name. */
@@ -429,6 +429,18 @@ interface UniqueConstraintConflictDetail {
   conflictingInstance: RebaseConflictProperties;
 }
 
+interface AspectIdMapping {
+  targetId: Id64String;
+  targetKey: string;
+  classFullName: string;
+  elementId: Id64String;
+}
+
+interface AspectMappingEvent {
+  groupIndex: number;
+  mapping: AspectIdMapping | undefined;
+}
+
 interface ConstraintError extends Error {
   errorNumber: number;
 }
@@ -575,6 +587,10 @@ export class InteractiveRebase {
   private _groups: TxnRebaseGroup[];
   private _currentGroupIndex: number = -1;
   private _conflicts: RebaseConflict[] = [];
+
+  /** Local unique-aspect instance keys mapped to the matching upstream instance and the group that established it. */
+  private readonly _aspectIdMappings = new Map<string, AspectMappingEvent[]>();
+  private readonly _localAspectKeysByTarget = new Map<string, Set<string>>();
 
   /** The store backing the current group's replay. Disposed when moving to a new group's store, or when
    * this `InteractiveRebase` itself is disposed.
@@ -952,6 +968,7 @@ export class InteractiveRebase {
     }
 
     --this._currentGroupIndex;
+    this.discardAspectMappingsFrom(this._currentGroupIndex);
     const group = this.currentGroup;
     if (group === undefined) {
       return;
@@ -987,6 +1004,7 @@ export class InteractiveRebase {
       this._editTxn = undefined;
     }
 
+    this.discardAspectMappingsFrom(this._currentGroupIndex);
     this._editTxn = new EditTxn(this._db, "Interactive Rebase");
     this._editTxn.start();
 
@@ -1011,6 +1029,54 @@ export class InteractiveRebase {
       --this._currentGroupIndex;
     }
     this._currentGroupIndex = -1;
+    this.discardAspectMappingsFrom(0);
+  }
+
+  private discardAspectMappingsFrom(groupIndex: number): void {
+    for (const [instanceKey, events] of this._aspectIdMappings) {
+      const current = events[events.length - 1];
+      if (current.groupIndex < groupIndex)
+        continue;
+      if (current.mapping !== undefined)
+        this.unindexAspectMapping(instanceKey, current.mapping);
+      while (events.length > 0 && events[events.length - 1].groupIndex >= groupIndex)
+        events.pop();
+      const restored = events.at(-1)?.mapping;
+      if (events.length === 0)
+        this._aspectIdMappings.delete(instanceKey);
+      else if (restored !== undefined)
+        this.indexAspectMapping(instanceKey, restored);
+    }
+  }
+
+  private getAspectMapping(instanceKey: string): AspectIdMapping | undefined {
+    return this._aspectIdMappings.get(instanceKey)?.at(-1)?.mapping;
+  }
+
+  private recordAspectMapping(instanceKey: string, mapping: AspectIdMapping | undefined): void {
+    let events = this._aspectIdMappings.get(instanceKey);
+    if (events === undefined)
+      this._aspectIdMappings.set(instanceKey, events = []);
+    const previous = events.at(-1)?.mapping;
+    if (previous !== undefined)
+      this.unindexAspectMapping(instanceKey, previous);
+    events.push({ groupIndex: this._currentGroupIndex, mapping });
+    if (mapping !== undefined)
+      this.indexAspectMapping(instanceKey, mapping);
+  }
+
+  private indexAspectMapping(instanceKey: string, mapping: AspectIdMapping): void {
+    let localKeys = this._localAspectKeysByTarget.get(mapping.targetKey);
+    if (localKeys === undefined)
+      this._localAspectKeysByTarget.set(mapping.targetKey, localKeys = new Set());
+    localKeys.add(instanceKey);
+  }
+
+  private unindexAspectMapping(instanceKey: string, mapping: AspectIdMapping): void {
+    const localKeys = this._localAspectKeysByTarget.get(mapping.targetKey);
+    localKeys?.delete(instanceKey);
+    if (localKeys?.size === 0)
+      this._localAspectKeysByTarget.delete(mapping.targetKey);
   }
 
   /**
@@ -1355,10 +1421,10 @@ export class InteractiveRebase {
     for (const node of nodes) {
       if (node.operation !== "Delete")
         continue;
-      const theirs = this.tryReadCurrentInstance(node.id, node.classFullName);
+      const theirs = this.tryReadReplayInstance(node.instanceKey, node.id, node.classFullName);
       if (theirs === undefined)
         continue;
-      const { roots, affected } = this.collectDeletionSet([{ instanceKey: node.instanceKey, id: node.id, classFullName: node.classFullName, theirs, references: [] }]);
+      const { roots, affected } = this.collectDeletionSet([{ instanceKey: node.instanceKey, id: theirs.id, classFullName: node.classFullName, theirs, references: [] }]);
       const blockers: string[] = [];
       for (const entry of affected.values()) {
         if (!roots.has(entry.instanceKey) && entry.references.some((reference) => !reference.property.nullable && !this.isReferenceMovedAway(entry, reference)))
@@ -1544,7 +1610,7 @@ export class InteractiveRebase {
       const { $meta: _meta, ...newProps } = change.new;
 
       const conflict = this._conflicts.find((candidate) => candidate.instanceKey === instanceKey);
-      const targetId = conflict instanceof RebaseConflictImpl ? conflict.targetId : node.id;
+      const targetId = conflict instanceof RebaseConflictImpl ? conflict.targetId : this.getAspectMapping(instanceKey)?.targetId ?? node.id;
       const propsToWrite: RebaseConflictProperties = { id: targetId, classFullName: node.classFullName };
       for (const correction of corrections)
         setPropertyValue(propsToWrite, correction.accessString, correction.realValue);
@@ -1599,9 +1665,12 @@ export class InteractiveRebase {
       }
       if (oldProps === undefined && change.new.$meta.exclusiveRootClassId === undefined)
         Logger.logWarning(BackendLoggerCategory.IModelDb, `InteractiveRebase: no exclusive root class for ${newProps.classFullName} ${newProps.id}; looking up the original class only.`);
+      if (oldProps === undefined && this.getAspectMapping(change.instanceKey) !== undefined)
+        this.recordAspectMapping(change.instanceKey, undefined);
       let theirs = oldProps === undefined && change.new.$meta.exclusiveRootClassId !== undefined
         ? this.tryReadCurrentInstanceInFamily(newProps.id, change.new.$meta.exclusiveRootClassId)
-        : this.tryReadCurrentInstance(newProps.id, newProps.classFullName);
+        : oldProps === undefined ? this.tryReadCurrentInstance(newProps.id, newProps.classFullName)
+          : this.tryReadReplayInstance(change.instanceKey, newProps.id, newProps.classFullName);
       const existingAspect = oldProps === undefined && theirs === undefined ? this.tryReadExistingUniqueAspect(newProps) : undefined;
       theirs ??= existingAspect;
       if (this._pendingSubstitutions.has(change.instanceKey))
@@ -1642,9 +1711,9 @@ export class InteractiveRebase {
     // as-is), so restricting the write to just the touched properties avoids clobbering any upstream
     // change to a property our local change never touched.
     // A property our change cleared is missing from `newProps` rather than null.
-    const propsToWrite = changedProperties === undefined
-      ? newProps
-      : { id: newProps.id, classFullName: newProps.classFullName, ...pickProperties(withMissingAsNull(newProps, oldProps), changedProperties) };
+    const propsToWrite: RebaseConflictProperties = changedProperties === undefined
+      ? { ...newProps, id: theirs.id }
+      : { ...pickProperties(withMissingAsNull(newProps, oldProps), changedProperties), id: theirs.id, classFullName: newProps.classFullName };
     this.applyOrRecordConstraintConflict(instanceKey, propsToWrite.id, propsToWrite.classFullName, oldProps, newProps, () => {
       if (!nativeDb.updateInstance(propsToWrite, { useJsNames: true }))
         throw new IModelError(IModelStatus.BadRequest, `Failed to update ${propsToWrite.classFullName} ${propsToWrite.id}`);
@@ -1658,14 +1727,14 @@ export class InteractiveRebase {
     const present: { oldProps: RebaseConflictProperties, target: DeletionSetInstance }[] = [];
     for (const { instanceKey, oldProps } of deletions) {
       // Read before replay so the conflict retains their values even after our delete succeeds.
-      const theirs = this.tryReadCurrentInstance(oldProps.id, oldProps.classFullName);
+      const theirs = this.tryReadReplayInstance(instanceKey, oldProps.id, oldProps.classFullName);
       if (theirs === undefined) {
         // If an earlier deletion in this group removed it, that deletion reports the effects.
         if (!this._deletedInstanceKeys.has(instanceKey))
           RebaseConflictImpl.recordBothDeleted(this, this._conflicts, instanceKey, oldProps);
         continue;
       }
-      present.push({ oldProps, target: { instanceKey, id: oldProps.id, classFullName: oldProps.classFullName, theirs, references: [] } });
+      present.push({ oldProps, target: { instanceKey, id: theirs.id, classFullName: oldProps.classFullName, theirs, references: [] } });
     }
     if (present.length === 0)
       return;
@@ -1734,8 +1803,12 @@ export class InteractiveRebase {
           if (entry === undefined) {
             const theirs = this.tryReadCurrentInstance(row.id, row.classFullName);
             assert(theirs !== undefined, "A referencing instance must exist while computing the deletion set.");
-            entry = { ...row, theirs, references: [] };
-            affected.set(row.instanceKey, entry);
+            const instanceKey = this.capturedKeyForCurrentInstance(row.instanceKey, theirs);
+            entry = affected.get(instanceKey);
+            if (entry === undefined) {
+              entry = { ...row, instanceKey, theirs, references: [] };
+              affected.set(instanceKey, entry);
+            }
           }
           if (!entry.references.some((reference) => reference.property.navigationPropertyJsName === property.navigationPropertyJsName && reference.target.instanceKey === member.instanceKey))
             entry.references.push({ property, target: member });
@@ -1906,6 +1979,13 @@ export class InteractiveRebase {
     RebaseConflictImpl.recordInsert(this, this._conflicts, instanceKey, reportedOurs, theirs);
     if (theirs.classFullName !== ours.classFullName)
       throw new ReplayWriteError(new Error(`Cannot replay insert of ${ours.classFullName} ${ours.id}: existing instance has class ${theirs.classFullName}`));
+
+    if (ours.id !== theirs.id) {
+      const separator = instanceKey.indexOf("-");
+      assert(separator > 0 && Id64.isValidId64(ours.element?.id), "A unique-aspect collision must have an instance key and owner");
+      const targetKey = `${theirs.id}${instanceKey.slice(separator)}`;
+      this.recordAspectMapping(instanceKey, { targetId: theirs.id, targetKey, classFullName: ours.classFullName, elementId: ours.element.id });
+    }
 
     const props = { ...ours, id: theirs.id };
     this.applyOrRecordConstraintConflict(instanceKey, theirs.id, ours.classFullName, theirs, ours,
@@ -2426,6 +2506,31 @@ export class InteractiveRebase {
       (reader) => reader.step(), new QueryBinder().bindId(1, id),
     );
     return exists ? this.readCurrentInstance(id, classFullName) : undefined;
+  }
+
+  private tryReadReplayInstance(instanceKey: string, id: Id64String, classFullName: string): RebaseConflictProperties | undefined {
+    const mapping = this.getAspectMapping(instanceKey);
+    if (mapping === undefined)
+      return this.tryReadCurrentInstance(id, classFullName);
+    const current = this.tryReadCurrentInstance(mapping.targetId, mapping.classFullName);
+    return current?.classFullName === mapping.classFullName && current.element?.id === mapping.elementId ? current : undefined;
+  }
+
+  private capturedKeyForCurrentInstance(targetKey: string, current: RebaseConflictProperties): string {
+    const localKeys = this._localAspectKeysByTarget.get(targetKey);
+    if (localKeys === undefined)
+      return targetKey;
+    let capturedKey = this._store?.getMetadata(targetKey) === undefined ? undefined : targetKey;
+    for (const localKey of localKeys) {
+      const mapping = this.getAspectMapping(localKey);
+      if (mapping === undefined || mapping.classFullName !== current.classFullName || mapping.elementId !== current.element?.id
+        || this._store?.getMetadata(localKey) === undefined)
+        continue;
+      if (capturedKey !== undefined && capturedKey !== localKey)
+        throw new Error(`Multiple captured instances map to ${targetKey}`);
+      capturedKey = localKey;
+    }
+    return capturedKey ?? targetKey;
   }
 
   private tryReadCurrentInstanceInFamily(id: Id64String, rootClassId: Id64String): RebaseConflictProperties | undefined {
@@ -2998,6 +3103,8 @@ class RebaseConflictImpl implements RebaseConflict {
     }
     if (theirs !== undefined)
       addPropsAccessStrings(conflict.differentProperties, classDef, computeChangedProperties(theirs, ours));
+    if (original !== undefined && theirs !== undefined && theirs.classFullName === ours.classFullName)
+      conflict._targetId = theirs.id;
     conflict._original ??= original;
     conflict._theirs ??= theirs;
     conflict._ours = ours;
@@ -3035,6 +3142,7 @@ class RebaseConflictImpl implements RebaseConflict {
     conflict._original = original;
     conflict._theirs = theirs;
     conflict._ours = ours;
+    conflict._targetId = theirs.id;
   }
 
   /** The incoming (their) changes modified properties on an instance that was deleted by the local (our) changes. */
@@ -3093,6 +3201,8 @@ class RebaseConflictImpl implements RebaseConflict {
     if (theirs !== undefined && conflict._theirs === undefined) {
       conflict._theirs = theirs;
     }
+    if (original !== undefined && theirs !== undefined && theirs.classFullName === classFullName)
+      conflict._targetId = theirs.id;
     conflict._ours ??= ours;
     conflict.upsertUniqueConstraintViolation(detail);
     return conflict;
@@ -3110,6 +3220,8 @@ class RebaseConflictImpl implements RebaseConflict {
     if (theirs !== undefined && conflict._theirs === undefined) {
       conflict._theirs = theirs;
     }
+    if (original !== undefined && theirs !== undefined && theirs.classFullName === classFullName)
+      conflict._targetId = theirs.id;
     conflict._ours ??= ours;
 
     conflict.addBrokenRelationships(brokenRelationships);

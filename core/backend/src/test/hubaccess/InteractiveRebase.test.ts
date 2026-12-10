@@ -2564,6 +2564,232 @@ describe("InteractiveRebase", () => {
     chai.expect(getUniqueAspect(briefcase2, id).id).to.equal(theirs);
   });
 
+  it("replays later updates to a concurrently inserted unique aspect across txn groups", async () => {
+    const insert = (txn: EditTxn, value: string, aspectNumber: number) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs", 2));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours", 1));
+    chai.expect(ours).not.to.equal(theirs);
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectNumber = 3;
+      txn.updateAspect(aspect);
+    });
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectValue = "later update";
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.groups).to.have.length(3);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const insertConflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(insertConflict).not.to.be.undefined;
+    if (!insertConflict) return;
+    insertConflict.acceptTheirs(["aspectValue"]);
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "theirs", aspectNumber: 1 });
+
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "theirs", aspectNumber: 3 });
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)).to.be.undefined;
+
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "later update", aspectNumber: 3 });
+    const updateConflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(updateConflict?.original?.aspectValue).to.equal("ours");
+    chai.expect(updateConflict?.theirs?.aspectValue).to.equal("theirs");
+    chai.expect(updateConflict?.ours?.aspectValue).to.equal("later update");
+    if (!updateConflict) return;
+    updateConflict.acceptTheirs(["aspectValue"]);
+    chai.expect(getUniqueAspect(briefcase2, id).aspectValue).to.equal("theirs");
+    updateConflict.acceptOurs(["aspectValue"]);
+    chai.expect(interactive.nextGroup()).to.be.false;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "later update", aspectNumber: 3 });
+  });
+
+  it("replays a later deletion of a concurrently inserted unique aspect", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs"));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours"));
+    chai.expect(ours).not.to.equal(theirs);
+    await withEditTxn(briefcase2, async (txn) => txn.deleteAspect(ours));
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.groups).to.have.length(2);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "ours" });
+
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(briefcase2.elements.getAspects(id, uniqueAspectClassFullName)).to.be.empty;
+    chai.expect(interactive.nextGroup()).to.be.false;
+    chai.expect(briefcase2.elements.getAspects(id, uniqueAspectClassFullName)).to.be.empty;
+  });
+
+  it("rebuilds unique aspect mappings when navigating and restarting txn groups", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs"));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours"));
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectNumber = 2;
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    interactive.restartGroup();
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectNumber: 2 });
+    interactive.restartGroup();
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectNumber: 2 });
+    interactive.previousGroup();
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectNumber: 2 });
+    interactive.restartAll();
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectNumber: 2 });
+  });
+
+  it("replays an indirect mapped aspect deletion when its owner is deleted", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs"));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours"));
+    await withEditTxn(briefcase2, async (txn) => txn.deleteElement(id));
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(briefcase2.elements.tryGetElementProps(id)).to.be.undefined;
+    chai.expect(interactive.conflicts.flatMap((entry) => entry.deletionEffects).some((effect) => effect.affectedId === theirs)).to.be.false;
+  });
+
+  it("does not reuse a mapping after the local aspect id is reinserted", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs"));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours"));
+    await withEditTxn(briefcase2, async (txn) => txn.deleteAspect(ours));
+    await withEditTxn(briefcase2, async () => {
+      const inserted = briefcase2[_nativeDb].insertInstance({
+        id: ours, classFullName: uniqueAspectClassFullName, element: { id, relClassName: "BisCore:ElementOwnsUniqueAspect" },
+        aspectValue: "new aspect", aspectNumber: 1,
+      }, { forceUseId: true, useJsNames: true });
+      chai.expect(inserted).to.equal(ours);
+    });
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectValue = "new update";
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.theirs?.id).to.equal(theirs);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(briefcase2.elements.getAspects(id, uniqueAspectClassFullName)).to.be.empty;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: ours, aspectValue: "new aspect" });
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: ours, aspectValue: "new update" });
+    interactive.previousGroup();
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: ours, aspectValue: "new aspect" });
+    interactive.previousGroup();
+    chai.expect(briefcase2.elements.getAspects(id, uniqueAspectClassFullName)).to.be.empty;
+    interactive.previousGroup();
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "ours" });
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(briefcase2.elements.getAspects(id, uniqueAspectClassFullName)).to.be.empty;
+  });
+
+  it("does not redirect a mapped update to a replacement created during rebase", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, "theirs"));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, "ours"));
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectValue = "later update";
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    interactive.editTxn.deleteAspect(theirs);
+    const replacement = insert(interactive.editTxn, "replacement");
+    chai.expect(replacement).not.to.equal(theirs);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict?.theirs).to.be.undefined;
+    chai.expect(conflict?.ours?.aspectValue).to.equal("later update");
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: replacement, aspectValue: "replacement" });
+  });
+
+  it("does not apply an update to an upstream replacement of a deleted unique aspect", async () => {
+    const insert = (txn: EditTxn, value: string) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: value, aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const original = await withEditTxn(briefcase1, async (txn) => insert(txn, "original"));
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+    await briefcase2.pullChanges();
+
+    const replacement = await withEditTxn(briefcase1, async (txn) => {
+      txn.deleteAspect(original);
+      return insert(txn, "replacement");
+    });
+    chai.expect(replacement).not.to.equal(original);
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectValue = "local update";
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Replace unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === original);
+    chai.expect(conflict).not.to.be.undefined;
+    chai.expect(conflict?.theirs).to.be.undefined;
+    chai.expect(conflict?.ours?.aspectValue).to.equal("local update");
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: replacement, aspectValue: "replacement" });
+  });
+
   it("uses the incoming unique aspect class polymorphically to detect insert collisions", async () => {
     const theirs = await withEditTxn(briefcase1, async (txn) => txn.insertAspect({
       classFullName: "irt:DerivedUniqueAspect", element: { id }, aspectValue: "theirs", aspectNumber: 1,
@@ -2586,6 +2812,32 @@ describe("InteractiveRebase", () => {
     const aspects = briefcase2.elements.getAspects(id, uniqueAspectClassFullName);
     chai.expect(aspects).to.have.length(1);
     chai.expect(aspects[0].id).to.equal(theirs);
+  });
+
+  it("does not map later updates after an insert collision with a different class", async () => {
+    const theirs = await withEditTxn(briefcase1, async (txn) => txn.insertAspect({
+      classFullName: "irt:DerivedUniqueAspect", element: { id }, aspectValue: "theirs", aspectNumber: 1,
+    } as SomeUniqueAspectProps));
+    const ours = await withEditTxn(briefcase2, async (txn) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: "ours", aspectNumber: 1,
+    } as SomeUniqueAspectProps));
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect = getUniqueAspect(briefcase2, id);
+      aspect.aspectValue = "later update";
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Insert derived unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)?.replayErrors).to.have.length(1);
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict?.theirs).to.be.undefined;
+    chai.expect(conflict?.ours?.aspectValue).to.equal("later update");
+    chai.expect(getUniqueAspect(briefcase2, id)).to.include({ id: theirs, aspectValue: "theirs" });
   });
 
   it("resolves a unique constraint while replaying a unique aspect insert collision", async () => {
@@ -2622,6 +2874,45 @@ describe("InteractiveRebase", () => {
     chai.expect(briefcase2.elements.getAspect(theirs).toJSON()).to.include({ key: "resolved" });
     conflict.acceptTheirs(["key"]);
     chai.expect(briefcase2.elements.getAspect(theirs).toJSON()).to.include({ key: "theirs" });
+  });
+
+  it("resolves a unique constraint on a later mapped aspect update", async () => {
+    const otherId = await withEditTxn(briefcase1, async (txn) => txn.insertElement({
+      classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId,
+      code: Code.createEmpty(), foo: "Other", somePoint: new Point2d(0, 0),
+    } as SomeGraphicalElementProps));
+    await briefcase1.pushChanges({ description: "Insert another element" });
+    await briefcase2.pullChanges();
+
+    const classFullName = "irt:ConstrainedUniqueAspect";
+    const insert = (txn: EditTxn, elementId: Id64String, key: string) => txn.insertAspect({
+      classFullName, element: { id: elementId }, key,
+    } as ElementAspectProps);
+    const [theirs, other] = await withEditTxn(briefcase1, async (txn) => [insert(txn, id, "theirs"), insert(txn, otherId, "collision")]);
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, id, "ours"));
+    await withEditTxn(briefcase2, async (txn) => {
+      const aspect: ElementAspectProps & { key: string } = { ...briefcase2.elements.getAspect(ours).toJSON(), key: "collision" };
+      txn.updateAspect(aspect);
+    });
+    await briefcase1.pushChanges({ description: "Insert unique aspects" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict?.original?.key).to.equal("ours");
+    chai.expect(conflict?.theirs?.id).to.equal(theirs);
+    chai.expect(conflict?.ours?.key).to.equal("collision");
+    chai.expect(conflict?.replayErrors).to.be.empty;
+    chai.expect(conflict?.uniqueConstraintViolations).to.have.length(1);
+    if (!conflict) return;
+    const violation = conflict.uniqueConstraintViolations[0];
+    chai.expect(violation.conflictingInstance.id).to.equal(other);
+    chai.expect(violation.appliedValue).to.deep.equal(["collision (Conflict)"]);
+    conflict.resolveUniqueConstraintViolation(violation, ["resolved"]);
+    chai.expect(briefcase2.elements.getAspect(theirs).toJSON()).to.include({ key: "resolved" });
   });
 
   for (const localClass of ["irt:OtherUniqueAspect", "irt:SomeMultiAspect", "irt:DerivedUniqueAspect"]) {
