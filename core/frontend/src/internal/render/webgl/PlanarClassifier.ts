@@ -469,10 +469,17 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
       this._removeMe();
       this._removeMe = undefined;
     } else if (this._planarClipMask?.usingViewportOverrides && !this._removeMe) {
-      this._removeMe = context.viewport.onFeatureOverridesChanged.addListener(() => {
+      const invalidate = () => {
         this._overridesDirty = true;
         context.viewport.invalidateScene();
-      });
+      };
+
+      const removals = [context.viewport.onFeatureOverridesChanged.addListener(invalidate)];
+      // The mask's overrides derive from its reference's. A linked reference's changes don't necessarily change the viewport's feature overrides.
+      if (context.iModelRef !== context.viewport.primaryIModelRef)
+        removals.push(context.iModelRef.onSymbologyOverridesInvalidated.addListener(invalidate));
+
+      this._removeMe = () => removals.forEach((remove) => remove());
     }
 
     const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[]) => {
