@@ -69,6 +69,7 @@ describe("InteractiveRebase", () => {
       <?xml version="1.0" encoding="UTF-8"?>
       <ECSchema schemaName="InteractiveRebaseTest" alias="irt" version="01.00.00" xmlns="http://www.bentley.com/schemas/Bentley.ECXML.3.2">
           <ECSchemaReference name="BisCore" version="01.00.00" alias="bis"/>
+          <ECSchemaReference name="ECDbMap" version="02.00.00" alias="ecdbmap"/>
           <ECRelationshipClass typeName="SomeGraphicalElementRefersToPeer" strength="referencing" modifier="None">
               <Source multiplicity="(0..*)" roleLabel="refers to" polymorphic="true">
                   <Class class="SomeGraphicalElement"/>
@@ -89,6 +90,25 @@ describe("InteractiveRebase", () => {
             <BaseClass>bis:ElementUniqueAspect</BaseClass>
             <ECProperty propertyName="AspectValue" typeName="string" />
             <ECProperty propertyName="AspectNumber" typeName="int" />
+          </ECEntityClass>
+          <ECEntityClass typeName="DerivedUniqueAspect">
+            <BaseClass>SomeUniqueAspect</BaseClass>
+          </ECEntityClass>
+          <ECEntityClass typeName="OtherUniqueAspect">
+            <BaseClass>bis:ElementUniqueAspect</BaseClass>
+          </ECEntityClass>
+          <ECEntityClass typeName="SomeMultiAspect">
+            <BaseClass>bis:ElementMultiAspect</BaseClass>
+          </ECEntityClass>
+          <ECEntityClass typeName="ConstrainedUniqueAspect">
+            <BaseClass>bis:ElementUniqueAspect</BaseClass>
+            <ECCustomAttributes>
+              <DbIndexList xmlns="ECDbMap.02.00.00"><Indexes><DbIndex>
+                <Name>uix_irt_ConstrainedUniqueAspect_Key</Name><IsUnique>True</IsUnique>
+                <Properties><string>Key</string></Properties>
+              </DbIndex></Indexes></DbIndexList>
+            </ECCustomAttributes>
+            <ECProperty propertyName="Key" typeName="string"/>
           </ECEntityClass>
       </ECSchema>`;
 
@@ -2525,6 +2545,140 @@ describe("InteractiveRebase", () => {
     chai.expect(aspects).to.have.length(1);
     const conflict = interactive.conflicts.find((entry) => entry.id === ours);
     chai.expect(conflict).not.to.be.undefined;
+    if (!conflict) return;
+    chai.expect(conflict.original).to.be.undefined;
+    chai.expect(conflict.ours?.id).to.equal(ours);
+    chai.expect(conflict.ours?.aspectValue).to.equal("ours");
+    chai.expect(conflict.theirs?.id).to.equal(theirs);
+    chai.expect(conflict.theirs?.aspectValue).to.equal("theirs");
+    chai.expect(conflict.differentProperties).to.include("aspectValue");
+    chai.expect(conflict.replayErrors).to.be.empty;
+    chai.expect(aspects[0].id).to.equal(theirs);
+    chai.expect(getUniqueAspect(briefcase2, id).aspectValue).to.equal("ours");
+
+    conflict.acceptTheirs(["aspectValue"]);
+    chai.expect(getUniqueAspect(briefcase2, id).aspectValue).to.equal("theirs");
+    conflict.acceptOurs(["aspectValue"]);
+    chai.expect(getUniqueAspect(briefcase2, id).aspectValue).to.equal("ours");
+    chai.expect(interactive.nextGroup()).to.be.false;
+    chai.expect(getUniqueAspect(briefcase2, id).id).to.equal(theirs);
+  });
+
+  it("uses the incoming unique aspect class polymorphically to detect insert collisions", async () => {
+    const theirs = await withEditTxn(briefcase1, async (txn) => txn.insertAspect({
+      classFullName: "irt:DerivedUniqueAspect", element: { id }, aspectValue: "theirs", aspectNumber: 1,
+    } as SomeUniqueAspectProps));
+    const ours = await withEditTxn(briefcase2, async (txn) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: "ours", aspectNumber: 1,
+    } as SomeUniqueAspectProps));
+    await briefcase1.pushChanges({ description: "Insert derived unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict?.original).to.be.undefined;
+    chai.expect(conflict?.ours?.id).to.equal(ours);
+    chai.expect(conflict?.theirs?.id).to.equal(theirs);
+    chai.expect(conflict?.theirs?.classFullName).to.equal("InteractiveRebaseTest:DerivedUniqueAspect");
+    chai.expect(conflict?.replayErrors).to.have.length(1);
+    const aspects = briefcase2.elements.getAspects(id, uniqueAspectClassFullName);
+    chai.expect(aspects).to.have.length(1);
+    chai.expect(aspects[0].id).to.equal(theirs);
+  });
+
+  it("resolves a unique constraint while replaying a unique aspect insert collision", async () => {
+    const otherId = await withEditTxn(briefcase1, async (txn) => txn.insertElement({
+      classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId,
+      code: Code.createEmpty(), foo: "Other", somePoint: new Point2d(0, 0),
+    } as SomeGraphicalElementProps));
+    await briefcase1.pushChanges({ description: "Insert another element" });
+    await briefcase2.pullChanges();
+
+    const insert = (txn: EditTxn, elementId: Id64String, key: string) => txn.insertAspect({
+      classFullName: "irt:ConstrainedUniqueAspect", element: { id: elementId }, key,
+    } as ElementAspectProps);
+    const [theirs, other] = await withEditTxn(briefcase1, async (txn) => [insert(txn, id, "theirs"), insert(txn, otherId, "ours")]);
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, id, "ours"));
+    await briefcase1.pushChanges({ description: "Insert unique aspects" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    const conflict = interactive.conflicts.find((entry) => entry.id === ours);
+    chai.expect(conflict).not.to.be.undefined;
+    if (!conflict) return;
+    chai.expect(conflict.original).to.be.undefined;
+    chai.expect(conflict.theirs?.id).to.equal(theirs);
+    chai.expect(conflict.ours?.id).to.equal(ours);
+    chai.expect(conflict.replayErrors).to.be.empty;
+    chai.expect(conflict.uniqueConstraintViolations).to.have.length(1);
+    const violation = conflict.uniqueConstraintViolations[0];
+    chai.expect(violation.conflictingInstance.id).to.equal(other);
+    chai.expect(violation.appliedValue).to.deep.equal(["ours (Conflict)"]);
+    conflict.resolveUniqueConstraintViolation(violation, ["resolved"]);
+    chai.expect(briefcase2.elements.getAspect(theirs).toJSON()).to.include({ key: "resolved" });
+    conflict.acceptTheirs(["key"]);
+    chai.expect(briefcase2.elements.getAspect(theirs).toJSON()).to.include({ key: "theirs" });
+  });
+
+  for (const localClass of ["irt:OtherUniqueAspect", "irt:SomeMultiAspect", "irt:DerivedUniqueAspect"]) {
+    it(`does not treat ${localClass} as a duplicate of a base unique aspect`, async () => {
+      await withEditTxn(briefcase1, async (txn) => txn.insertAspect({
+        classFullName: uniqueAspectClassFullName, element: { id }, aspectValue: "theirs", aspectNumber: 1,
+      } as SomeUniqueAspectProps));
+      const ours = await withEditTxn(briefcase2, async (txn) => txn.insertAspect({
+        classFullName: localClass, element: { id },
+      }));
+      await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+      using interactive = await briefcase2.pullChangesInteractive();
+      chai.expect(interactive).not.to.be.undefined;
+      if (!interactive) return;
+      chai.expect(interactive.nextGroup()).to.be.true;
+      chai.expect(interactive.conflicts.find((entry) => entry.id === ours)).to.be.undefined;
+      chai.expect(briefcase2.elements.getAspect(ours).classFullName).to.equal(localClass.replace("irt:", "InteractiveRebaseTest:"));
+    });
+  }
+
+  it("does not treat unique aspects on different elements as duplicates", async () => {
+    const otherId = await withEditTxn(briefcase1, async (txn) => txn.insertElement({
+      classFullName: "irt:SomeGraphicalElement", model: drawingModelId, category: drawingCategoryId,
+      code: Code.createEmpty(), foo: "Other", somePoint: new Point2d(0, 0),
+    } as SomeGraphicalElementProps));
+    await briefcase1.pushChanges({ description: "Insert another element" });
+    await briefcase2.pullChanges();
+
+    const insert = (txn: EditTxn, elementId: Id64String) => txn.insertAspect({
+      classFullName: uniqueAspectClassFullName, element: { id: elementId }, aspectValue: "value", aspectNumber: 1,
+    } as SomeUniqueAspectProps);
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn, id));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn, otherId));
+    await briefcase1.pushChanges({ description: "Insert unique aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)).to.be.undefined;
+    chai.expect(getUniqueAspect(briefcase2, id).id).to.equal(theirs);
+    chai.expect(getUniqueAspect(briefcase2, otherId).id).to.equal(ours);
+  });
+
+  it("does not treat concurrent multi-aspect inserts as duplicates", async () => {
+    const insert = (txn: EditTxn) => txn.insertAspect({ classFullName: "irt:SomeMultiAspect", element: { id } });
+    const theirs = await withEditTxn(briefcase1, async (txn) => insert(txn));
+    const ours = await withEditTxn(briefcase2, async (txn) => insert(txn));
+    await briefcase1.pushChanges({ description: "Insert multi aspect" });
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive) return;
+    chai.expect(interactive.nextGroup()).to.be.true;
+    chai.expect(interactive.conflicts.find((entry) => entry.id === ours)).to.be.undefined;
+    chai.expect(briefcase2.elements.getAspects(id, "irt:SomeMultiAspect").map((aspect) => aspect.id)).to.have.members([theirs, ours]);
   });
 
   it("Update-Update conflict reported for aspects", async () => {

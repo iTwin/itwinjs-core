@@ -82,7 +82,9 @@ export interface RebaseConflict {
   /** The unique instance key, distinguishing instances such as a model and its modeled element that share an id. */
   instanceKey: string;
 
-  /** The instance's ECInstanceId. */
+  /** The local instance's ECInstanceId. For a unique-aspect Insert collision, {@link theirs} may have a different id
+   * that identifies the surviving instance.
+   */
   id: Id64String;
   /** The instance's schema-qualified EC class name. */
   classFullName: string;
@@ -1541,7 +1543,9 @@ export class InteractiveRebase {
         continue; // The node that owned this deferral was always captured with a "new" side.
       const { $meta: _meta, ...newProps } = change.new;
 
-      const propsToWrite: RebaseConflictProperties = { id: node.id, classFullName: node.classFullName };
+      const conflict = this._conflicts.find((candidate) => candidate.instanceKey === instanceKey);
+      const targetId = conflict instanceof RebaseConflictImpl ? conflict.targetId : node.id;
+      const propsToWrite: RebaseConflictProperties = { id: targetId, classFullName: node.classFullName };
       for (const correction of corrections)
         setPropertyValue(propsToWrite, correction.accessString, correction.realValue);
 
@@ -1552,13 +1556,13 @@ export class InteractiveRebase {
         const { $meta: _oldMeta, ...props } = change.old;
         original = props;
       }
-      const oldProps = original ?? { id: node.id, classFullName: node.classFullName };
+      const oldProps = original ?? { id: targetId, classFullName: node.classFullName };
       const theirs = this._deferredBaselines.get(instanceKey);
       try {
-        this.applyOrRecordConstraintConflict(instanceKey, node.id, node.classFullName, oldProps, newProps, () => {
+        this.applyOrRecordConstraintConflict(instanceKey, targetId, node.classFullName, oldProps, newProps, () => {
           const result = nativeDb.updateInstance(propsToWrite, { useJsNames: true });
           if (!result)
-            throw new IModelError(IModelStatus.BadRequest, `Failed to apply deferred correction to ${node.classFullName} ${node.id}`);
+            throw new IModelError(IModelStatus.BadRequest, `Failed to apply deferred correction to ${node.classFullName} ${targetId}`);
         }, propsToWrite);
       } catch (error) {
         if (!(error instanceof ReplayWriteError))
@@ -1595,14 +1599,18 @@ export class InteractiveRebase {
       }
       if (oldProps === undefined && change.new.$meta.exclusiveRootClassId === undefined)
         Logger.logWarning(BackendLoggerCategory.IModelDb, `InteractiveRebase: no exclusive root class for ${newProps.classFullName} ${newProps.id}; looking up the original class only.`);
-      const theirs = oldProps === undefined && change.new.$meta.exclusiveRootClassId !== undefined
+      let theirs = oldProps === undefined && change.new.$meta.exclusiveRootClassId !== undefined
         ? this.tryReadCurrentInstanceInFamily(newProps.id, change.new.$meta.exclusiveRootClassId)
         : this.tryReadCurrentInstance(newProps.id, newProps.classFullName);
+      const existingAspect = oldProps === undefined && theirs === undefined ? this.tryReadExistingUniqueAspect(newProps) : undefined;
+      theirs ??= existingAspect;
       if (this._pendingSubstitutions.has(change.instanceKey))
         this._deferredBaselines.set(change.instanceKey, theirs);
       try {
         if (oldProps !== undefined)
           this.applyInteractiveUpdate(change.instanceKey, oldProps, newProps, change.changedProperties, theirs);
+        else if (existingAspect !== undefined)
+          this.applyInsertCollision(change.instanceKey, newProps, existingAspect);
         else
           this.applyInteractiveInsert(change.instanceKey, newProps, change.new.$meta.exclusiveRootClassId);
       } catch (error) {
@@ -1892,6 +1900,18 @@ export class InteractiveRebase {
     }, newProps, exclusiveRootClassId);
   }
 
+  private applyInsertCollision(instanceKey: string, ours: RebaseConflictProperties, theirs: RebaseConflictProperties): void {
+    const originalChange = this._pendingSubstitutions.has(instanceKey) ? this._store?.get(instanceKey)?.new : undefined;
+    const { $meta: _meta, ...reportedOurs } = originalChange ?? ours;
+    RebaseConflictImpl.recordInsert(this, this._conflicts, instanceKey, reportedOurs, theirs);
+    if (theirs.classFullName !== ours.classFullName)
+      throw new ReplayWriteError(new Error(`Cannot replay insert of ${ours.classFullName} ${ours.id}: existing instance has class ${theirs.classFullName}`));
+
+    const props = { ...ours, id: theirs.id };
+    this.applyOrRecordConstraintConflict(instanceKey, theirs.id, ours.classFullName, theirs, ours,
+      () => this.writeConstraintRetry(theirs, props), props);
+  }
+
   /**
    * Runs `apply`, and on a UNIQUE/PRIMARYKEY or FOREIGNKEY constraint failure, records the appropriate
    * conflict instead of letting the exception propagate, returning `undefined` in that case. When
@@ -1912,11 +1932,7 @@ export class InteractiveRebase {
         ? this.tryReadCurrentInstanceInFamily(id, exclusiveRootClassId)
         : this.tryReadCurrentInstance(id, classFullName);
       if (oldProps === undefined && current !== undefined && err.errorNumber !== DbResult.BE_SQLITE_CONSTRAINT_FOREIGNKEY) {
-        RebaseConflictImpl.recordInsert(this, this._conflicts, instanceKey, newProps, current);
-        if (current.classFullName !== newProps.classFullName)
-          throw new ReplayWriteError(new Error(`Cannot replay insert of ${newProps.classFullName} ${id}: existing instance has class ${current.classFullName}`));
-        this.applyOrRecordConstraintConflict(instanceKey, id, classFullName, current, newProps,
-          () => this.writeConstraintRetry(current, newProps));
+        this.applyInsertCollision(instanceKey, newProps, current);
         return undefined;
       }
       const retryProps = { ...current, ...propsToWrite };
@@ -1944,7 +1960,7 @@ export class InteractiveRebase {
     const attempted = new Set<string>();
     let applied = false;
     const refreshConstraintValues = () => {
-      const written = this.tryReadCurrentInstance(conflict.id, conflict.classFullName);
+      const written = this.tryReadCurrentInstance(conflict.targetId, conflict.classFullName);
       conflict.setRetryProps(written === undefined ? props : undefined);
       conflict.refreshConstraintValues(written, applied);
     };
@@ -2388,6 +2404,22 @@ export class InteractiveRebase {
     return this._db[_nativeDb].readInstance({ id, classFullName }, { useJsNames: true, wantGeometry: true }) as RebaseConflictProperties;
   }
 
+  private tryReadExistingUniqueAspect(props: RebaseConflictProperties): RebaseConflictProperties | undefined {
+    const schemaClass = this._schemaView.findClass(props.classFullName);
+    if (schemaClass === undefined)
+      throw new Error(`Cannot locate class ${props.classFullName}`);
+    if (!schemaClass.is("BisCore:ElementUniqueAspect") || !Id64.isValidId64(props.element?.id))
+      return undefined;
+
+    // Match AspectBatch::FindUniqueAspect: the incoming class is queried polymorphically.
+    const existing = this._db.withQueryReader(
+      `SELECT ECInstanceId, ec_classname(ECClassId, 's:c') FROM ${schemaClass.fullName} WHERE Element.Id = ?`,
+      (reader) => reader.step() ? { id: reader.current[0] as Id64String, classFullName: reader.current[1] as string } : undefined,
+      new QueryBinder().bindId(1, props.element.id),
+    );
+    return existing === undefined ? undefined : this.readCurrentInstance(existing.id, existing.classFullName);
+  }
+
   private tryReadCurrentInstance(id: Id64String, classFullName: string): RebaseConflictProperties | undefined {
     const exists = this._db.withQueryReader(
       `SELECT 1 FROM ${classFullName} WHERE ECInstanceId = ? LIMIT 1`,
@@ -2522,7 +2554,7 @@ export class InteractiveRebase {
    */
   public applyConflictResolution(conflict: RebaseConflict, props: RebaseConflictProperties, properties: string[]): void {
     const conflictImpl = conflict as RebaseConflictImpl;
-    const current = this.tryReadCurrentInstance(conflict.id, conflict.classFullName);
+    const current = this.tryReadCurrentInstance(conflictImpl.targetId, conflict.classFullName);
     if (current === undefined)
       return;
     conflictImpl.clearSupersededConstraintFixes(properties);
@@ -2535,7 +2567,7 @@ export class InteractiveRebase {
     if (this.currentGroup === undefined || !this._conflicts.includes(conflict))
       InteractiveRebaseError.throwError("not-conflicting-property", "The conflict is not in the current group");
     stage();
-    const current = this.tryReadCurrentInstance(conflict.id, conflict.classFullName);
+    const current = this.tryReadCurrentInstance(conflict.targetId, conflict.classFullName);
     const props = conflict.getRetryProps(current);
     if (!this.writeConstraintChange(conflict, props, current, false))
       return;
@@ -2550,7 +2582,7 @@ export class InteractiveRebase {
       for (const dependent of this._conflicts) {
         if (!(dependent instanceof RebaseConflictImpl) || dependent === restored || !dependent.stageRestoredReferences(restored.id))
           continue;
-        const current = this.tryReadCurrentInstance(dependent.id, dependent.classFullName);
+        const current = this.tryReadCurrentInstance(dependent.targetId, dependent.classFullName);
         const props = dependent.getRetryProps(current);
         if (this.writeConstraintChange(dependent, props, current, false) && current === undefined)
           providers.push(dependent);
@@ -2820,7 +2852,7 @@ function applyResolution(
     return;
 
   const classDef = lookupClass(rebase, conflict.classFullName);
-  const updateProps: RebaseConflictProperties = { id: conflict.id, classFullName: conflict.classFullName };
+  const updateProps: RebaseConflictProperties = { id: conflict.targetId, classFullName: conflict.classFullName };
   for (const prop of properties) {
     const instanceAccessString = lookupClass(rebase, conflict.classFullName).toInstanceAccessString(prop);
     const value = getPropertyValue(source, instanceAccessString);
@@ -2906,6 +2938,9 @@ class RebaseConflictImpl implements RebaseConflict {
   public readonly instanceKey: string;
   public readonly id: Id64String;
   public readonly classFullName: string;
+  private _targetId: Id64String | undefined;
+  private _insertCollision = false;
+  public get targetId(): Id64String { return this._targetId ?? this.id; }
 
   /** Raw (native, not yet deserialized) `original`/`theirs`/`ours` rows - see the public getters below. */
   private _original: RebaseConflictProperties | undefined = undefined;
@@ -3032,13 +3067,16 @@ class RebaseConflictImpl implements RebaseConflict {
     return conflict;
   }
 
-  /** Both the incoming (their) changes and the local (our) changes inserted an instance with the same id. */
+  /** Both the incoming and local changes inserted an instance with the same identity. */
   public static recordInsert(rebase: InteractiveRebase, conflicts: RebaseConflict[], instanceKey: string, ours: RebaseConflictProperties, theirs: RebaseConflictProperties): void {
     const classDef = lookupClass(rebase, ours.classFullName);
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, ours.id, ours.classFullName);
 
     addPropsAccessStrings(conflict.differentProperties, classDef, computeChangedProperties(ours, theirs));
 
+    conflict._insertCollision = true;
+    if (ours.classFullName === theirs.classFullName)
+      conflict._targetId = theirs.id;
     conflict._theirs = theirs;
     conflict._ours = ours;
   }
@@ -3049,7 +3087,7 @@ class RebaseConflictImpl implements RebaseConflict {
     const classFullName = ours.classFullName ?? original?.classFullName;
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, instanceId, classFullName);
 
-    if (original !== undefined && conflict._original === undefined) {
+    if (original !== undefined && conflict._original === undefined && !conflict._insertCollision) {
       conflict._original = original;
     }
     if (theirs !== undefined && conflict._theirs === undefined) {
@@ -3066,7 +3104,7 @@ class RebaseConflictImpl implements RebaseConflict {
     const classFullName = ours?.classFullName ?? original?.classFullName ?? theirs?.classFullName;
     const conflict = this.getOrCreate(rebase, conflicts, instanceKey, instanceId!, classFullName!);
 
-    if (original !== undefined && conflict._original === undefined) {
+    if (original !== undefined && conflict._original === undefined && !conflict._insertCollision) {
       conflict._original = original;
     }
     if (theirs !== undefined && conflict._theirs === undefined) {
