@@ -1,6 +1,6 @@
 {
   "name": "@itwin/core-markup",
-  "version": "5.17.0-dev.1",
+  "version": "5.17.0-dev.6",
   "description": "iTwin.js markup package",
   "main": "lib/cjs/core-markup.js",
   "module": "lib/esm/core-markup.js",
@@ -41,7 +41,7 @@
   },
   "dependencies": {
     "@svgdotjs/svg.js": "3.0.16",
-    "dompurify": "^3.4.17"
+    "dompurify": "^3.5.0"
   },
   "peerDependencies": {
     "@itwin/core-bentley": "workspace:*",

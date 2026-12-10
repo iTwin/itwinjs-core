@@ -3655,6 +3655,10 @@ export enum FeatureIndexType {
 
 // @public
 export class FeatureOverrides implements FeatureAppearanceSource {
+    // @internal (undocumented)
+    [_ignoreAnimationOverridesExcept](ids: ReadonlySet<Id64String>): void;
+    // @internal
+    [_matchesFeatureOverrides](other: FeatureOverrides): boolean;
     constructor();
     addInvisibleElementOverridesToNeverDrawn(): void;
     get alwaysDrawn(): Id64.Uint32Set;
@@ -5156,6 +5160,9 @@ export interface IgnoreAnimationOverridesArgs {
     readonly elementId: Readonly<Id64.Uint32Pair>;
 }
 
+// @internal
+export const _ignoreAnimationOverridesExcept: unique symbol;
+
 // @public
 export class ImageBuffer {
     static create(data: Uint8Array, format: ImageBufferFormat, width: number): ImageBuffer;
@@ -6372,6 +6379,9 @@ export interface MassPropertiesResponseProps {
     status: BentleyStatus;
     volume?: number;
 }
+
+// @internal
+export const _matchesFeatureOverrides: unique symbol;
 
 // @public
 export interface MaterialProps {
@@ -9723,6 +9733,12 @@ export interface SessionProps {
 }
 
 // @beta
+export interface SheetBorderPrototypeProps extends DefinitionElementProps {
+    height?: number;
+    width?: number;
+}
+
+// @beta @deprecated
 export interface SheetBorderTemplateProps extends ElementProps {
     // (undocumented)
     height?: number;
@@ -9770,9 +9786,19 @@ export interface SheetProps extends ElementProps {
     height?: number;
     // (undocumented)
     scale?: number;
-    // (undocumented)
+    // @beta
+    sheetPrototype?: RelatedElementProps;
+    // @deprecated
     sheetTemplate?: Id64String;
     // (undocumented)
+    width?: number;
+}
+
+// @beta
+export interface SheetPrototypeProps extends DefinitionElementProps {
+    border?: RelatedElementProps;
+    height?: number;
+    scale?: number;
     width?: number;
 }
 
@@ -9781,7 +9807,7 @@ export interface SheetReferenceProps extends SheetIndexEntryProps {
     sheet?: RelatedElementProps;
 }
 
-// @beta
+// @beta @deprecated
 export interface SheetTemplateProps extends ElementProps {
     // (undocumented)
     border?: Id64String;
@@ -11465,6 +11491,8 @@ export interface TxnNotifications {
     notifyBeforeUndoRedo: (isUndo: boolean) => void;
     // (undocumented)
     notifyChangesApplied: () => void;
+    // (undocumented)
+    notifyChangesDiscarded: (parentChangeSetId: ChangesetIndexAndId) => void;
     // (undocumented)
     notifyCommit: () => void;
     // (undocumented)

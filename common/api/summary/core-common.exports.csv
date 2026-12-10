@@ -468,6 +468,7 @@ internal;interface;HydrateViewStateResponseProps
 internal;class;I3dmHeader
 public;type;IgnoreAnimationOverrides
 public;interface;IgnoreAnimationOverridesArgs
+internal;const;_ignoreAnimationOverridesExcept
 public;class;ImageBuffer
 public;enum;ImageBufferFormat
 public;class;ImageGraphic
@@ -580,6 +581,7 @@ public;interface;MassPropertiesPerCandidateResponseProps
 deprecated;interface;MassPropertiesPerCandidateResponseProps
 public;interface;MassPropertiesRequestProps
 public;interface;MassPropertiesResponseProps
+internal;const;_matchesFeatureOverrides
 public;interface;MaterialProps
 internal;class;MeshEdge
 internal;class;MeshEdges
@@ -890,7 +892,9 @@ beta;namespace;ServerBasedLocksError
 public;class;ServerError
 public;class;ServerTimeoutError
 public;interface;SessionProps
+beta;interface;SheetBorderPrototypeProps
 beta;interface;SheetBorderTemplateProps
+deprecated;interface;SheetBorderTemplateProps
 beta;interface;SheetIndexEntryProps
 beta;type;SheetIndexFolderProps
 beta;interface;SheetIndexReferenceProps
@@ -899,8 +903,10 @@ beta;type;SheetInformationAspectProps
 beta;interface;SheetInformationProps
 public;interface;SheetProps
 preview;interface;SheetProps
+beta;interface;SheetPrototypeProps
 beta;interface;SheetReferenceProps
 beta;interface;SheetTemplateProps
+deprecated;interface;SheetTemplateProps
 internal;class;SilhouetteEdgeArgs
 public;class;SkyBox
 public;type;SkyBoxImageProps

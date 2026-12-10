@@ -1,6 +1,11 @@
 # Change Log - @itwin/map-layers-auth
 
-This log was last generated on Tue, 24 Nov 2026 18:01:14 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:42 GMT
+
+_Version update only_
 
 ## 5.15.2
 Tue, 24 Nov 2026 18:00:26 GMT

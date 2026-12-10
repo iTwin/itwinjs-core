@@ -14,7 +14,6 @@ export default defineConfig({
     setupFiles: "./src/test/setupTests.ts",
     // include: ["**/filename.test.ts"], // to honor it/describe.only
     testTimeout: 80000, // Some tests can take much longer than the default 5 seconds when run in parallel.
-    minWorkers: 1,
     maxWorkers: 3,
     coverage: {
       provider: "v8",
@@ -40,17 +39,10 @@ export default defineConfig({
         lines: 85
       }
     },
-    deps: {
-      optimizer: {
-        client: {
-          enabled: true,
-        },
-      },
-    },
   },
   optimizeDeps: {
     include: includePackages,
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     esbuildOptions: {
       target: "es2022",
     },

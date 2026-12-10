@@ -257,12 +257,14 @@ import { SectionDrawingProps } from '@itwin/core-common';
 import { SectionType } from '@itwin/core-common';
 import type { ServerStorage } from '@itwin/object-storage-core';
 import { SessionProps } from '@itwin/core-common';
+import { SheetBorderPrototypeProps } from '@itwin/core-common';
 import { SheetBorderTemplateProps } from '@itwin/core-common';
 import { SheetIndexEntryProps } from '@itwin/core-common';
 import { SheetIndexReferenceProps } from '@itwin/core-common';
 import { SheetInformation } from '@itwin/core-common';
 import { SheetInformationAspectProps } from '@itwin/core-common';
 import { SheetProps } from '@itwin/core-common';
+import { SheetPrototypeProps } from '@itwin/core-common';
 import { SheetReferenceProps } from '@itwin/core-common';
 import { SheetTemplateProps } from '@itwin/core-common';
 import { SnapRequestProps } from '@itwin/core-common';
@@ -1199,6 +1201,8 @@ export namespace ChangeUnifierCache {
 export interface ChannelControl {
     // @internal (undocumented)
     readonly [_implementationProhibited]: unknown;
+    // @internal
+    [_invalidateChannelCache]: () => void;
     // @internal (undocumented)
     [_verifyChannel]: (modelId: Id64String) => void;
     addAllowedChannel(channelKey: ChannelKey): void;
@@ -1246,6 +1250,12 @@ export class ChannelRootAspect extends ElementUniqueAspect {
     static get className(): string;
     // @deprecated
     static insert(iModel: IModelDb, ownerId: Id64String, channelName: string): void;
+    // @internal (undocumented)
+    protected static onDeleted(arg: OnAspectIdArg): void;
+    // @internal (undocumented)
+    protected static onInserted(arg: OnAspectPropsArg): void;
+    // @internal (undocumented)
+    protected static onUpdated(arg: OnAspectPropsArg): void;
 }
 
 // @beta
@@ -2480,6 +2490,13 @@ export class DrawingModel extends GraphicalModel2d {
     static get className(): string;
 }
 
+// @beta
+export class DrawingModelBreaksDownSheetBorderPrototype extends RelatedElement {
+    constructor(sheetBorderPrototypeId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
+}
+
 // @public @preview
 export class DrawingViewDefinition extends ViewDefinition2d {
     protected constructor(props: ViewDefinition2dProps, iModel: IModelDb);
@@ -2872,6 +2889,7 @@ export class EditTxn {
     changeElementModel(props: ChangeElementModelProps): void;
     changeElementParent(props: ChangeElementParentProps): void;
     deleteAspect(aspectInstanceIds: Id64Arg): void;
+    deleteAspects(ids: Id64Array): void;
     deleteDefinitionElements(definitionElementIds: Id64Array): Id64Set;
     deleteElement(ids: Id64Arg): void;
     deleteElements(ids: Id64Array, _deleteOptions?: BulkDeleteElementsArgs): BulkDeleteElementsResult;
@@ -2887,6 +2905,7 @@ export class EditTxn {
     readonly iModel: IModelDb;
     static implicitWriteEnforcement: ImplicitWriteEnforcement;
     insertAspect(aspectProps: ElementAspectProps): Id64String;
+    insertAspects(aspectProps: ReadonlyArray<ElementAspectProps>): Id64String[];
     insertElement(elProps: ElementProps, options?: InsertElementOptions): Id64String;
     insertModel(props: ModelProps): Id64String;
     insertRelationship(props: RelationshipProps): Id64String;
@@ -2898,6 +2917,9 @@ export class EditTxn {
     saveSettingDictionary(name: string, dict: SettingsContainer): void;
     start(): void;
     updateAspect(aspectProps: ElementAspectProps): void;
+    updateAspects(aspectProps: ReadonlyArray<ElementAspectProps>, options?: {
+        incremental?: boolean;
+    }): void;
     updateEcefLocation(ecef: EcefLocationProps): void;
     updateElement<T extends ElementProps>(elProps: Partial<T>): void;
     updateGeometryGuid(modelId: Id64String): void;
@@ -3203,9 +3225,11 @@ export class ElementTreeDeleter extends ElementTreeBottomUp {
     deleteNormalElements(topElement: Id64String, scope?: ElementTreeWalkerScope): void;
     deleteSpecialElements(): void;
     // (undocumented)
-    protected shouldExploreModel(_model: Model): boolean;
+    protected shouldExploreModel(model: Model): boolean;
     // (undocumented)
     protected shouldVisitElement(_elementId: Id64String): boolean;
+    // (undocumented)
+    protected shouldVisitModel(model: Model): boolean;
     // (undocumented)
     protected _special: SpecialElements;
     // (undocumented)
@@ -5670,6 +5694,7 @@ export interface OnAspectArg {
 // @beta
 export interface OnAspectIdArg extends OnAspectArg {
     aspectId: Id64String;
+    elementId?: Id64String;
 }
 
 // @beta
@@ -6877,13 +6902,37 @@ export class Sheet extends Document_2 {
     height: number;
     // (undocumented)
     scale?: number;
-    // (undocumented)
+    // @beta
+    sheetPrototype?: RelatedElement;
+    // @deprecated
     sheetTemplate?: Id64String;
     // (undocumented)
     width: number;
 }
 
-// @public @preview
+// @beta
+export class SheetBorderPrototype extends DefinitionElement {
+    protected constructor(props: SheetBorderPrototypeProps, iModel: IModelDb);
+    protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
+    // (undocumented)
+    static get className(): string;
+    static create(args: SheetBorderPrototypeCreateArgs): SheetBorderPrototype;
+    height?: number;
+    static insert(txn: EditTxn, args: Omit<SheetBorderPrototypeCreateArgs, "iModel">): Id64String;
+    width?: number;
+}
+
+// @beta
+export interface SheetBorderPrototypeCreateArgs {
+    code?: Code;
+    definitionModelId: Id64String;
+    height?: number;
+    iModel: IModelDb;
+    isPrivate?: boolean;
+    width?: number;
+}
+
+// @public @deprecated
 export class SheetBorderTemplate extends Document_2 {
     protected constructor(props: SheetBorderTemplateProps, iModel: IModelDb);
     // (undocumented)
@@ -6892,6 +6941,13 @@ export class SheetBorderTemplate extends Document_2 {
     height?: number;
     // (undocumented)
     width?: number;
+}
+
+// @beta
+export class SheetHasSheetPrototype extends RelatedElement {
+    constructor(sheetPrototypeId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
 }
 
 // @beta
@@ -7020,8 +7076,50 @@ export class SheetModel extends GraphicalModel2d {
 }
 
 // @beta
+export class SheetModelBreaksDownSheetPrototype extends RelatedElement {
+    constructor(sheetPrototypeId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
+}
+
+// @beta
 export class SheetOwnsSheetInformationAspect extends ElementOwnsUniqueAspect {
     constructor(sheetId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
+}
+
+// @beta
+export class SheetPrototype extends DefinitionElement {
+    protected constructor(props: SheetPrototypeProps, iModel: IModelDb);
+    protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
+    border?: RelatedElement;
+    // (undocumented)
+    static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
+    static create(args: SheetPrototypeCreateArgs): SheetPrototype;
+    height?: number;
+    static insert(txn: EditTxn, args: Omit<SheetPrototypeCreateArgs, "iModel">): Id64String;
+    scale?: number;
+    width?: number;
+}
+
+// @beta
+export interface SheetPrototypeCreateArgs {
+    borderId?: Id64String;
+    code?: Code;
+    definitionModelId: Id64String;
+    height?: number;
+    iModel: IModelDb;
+    isPrivate?: boolean;
+    scale?: number;
+    width?: number;
+}
+
+// @beta
+export class SheetPrototypeHasSheetBorderPrototype extends RelatedElement {
+    constructor(sheetBorderPrototypeId: Id64String, relClassName?: string);
     // (undocumented)
     static classFullName: string;
 }
@@ -7056,7 +7154,7 @@ export class SheetReferenceRefersToSheet extends RelatedElement {
     static classFullName: string;
 }
 
-// @public @preview
+// @public @deprecated
 export class SheetTemplate extends Document_2 {
     protected constructor(props: SheetTemplateProps, iModel: IModelDb);
     // (undocumented)
@@ -8048,6 +8146,10 @@ export class TxnManager {
     readonly onChangesApplied: BeEvent<() => void>;
     // @internal (undocumented)
     protected _onChangesApplied(): void;
+    // @beta
+    readonly onChangesDiscarded: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
+    // @internal (undocumented)
+    _onChangesDiscarded(changeset: ChangesetIndexAndId): void;
     readonly onChangesPulled: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
     // @internal (undocumented)
     _onChangesPulled(changeset: ChangesetIndexAndId): void;
