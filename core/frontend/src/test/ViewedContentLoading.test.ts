@@ -309,7 +309,7 @@ describe("Viewed content loading", () => {
       const models = vi.spyOn(other.models, "getProps").mockImplementation(async (ids) =>
         [...Id64.iterable(ids)].map((id) => ({ id, classFullName: "BisCore:PhysicalModel", modeledElement: { id } })));
       const settle = async () => new Promise((resolve) => setTimeout(resolve, 0));
-      const loaded = (categoryId: string, modelId: string) => {
+      const loaded = (categoryId: string, modelId: string) => {
         expect(other.subcategories.getSubCategories(categoryId)).toBeDefined();
         expect(other.models.getLoaded(modelId)).toBeDefined();
       };
