@@ -10,9 +10,11 @@ import { _nativeDb, CloudSqlite, IModelDb, IModelHost, IModelJsFs, NativeHost, S
 import { IModelConnectionProps, IModelNotFoundResponse, IModelRpcProps, RpcInterface, RpcManager } from "@itwin/core-common";
 import { AzuriteUsers, TestRpcInterface } from "../common/RpcInterfaces";
 import { AzuriteTest } from "./AzuriteTest";
-import { OpenMode } from "@itwin/core-bentley";
+import { OpenMode, ProcessDetector } from "@itwin/core-bentley";
 
-const viewContainer = "views-itwin1";
+// Chrome and Electron backends may share one Azurite instance concurrently. Creating this container deletes any
+// existing one, so each runtime needs its own.
+const viewContainer = `views-itwin1-${ProcessDetector.isElectronAppBackend ? "electron" : "chrome"}`;
 const storageType = "azure";
 let removeViewStore: VoidFunction;
 let saveAuthClient: AzuriteTest.AuthorizationClient;

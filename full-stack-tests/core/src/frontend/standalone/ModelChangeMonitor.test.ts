@@ -3,28 +3,33 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "vitest";
-import * as path from "path";
 import { Guid, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, GeometricModelState } from "@itwin/core-frontend";
-import { addAllowedChannel, coreFullStackTestCommandIpc, initializeEditTools, insertLineElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
+import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, initializeEditTools, insertLineElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
 import { TestUtility } from "../TestUtility";
 
 if (!ProcessDetector.isMobileAppFrontend) {
   describe("Model change monitoring", () => {
     let imodel: BriefcaseConnection;
+    let filePath: string;
 
     beforeAll(async () => {
       await TestUtility.startFrontend(undefined, undefined, true);
       await initializeEditTools();
+      filePath = await copyBackendTestAsset("planprojection.bim");
     });
 
     afterAll(async () => {
-      await TestUtility.shutdownFrontend();
+      try {
+        if (filePath)
+          await coreFullStackTestIpc.deleteTempBimCopy(filePath);
+      } finally {
+        await TestUtility.shutdownFrontend();
+      }
     });
 
     beforeEach(async () => {
-      const filePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/planprojection.bim");
       imodel = await BriefcaseConnection.openStandalone(filePath, OpenMode.ReadWrite);
       await addAllowedChannel(imodel, "shared");
     });
