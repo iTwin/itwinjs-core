@@ -51,7 +51,7 @@ export interface ArcGisOAuthConfig {
 
   /** Optional list of trusted token-service origins (for example `"https://portal.example.com"`) permitted to receive
    * cross-origin ArcGIS `generateToken` credential POST requests when a federated server advertises a separate portal origin.
-   * When omitted, `tokenServicesUrl` must share the map layer URL's origin and use `https:`.
+   * When omitted, `tokenServicesUrl` must share the map layer URL's origin and use `https:` (or loopback `http:` when the map layer URL also uses `http:`).
    */
   trustedTokenServiceOrigins?: string[];
 }

@@ -89,11 +89,19 @@ export class ArcGisTokenGenerator {
     return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]";
   }
 
+  private static hasHttpAuthorityScheme(url: string): boolean {
+    return /^https?:\/\//i.test(url.trim());
+  }
+
   public static isTokenServiceUrlAllowed(
     tokenServicesUrl: string,
     arcGisRestServiceUrl: string,
     trustedTokenServiceOrigins?: readonly string[],
   ): boolean {
+    if (!ArcGisTokenGenerator.hasHttpAuthorityScheme(tokenServicesUrl) || !ArcGisTokenGenerator.hasHttpAuthorityScheme(arcGisRestServiceUrl)) {
+      return false;
+    }
+
     let tokenUrl: URL;
     let serviceUrl: URL;
     try {
@@ -160,18 +168,20 @@ export class ArcGisTokenGenerator {
       return cached;
 
     const tokenServiceUrl = await ArcGisTokenGenerator.fetchTokenServiceUrl(baseUrl);
-    if (tokenServiceUrl !== undefined) {
+    if (tokenServiceUrl !== undefined && ArcGisTokenGenerator.hasHttpAuthorityScheme(tokenServiceUrl)) {
       try {
-        const parsed = new URL(tokenServiceUrl);
+        const parsed = new URL(tokenServiceUrl.trim());
         if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.username === "" && parsed.password === "") {
-          ArcGisTokenGenerator._tokenServiceUrlCache.set(baseUrl, tokenServiceUrl);
+          const canonicalUrl = parsed.href;
+          ArcGisTokenGenerator._tokenServiceUrlCache.set(baseUrl, canonicalUrl);
+          return canonicalUrl;
         }
       } catch {
         return undefined;
       }
     }
 
-    return tokenServiceUrl;
+    return undefined;
   }
 
   // base url:  ArcGis REST service base URL (format must be "https://<host>/<instance>/rest/")

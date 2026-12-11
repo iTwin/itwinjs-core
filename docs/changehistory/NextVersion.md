@@ -22,7 +22,7 @@ publish: false
 
 `@itwin/map-layers-auth` now validates the `tokenServicesUrl` advertised by an ArcGIS service's `/rest/info` endpoint before `POST`ing username and password credentials in `ArcGisTokenGenerator`:
 
-- `tokenServicesUrl` must use `https:` (plain `http:` is permitted only for same-origin loopback addresses `localhost`, `127.0.0.1` and `[::1]` when the service URL itself uses `http:`), must not include embedded credentials, and is fetched with `redirect: "error"`.
+- `tokenServicesUrl` must use `https:` (plain `http:` is permitted only for loopback addresses `localhost`, `127.0.0.1` and `[::1]` when the service URL itself uses `http:`), must not include embedded credentials, and is fetched with `redirect: "error"`.
 - Cross-origin `tokenServicesUrl` destinations are rejected by default unless their origin is explicitly listed in `ArcGisAccessClient.trustedTokenServiceOrigins` (or `ArcGisOAuthConfig.trustedTokenServiceOrigins`).
 
 ```ts

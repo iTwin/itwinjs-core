@@ -64,6 +64,37 @@ describe("ArcGisTokenGenerator", () => {
     expect(fetchStub.firstCall.args[0]).to.equal(`${sampleBaseRestUrl}info?f=pjson`);
   });
 
+  it("should reject tokenServicesUrl with embedded userinfo or missing '//' authority", async () => {
+    const invalidTokenUrls = [
+      "https://user:pass@dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken",
+      "https:dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken",
+    ];
+
+    for (const invalidTokenUrl of invalidTokenUrls) {
+      ArcGisTokenGenerator.clearTokenServiceUrlCache();
+      const fetchStub = sandbox.stub(globalThis, "fetch").callsFake(async (input) => {
+        const urlStr = getRequestUrl(input);
+        if (urlStr.endsWith("/info?f=pjson")) {
+          return {
+            status: 200,
+            json: async () => ({ authInfo: { isTokenBasedSecurity: true, tokenServicesUrl: invalidTokenUrl } }),
+          } as unknown as Response;
+        }
+        throw new Error(`Unexpected credential POST to ${urlStr}`);
+      });
+
+      const generator = new ArcGisTokenGenerator();
+      expect(await generator.getTokenServiceUrl(sampleServiceUrl)).to.be.undefined;
+      const result = await generator.generate(sampleServiceUrl, "gis.operator", "SecretPass!", {
+        client: ArcGisTokenClientType.referer,
+        referer: "https://viewer.customer.example",
+      });
+      expect(result).to.be.undefined;
+      expect(fetchStub.callCount).to.equal(2);
+      fetchStub.restore();
+    }
+  });
+
   it("should refuse non-HTTPS tokenServicesUrl except same-origin loopback http", async () => {
     const fetchStub = sandbox.stub(globalThis, "fetch").callsFake(async (input, init) => {
       const urlStr = getRequestUrl(input);
