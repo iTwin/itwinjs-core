@@ -184,4 +184,56 @@ describe("Batched schedule scripts", () => {
       linkedIModel.closeSync();
     }
   });
+
+  it("applies a script loaded after a view is created on a connection whose tileset is already cached", async () => {
+    const iModel = BlankConnection.create({
+      name: "warm",
+      location: Cartographic.fromDegrees({ longitude: 0, latitude: 0, height: 0 }),
+      extents: new Range3d(0, 0, 0, 1, 1, 1),
+    });
+    const baseUrl = new URL("https://tiles.test/warm/");
+    sinon.stub(window, "fetch").callsFake(async () => new Response(JSON.stringify(createTileset("0x1")), { headers: { "Content-Type": "application/json" } }));
+
+    try {
+      SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
+      initializeFrontendTiles({ computeSpatialTilesetBaseUrl: async () => baseUrl });
+
+      const emptyProps = {} as any;
+      const createView = () => new SpatialViewState(
+        emptyProps,
+        iModel,
+        new CategorySelectorState(emptyProps, iModel),
+        new DisplayStyle3dState(emptyProps, iModel),
+        new ModelSelectorState(emptyProps, iModel),
+      );
+
+      // Warm the connection's tileset spec so that subsequent views create their batched references synchronously.
+      await getBatchedReferences(createView().iModelRefs.primary.tileTreeRefs, 1);
+
+      // Mimic reopening a saved view: its references exist before ViewState.load supplies the saved schedule script.
+      const view = createView();
+      await getBatchedReferences(view.iModelRefs.primary.tileTreeRefs, 1);
+      view.displayStyle.settings.scheduleScriptProps = [{
+        modelId: "0x1",
+        elementTimelines: [{
+          batchId: 1,
+          elementIds: [],
+          transformTimeline: [
+            { time: 0, value: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] } },
+            { time: 10, value: { transform: [[1, 0, 0, 10], [0, 1, 0, 0], [0, 0, 1, 0]] } },
+          ],
+        }],
+      }];
+      const script = view.displayStyle.scheduleScript;
+      expect(script?.requiresBatching).to.equal(true);
+
+      const refs = await getBatchedReferences(view.iModelRefs.primary.tileTreeRefs, 2);
+      const tree = await refs[0].treeOwner.loadTree();
+      expect((tree as BatchedTileTree).scheduleScript).to.equal(script);
+    } finally {
+      sinon.restore();
+      SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
+      iModel.closeSync();
+    }
+  });
 });

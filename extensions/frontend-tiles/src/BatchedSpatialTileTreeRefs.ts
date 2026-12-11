@@ -13,7 +13,7 @@ import {
   TileTreeLoadStatus, TileTreeOwner, TileTreeReference, Viewport,
 } from "@itwin/core-frontend";
 import { Range3d } from "@itwin/core-geometry";
-import { BatchedModelGroups } from "./BatchedModelGroups.js";
+import { BatchedModelGroups, isPrimaryIModelRef } from "./BatchedModelGroups.js";
 import { BatchedModels } from "./BatchedModels.js";
 import { BatchedTilesetSpec } from "./BatchedTilesetReader.js";
 import { BatchedTileTreeReference, BatchedTileTreeReferenceArgs } from "./BatchedTileTreeReference.js";
@@ -73,7 +73,7 @@ class BatchedSpatialTileTreeReferences implements SpatialTileTreeReferences {
     // Scheduling is supported only for the primary reference - linked schedule scripts are deferred
     // (see LinkedSpatialIModelRef[_scheduleScriptReference]).
     const refs = this._iModelRef.parent;
-    if (this._iModelRef !== refs.primary)
+    if (!isPrimaryIModelRef(this._iModelRef))
       return;
 
     const view = refs[_backingView];

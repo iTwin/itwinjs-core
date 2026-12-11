@@ -295,6 +295,8 @@ export class SpatialViewState extends ViewState3d {
   public override attachToViewport(args: AttachToViewportArgs): void {
     super.attachToViewport(args);
     this.registerModelSelectorListeners();
+    // The model selector's listeners are registered only while attached - catch up on changes made while detached.
+    this.markModelSelectorChanged();
   }
 
   /** See [[ViewState.detachFromViewport]]. */

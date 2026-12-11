@@ -9,6 +9,15 @@ import { ModelMetadata } from "./BatchedTilesetReader.js";
 import { groupModels, ModelGroup, ModelGroupingContext } from "./ModelGroup.js";
 import { ModelGroupDisplayTransforms } from "./ModelGroupDisplayTransforms.js";
 
+/** Returns true if `ref` is its view's primary iModel reference.
+ * Unlike comparing against `ref.parent.primary`, this also holds while the primary reference is being constructed - and
+ * its tile tree references with it - before the parent has assigned its `primary` property. A view cannot link its own iModel.
+ * @internal
+ */
+export function isPrimaryIModelRef(ref: SpatialIModelDisplayReference): boolean {
+  return ref.iModel === ref.parent[_backingView].iModel;
+}
+
 /** Groups the set of spatial models included in a [[BatchedSpatialTileTreeReferences]] based on their display settings.
  * This ensures that models are displayed correctly, while using batching to reduce the number of draw calls to a minimum.
  * The groupings are re-evaluated only when there's a possibility that they may have changed (e.g., if the view's plan projection settings or model clip groups were modified).
@@ -62,7 +71,7 @@ export class BatchedModelGroups implements ModelGroupingContext {
     // replaced wholesale - rebind to the replacement style's map when that happens. A linked reference owns its map,
     // which is never replaced.
     const refs = this._iModelRef.parent;
-    if (this._iModelRef !== refs.primary)
+    if (!isPrimaryIModelRef(this._iModelRef))
       return;
 
     refs[_backingView].onDisplayStyleChanged.addListener((newStyle) => {
