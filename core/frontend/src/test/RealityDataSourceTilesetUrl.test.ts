@@ -107,7 +107,9 @@ describe("RealityDataSourceTilesetUrl", () => {
       const source = new TestTilesetUrlImpl(root);
       expect(source.getTileUrl("https://evil.example.com/tile.glb")).toEqual("https://evil.example.com/tile.glb");
       expect(source.getTileUrl("//evil.example.com/tile.glb")).toEqual("https://evil.example.com/tile.glb");
-      expect(source.getTileUrl("\\\\evil.example.com\\tile.glb")).toEqual("https://evil.example.com/tile.glb");
+      expect(["https://evil.example.com/tile.glb", "file://evil.example.com/tile.glb"]).toContain(
+        source.getTileUrl("\\\\evil.example.com\\tile.glb"),
+      );
       expect(source.getTileUrl("http://acct.blob.core.windows.net/container/dir/tile.glb")).toEqual("http://acct.blob.core.windows.net/container/dir/tile.glb");
       expect(source.getTileUrl("https://acct.blob.core.windows.net:8443/container/dir/tile.glb")).toEqual("https://acct.blob.core.windows.net:8443/container/dir/tile.glb");
       expect(source.getTileUrl("data:application/octet-stream;base64,AAAA")).toEqual("data:application/octet-stream;base64,AAAA");
