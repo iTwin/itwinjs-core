@@ -261,7 +261,7 @@ public;function;getImageSourceMimeType
 internal;const;_getModelClip
 public;interface;GetPixelDataWorldPointArgs
 public;function;getQuantityTypeKey
-internal;function;getTileSymbologyOverrides
+internal;function;getTileSymbologyOverridesSource
 public;interface;GlobalAlignmentOptions
 public;interface;GlobalLocation
 public;interface;GlobalLocationArea

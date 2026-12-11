@@ -28,6 +28,8 @@ export const _featureTable = Symbol.for(sym("featureTable"));
 export const _getModelClip = Symbol.for(sym("getModelClip"));
 export const _getPlanarClipMaskState = Symbol.for(sym("getPlanarClipMaskState"));
 export const _invalidateTileTreeRef = Symbol.for(sym("invalidateTileTreeRef"));
+/** @internal */
+export const _invalidateRenderedSymbologyOverrides = Symbol.for(sym("invalidateRenderedSymbologyOverrides"));
 export const _nodes = Symbol.for(sym("nodes"));
 export const _onScheduleScriptReferenceChanged = Symbol.for(sym("onScheduleScriptReferenceChanged"));
 export const _requestSnap = Symbol.for(sym("requestSnap"));
