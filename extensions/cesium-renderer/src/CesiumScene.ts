@@ -3,12 +3,15 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Cartographic, EcefLocation, ViewDefinition3dProps } from "@itwin/core-common";
+import { Cartographic, EcefLocation } from "@itwin/core-common";
 import { IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
 import { XAndY } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, OrthographicFrustum, PerspectiveFrustum } from "@cesium/core";
 import { Cesium3DTileset, createWorldImageryAsync, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene } from "@cesium/engine";
+import { Logger } from "@itwin/core-bentley";
 import { createCesiumCameraProps } from "./CesiumCamera.js";
+import { CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
+import { loggerCategory } from "./LoggerCategory.js";
 
 /** Options to configure a Cesium scene.
  * @internal
@@ -70,6 +73,7 @@ export class CesiumScene {
   private readonly _scene: Scene;
   private readonly _clock: Clock;
   private readonly _tilesets = new PrimitiveCollection();
+  private readonly _sceneTilesets = new Map<CesiumTilesetSpec, Cesium3DTileset | undefined>();
   private readonly _decorations = new Map<DecorationBucket, CesiumDecorationCollections>();
   private _isDisposed = false;
   private _canvasClientWidth: number = 0;
@@ -95,6 +99,46 @@ export class CesiumScene {
    */
   public removeTileset(tileset: Cesium3DTileset): boolean {
     return !this._isDisposed && this._tilesets.remove(tileset);
+  }
+
+  /** Make the tilesets drawn as part of the viewport's scene match `specs`: load those that are new, and destroy those no longer present. */
+  public changeTilesets(specs: Iterable<CesiumTilesetSpec>): void {
+    const wanted = new Set(specs);
+    for (const [spec, tileset] of this._sceneTilesets) {
+      if (wanted.has(spec))
+        continue;
+
+      this._sceneTilesets.delete(spec);
+      if (tileset)
+        this.removeTileset(tileset);
+    }
+
+    for (const spec of wanted) {
+      if (!this._sceneTilesets.has(spec)) {
+        this._sceneTilesets.set(spec, undefined);
+        void this.loadTileset(spec);
+      }
+    }
+  }
+
+  private async loadTileset(spec: CesiumTilesetSpec): Promise<void> {
+    let tileset;
+    try {
+      tileset = await Cesium3DTileset.fromUrl(spec.url);
+    } catch (err) {
+      // The spec stays registered so the failed load is not retried every time the scene changes.
+      Logger.logError(loggerCategory, `Failed to load tileset: ${String(err)}`);
+      return;
+    }
+
+    // The spec may have left the scene, or left and returned, while loading.
+    if (this._isDisposed || !this._sceneTilesets.has(spec) || this._sceneTilesets.get(spec)) {
+      tileset.destroy();
+      return;
+    }
+
+    this._sceneTilesets.set(spec, tileset);
+    this.addTileset(tileset);
   }
 
   /** The collections to which the primitives for `bucket` are added. */
@@ -215,9 +259,15 @@ export class CesiumScene {
    * ###TODO A view whose eye point is not centered on its extents is drawn as if it were.
    */
   public syncCamera(viewport: Viewport): void {
+    // ###TODO Drawings and sheets have no place on the globe. Only decorations could be drawn for them, and those are not positioned for 2d views.
+    const isSpatial = viewport.view.isSpatialView();
+    this._scene.globe.show = isSpatial;
+    if (!isSpatial)
+      return;
+
     const imodelEcef = getEcefLocation(viewport.iModel);
     const cesiumCam = createCesiumCameraProps({
-      viewDefinition: viewport.view.toJSON() as ViewDefinition3dProps,
+      viewDefinition: viewport.view.toJSON(),
       ecefLoc: imodelEcef
     });
 

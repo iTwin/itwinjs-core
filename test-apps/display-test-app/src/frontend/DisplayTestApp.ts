@@ -6,7 +6,7 @@ import { Logger, LogLevel, ProcessDetector } from "@itwin/core-bentley";
 import { RpcConfiguration } from "@itwin/core-common";
 import {
   GpuMemoryLimit,
-  IModelApp, IModelConnection, RenderSystem, ScreenViewport, TileAdmin,
+  IModelApp, IModelConnection, RenderSystem, TileAdmin,
   ViewManager,
 } from "@itwin/core-frontend";
 import { initializeFrontendTiles } from "@itwin/frontend-tiles";
@@ -21,7 +21,7 @@ import { Surface } from "./Surface";
 import { setTitle } from "./Title";
 import { showStatus } from "./Utils";
 import { Dock } from "./Window";
-import { attachCesiumTileset, createCesiumRenderSystem, createCesiumViewManager } from "@itwin/cesium-renderer";
+import { createCesiumRenderSystem, createCesiumViewManager, initializeCesiumTilesets } from "@itwin/cesium-renderer";
 
 const configuration: DtaConfiguration = {};
 
@@ -182,33 +182,6 @@ function getFileExt(path: string): string {
   return str;
 }
 
-// Experimental: with the Cesium renderer, stream the published tileset straight into Cesium instead of using @itwin/frontend-tiles.
-function attachCesiumTilesetsOnViewOpen(computeBaseUrl: (iModel: IModelConnection) => Promise<URL | undefined>): void {
-  const removers = new Map<ScreenViewport, () => void>();
-  IModelApp.viewManager.onViewOpen.addListener(async (vp) => {
-    const baseUrl = await computeBaseUrl(vp.iModel);
-    if (!baseUrl)
-      return;
-
-    const url = new URL("tileset.json", baseUrl);
-    url.search = baseUrl.search;
-    try {
-      const remove = await attachCesiumTileset(vp, { url, zoomTo: true });
-      if (vp.isDisposed)
-        remove();
-      else
-        removers.set(vp, remove);
-    } catch (err) {
-      console.error(`Failed to attach Cesium tileset: ${String(err)}`); // eslint-disable-line no-console
-    }
-  });
-
-  IModelApp.viewManager.onViewClose.addListener((vp) => {
-    removers.get(vp)?.();
-    removers.delete(vp);
-  });
-}
-
 // main entry point.
 const dtaFrontendMain = async () => {
   RpcConfiguration.developmentMode = true; // needed for snapshots in web apps
@@ -276,8 +249,9 @@ const dtaFrontendMain = async () => {
       }
     };
 
+    // With the Cesium renderer, Cesium streams and draws the published tileset instead of @itwin/frontend-tiles.
     if (configuration.useCesium)
-      attachCesiumTilesetsOnViewOpen(computeSpatialTilesetBaseUrl);
+      initializeCesiumTilesets({ computeSpatialTilesetBaseUrl });
     else
       initializeFrontendTiles({ enableEdges: true, computeSpatialTilesetBaseUrl });
   }

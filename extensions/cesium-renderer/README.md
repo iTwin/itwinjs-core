@@ -21,8 +21,30 @@ See the [iTwin.js](https://www.itwinjs.org) and [CesiumJS](https://cesium.com/le
     2. Press `ctrl` + arrow keys to pan
 6. The default iTwin.js mouse controls (wheel zoom, middle-drag pan, etc.) also drive the Cesium camera.
 
-## Experimental: streaming a 3D Tiles tileset
+## Experimental: drawing an iModel's published tileset
 
-`attachCesiumTileset(viewport, { url, modelMatrix?, zoomTo? })` adds a 3D Tiles tileset directly to the Cesium scene behind a viewport, bypassing iTwin.js tile trees. `modelMatrix` defaults to identity, since published iModel tilesets are already in ECEF. `zoomTo` zooms the viewport to the tileset. An iModel that is not geolocated is placed with the center of its project extents at 0 latitude, 0 longitude, where tilesets published from such iModels are located. It returns a function that removes the tileset.
+`initializeCesiumTilesets({ computeSpatialTilesetBaseUrl })` draws the spatial models of each iModel from its published 3D Tiles tileset, streamed and rendered by Cesium. Call it once after `IModelApp.startup`. `computeSpatialTilesetBaseUrl` returns the base URL of an iModel's tileset, which is expected at "baseUrl/tileset.json", or `undefined` if it has none. Query parameters on the base URL are kept when requesting the tileset.
 
-In display-test-app, set both `IMJS_USE_CESIUM=1` and `IMJS_FRONTEND_TILES_URL_TEMPLATE` to stream the published mesh export tileset through Cesium instead of `@itwin/frontend-tiles`.
+- The tileset is part of the viewport's scene: it appears in every spatial view of the iModel, and Fit View uses its bounds.
+- The whole tileset is always drawn, regardless of the models and categories the view displays.
+- Elements in the tileset cannot yet be selected, located or snapped to.
+- An iModel that is not geolocated is placed with the center of its project extents at 0 latitude, 0 longitude, where tilesets published from such iModels are located.
+
+To use tilesets published by the [mesh export service](https://developer.bentley.com/apis/mesh-export/), obtain the URL with `obtainMeshExportTilesetUrl` from `@itwin/frontend-tiles`:
+
+```ts
+initializeCesiumTilesets({
+  computeSpatialTilesetBaseUrl: async (iModel) => obtainMeshExportTilesetUrl({
+    iTwinId: iModel.iTwinId,
+    iModelId: iModel.iModelId,
+    changesetId: iModel.changeset.id,
+    accessToken: await IModelApp.getAccessToken(),
+  }),
+});
+```
+
+In display-test-app, set both `IMJS_USE_CESIUM=1` and `IMJS_FRONTEND_TILES_URL_TEMPLATE` to draw the published mesh export tileset through Cesium instead of `@itwin/frontend-tiles`.
+
+### Adding a tileset directly
+
+`attachCesiumTileset(viewport, { url, modelMatrix?, zoomTo? })` adds a 3D Tiles tileset directly to the Cesium scene behind one viewport, outside of the viewport's scene. `modelMatrix` defaults to identity, since published iModel tilesets are already in ECEF. `zoomTo` zooms the viewport to the tileset. It returns a function that removes the tileset.

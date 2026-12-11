@@ -4,6 +4,8 @@ alpha;function;attachCesiumTileset
 alpha;interface;AttachCesiumTilesetArgs
 alpha;interface;CesiumCameraProps
 alpha;interface;CesiumFrustumProps
+alpha;interface;CesiumTilesetsOptions
 alpha;function;createCesiumCameraProps
 internal;function;createCesiumRenderSystem
 internal;function;createCesiumViewManager
+alpha;function;initializeCesiumTilesets

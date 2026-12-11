@@ -5,6 +5,7 @@
 ```ts
 
 import { EcefLocation } from '@itwin/core-common';
+import { IModelConnection } from '@itwin/core-frontend';
 import { Point3d } from '@itwin/core-geometry';
 import { Range3d } from '@itwin/core-geometry';
 import { RenderSystem } from '@itwin/core-frontend';
@@ -41,6 +42,11 @@ export interface CesiumFrustumProps {
 }
 
 // @alpha
+export interface CesiumTilesetsOptions {
+    computeSpatialTilesetBaseUrl: (iModel: IModelConnection) => Promise<URL | undefined>;
+}
+
+// @alpha
 export function createCesiumCameraProps(opts: {
     viewDefinition: ViewDefinition3dProps;
     ecefLoc?: EcefLocation;
@@ -52,6 +58,9 @@ export function createCesiumRenderSystem(optionsIn?: RenderSystem.Options): Rend
 
 // @internal (undocumented)
 export function createCesiumViewManager(): ViewManager;
+
+// @alpha
+export function initializeCesiumTilesets(options: CesiumTilesetsOptions): void;
 
 // (No @packageDocumentation comment for this package)
 
