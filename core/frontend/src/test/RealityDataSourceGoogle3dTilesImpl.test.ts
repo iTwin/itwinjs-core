@@ -3,19 +3,23 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { RealityDataSourceKey, RealityDataSourceProps } from "@itwin/core-common";
 import { RealityDataSourceGoogle3dTilesImpl } from "../internal/RealityDataSourceGoogle3dTilesImpl";
-import { getGoogle3dTilesUrl, Google3dTilesProvider } from "../RealityDataSource";
+import { getGoogle3dTilesUrl, Google3dTilesProvider, RealityDataSource } from "../RealityDataSource";
 
-describe("RealityDataSourceGoogle3dTilesImpl", async () => {
+describe("RealityDataSourceGoogle3dTilesImpl", () => {
   const provider = new Google3dTilesProvider({ apiKey: "testApiKey" });
   const rdSourceKey = {
     provider: "Test Google 3D Tiles provider",
     format: "ThreeDTile",
     id: getGoogle3dTilesUrl()
-  }
-  const rdSource = await provider.createRealityDataSource(rdSourceKey, undefined);
+  };
+  let rdSource: RealityDataSource | undefined;
+
+  beforeAll(async () => {
+    rdSource = await provider.createRealityDataSource(rdSourceKey, undefined);
+  });
 
   it("handle content type of relative urls", async () => {
     expect(rdSource).toBeDefined();
@@ -241,24 +245,29 @@ describe("RealityDataSourceGoogle3dTilesImpl", async () => {
 
     it("only sends the auth token to the root origin", async () => {
       const fetchStub = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
-      const getAuthToken = vi.fn(async () => "token");
-      const url = "https://tile.googleapis.com/v1/root.json";
-      const source = await RealityDataSourceGoogle3dTilesImpl.createFromKey({ ...sourceKey, id: url }, undefined, undefined, getAuthToken) as TestGoogle3dTilesImpl;
-      source.setBaseUrl(url);
+      try {
+        const getAuthToken = vi.fn(async () => "token");
+        const url = "https://tile.googleapis.com/v1/root.json";
+        const source = await RealityDataSourceGoogle3dTilesImpl.createFromKey({ ...sourceKey, id: url }, undefined, undefined, getAuthToken) as TestGoogle3dTilesImpl;
+        source.setBaseUrl(url);
 
-      await source.getTileJson("https://evil.example.com/tileset.json");
-      expect(getAuthToken).not.toHaveBeenCalled();
-      expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).has("authorization")).toBe(false);
+        await source.getTileJson("https://evil.example.com/tileset.json");
+        expect(getAuthToken).not.toHaveBeenCalled();
+        expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).has("authorization")).toBe(false);
 
-      await source.getTileJson("tileset.json");
-      expect(getAuthToken).toHaveBeenCalledTimes(1);
-      expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).get("authorization")).toContain("token");
+        await source.getTileJson("tileset.json");
+        expect(getAuthToken).toHaveBeenCalledTimes(1);
+        expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).get("authorization")).toContain("token");
 
-      const opaqueSource = await RealityDataSourceGoogle3dTilesImpl.createFromKey({ ...sourceKey, id: "file:///c:/temp/root.json" }, undefined, undefined, getAuthToken) as TestGoogle3dTilesImpl;
-      opaqueSource.setBaseUrl("file:///c:/temp/root.json");
-      await opaqueSource.getTileJson("data:application/json,%7B%7D");
-      expect(getAuthToken).toHaveBeenCalledTimes(1);
-      fetchStub.mockRestore();
+        const opaqueSource = await RealityDataSourceGoogle3dTilesImpl.createFromKey({ ...sourceKey, id: "file:///c:/temp/root.json?key=secret" }, undefined, undefined, getAuthToken) as TestGoogle3dTilesImpl;
+        opaqueSource.setBaseUrl("file:///c:/temp/root.json?key=secret");
+        expect(opaqueSource.getTileUrl("https://evil.example.com/tile.glb")).toEqual("https://evil.example.com/tile.glb");
+        await opaqueSource.getTileJson("data:application/json,%7B%7D");
+        expect(getAuthToken).toHaveBeenCalledTimes(1);
+        expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).has("authorization")).toBe(false);
+      } finally {
+        fetchStub.mockRestore();
+      }
     });
   });
 });

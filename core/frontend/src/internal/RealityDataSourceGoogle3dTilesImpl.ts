@@ -90,7 +90,7 @@ export class RealityDataSourceGoogle3dTilesImpl implements RealityDataSource {
     const newUrl = new URL(url);
     this._searchParams = newUrl.searchParams;
     urlParts.pop();
-    if (urlParts.length === 0) {
+    if (urlParts.length === 0 || newUrl.origin === "null") {
       this._baseUrl = "";
     } else {
       this._baseUrl = newUrl.origin;
@@ -134,7 +134,8 @@ export class RealityDataSourceGoogle3dTilesImpl implements RealityDataSource {
     // This is not an issue because the tile path always starts with the appropriate subdirectories.
     // We also do not need to worry about the tile path starting with a slash.
     // This happens in these tiles at the second .json level, but the URL API will handle that for us.
-    const url = new URL(tilePath, this._baseUrl);
+    const baseUrl = this._baseUrl !== "" && this._baseUrl !== "null" ? this._baseUrl : undefined;
+    const url = new URL(tilePath, baseUrl);
 
     // Never forward the API key or session params to a different origin.
     if (!this.isSameOrigin(url))
