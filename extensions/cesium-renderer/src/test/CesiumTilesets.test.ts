@@ -6,13 +6,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Logger } from "@itwin/core-bentley";
 import { Cartographic } from "@itwin/core-common";
-import { BlankConnection, IModelApp, IModelConnection, Scene, ScreenViewport, SpatialTileTreeReferences, SpatialViewState } from "@itwin/core-frontend";
+import { BlankConnection, IModelApp, IModelConnection, RenderSystem, Scene, ScreenViewport, SpatialViewState } from "@itwin/core-frontend";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { Cesium3DTileset } from "@cesium/engine";
 import { CesiumScene, getCesiumSceneForCanvas } from "../CesiumScene.js";
-import { CesiumTilesetGraphic, CesiumTilesetSpec } from "../CesiumTilesetGraphic.js";
-import { computeTilesetRange, initializeCesiumTilesets } from "../CesiumTilesets.js";
-import { createCesiumRenderSystem } from "../System.js";
+import { CesiumTilesetGraphic, CesiumTilesetSpec, computeTilesetRange } from "../CesiumTilesetGraphic.js";
+import { createCesiumRenderSystem, createCesiumTilesetGraphic } from "../System.js";
 import { createCesiumViewManager } from "../ViewManager.js";
 
 const unitBox = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -36,7 +35,6 @@ describe("Cesium tilesets", () => {
   let iModel: BlankConnection;
   const divs: HTMLDivElement[] = [];
   const viewports: ScreenViewport[] = [];
-  const createReferences = SpatialTileTreeReferences.create;
 
   beforeAll(async () => {
     await IModelApp.startup({ renderSys: createCesiumRenderSystem(), viewManager: createCesiumViewManager() });
@@ -50,7 +48,6 @@ describe("Cesium tilesets", () => {
     viewports.splice(0).forEach((vp) => vp[Symbol.dispose]());
     divs.splice(0).forEach((div) => document.body.removeChild(div));
     await iModel?.close();
-    SpatialTileTreeReferences.create = createReferences;
     vi.restoreAllMocks();
   });
 
@@ -169,63 +166,35 @@ describe("Cesium tilesets", () => {
     });
   });
 
-  describe("initializeCesiumTilesets", () => {
-    const baseUrl = new URL("https://example.invalid/tiles/?sig=abc");
+  describe("createCesiumTilesetGraphic", () => {
+    const url = new URL("https://example.invalid/tiles/tileset.json?sig=abc");
 
-    function mockFetch(json: object) {
-      return vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(JSON.stringify(json)));
-    }
-
-    it("draws an iModel's published tileset through the viewport's scene", async () => {
+    it("supplies a placeholder with the tileset's URL and range", () => {
       openIModel();
       const rootToEcef = iModel.ecefLocation!.getTransform().multiplyTransformTransform(Transform.createTranslationXYZ(10, 20, 30));
-      const fetchTileset = mockFetch(makeTilesetJson(toColumnMajor(rootToEcef)));
-      const computeSpatialTilesetBaseUrl = vi.fn(async () => baseUrl);
-      initializeCesiumTilesets({ computeSpatialTilesetBaseUrl });
+      const graphic = createCesiumTilesetGraphic({ url, json: makeTilesetJson(toColumnMajor(rootToEcef)), iModel });
 
-      const first = openViewport();
-      const second = openViewport();
-      const changeTilesets = [first, second].map(({ scene }) => vi.spyOn(scene, "changeTilesets").mockImplementation(() => { }));
-      first.vp.renderFrame();
-      expect(first.vp.areAllTileTreesLoaded).toBe(false);
-
-      const expected = [{ url: "https://example.invalid/tiles/tileset.json?sig=abc" }];
-      await vi.waitFor(() => {
-        first.vp.renderFrame();
-        second.vp.renderFrame();
-        expect(changeTilesets[0]).toHaveBeenLastCalledWith(expected);
-        expect(changeTilesets[1]).toHaveBeenLastCalledWith(expected);
-      });
-
-      // Both viewports refer to the same tileset, which was looked up once.
-      expect([...changeTilesets[0].mock.lastCall![0]][0]).toBe([...changeTilesets[1].mock.lastCall![0]][0]);
-      expect(computeSpatialTilesetBaseUrl).toHaveBeenCalledOnce();
-      expect(computeSpatialTilesetBaseUrl).toHaveBeenCalledWith(iModel);
-      expect(fetchTileset).toHaveBeenCalledOnce();
-      expect(fetchTileset).toHaveBeenCalledWith(expected[0].url);
-
-      expect(first.vp.areAllTileTreesLoaded).toBe(true);
-      expect(first.vp.view.computeFitRange().isAlmostEqual(new Range3d(9, 19, 29, 11, 21, 31))).toBe(true);
+      expect(graphic).toBeInstanceOf(CesiumTilesetGraphic);
+      expect((graphic as CesiumTilesetGraphic).spec.url).toBe(url.toString());
+      const range = Range3d.createNull();
+      graphic!.unionRange(range);
+      expect(range.isAlmostEqual(new Range3d(9, 19, 29, 11, 21, 31))).toBe(true);
     });
 
-    it("leaves an iModel with no published tileset alone", async () => {
+    it("rejects a tileset that is not 3D Tiles", () => {
       openIModel();
-      const fetchTileset = mockFetch({});
-      const computeSpatialTilesetBaseUrl = vi.fn(async () => undefined);
-      initializeCesiumTilesets({ computeSpatialTilesetBaseUrl });
+      const logError = vi.spyOn(Logger, "logError").mockImplementation(() => { });
+      expect(createCesiumTilesetGraphic({ url, json: { ...makeTilesetJson(), asset: { version: "00250000" } }, iModel })).toBeUndefined();
+      expect(createCesiumTilesetGraphic({ url, json: null, iModel })).toBeUndefined();
+      expect(logError).toHaveBeenCalledTimes(2);
+    });
 
-      const { vp, scene } = openViewport();
-      const changeTilesets = vi.spyOn(scene, "changeTilesets").mockImplementation(() => { });
-      vp.renderFrame();
-      await vi.waitFor(() => {
-        vp.renderFrame();
-        expect(vp.areAllTileTreesLoaded).toBe(true);
-      });
-
-      expect(computeSpatialTilesetBaseUrl).toHaveBeenCalledOnce();
-      expect(fetchTileset).not.toHaveBeenCalled();
-      expect(changeTilesets).toHaveBeenCalled();
-      expect(changeTilesets.mock.calls.every(([specs]) => [...specs].length === 0)).toBe(true);
+    it("requires the Cesium render system", () => {
+      openIModel();
+      const logError = vi.spyOn(Logger, "logError").mockImplementation(() => { });
+      vi.spyOn(IModelApp, "renderSystem", "get").mockReturnValue({} as RenderSystem);
+      expect(createCesiumTilesetGraphic({ url, json: makeTilesetJson(), iModel })).toBeUndefined();
+      expect(logError).toHaveBeenCalledOnce();
     });
   });
 });

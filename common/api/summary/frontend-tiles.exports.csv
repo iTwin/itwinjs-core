@@ -5,6 +5,8 @@ alpha;type;AttachGeoscienceTilesetArgs
 alpha;interface;BaseGeoscienceArgs
 beta;type;ComputeSpatialTilesetBaseUrl
 internal;function;createGraphicRepresentationsQueryUrl
+alpha;type;CreateTilesetGraphic
+alpha;interface;CreateTilesetGraphicArgs
 beta;interface;DataSource
 beta;interface;FrontendTilesOptions
 internal;const;frontendTilesOptions

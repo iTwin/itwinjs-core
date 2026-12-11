@@ -6,6 +6,7 @@
 
 import { AccessToken } from '@itwin/core-bentley';
 import { IModelConnection } from '@itwin/core-frontend';
+import { RenderGraphic } from '@itwin/core-frontend';
 
 // @alpha
 export function attachGeoscienceTileset(args: AttachGeoscienceTilesetArgs): Promise<void>;
@@ -35,6 +36,16 @@ export function createGraphicRepresentationsQueryUrl(args: {
     numExports?: number;
 }): string;
 
+// @alpha
+export type CreateTilesetGraphic = (args: CreateTilesetGraphicArgs) => RenderGraphic | undefined;
+
+// @alpha
+export interface CreateTilesetGraphicArgs {
+    iModel: IModelConnection;
+    json: unknown;
+    url: URL;
+}
+
 // @beta
 export interface DataSource {
     changeId?: string;
@@ -46,6 +57,8 @@ export interface DataSource {
 // @beta
 export interface FrontendTilesOptions {
     computeSpatialTilesetBaseUrl?: ComputeSpatialTilesetBaseUrl;
+    // @alpha
+    createTilesetGraphic?: CreateTilesetGraphic;
     enableCDN?: boolean;
     // @internal
     enableEdges?: boolean;

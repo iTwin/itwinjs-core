@@ -10,7 +10,7 @@ import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, OrthographicF
 import { Cesium3DTileset, createWorldImageryAsync, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene } from "@cesium/engine";
 import { Logger } from "@itwin/core-bentley";
 import { createCesiumCameraProps } from "./CesiumCamera.js";
-import { CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
+import type { CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
 import { loggerCategory } from "./LoggerCategory.js";
 
 /** Options to configure a Cesium scene.

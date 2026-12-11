@@ -21,7 +21,7 @@ import { Surface } from "./Surface";
 import { setTitle } from "./Title";
 import { showStatus } from "./Utils";
 import { Dock } from "./Window";
-import { createCesiumRenderSystem, createCesiumViewManager, initializeCesiumTilesets } from "@itwin/cesium-renderer";
+import { createCesiumRenderSystem, createCesiumTilesetGraphic, createCesiumViewManager } from "@itwin/cesium-renderer";
 
 const configuration: DtaConfiguration = {};
 
@@ -249,11 +249,8 @@ const dtaFrontendMain = async () => {
       }
     };
 
-    // With the Cesium renderer, Cesium streams and draws the published tileset instead of @itwin/frontend-tiles.
-    if (configuration.useCesium)
-      initializeCesiumTilesets({ computeSpatialTilesetBaseUrl });
-    else
-      initializeFrontendTiles({ enableEdges: true, computeSpatialTilesetBaseUrl });
+    // The Cesium renderer streams and draws the tileset itself, so it needs the tileset published for CesiumJS.
+    initializeFrontendTiles({ enableEdges: true, computeSpatialTilesetBaseUrl, createTilesetGraphic: configuration.useCesium ? createCesiumTilesetGraphic : undefined });
   }
 
   const uiReady = displayUi(); // Get the browser started loading our html page and the svgs that it references but DON'T WAIT

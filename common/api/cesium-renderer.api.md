@@ -8,6 +8,7 @@ import { EcefLocation } from '@itwin/core-common';
 import { IModelConnection } from '@itwin/core-frontend';
 import { Point3d } from '@itwin/core-geometry';
 import { Range3d } from '@itwin/core-geometry';
+import { RenderGraphic } from '@itwin/core-frontend';
 import { RenderSystem } from '@itwin/core-frontend';
 import { ScreenViewport } from '@itwin/core-frontend';
 import { Transform } from '@itwin/core-geometry';
@@ -42,8 +43,10 @@ export interface CesiumFrustumProps {
 }
 
 // @alpha
-export interface CesiumTilesetsOptions {
-    computeSpatialTilesetBaseUrl: (iModel: IModelConnection) => Promise<URL | undefined>;
+export interface CesiumTilesetGraphicArgs {
+    iModel: IModelConnection;
+    json: unknown;
+    url: URL;
 }
 
 // @alpha
@@ -56,11 +59,11 @@ export function createCesiumCameraProps(opts: {
 // @internal (undocumented)
 export function createCesiumRenderSystem(optionsIn?: RenderSystem.Options): RenderSystem;
 
+// @alpha
+export function createCesiumTilesetGraphic(args: CesiumTilesetGraphicArgs): RenderGraphic | undefined;
+
 // @internal (undocumented)
 export function createCesiumViewManager(): ViewManager;
-
-// @alpha
-export function initializeCesiumTilesets(options: CesiumTilesetsOptions): void;
 
 // (No @packageDocumentation comment for this package)
 

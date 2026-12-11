@@ -243,6 +243,7 @@ You can use these environment variables to alter the default behavior of various
   * If defined, specifies the url for @itwin/frontend-tiles to obtain tile trees for spatial views, served over localhost.
   * The string can include special tokens: `{iModel.key}`, `{iModel.filename}`, and `{iModel.extension}`.
   * These will get replaced by the value of iModel.key, just the filename of that (no path or extension), or just the extension (including .), correspondingly.
+  * With `IMJS_USE_CESIUM`, the tileset must be the one published for CesiumJS (3D Tiles with glTF tile content, located in ECEF), not the one published for iTwin.js's own renderer.
     * e.g.: <http://localhost:8080{iModel.key}-tiles/3dft/> or <http://localhost:8080/MshX/{iModel.filename}{iModel.extension}/>
   * Note that the contents of iModel.key will be different on different OSes.
 * IMJS_GPU_MEMORY_LIMIT

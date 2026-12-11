@@ -23,27 +23,23 @@ See the [iTwin.js](https://www.itwinjs.org) and [CesiumJS](https://cesium.com/le
 
 ## Experimental: drawing an iModel's published tileset
 
-`initializeCesiumTilesets({ computeSpatialTilesetBaseUrl })` draws the spatial models of each iModel from its published 3D Tiles tileset, streamed and rendered by Cesium. Call it once after `IModelApp.startup`. `computeSpatialTilesetBaseUrl` returns the base URL of an iModel's tileset, which is expected at "baseUrl/tileset.json", or `undefined` if it has none. Query parameters on the base URL are kept when requesting the tileset.
+With the Cesium render system, `initializeFrontendTiles` from `@itwin/frontend-tiles` can hand each iModel's published tileset to Cesium to stream and draw:
 
+```ts
+initializeFrontendTiles({
+  computeSpatialTilesetBaseUrl: async (iModel) => /* base URL of the iModel's tileset, or undefined */,
+  createTilesetGraphic: createCesiumTilesetGraphic, // from @itwin/cesium-renderer
+});
+```
+
+- The tileset must be the one published for CesiumJS: 3D Tiles with glTF tile content, located in ECEF. A tileset published for iTwin.js's own renderer is rejected, and the iModel is drawn as if it had no tileset.
+- `computeSpatialTilesetBaseUrl` is required; the mesh export service is not yet queried for tilesets in this format. Query parameters on the base URL are kept when requesting the tileset and its tiles.
 - The tileset is part of the viewport's scene: it appears in every spatial view of the iModel, and Fit View uses its bounds.
 - The whole tileset is always drawn, regardless of the models and categories the view displays.
 - Elements in the tileset cannot yet be selected, located or snapped to.
 - An iModel that is not geolocated is placed with the center of its project extents at 0 latitude, 0 longitude, where tilesets published from such iModels are located.
 
-To use tilesets published by the [mesh export service](https://developer.bentley.com/apis/mesh-export/), obtain the URL with `obtainMeshExportTilesetUrl` from `@itwin/frontend-tiles`:
-
-```ts
-initializeCesiumTilesets({
-  computeSpatialTilesetBaseUrl: async (iModel) => obtainMeshExportTilesetUrl({
-    iTwinId: iModel.iTwinId,
-    iModelId: iModel.iModelId,
-    changesetId: iModel.changeset.id,
-    accessToken: await IModelApp.getAccessToken(),
-  }),
-});
-```
-
-In display-test-app, set both `IMJS_USE_CESIUM=1` and `IMJS_FRONTEND_TILES_URL_TEMPLATE` to draw the published mesh export tileset through Cesium instead of `@itwin/frontend-tiles`.
+In display-test-app, set `IMJS_USE_CESIUM=1` and point `IMJS_FRONTEND_TILES_URL_TEMPLATE` at such a tileset.
 
 ### Adding a tileset directly
 
