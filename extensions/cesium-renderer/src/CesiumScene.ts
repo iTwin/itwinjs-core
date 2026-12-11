@@ -3,10 +3,10 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Cartographic, EcefLocation } from "@itwin/core-common";
-import { IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
+import { Cartographic, EcefLocation, ViewDefinition3dProps } from "@itwin/core-common";
+import { CoordSystem, IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
 import { XAndY } from "@itwin/core-geometry";
-import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, OrthographicFrustum, PerspectiveFrustum } from "@cesium/core";
+import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, IntersectionTests, OrthographicFrustum, PerspectiveFrustum, Ray } from "@cesium/core";
 import { Cesium3DTileset, createWorldImageryAsync, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene } from "@cesium/engine";
 import { Logger } from "@itwin/core-bentley";
 import { createCesiumCameraProps } from "./CesiumCamera.js";
@@ -283,17 +283,55 @@ export class CesiumScene {
       this._scene.camera.frustum = new OrthographicFrustum({ width, aspectRatio });
     }
 
-    this._scene.camera.setView({
-      destination: new Cartesian3(cesiumCam.position.x, cesiumCam.position.y, cesiumCam.position.z),
-      orientation: {
-        direction: new Cartesian3(cesiumCam.direction.x, cesiumCam.direction.y, cesiumCam.direction.z),
-        up: new Cartesian3(cesiumCam.up.x, cesiumCam.up.y, cesiumCam.up.z)
-      },
-    });
+    // Set the camera's vectors directly instead of calling Camera.setView. setView converts the orientation to heading, pitch and roll, and discards
+    // the roll when the view looks within a few degrees of straight up or down. It also resizes an orthographic frustum to the camera's height above the globe.
+    const camera = this._scene.camera;
+    const { position, direction, up } = cesiumCam;
+    Cartesian3.fromElements(position.x, position.y, position.z, camera.position);
+    Cartesian3.normalize(Cartesian3.fromElements(direction.x, direction.y, direction.z, camera.direction), camera.direction);
+    Cartesian3.normalize(Cartesian3.fromElements(up.x, up.y, up.z, camera.up), camera.up);
+    Cartesian3.normalize(Cartesian3.cross(camera.direction, camera.up, camera.right), camera.right);
 
-    // Camera.setView resizes an orthographic frustum to the camera's height above the globe. Restore the view's width.
     if (!fov && width !== undefined)
-      (this._scene.camera.frustum as OrthographicFrustum).width = width;
+      this.backOffOrthographicCamera(viewport, width, width / aspectRatio);
+  }
+
+  /** An orthographic view has no eye point, so the camera's distance does not affect the image, but Cesium clips whatever is behind the camera.
+   * Move the camera back until the view's contents and the part of the globe it shows are in front of it. It is moved no farther than needed,
+   * because depth precision is spread over the distance from the camera.
+   */
+  private backOffOrthographicCamera(viewport: Viewport, width: number, height: number): void {
+    const camera = this._scene.camera;
+    const { position, direction, right, up } = camera;
+    const offset = new Cartesian3();
+    let backOff = 0;
+
+    // iTwin.js extends the front of the view's volume to enclose the contents when it draws.
+    const toEcef = getEcefLocation(viewport.iModel).getTransform();
+    for (const corner of viewport.getFrustum(CoordSystem.World, true).points) {
+      const ecef = toEcef.multiplyPoint3d(corner);
+      Cartesian3.subtract(Cartesian3.fromElements(ecef.x, ecef.y, ecef.z, offset), position, offset);
+      backOff = Math.max(backOff, -Cartesian3.dot(offset, direction));
+    }
+
+    // Where the globe is seen through each corner of the view. Looking toward the horizon, that is far in front of the contents.
+    const farBehind = 4 * Ellipsoid.default.maximumRadius;
+    const ray = new Ray(undefined, direction);
+    for (const x of [-0.5, 0.5]) {
+      for (const y of [-0.5, 0.5]) {
+        Cartesian3.multiplyByScalar(right, x * width, ray.origin);
+        Cartesian3.add(ray.origin, Cartesian3.multiplyByScalar(up, y * height, offset), ray.origin);
+        Cartesian3.add(ray.origin, position, ray.origin);
+        Cartesian3.subtract(ray.origin, Cartesian3.multiplyByScalar(direction, farBehind, offset), ray.origin);
+        const hit = IntersectionTests.rayEllipsoid(ray, Ellipsoid.default);
+        if (hit)
+          backOff = Math.max(backOff, farBehind - hit.start);
+      }
+    }
+
+    // Leave room for the near plane.
+    backOff += 2 * camera.frustum.near;
+    Cartesian3.subtract(position, Cartesian3.multiplyByScalar(direction, backOff, offset), position);
   }
 
   /** Destroy the Cesium scene along with its tilesets and decorations. */
