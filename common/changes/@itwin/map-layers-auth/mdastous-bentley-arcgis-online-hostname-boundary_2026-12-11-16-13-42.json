@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Enforce strict DNS-label, HTTPS, and port boundaries for ArcGIS Online host validation",
+      "type": "none",
+      "packageName": "@itwin/map-layers-auth"
+    }
+  ],
+  "packageName": "@itwin/map-layers-auth",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}
