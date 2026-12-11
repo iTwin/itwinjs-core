@@ -5,6 +5,8 @@ publish: false
 
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
+  - [Frontend](#frontend)
+    - [ArcGIS token generator origin and HTTPS validation](#arcgis-token-generator-origin-and-https-validation)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -13,6 +15,20 @@ publish: false
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
+
+## Frontend
+
+### ArcGIS token generator origin and HTTPS validation
+
+`@itwin/map-layers-auth` now validates the `tokenServicesUrl` advertised by an ArcGIS service's `/rest/info` endpoint before `POST`ing username and password credentials in `ArcGisTokenGenerator`:
+
+- `tokenServicesUrl` must use `https:` (plain `http:` is permitted only for same-origin loopback addresses `localhost`, `127.0.0.1` and `[::1]` when the service URL itself uses `http:`), must not include embedded credentials, and is fetched with `redirect: "error"`.
+- Cross-origin `tokenServicesUrl` destinations are rejected by default unless their origin is explicitly listed in `ArcGisAccessClient.trustedTokenServiceOrigins` (or `ArcGisOAuthConfig.trustedTokenServiceOrigins`).
+
+```ts
+const accessClient = new ArcGisAccessClient();
+accessClient.trustedTokenServiceOrigins = ["https://portal.example.com"];
+```
 
 ## Backend
 
