@@ -389,11 +389,11 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   * @internal
   */
   private isArcGisHostValid(url: URL): boolean {
-    const allowedHosts = [
-      "arcgis.com",
-    ];
-
-    return allowedHosts.some((host: string) => url.hostname.toLowerCase().endsWith(host));
+    return url.protocol === "https:"
+      && (url.port === "" || url.port === "443")
+      && url.username === ""
+      && url.password === ""
+      && this.isArcGisOnlineHost(url);
   }
 
   private async validateEndpointUrl(url: string) {

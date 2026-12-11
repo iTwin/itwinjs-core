@@ -117,6 +117,9 @@ describe("ArcGisUtilities tests", () => {
 
     const capitalUrl = new URL("https://services7.ArcGis.Com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer");
     expect((fakeAccessClient as any).isArcGisHostValid(capitalUrl)).to.true;
+
+    const lookalikeUrl = new URL("https://attackerarcgis.com/arcgis/rest/services/Trap/MapServer");
+    expect((fakeAccessClient as any).isArcGisHostValid(lookalikeUrl)).to.false;
   });
 
   it("should build proper OAuth2 enterprise endpoint URL if no generateTokenUrl response", async () => {
