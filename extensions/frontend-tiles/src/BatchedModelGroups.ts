@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { assert, CompressedId64Set, Id64Set, Id64String } from "@itwin/core-bentley";
 import { PlanProjectionSettings, RenderSchedule, ViewFlagOverrides } from "@itwin/core-common";
-import { _backingView, _getModelClip, RenderClipVolume, SpatialIModelDisplayReference } from "@itwin/core-frontend";
+import { _backingView, _getModelClip, DisplayStyleState, RenderClipVolume, SpatialIModelDisplayReference } from "@itwin/core-frontend";
 import { ModelMetadata } from "./BatchedTilesetReader.js";
 import { groupModels, ModelGroup, ModelGroupingContext } from "./ModelGroup.js";
 import { ModelGroupDisplayTransforms } from "./ModelGroupDisplayTransforms.js";
@@ -34,6 +34,7 @@ export class BatchedModelGroups implements ModelGroupingContext {
   private _transformsValid = false;
   private _groupsValid = false;
   private _scriptValid = false;
+  private _bindDisplayStyle?: (style: DisplayStyleState) => void;
   /** A stringified representation of the current groupings, of the format:
    * group1_group2_group3_..._groupN
    * where each group is a [CompressedId64Set]($bentley).
@@ -64,6 +65,11 @@ export class BatchedModelGroups implements ModelGroupingContext {
 
   public invalidateTransforms(): void { this._transformsValid = false; }
 
+  /** Rebinds the primary reference's plan projection listener to the specified style, if not already bound to it. */
+  public bindDisplayStyle(style: DisplayStyleState): void {
+    this._bindDisplayStyle?.(style);
+  }
+
   private listenForDisplayStyleEvents(): void {
     let removeListener = this._iModelRef.planProjectionSettings.onChanged.addListener(() => this._groupsValid = false);
 
@@ -74,17 +80,24 @@ export class BatchedModelGroups implements ModelGroupingContext {
     if (!isPrimaryIModelRef(this._iModelRef))
       return;
 
-    refs[_backingView].onDisplayStyleChanged.addListener((newStyle) => {
+    let boundStyle: DisplayStyleState = refs[_backingView].displayStyle;
+    this._bindDisplayStyle = (newStyle) => {
+      if (newStyle === boundStyle)
+        return;
+
+      boundStyle = newStyle;
       this._groupsValid = false;
       removeListener();
       removeListener = () => undefined;
 
-      // The event is raised just before the view's displayStyle property is reassigned - bind to the replacement's
-      // map supplied by the event. A spatial view's display style is always 3d; the guard satisfies the type system.
+      // A spatial view's display style is always 3d; the guard satisfies the type system.
       const settings = newStyle.settings;
       if (settings.is3d())
         removeListener = settings.planProjectionSettings.onChanged.addListener(() => this._groupsValid = false);
-    });
+    };
+
+    // The event is raised just before the view's displayStyle property is reassigned - bind to the replacement supplied by the event.
+    refs[_backingView].onDisplayStyleChanged.addListener((newStyle) => this.bindDisplayStyle(newStyle));
   }
 
   public getModelClip(modelId: Id64String): RenderClipVolume | undefined {

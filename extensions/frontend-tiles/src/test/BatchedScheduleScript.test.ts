@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { Cartographic } from "@itwin/core-common";
 import {
-  BlankConnection, CategorySelectorState, DisplayStyle3dState, IModelApp, IModelConnection, ModelSelectorState, SpatialTileTreeReferences, SpatialViewState, TileTreeReference,
+  BlankConnection, CategorySelectorState, DisplayStyle3dState, IModelApp, IModelConnection, ModelSelectorState, OffScreenViewport, SpatialTileTreeReferences, SpatialViewState, TileTreeReference, ViewRect,
 } from "@itwin/core-frontend";
 import { Range3d } from "@itwin/core-geometry";
 import { expect } from "chai";
@@ -230,6 +230,50 @@ describe("Batched schedule scripts", () => {
       const refs = await getBatchedReferences(view.iModelRefs.primary.tileTreeRefs, 2);
       const tree = await refs[0].treeOwner.loadTree();
       expect((tree as BatchedTileTree).scheduleScript).to.equal(script);
+    } finally {
+      sinon.restore();
+      SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
+      iModel.closeSync();
+    }
+  });
+
+  it("applies the script of a display style replaced while the view was detached, when the tileset is already cached", async () => {
+    const iModel = BlankConnection.create({
+      name: "warm",
+      location: Cartographic.fromDegrees({ longitude: 0, latitude: 0, height: 0 }),
+      extents: new Range3d(0, 0, 0, 1, 1, 1),
+    });
+    sinon.stub(window, "fetch").callsFake(async () => new Response(JSON.stringify(createTileset("0x1")), { headers: { "Content-Type": "application/json" } }));
+
+    try {
+      SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
+      initializeFrontendTiles({ computeSpatialTilesetBaseUrl: async () => new URL("https://tiles.test/warm/") });
+      const createBlank = () => SpatialViewState.createBlank(iModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+
+      // Warm the connection's tileset spec so that the next view creates its batched references synchronously.
+      await getBatchedReferences(createBlank().iModelRefs.primary.tileTreeRefs, 1);
+      const view = createBlank();
+
+      // The view raises no onDisplayStyleChanged event while detached.
+      const style = new DisplayStyle3dState({} as any, iModel);
+      style.settings.scheduleScriptProps = [{
+        modelId: "0x1",
+        elementTimelines: [{
+          batchId: 1,
+          elementIds: [],
+          transformTimeline: [
+            { time: 0, value: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]] } },
+            { time: 10, value: { transform: [[1, 0, 0, 10], [0, 1, 0, 0], [0, 0, 1, 0]] } },
+          ],
+        }],
+      }];
+      view.displayStyle = style;
+
+      using viewport = OffScreenViewport.create({ view, viewRect: new ViewRect(0, 0, 32, 32) });
+      expect(viewport.view).to.equal(view);
+      const refs = await getBatchedReferences(view.iModelRefs.primary.tileTreeRefs, 2);
+      const tree = await refs[0].treeOwner.loadTree();
+      expect((tree as BatchedTileTree).scheduleScript).to.equal(style.scheduleScript);
     } finally {
       sinon.restore();
       SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
