@@ -153,6 +153,7 @@ beta;function;deleteElementTree
 beta;function;deleteElementTree
 deprecated;function;deleteElementTree
 beta;interface;DeleteElementTreeArgs
+beta;interface;DeleteSettingDictionaryArgs
 beta;interface;DeserializeEntityArgs
 public;class;DetailCallout
 public;class;DetailingSymbol
@@ -339,6 +340,7 @@ beta;interface;GetAvailableCoordinateReferenceSystemsArgs
 beta;function;getAvailableCRSUnits
 beta;function;getAvailableVerticalCoordinateReferenceSystems
 beta;interface;GetAvailableVerticalCoordinateReferenceSystemsArgs
+beta;type;GetITwinWorkspaceArgs
 beta;interface;GetResolvedSettingDefOptions
 beta;interface;GetWorkspaceContainerArgs
 beta;interface;GetWorkspaceResourceArgs
@@ -477,6 +479,7 @@ beta;interface;OnSubModelPropsArg
 public;type;OpenBriefcaseArgs
 public;class;OrthographicViewDefinition
 preview;class;OrthographicViewDefinition
+beta;interface;OwnedWorkspace
 internal;function;parseTextAnnotationData
 beta;class;PartialChangeUnifier
 beta;class;PartialECChangeUnifier
@@ -544,6 +547,7 @@ preview;class;RoleModel
 beta;interface;RowFormatOptions
 public;class;RpcTrace
 beta;class;RunLayout
+beta;interface;SaveSettingDictionaryArgs
 public;class;Schema
 beta;interface;SchemaImportCallbacks
 public;interface;SchemaImportOptions
@@ -581,6 +585,7 @@ beta;type;SettingsPriority
 beta;namespace;SettingsPriority
 internal;const;settingsResourceName
 beta;interface;SettingsSchemas
+beta;interface;SettingsScope
 internal;const;settingsWorkspaceDbName
 public;class;Sheet
 preview;class;Sheet

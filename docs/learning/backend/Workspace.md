@@ -1,140 +1,207 @@
-# Workspace Resources (WorkspaceDb)
+# Workspaces and settings
 
-A [Workspace]($backend) provides the binary resources an iTwin.js application needs at run-time — things like fonts, textures, geographic coordinate system definitions, and other named data assets. These resources are stored in versioned, cloud-hosted [WorkspaceDb]($backend) databases.
+iTwin.js applications need shared configuration (such as unit systems or pricing) and reference data (such as fonts or templates) across organizations, iTwins, and iModels. iTwin.js provides three building blocks: **settings** for structured configuration, **[WorkspaceDb]($backend)s** for versioned cloud data, and **[Workspace]($backend)** objects that load settings and open referenced `WorkspaceDb`s.
 
-> **New to this topic?** Start with the [Workspaces and Settings overview](./WorkspacesAndSettings.md) to understand how `WorkspaceDb`, settings containers, and the [Settings]($backend) priority stack relate before diving in here.
-
-[Settings](./Settings.md) tell the application *which* `WorkspaceDb`s to load; this file explains how those databases are structured, created, and accessed. For everything about settings — schemas, dictionaries, priorities, iTwin settings, iModel settings, and cloud-hosted settings containers — see [Settings](./Settings.md).
-
-## Choosing the right workspace
-
-At runtime, settings and resources are accessed through one of three workspace scopes. Which one you use depends on what you're configuring and who it applies to. Think in terms of *who should see this*: everyone in the app, everyone in one iTwin, or only one iModel.
-
-| Workspace | When to use | Access |
-|---|---|---|
-| [IModelHost.appWorkspace]($backend) | Application-wide defaults and resources that every user of the application needs, regardless of which iTwin or iModel is open. | Available immediately after [IModelHost.startup]($backend). |
-| [IModelHost.getITwinWorkspace]($backend) | iTwin-scoped settings and resources shared across all iModels in an iTwin. Use this for admin-managed configuration like tree databases, font libraries, or compliance settings that apply to an entire project. | Requires an iTwinId; no iModel needed. |
-| [IModelDb.workspace]($backend) | iModel-specific overrides — settings or resources that apply only to one iModel. Falls back to `appWorkspace` for unresolved settings. Does **not** automatically include iTwin-scoped settings. | Available when an iModel is open. |
-
-Each scope layers on top of the previous one through the [settings priority stack](./Settings.md#settings-priorities): iModel settings override iTwin settings, which override application defaults. For details on how to save, read, and manage settings at each scope, see [iTwin settings](./Settings.md#itwin-settings) and [iModel settings](./Settings.md#imodel-settings).
-
-**Rule of thumb:** Put shared resources and configuration at the highest (broadest) scope that makes sense, and override at narrower scopes only when needed. This minimizes duplication and makes updates easier — for example, updating an iTwin setting automatically applies to every iModel in that iTwin.
-
-## Structure of a workspace
+> The workspace and settings APIs are `@beta` and may change.
 
 ```mermaid
-graph TD
-    W["Workspace"]
-    WC1["WorkspaceContainer A<br/>(containerType: 'workspace')"]
-    WC2["WorkspaceContainer B<br/>(containerType: 'workspace')"]
-    DB1["WorkspaceDb<br/>fonts, textures v1.1.0"]
-    DB2["WorkspaceDb<br/>templates v2.0.0"]
-    DB3["WorkspaceDb<br/>coordinate systems v1.0.0"]
-
-    R1["string resources<br/>(JSON, text styles)"]
-    R2["blob resources<br/>(images, binary data)"]
-    R3["file resources<br/>(PDFs, extracted to disk)"]
-
-    W --> WC1
-    W --> WC2
-    WC1 --> DB1
-    WC1 --> DB2
-    WC2 --> DB3
-    DB1 --> R1
-    DB1 --> R2
-    DB2 --> R3
+flowchart LR
+    A["App defaults"] --> O["Organization"]
+    O --> T["iTwin"]
+    T --> M["iModel"]
+    M --> W["Workspace<br/>(effective settings)"]
 ```
 
-Applications depend on **resources**: binary data files like fonts, textures, images, and templates. Common examples include:
+Each scope has a numeric [SettingsPriority]($backend). When two scopes define the same setting, the higher priority wins. Array settings with `combineArray: true` merge across scopes instead.
 
-- [GeographicCRS]($common) definitions used to specify an iModel's spatial coordinate system.
-- Images that can be used as pattern maps for [Texture]($backend)s.
+> **Settings are configuration, not iModel data.** The price of one tree is a setting. A planting estimate computed from that price belongs in the iModel.
 
-While you could technically store resources as [Setting]($backend) values, doing so would present significant disadvantages:
+Before using cloud settings or `WorkspaceDb`s, configure [IModelHost.authorizationClient]($backend) and a [BlobContainer.ContainerService]($backend) implementation on [BlobContainer.service]($backend).
 
-- Some resources, like images and fonts, may be defined in a binary format that is inefficient to represent using JSON.
-- Some resources, like geographic coordinate system definitions, must be extracted to files on the local file system before they can be used.
-- Some resources may be large, in size and/or quantity.
-- Resources can often be reused across many projects, organizations, and iModels.
-- Administrators often desire for resources to be versioned.
-- Administrators often want to restrict who can read or create resources.
+## iTwin and iModel settings
 
-To address these requirements, workspace resources are stored in immutable, versioned [CloudSqlite]($backend) databases called [WorkspaceDb]($backend)s, and [Setting]($backend)s are configured to enable the application to locate those resources in the context of a session and - if relevant - an iModel.
+The examples below configure **LandscapePro**, an imaginary app that plants trees in an iModel. **Acme Landscaping** (organization) uses it for **Riverside Park** (iTwin) and the **Riverside Park site** (iModel).
 
-A [WorkspaceDb]($backend) can contain any number of resources of any kind, where "kind" refers to the purpose for which it is intended to be used. For example, fonts, text styles, and images are different kinds of resources. Each resource must have a unique name, between 1 and 1024 characters in length and containing no leading or trailing whitespace. A resource name should incorporate a [schemaPrefix](./Settings.md#settings-schemas) and an additional qualifier to distinguish between different kinds of resources stored inside the same `WorkspaceDb`. For example, a database might include text styles named "itwin/textStyles/*styleName*" and images named "itwin/patternMaps/*imageName*". Prefixes in resource names are essential unless you are creating a `WorkspaceDb` that will only ever hold a single kind of resource.
+### 1. Register a schema and app default
 
-Ultimately, each resource is stored as one of three underlying types:
-
-- A string, which quite often is interpreted as a serialized JSON object. Examples include text styles and settings dictionaries.
-- A binary blob, such as an image.
-- An embedded file, like a PDF file that users can view in a separate application.
-
-String and blob resources can be accessed directly using [WorkspaceDb.getString]($backend) and [WorkspaceDb.getBlob]($backend). File resources must first be copied onto the local file system using [WorkspaceDb.getFile]($backend), and should be avoided unless they must be used with software that requires them to be accessed from disk.
-
-[WorkspaceDb]($backend)s are stored in access-controlled [WorkspaceContainer]($backend)s backed by cloud storage. So, the structure of a [Workspace]($backend) is a hierarchy: a `Workspace` contains any number of `WorkspaceContainer`s, each of which contains any number of `WorkspaceDb`s, each of which contains any number of resources. The container is the unit of access control - anyone who has read access to the container can read the contents of any `WorkspaceDb` inside it, and anyone with write access to the container can modify its contents.
-
-## Creating workspace resources
-
-> Note: Creating and managing data in workspaces is a task for administrators, not end-users. Administrators will typically use a specialized application with a user interface designed for this task. For the purposes of illustration, the following examples will use the `WorkspaceEditor` API directly.
-
-LandscapePro allows users to decorate a landscape with a variety of trees and other flora. So, trees are one of the kinds of resources the application needs to access to perform its functions. Naturally, they should be stored in the [Workspace]($backend). Let's create a [WorkspaceDb]($backend) to hold trees of the genus *Cornus*.
-
-Since every [WorkspaceDb]($backend) must reside inside a [WorkspaceContainer]($backend), we must first create a container. Creating a container also creates a default `WorkspaceDb`. In the `createTreeDb` function below, we will set up the container's default `WorkspaceDb` to be an as-yet empty tree database.
+A [SettingGroupSchema]($backend) describes each setting's name, type, and default value. Register your schema after [IModelHost.startup]($backend), for example in an [IModelHost.onAfterStartup]($backend) listener. [IModelHost.shutdown]($backend) unregisters all schemas, so register them again after each startup:
 
 ```ts
-[[include:WorkspaceExamples.CreateWorkspaceDb]]
+[[include:LandscapePro.RegisterSchema]]
 ```
 
-Now, let's define what a "tree" resource looks like, and add some of them to a new `WorkspaceDb`. To do so, we'll need to make a new version of the empty "cornus" `WorkspaceDb` we created above. `WorkspaceDb`s use [semantic versioning](https://semver.org/), starting with a pre-release version (0.0.0). Each version of a given `WorkspaceDb` becomes immutable once published to cloud storage, with the exception of pre-release versions. The process for creating a new version of a `WorkspaceDb` is as follows:
+- `schemaPrefix` (`"landscapePro"`) prefixes every setting name so apps do not collide.
+- `flora/treeDbs` extends `itwin/core/workspace/workspaceDbList` and holds `WorkspaceDb` references rather than tree data. `combineArray: true` merges lists from all scopes.
+- `hardinessRange` sets a schema `default` (`1` to `13`) and marks `minimum` and `maximum` as `required`.
 
-1. Acquire the container's write lock. Only one person — the current holder of the lock — can make changes to the contents of a given container at any given time.
-1. Create a new version of an existing `WorkspaceDb`.
-1. Open the new version of the db for writing.
-1. Modify the contents of the db.
-1. Close the db.
-1. (Optionally, create more new versions of `WorkspaceDb`s in the same container).
-1. Release the container's write lock.
-
-Once the write lock is released, the new versions of the `WorkspaceDb`s are published to cloud storage and become immutable. Alternatively, you can discard all of your changes via [EditableWorkspaceContainer.abandonChanges]($backend) — this also releases the write lock.
-
-> Semantic versioning and immutability of published versions are core features of Workspaces. Newly created `WorkspaceDb`s start with a pre-release version that bypasses these features. Therefore, after creating a `WorkspaceDb`, administrators should load it with the desired resources and then publish version 1.0.0. Pre-release versions are useful when making work-in-progress adjustments or sharing changes prior to publishing a new version.
+Add the application's default price in [IModelHost.appWorkspace]($backend) at [SettingsPriority.defaults]($backend) so startup settings files (`SettingsPriority.application`) can override it:
 
 ```ts
-[[include:WorkspaceExamples.AddTrees]]
+[[include:LandscapePro.AddAppDefaults]]
 ```
 
-In the example above, we created version 1.1.0 of the "cornus" `WorkspaceDb`, added two species of dogwood tree to it, and uploaded it. Later, we might create a patched version 1.1.1 that includes a species of dogwood that we forgot in version 1.1.0, and add a second `WorkspaceDb` to hold trees of the genus *abies*:
+### 2. Save settings
+
+> Administrators with `settings_write` permission usually edit settings through a UI tool, such as a settings editor. These examples call [WorkspaceEditor]($backend) directly. They show how an administrator sets a price of `450` per tree for every iTwin in the organization unless an iTwin overrides it.
+
+Save a named set of key-value pairs (a [SettingsDictionary]($backend)) to an organization, iTwin, or iModel with [WorkspaceEditor.saveSettingDictionary]($backend). In the example below, `organizationId`, `iTwinId`, and `iModelId` identify Acme Landscaping, Riverside Park, and the Riverside Park site. Name the dictionary after your `schemaPrefix` (`"landscapePro"`) because all apps share one container per scope. Each of these three scopes has its own container, so all three can use the same dictionary name:
 
 ```ts
-[[include:WorkspaceExamples.CreatePatch]]
+[[include:LandscapePro.SaveSettings]]
 ```
 
-Note that we created one `WorkspaceContainer` to hold versions of the "cornus" `WorkspaceDb`, and a separate container for the "abies" `WorkspaceDb`. Alternatively, we could have put both `WorkspaceDb`s into the same container. However, because access control is enforced at the container level, maintaining a 1:1 mapping between containers and `WorkspaceDb`s simplifies things and reduces contention for the container's write lock.
+- Pass the organization's `iTwinId` for organization settings, the iTwin's `iTwinId` for iTwin settings, and add `iModelId` for an iModel.
+- The first save creates the container and publishes `1.0.0`. Later saves replace the dictionary and publish a new immutable version (`versionType` defaults to `"patch"` and accepts `"minor"` or `"major"`).
+- A save that changes nothing publishes no version (unless an unpublished prerelease already exists). Saving needs `settings_write` permission and writes nothing to the iModel (no iModel lock or changeset).
 
-## Accessing workspace resources
+### 3. Read settings
 
-Now that we have some [WorkspaceDb]($backend)s, we can configure our [Settings]($backend) to use them. The [LandscapePro schema](./Settings.md#settings-schemas) defines a "landscapePro/flora/treeDbs" setting that `extends` the type [itwin/core/workspace/workspaceDbList](https://github.com/iTwin/itwinjs-core/blob/master/core/backend/src/assets/Settings/Schemas/Workspace.Schema.json). This type defines an array of [WorkspaceDbProps]($backend), and overrides the `combineArray` property to `true`.
-
-In the iTwin-scoped workflow, administrators persist this setting through [IModelHost.saveSettingDictionary]($backend) so every iModel in the iTwin resolves the same tree databases:
+Call [IModelHost.getITwinWorkspace]($backend) to read the combined settings of an iTwin and optional iModel. It finds the organization container automatically, then uses [IModelHost.appWorkspace]($backend) for any unset values:
 
 ```ts
-[[include:WorkspaceExamples.SaveTreeDbsToITwin]]
+[[include:LandscapePro.ReadSettings]]
 ```
 
-> Note: `IModelHost.saveSettingDictionary` writes the setting to a cloud-hosted settings container associated with the iTwin. Because [IModelDb.workspace]($backend) does **not** automatically inherit iTwin-level settings, the application must bridge them — for example, by opening the iTwin workspace via [IModelHost.getITwinWorkspace]($backend) and copying its dictionaries into `iModel.workspace` with [Settings.addDictionary]($backend), or by saving a reference to the iTwin settings in the iModel (see [Referencing iTwin settings from an iModel](./Settings.md#referencing-itwin-settings-from-an-imodel)).
+The caller owns the returned [OwnedWorkspace]($backend). Use `using` to dispose it automatically, or call `close()` in a `finally` block. [Settings.onSettingsChanged]($backend) fires only for changes to a workspace's own dictionaries, not for newly published cloud versions. Call [IModelHost.getITwinWorkspace]($backend) again after a save to read the new version.
 
-With that setting in place, let's write a function that queries the resolved tree databases and returns every tree that can survive in a specified USDA hardiness zone:
+### 4. Delete settings
+
+Delete a scope's dictionary and publish a new version with [WorkspaceEditor.deleteSettingDictionary]($backend). LandscapePro then uses the schema default for `hardinessRange` (`1` to `13`):
 
 ```ts
-[[include:WorkspaceExamples.getAvailableTrees]]
+[[include:LandscapePro.DeleteSettings]]
 ```
 
-Because the setting is stored at the iTwin scope, every iModel in the iTwin resolves the same tree resource list. When you publish a new version of a tree `WorkspaceDb`, update the iTwin setting so all iModels pick up the change:
+To continue the `WorkspaceDb` walkthrough below with zones `6` to `8`, save the site's `hardinessRange` again.
+
+## WorkspaceDbs
+
+Store large, binary, or shared data in [WorkspaceDb]($backend)s rather than inside JSON settings. A [WorkspaceContainer]($backend) is the unit of access control and write locking. Inside it, each `WorkspaceDb` is [semantically versioned](https://semver.org/) and stores named strings ([WorkspaceDb.getString]($backend)) or blobs ([WorkspaceDb.getBlob]($backend)).
+
+```mermaid
+flowchart LR
+    S["Settings JSON<br/>landscapePro/flora/treeDbs"] --> D1["Dogwood WorkspaceDb (v1.0.0)<br/>Owned by Acme Landscaping<br/>Pagoda Dogwood, Roughleaf Dogwood"]
+    S --> D2["Fir WorkspaceDb (v1.0.0)<br/>Owned by Riverside Park<br/>Pacific Silver Fir, Balsam Fir"]
+```
+
+Every iTwin in the organization can reuse an organization-owned library (Acme Landscaping's dogwoods). An iTwin-owned library (Riverside Park's firs) adds project-specific trees without affecting other iTwins.
+
+### 1. Create and publish a `WorkspaceDb`
+
+> Administrators usually edit `WorkspaceDb`s in a UI tool. These examples call [WorkspaceEditor]($backend) directly.
+
+LandscapePro stores each tree genus in its own `WorkspaceDb` (a tree library). Creating a container creates an empty `0.0.0` database. Every edit follows five steps:
+
+1. Acquire the write lock with a user name.
+2. Create a new version (when publishing or updating an immutable version).
+3. Open the database and edit entries.
+4. Close the database.
+5. Release the lock to upload, or call [EditableWorkspaceContainer.abandonChanges]($backend) to discard.
+
+These helpers implement that lock sequence and publish version `1.0.0`:
 
 ```ts
-[[include:WorkspaceExamples.UpdateTreeDbVersionAtITwin]]
+[[include:LandscapePro.CreateTreeDb]]
 ```
 
-In this example, the setting explicitly references version 1.1.1 of the cornus `WorkspaceDb` — the patch that added the Northern Swamp Dogwood. If we had omitted the [WorkspaceDbProps.version]($backend) property, it would have defaulted to the latest available version. In this case the result would be the same (1.1.1), but in the future, if a newer version were published, it would be picked up automatically. When you need **deterministic, reproducible** behavior — for example, in a regulated workflow — set `version` to a specific value to pin it. We could also configure the version more precisely using [semantic versioning](https://semver.org) rules to specify a range of acceptable versions. When compatible new versions of a `WorkspaceDb` are published, the workspace would automatically consume them without requiring any explicit changes to its [Settings]($backend).
+Acme Landscaping publishes its dogwood library (`cornusProps`), and Riverside Park publishes its fir library (`abiesProps`):
 
+```ts
+[[include:LandscapePro.AddTrees]]
+```
 
+### 2. Reference `WorkspaceDb`s in settings and query them
+
+Add each tree library reference to `landscapePro/flora/treeDbs`. Because each save replaces the whole dictionary, spread the existing dictionary first so earlier settings stay intact:
+
+```ts
+[[include:LandscapePro.LinkTreeDbs]]
+```
+
+Open the listed `WorkspaceDb`s with [Workspace.getWorkspaceDbs]($backend), open each database once, and query its entries with [WorkspaceDb.queryResources]($backend):
+
+```ts
+[[include:LandscapePro.GetAvailableTrees]]
+[[include:LandscapePro.QuerySiteTrees]]
+```
+
+`getAvailableTrees` combines both libraries and returns every tree overlapping zones `6` to `8`: Balsam Fir (zones `3` to `6`) and Pagoda Dogwood (zones `4` to `8`). Pass a `problems` array to `getWorkspaceDbs` so load errors do not look like missing entries. Disposing the workspace releases every `WorkspaceDb` it opened.
+
+### 3. Publish a new version
+
+Versions `0.x` and prereleases stay editable. A version `1.0.0` or higher becomes immutable when you release the write lock. Calling [EditableWorkspaceContainer.createNewWorkspaceDbVersion]($backend) copies a published version into a new version. The new version stays editable until you release the write lock:
+
+```ts
+[[include:LandscapePro.CreatePatch]]
+```
+
+Earlier, Acme Landscaping saved its dogwood library reference with `version: "^1"`:
+
+```ts
+"landscapePro/flora/treeDbs": [{ ...cornusProps, version: "^1" }]
+```
+
+Because `"^1"` matches the newest `1.x` version, reopening the workspace loads version `1.0.1` and includes the Northern Swamp Dogwood without editing settings. Always set `version` explicitly on [WorkspaceDbProps]($backend):
+
+| `version` | Resolves to                                                                                                                                                                                                             |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Omitted   | Newest non-prerelease version, including `0.x` or `2.0.0`. `getWorkspaceDbs` does not apply the `workspaceDb` schema default (`"^1"`).                                                                                  |
+| `"^1"`    | Newest `1.x` version. A workspace queries the cloud for new versions when it is the first open workspace in the process to connect to the container. Close other workspaces using that container to load a new version. |
+| `"1.0.0"` | Exact version `1.0.0`.                                                                                                                                                                                                  |
+
+---
+
+That completes the LandscapePro walkthrough. The reference sections below cover settings containers, schema evolution, and migration from iModel-embedded settings.
+
+## Settings containers
+
+A settings container is a cloud container with `containerType: "settings"`. For an organization, pass its top-level account iTwin as `iTwinId`. Administrators list settings containers for an iTwin and its iModels with [WorkspaceEditor.queryContainers]($backend). iTwin.js assigns default labels `"iTwin settings"` and `"iModel settings"`:
+
+```ts
+[[include:LandscapePro.FindSettingsContainers]]
+```
+
+A scope must have at most one settings container. If a scope has more than one, [IModelHost.getITwinWorkspace]($backend), [WorkspaceEditor.saveSettingDictionary]($backend), and [WorkspaceEditor.deleteSettingDictionary]($backend) throw an error. To recover:
+
+1. List containers with `queryContainers` and filter to the duplicate scope (`iModelId === undefined` for an iTwin or organization, or matching `iModelId` for an iModel).
+2. Call `BlobContainer.service.requestToken` for each `containerId` to obtain `baseUri`, `provider`, and `token`.
+3. Open `dbName: "settings-db"` with [Workspace.getWorkspaceDb]($backend) (passing `storageType: provider` and `accessToken: token`), and copy out any dictionaries you need to keep.
+4. Delete extra containers with `BlobContainer.service.delete({ baseUri, containerId, userToken })`.
+5. Once only one container remains, save any copied dictionaries into it with [WorkspaceEditor.saveSettingDictionary]($backend).
+
+For fast startup and offline use, configure your [BlobContainer.service]($backend) client to persist container lists and tokens locally. Offline reads also require the database blocks in the local Cloud SQLite cache. Legacy containers with only version `0.0.0` still load, and the next save publishes `1.0.0`.
+
+## Evolving a settings schema
+
+iTwin.js validates settings on read, not on save. Typed getters validate the runtime type and throw when it is wrong. `getObject` and `getArray` also validate registered schemas, including `required` fields. JSON Schema bounds such as `minimum` and `maximum` guide UI editors only.
+
+> **Always set a schema `default` on `object` and `array` settings.** Without a schema `default`, a registered `object` or `array` receives `{}` or `[]`. Fallback arguments on `getObject` and `getArray` then have no effect. If the object has `required` fields, `getObject` throws on `{}`.
+
+Older and newer app versions often read the same settings container. Only add settings or optional properties:
+
+| Schema change                                          | Effect on existing data                          | Guidance                                                                                                                                                                           |
+| ------------------------------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add a new setting                                      | Uses schema `default`                            | Safe. iTwin.js applies a default only when it is not `0`, `false`, or `""` (pass a fallback on read for those). Set a `default` for objects with `required` fields.                |
+| Add an optional `object` property                      | Missing on older objects                         | Safe. iTwin.js fills a property default only when it is not `0`, `false`, or `""`.                                                                                                 |
+| Stop using a setting or property                       | iTwin.js ignores unknown properties              | Safe.                                                                                                                                                                              |
+| Add a `required` field, change `type`, or rename a key | Throws on read, or loses configuration on rename | Add a new setting name instead. Schema defaults live at priority `0`, so inspect [Settings.getSettingEntries]($backend) for an entry with `priority > 0` before using the old key. |
+
+Use [Settings.getSetting]($backend) for a raw read without schema validation when converting incompatible data.
+
+## Moving settings out of an iModel
+
+Previously, apps stored settings inside the iModel with [EditTxn.saveSettingDictionary]($backend) (or the deprecated [IModelDb.saveSettingDictionary]($backend)) and read them from [IModelDb.workspace]($backend). Settings in an iModel require opening the iModel, have no independent versions, and need a changeset to update.
+
+[IModelDb.workspace]($backend) does not load cloud settings containers, and iTwin.js still reads built-in `itwin/core/*` settings (such as `itwin/core/gcs/*`) from it. Move only your application's own dictionaries.
+
+First, copy the dictionary to the cloud container, merging so values already in the cloud win:
+
+```ts
+[[include:LandscapePro.CopyLegacySettings]]
+```
+
+Next, update every deployed app version to read from [IModelHost.getITwinWorkspace]($backend). Finally, delete the embedded dictionary and push the briefcase change:
+
+```ts
+[[include:LandscapePro.DeleteLegacySettings]]
+```

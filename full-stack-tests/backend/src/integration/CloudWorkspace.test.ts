@@ -411,24 +411,24 @@ describe("Cloud workspace containers", () => {
       resourceDb.close();
       resourceContainer.releaseWriteLock();
 
-      const initialWorkspace = await IModelHost.getITwinWorkspace(iTwin1Id);
+      const initialWorkspace = await IModelHost.getITwinWorkspace({ iTwinId: iTwin1Id });
       expect(initialWorkspace.resolveWorkspaceDbSetting("app1/styles/textStyleDbs").length).equal(0);
 
-      await IModelHost.saveSettingDictionary(iTwin1Id, "app1/resources", {
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId: iTwin1Id, name: "app1/resources", settings: {
         "app1/styles/textStyleDbs": [{
           ...resourceContainer.cloudProps!,
           description: "iTwin1 resource db",
           loadingHelp: "resource db for iTwin1 workspace test",
           version: "^1",
         }],
-      });
+      } });
 
-      await IModelHost.saveSettingDictionary(iTwin1Id, "app1/config", {
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId: iTwin1Id, name: "app1/config", settings: {
         "app1/max1": 17,
-      });
+      } });
       initialWorkspace.close();
 
-      const updatedWorkspace = await IModelHost.getITwinWorkspace(iTwin1Id);
+      const updatedWorkspace = await IModelHost.getITwinWorkspace({ iTwinId: iTwin1Id });
       expect(updatedWorkspace.settings.getNumber("app1/max1")).equal(17);
       const updatedProps = updatedWorkspace.resolveWorkspaceDbSetting("app1/styles/textStyleDbs");
       expect(updatedProps.length).equal(1);
@@ -440,9 +440,9 @@ describe("Cloud workspace containers", () => {
       expect(Workspace.getStringResource({ dbs: resourceDbs, name: resourceName })).equal(resourceValue);
 
       updatedWorkspace.close();
-      await IModelHost.deleteSettingDictionary(iTwin1Id, "app1/resources");
+      await WorkspaceEditor.deleteSettingDictionary({ iTwinId: iTwin1Id, name: "app1/resources" });
 
-      const deletedWorkspace = await IModelHost.getITwinWorkspace(iTwin1Id);
+      const deletedWorkspace = await IModelHost.getITwinWorkspace({ iTwinId: iTwin1Id });
       expect(deletedWorkspace.settings.getNumber("app1/max1")).equal(17);
       expect(deletedWorkspace.resolveWorkspaceDbSetting("app1/styles/textStyleDbs").length).equal(0);
       deletedWorkspace.close();
@@ -455,13 +455,13 @@ describe("Cloud workspace containers", () => {
     try {
       AzuriteTest.userToken = AzuriteTest.service.userToken.admin;
 
-      await IModelHost.saveSettingDictionary(iTwin1Id, "app1/config", { "app1/max1": 17 });
-      await IModelHost.saveSettingDictionary(iTwin2Id, "org/defaults", { "app1/max1": 42, "app1/max2": 99 });
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId: iTwin1Id, name: "app1/config", settings: { "app1/max1": 17 } });
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId: iTwin2Id, name: "org/defaults", settings: { "app1/max1": 42, "app1/max2": 99 } });
       AzuriteTest.setParentITwin(iTwin1Id, iTwin2Id);
 
       AzuriteTest.userToken = AzuriteTest.service.userToken.readWrite;
 
-      const workspace = await IModelHost.getITwinWorkspace(iTwin1Id);
+      const workspace = await IModelHost.getITwinWorkspace({ iTwinId: iTwin1Id });
       try {
         expect(workspace.settings.getNumber("app1/max1")).equal(17); // iTwin-priority overrides org
         expect(workspace.settings.getNumber("app1/max2")).equal(99); // org-priority fallback
@@ -470,8 +470,8 @@ describe("Cloud workspace containers", () => {
       }
     } finally {
       AzuriteTest.userToken = AzuriteTest.service.userToken.admin;
-      await IModelHost.deleteSettingDictionary(iTwin1Id, "app1/config");
-      await IModelHost.deleteSettingDictionary(iTwin2Id, "org/defaults");
+      await WorkspaceEditor.deleteSettingDictionary({ iTwinId: iTwin1Id, name: "app1/config" });
+      await WorkspaceEditor.deleteSettingDictionary({ iTwinId: iTwin2Id, name: "org/defaults" });
       AzuriteTest.clearParentITwins();
       AzuriteTest.userToken = AzuriteTest.service.userToken.readWrite;
     }
@@ -485,12 +485,12 @@ describe("Cloud workspace containers", () => {
       AzuriteTest.userToken = AzuriteTest.service.userToken.admin;
 
       // Only the account iTwin has settings — the child has not customized yet.
-      await IModelHost.saveSettingDictionary(accountITwinId, "org/defaults", { "app1/max1": 77, "app1/max2": 88 });
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId: accountITwinId, name: "org/defaults", settings: { "app1/max1": 77, "app1/max2": 88 } });
       AzuriteTest.setParentITwin(childITwinId, accountITwinId);
 
       AzuriteTest.userToken = AzuriteTest.service.userToken.readWrite;
 
-      const workspace = await IModelHost.getITwinWorkspace(childITwinId);
+      const workspace = await IModelHost.getITwinWorkspace({ iTwinId: childITwinId });
       try {
         expect(workspace.settings.getNumber("app1/max1")).equal(77);
         expect(workspace.settings.getNumber("app1/max2")).equal(88);
@@ -523,18 +523,18 @@ describe("Cloud workspace containers", () => {
       nestedDb.close();
       nestedContainer.releaseWriteLock();
 
-      await IModelHost.saveSettingDictionary(testITwinId, "app1/nested-test", {
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId: testITwinId, name: "app1/nested-test", settings: {
         "app1/topLevelValue": 99,
         [WorkspaceSettingNames.settingsWorkspaces]: [{
           ...nestedContainer.cloudProps!,
           version: "^1",
           priority: SettingsPriority.iTwin,
         }],
-      });
+      } });
 
       AzuriteTest.userToken = AzuriteTest.service.userToken.readWrite;
 
-      const workspace = await IModelHost.getITwinWorkspace(testITwinId);
+      const workspace = await IModelHost.getITwinWorkspace({ iTwinId: testITwinId });
       try {
         expect(workspace.settings.getNumber("app1/topLevelValue")).equal(99);
         expect(workspace.settings.getNumber("app1/nestedValue")).equal(42);

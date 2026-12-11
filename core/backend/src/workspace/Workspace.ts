@@ -6,7 +6,7 @@
  * @module Workspace
  */
 
-import { AccessToken, BeEvent, ITwinError, Logger, Optional, UnexpectedErrors } from "@itwin/core-bentley";
+import { AccessToken, BeEvent, GuidString, ITwinError, Logger, Optional, UnexpectedErrors } from "@itwin/core-bentley";
 import { DbCloudContainerInfo, LocalDirName, LocalFileName } from "@itwin/core-common";
 import { CloudSqlite } from "../CloudSqlite";
 import { SQLiteDb } from "../SQLiteDb";
@@ -414,6 +414,34 @@ export interface Workspace {
       /** only valid when called with a settingName, if so passed as `filter` argument to [[resolveWorkspaceDbSetting]]  */
       filter?: Workspace.DbListFilter;
     }): Promise<WorkspaceDb[]>;
+}
+
+/** The iTwin, and optionally the iModel, whose settings to read or write.
+ * - `{ iTwinId }`: the iTwin's settings, over those of its organization (the account iTwin).
+ * - `{ iTwinId, iModelId }`: also the iModel's own settings.
+ * @beta
+ */
+export interface SettingsScope {
+  /** The iTwin. */
+  readonly iTwinId: GuidString;
+  /** The iModel, when you want its own settings. */
+  readonly iModelId?: GuidString;
+}
+
+/** Arguments for [[IModelHost.getITwinWorkspace]].
+ * @beta
+ */
+export type GetITwinWorkspaceArgs = SettingsScope;
+
+/** A [[Workspace]] owned by the caller, who must close it.
+ * @see [[IModelHost.getITwinWorkspace]].
+ * @beta
+ */
+export interface OwnedWorkspace extends Workspace {
+  /** Release the workspace's containers. Only the owner of a workspace may close it. */
+  close(): void;
+  /** Calls [[close]]. Enables `using workspace = await IModelHost.getITwinWorkspace(...)`. */
+  [Symbol.dispose](): void;
 }
 
 /**

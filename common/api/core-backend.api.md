@@ -2219,6 +2219,12 @@ export interface DeleteElementTreeArgs {
 }
 
 // @beta
+export interface DeleteSettingDictionaryArgs extends SettingsScope {
+    readonly name: string;
+    readonly versionType?: "patch" | "minor" | "major";
+}
+
+// @beta
 export interface DeserializeEntityArgs {
     iModel: IModelDb;
     options?: {
@@ -4029,6 +4035,9 @@ export interface GetAvailableVerticalCoordinateReferenceSystemsArgs {
 }
 
 // @beta
+export type GetITwinWorkspaceArgs = SettingsScope;
+
+// @beta
 export interface GetResolvedSettingDefOptions {
     readonly preserveExtends?: boolean;
 }
@@ -4631,14 +4640,16 @@ export class IModelHost {
     // (undocumented)
     static configuration?: Omit<IModelHostOptions, "hubAccess">;
     static createNewIModel(arg: CreateNewIModelProps): Promise<GuidString>;
-    // @beta
+    // @beta @deprecated
     static deleteSettingDictionary(iTwinId: GuidString, name: string): Promise<void>;
     static getAccessToken(): Promise<AccessToken>;
     // @internal
     static getCrashReportProperties(): CrashReportingConfigNameValuePair[];
     // @beta
-    static getITwinWorkspace(iTwinId: GuidString): Promise<OwnedWorkspace>;
+    static getITwinWorkspace(args: GetITwinWorkspaceArgs): Promise<OwnedWorkspace>;
     // @beta
+    static getITwinWorkspace(iTwinId: GuidString): Promise<OwnedWorkspace>;
+    // @beta @deprecated
     static getITwinWorkspace(props: WorkspaceDbSettingsProps | WorkspaceDbSettingsProps[]): Promise<OwnedWorkspace>;
     static get isValid(): boolean;
     static get logTileLoadTimeThreshold(): number;
@@ -4654,7 +4665,7 @@ export class IModelHost {
     static removeCrashReportProperty(name: string): void;
     // @internal
     static get restrictTileUrlsByClientIp(): boolean;
-    // @beta
+    // @beta @deprecated
     static saveSettingDictionary(iTwinId: GuidString, name: string, settings: SettingsContainer): Promise<void>;
     // @internal (undocumented)
     static readonly session: Mutable<SessionProps>;
@@ -5826,6 +5837,12 @@ export class OrthographicViewDefinition extends SpatialViewDefinition {
     setRange(range: Range3d): void;
 }
 
+// @beta
+export interface OwnedWorkspace extends Workspace {
+    [Symbol.dispose](): void;
+    close(): void;
+}
+
 // @internal
 export function parseTextAnnotationData(json: string | undefined): VersionedJSON<TextAnnotationProps> | undefined;
 
@@ -6474,6 +6491,13 @@ export class RunLayout {
     toResult(): RunLayoutResult;
 }
 
+// @beta
+export interface SaveSettingDictionaryArgs extends SettingsScope {
+    readonly name: string;
+    readonly settings: SettingsContainer;
+    readonly versionType?: "patch" | "minor" | "major";
+}
+
 // @public
 export class Schema {
     // @internal
@@ -6766,6 +6790,8 @@ export interface SettingsContainer {
 
 // @internal
 export namespace SettingsContainers {
+    export function getIModelContainerId(iTwinId: GuidString, iModelId: GuidString): Promise<WorkspaceContainerId | undefined>;
+    export function getIModelSettingsSource(iTwinId: GuidString, iModelId: GuidString): Promise<WorkspaceDbSettingsProps | undefined>;
     export function getITwinContainerId(iTwinId: GuidString): Promise<WorkspaceContainerId | undefined>;
     export function getITwinSettingsSources(iTwinId: GuidString): Promise<WorkspaceDbSettingsProps[] | undefined>;
 }
@@ -6801,14 +6827,23 @@ export interface SettingsDictionarySource {
 // @internal (undocumented)
 export namespace SettingsEditor {
     const containerType = "settings";
+    export function constructForIModel(iTwinId: GuidString, iModelId: GuidString): Promise<{
+        editor: WorkspaceEditor;
+        container: EditableWorkspaceContainer;
+    }>;
     export function constructForITwin(iTwinId: GuidString): Promise<{
         editor: WorkspaceEditor;
         container: EditableWorkspaceContainer;
     }>;
+    export function getForIModel(iTwinId: GuidString, iModelId: GuidString): Promise<{
+        editor: WorkspaceEditor;
+        container: EditableWorkspaceContainer;
+    } | undefined>;
     export function getForITwin(iTwinId: GuidString): Promise<{
         editor: WorkspaceEditor;
         container: EditableWorkspaceContainer;
     } | undefined>;
+    export function publishChange(container: EditableWorkspaceContainer, user: string, operation: (db: EditableWorkspaceDb) => boolean, versionType?: "patch" | "minor" | "major"): Promise<boolean>;
 }
 
 // @beta
@@ -6842,6 +6877,12 @@ export interface SettingsSchemas {
     readonly settingDefs: ReadonlyMap<SettingName, SettingSchema>;
     readonly typeDefs: ReadonlyMap<SettingName, SettingSchema>;
     validateSetting<T>(value: T, settingName: SettingName): T;
+}
+
+// @beta
+export interface SettingsScope {
+    readonly iModelId?: GuidString;
+    readonly iTwinId: GuidString;
 }
 
 // @internal
@@ -9045,6 +9086,7 @@ export namespace WorkspaceEditor {
         localFileName: LocalFileName;
         manifest: WorkspaceDbManifest;
     }): void;
+    export function deleteSettingDictionary(args: DeleteSettingDictionaryArgs): Promise<void>;
     export function queryContainers(args: QueryWorkspaceContainersArgs): Promise<BlobContainer.MetadataResponse[]>;
     export interface QueryWorkspaceContainersArgs {
         containerType?: "workspace" | "settings";
@@ -9052,6 +9094,7 @@ export namespace WorkspaceEditor {
         iTwinId: GuidString;
         label?: string;
     }
+    export function saveSettingDictionary(args: SaveSettingDictionaryArgs): Promise<void>;
 }
 
 // @beta

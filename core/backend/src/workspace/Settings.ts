@@ -199,24 +199,24 @@ export interface SettingsDictionaryProps extends SettingsDictionarySource {
  * Settings are accessed via [[Workspace.settings]]. They are defined at the application level by [[IModelHost.appWorkspace]], but individual iModels may supply
  * additional iModel-specific settings or overrides for application-level settings. When working in the context of a specific iModel, use [[IModelDb.workspace]]'s `settings`
  * property. Any settings not overridden by the iModel will fall back to the settings defined in [[IModelHost.appWorkspace]]. When working in the context of an iTwin,
- * use [[IModelHost.getITwinWorkspace]] to obtain a [[Workspace]] for the iTwin and access its `settings` property.
- * Like iModel-specific settings, any settings supplied by the iTwin will override those defined at the application level.
+ * or of an iModel within it, use [[IModelHost.getITwinWorkspace]] to obtain a [[Workspace]] for that scope and access its `settings` property.
+ * Like iModel-specific settings, any settings supplied by the organization, iTwin, or iModel settings containers will override those defined at the application level.
  *
  * Application settings are loaded into [[IModelHost.appWorkspace]] when the session begins (i.e., when [[IModelHost.startup]] is invoked), and unloaded when it ends (in [[IModelHost.shutdown]]).
  * They are read from [JSON5](https://json5.org/) files delivered with the application. The application should register any additional [[SettingsDictionary]]s
  * (and their corresponding [[SettingGroupSchema]]s) at this time.
  *
- * iModel-specific settings are stored in the iModel's property table and loaded into [[IModelDb.workspace]] when the iModel is first opened.
- * You can add and remove a [[SettingsDictionary]] from the property table using [[EditTxn.saveSettingDictionary]] and [[EditTxn.deleteSettingDictionary]].
- * If you are migrating older code, [[IModelDb.saveSettingDictionary]] and [[IModelDb.deleteSettingDictionary]] are deprecated in favor of the [[EditTxn]] APIs.
+ * The cloud holds organization, iTwin, and iModel settings in settings containers, one per scope.
+ * [[IModelHost.getITwinWorkspace]] finds the scope's containers from the iTwinId and optional iModelId.
+ * It loads the latest published version of each container into the returned [[Workspace]].
+ * You can add and delete a [[SettingsDictionary]] in a container using [[WorkspaceEditor.saveSettingDictionary]] and [[WorkspaceEditor.deleteSettingDictionary]].
  *
- * iTwin-specific settings are stored in a [[CloudSqliteContainer]] in the cloud.
- * When [[IModelHost.getITwinWorkspace]] is invoked, the container is accessed using the iTwinId and the settings are loaded into the returned [[Workspace]].
- * You can add and remove a [[SettingsDictionary]] from the container using [[IModelHost.saveSettingDictionary]] and [[IModelHost.deleteSettingDictionary]].
+ * Older applications stored iModel-specific settings in the iModel's property table (managed via [[EditTxn.saveSettingDictionary]] and [[EditTxn.deleteSettingDictionary]]),
+ * which [[IModelDb.workspace]] continues to load when the iModel is opened. Prefer the iModel's cloud settings container for new code so settings do not require opening the iModel or pushing a changeset.
  *
  * See the [learning article]($docs/learning/backend/Workspace) for a detailed overview and examples.
  *
- * @see [[IModelHost.appWorkspace]] application-wide settings, [[IModelDb.workspace]] for settings specific to a given iModel, and [[IModelHost.getITwinWorkspace]] for settings specific to a given iTwin.
+ * @see [[IModelHost.appWorkspace]] for application-wide settings, and [[IModelHost.getITwinWorkspace]] for settings specific to a given iTwin or iModel.
  * @beta
  */
 export interface Settings {
