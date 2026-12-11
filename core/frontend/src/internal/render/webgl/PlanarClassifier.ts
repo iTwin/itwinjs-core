@@ -261,7 +261,7 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
   private readonly _plane = expectDefined(Plane3dByOriginAndUnitNormal.create(new Point3d(0, 0, 0), new Vector3d(0, 0, 1)));    // TBD -- Support other planes - default to X-Y for now.
   private readonly _renderState = new RenderState();
   private readonly _renderCommands: RenderCommands;
-  private readonly _branchStack = new BranchStack();
+  private readonly _branchStack: BranchStack;
   private readonly _batchState: BatchState;
   private _planarClipMask?: PlanarClipMaskState;
   private _classifierTreeRef?: SpatialClassifierTileTreeReference;
@@ -291,6 +291,8 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     const flags = this._renderState.flags;
     flags.depthMask = flags.blend = flags.depthTest = false;
 
+    // Commands are built on this stack but executed on the target's - both must resolve branch overrides alike.
+    this._branchStack = new BranchStack((source) => target.getSymbologyOverrides(source));
     this._batchState = new BatchState(this._branchStack);
     this._renderCommands = new RenderCommands(target, this._branchStack, this._batchState);
   }
@@ -467,10 +469,17 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
       this._removeMe();
       this._removeMe = undefined;
     } else if (this._planarClipMask?.usingViewportOverrides && !this._removeMe) {
-      this._removeMe = context.viewport.onFeatureOverridesChanged.addListener(() => {
+      const invalidate = () => {
         this._overridesDirty = true;
         context.viewport.invalidateScene();
-      });
+      };
+
+      const removals = [context.viewport.onFeatureOverridesChanged.addListener(invalidate)];
+      // The mask's overrides derive from its reference's. A linked reference's changes don't necessarily change the viewport's feature overrides.
+      if (context.iModelRef !== context.viewport.primaryIModelRef)
+        removals.push(context.iModelRef.onSymbologyOverridesInvalidated.addListener(invalidate));
+
+      this._removeMe = () => removals.forEach((remove) => remove());
     }
 
     const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[]) => {

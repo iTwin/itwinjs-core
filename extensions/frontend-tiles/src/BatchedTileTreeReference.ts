@@ -9,8 +9,8 @@ import {
   BatchType, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, GeometryClass, type MapLayerSettings, ModelMapLayerDrapeTarget, ModelMapLayerSettings, ViewFlagOverrides,
 } from "@itwin/core-common";
 import {
-  DisclosedTileTreeSet, FeatureSymbology, formatAnimationBranchId, getTileSymbologyOverrides,
-  IModelConnection, LayerTileTreeReferenceHandler, MapLayerTileTreeReference, RenderClipVolume, SceneContext, SpatialIModelDisplayReference, TileDrawArgs, TileGraphicType, TileTree, TileTreeOwner, TileTreeReference,
+  DisclosedTileTreeSet, formatAnimationBranchId, getTileSymbologyOverridesSource,
+  IModelConnection, IModelDisplayReference, LayerTileTreeReferenceHandler, MapLayerTileTreeReference, RenderClipVolume, SceneContext, SpatialIModelDisplayReference, TileDrawArgs, TileGraphicType, TileTree, TileTreeOwner, TileTreeReference,
 } from "@itwin/core-frontend";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import { BatchedModels } from "./BatchedModels.js";
@@ -81,8 +81,8 @@ export class BatchedTileTreeReference extends TileTreeReference implements Featu
     return this;
   }
 
-  protected override getSymbologyOverrides(_tree: TileTree, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-    return getTileSymbologyOverrides(this._args.iModelRef, context);
+  protected override getSymbologyOverridesSource(_tree: TileTree, context: SceneContext): IModelDisplayReference | undefined {
+    return getTileSymbologyOverridesSource(this._args.iModelRef, context);
   }
 
   protected override getClipVolume(): RenderClipVolume | undefined {

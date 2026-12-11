@@ -38,6 +38,11 @@ export function createProviderWindowOptions(preload: string | undefined, headles
       // Match production ElectronHost: preloads may only require Electron, so a test fails if a preload
       // starts depending on Node.
       sandbox: true,
+      // A hidden (never shown) window never presents compositor frames. Once the page shows any canvas,
+      // Chromium then drops requestAnimationFrame to about 1 Hz, which stalls iTwin.js's render loop and
+      // tile loading. Offscreen rendering paints into a bitmap instead of the hidden window and keeps
+      // frames at the normal rate. A visible (debug) window renders normally.
+      offscreen: headless,
     },
   };
 }
