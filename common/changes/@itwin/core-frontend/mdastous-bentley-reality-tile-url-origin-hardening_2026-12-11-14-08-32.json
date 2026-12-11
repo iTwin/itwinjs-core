@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Restrict reality tile credentials to matching non-opaque origins and use standard URL base resolution.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}

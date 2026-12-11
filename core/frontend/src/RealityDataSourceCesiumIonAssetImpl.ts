@@ -25,6 +25,8 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
   private _tilesetUrl: string | undefined;
   /** For use by all Reality Data. For RD stored on PW Context Share, represents the portion from the root of the Azure Blob Container*/
   private _baseUrl: string = "";
+  /** Origin of the root tileset endpoint URL. `_requestAuthorization` is only sent to this origin. */
+  private _origin?: string;
   /** Request authorization for non PW ContextShare requests.*/
   private _requestAuthorization?: string;
 
@@ -76,13 +78,21 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
   // otherwise the full path to root document is given.
   // The base URL contains the base URL from which tile relative path are constructed.
   // The tile's path root will need to be reinserted for child tiles to return a 200
-  private setBaseUrl(url: string): void {
-    const urlParts = url.split("/");
+  protected setBaseUrl(url: string): void {
+    try {
+      const newUrl = new URL(url);
+      this._origin = newUrl.origin !== "null" ? newUrl.origin : undefined;
+      if (newUrl.protocol === "http:" || newUrl.protocol === "https:" || newUrl.protocol === "file:") {
+        this._baseUrl = new URL(".", newUrl).href;
+        return;
+      }
+    } catch {
+      this._origin = undefined;
+    }
+    const urlWithoutQueryOrHash = url.split(/[?#]/, 1)[0];
+    const urlParts = urlWithoutQueryOrHash.split("/");
     urlParts.pop();
-    if (urlParts.length === 0)
-      this._baseUrl = "";
-    else
-      this._baseUrl = `${urlParts.join("/")}/`;
+    this._baseUrl = urlParts.length === 0 ? "" : `${urlParts.join("/")}/`;
   }
 
   /**
@@ -136,24 +146,36 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
     return request(url, "json", { headers });
   }
 
+  private resolveTileRequest(name: string): { url: string, sameOrigin: boolean } {
+    try {
+      const resolved = this._baseUrl ? new URL(name, this._baseUrl) : new URL(name);
+      return {
+        url: resolved.toString(),
+        sameOrigin: this._origin !== undefined && resolved.origin === this._origin,
+      };
+    } catch {
+      return { url: `${this._baseUrl}${name}`, sameOrigin: false };
+    }
+  }
+
   /**
    * Returns the tile content. The path to the tile is relative to the base url of present reality data whatever the type.
    */
   public async getTileContent(name: string): Promise<ArrayBuffer> {
-    const tileUrl = this._baseUrl + name;
-    const headers = { authorization: this._requestAuthorization };
+    const { url, sameOrigin } = this.resolveTileRequest(name);
+    const headers = sameOrigin && this._requestAuthorization ? { authorization: this._requestAuthorization } : undefined;
 
-    return request(tileUrl, "arraybuffer", { headers });
+    return request(url, "arraybuffer", headers ? { headers } : undefined);
   }
 
   /**
    * Returns the tile content in json format. The path to the tile is relative to the base url of present reality data whatever the type.
    */
   public async getTileJson(name: string): Promise<any> {
-    const tileUrl = this._baseUrl + name;
-    const headers = { authorization: this._requestAuthorization };
+    const { url, sameOrigin } = this.resolveTileRequest(name);
+    const headers = sameOrigin && this._requestAuthorization ? { authorization: this._requestAuthorization } : undefined;
 
-    return request(tileUrl, "json", { headers });
+    return request(url, "json", headers ? { headers } : undefined);
   }
 
   public getTileContentType(url: string): "tile" | "tileset" {

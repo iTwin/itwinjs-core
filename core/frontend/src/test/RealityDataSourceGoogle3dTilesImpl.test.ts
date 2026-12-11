@@ -253,6 +253,11 @@ describe("RealityDataSourceGoogle3dTilesImpl", async () => {
       await source.getTileJson("tileset.json");
       expect(getAuthToken).toHaveBeenCalledTimes(1);
       expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).get("authorization")).toContain("token");
+
+      const opaqueSource = await RealityDataSourceGoogle3dTilesImpl.createFromKey({ ...sourceKey, id: "file:///c:/temp/root.json" }, undefined, undefined, getAuthToken) as TestGoogle3dTilesImpl;
+      opaqueSource.setBaseUrl("file:///c:/temp/root.json");
+      await opaqueSource.getTileJson("data:application/json,%7B%7D");
+      expect(getAuthToken).toHaveBeenCalledTimes(1);
       fetchStub.mockRestore();
     });
   });

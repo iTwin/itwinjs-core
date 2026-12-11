@@ -2459,8 +2459,8 @@ if (meshMode === GltfMeshMode.Points && primitive.indices === undefined) {
   protected resolveUrl(uri: string): string | undefined {
     try {
       const resolved = new URL(uri, this._baseUrl);
-      // Only forward the base URL's query (which may contain credentials) to the same origin.
-      if (this._baseUrl && resolved.origin === this._baseUrl.origin)
+      // Only forward the base URL's query (which may contain credentials) to the same non-opaque origin.
+      if (this._baseUrl && this._baseUrl.origin !== "null" && resolved.origin === this._baseUrl.origin)
         resolved.search = this._baseUrl.search;
 
       return resolved.toString();

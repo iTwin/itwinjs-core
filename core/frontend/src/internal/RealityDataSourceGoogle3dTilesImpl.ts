@@ -163,9 +163,9 @@ export class RealityDataSourceGoogle3dTilesImpl implements RealityDataSource {
     return newUrl.toString();
   }
 
-  /** Returns true if `url` has the same origin as the root tileset. Credentials are only sent to that origin. */
+  /** Returns true if `url` has the same non-opaque origin as the root tileset. Credentials are only sent to that origin. */
   private isSameOrigin(url: URL | string): boolean {
-    return new URL(url).origin === this._baseUrl;
+    return this._baseUrl !== "" && this._baseUrl !== "null" && new URL(url).origin === this._baseUrl;
   }
 
   /**
