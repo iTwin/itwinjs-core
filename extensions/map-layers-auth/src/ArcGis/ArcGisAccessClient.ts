@@ -264,7 +264,10 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       const oauthEndpoint = await this.getOAuth2Endpoint(mapLayerUrl, ArcGisOAuth2EndpointType.Authorize);
       if (oauthEndpoint !== undefined) {
         const oauthEndpointUrl = new URL(oauthEndpoint.getUrl());
-        if ((oauthEndpoint.isArcgisOnline || this.isArcGisHostValid(oauthEndpointUrl)) && !this.isArcGisHostValid(mapLayerUrlObj)) {
+        if (oauthEndpointUrl.username !== "" || oauthEndpointUrl.password !== "") {
+          return undefined;
+        }
+        if ((oauthEndpoint.isArcgisOnline || this.isArcGisOnlineHostname(oauthEndpointUrl)) && !this.isArcGisHostValid(mapLayerUrlObj)) {
           return undefined;
         }
         return ArcGisTokenManager.getOAuth2Token(oauthEndpointUrl.origin);
@@ -293,10 +296,20 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
  * @internal
  */
   private async createEndpoint(mapLayerUrl: MapLayerUrl, oauthEndpointUrl: string, endpointType: ArcGisOAuth2EndpointType): Promise<ArcGisOAuth2Endpoint | undefined> {
+    const parsedEndpointUrl = new URL(oauthEndpointUrl);
+    if (parsedEndpointUrl.username !== "" || parsedEndpointUrl.password !== "" || this.isArcGisOnlineHostname(parsedEndpointUrl)) {
+      return undefined;
+    }
+
     // Validate the URL we just composed
     const oauthEndpoint = new ArcGisOAuth2Endpoint(oauthEndpointUrl, this.constructLoginUrl(oauthEndpointUrl, false), false);
     this.cacheEndpoint(mapLayerUrl, endpointType, oauthEndpoint);
     return oauthEndpoint;
+  }
+
+  private isArcGisOnlineHostname(url: URL): boolean {
+    const hostname = url.hostname.toLowerCase();
+    return hostname === "arcgis.com" || hostname.endsWith(".arcgis.com");
   }
 
   /**
@@ -308,12 +321,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       return false;
     }
 
-    const hostname = url.hostname.toLowerCase();
-    const allowedHosts = [
-      "arcgis.com",
-    ];
-
-    return allowedHosts.some((host: string) => hostname === host || hostname.endsWith(`.${host}`));
+    return this.isArcGisOnlineHostname(url);
   }
 
   private async validateEndpointUrl(url: string) {

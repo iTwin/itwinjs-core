@@ -173,6 +173,15 @@ describe("ArcGisUtilities tests", () => {
 
     // Lookalike enterprise serviceBaseUrl prefix must also not match
     expect(fakeAccessClient!.getMatchingEnterpriseClientId("https://dtlgeoarcgis.adtl.com.evil.com/portal/oauth2/authorize")).to.be.undefined;
+
+    // Even with a catch-all enterprise clientId ("") and userinfo@www.arcgis.com in tokenServicesUrl,
+    // an untrusted origin must never resolve to or read the cached ArcGIS Online token.
+    fakeAccessClient!.setEnterpriseClientId("", "wildcard_enterprise_client");
+    (ArcGisUrl.getRestUrlFromGenerateTokenUrl as sinon.SinonStub).resolves(new URL("https://user@www.arcgis.com/sharing/rest/"));
+    (ArcGisAccessClient.validateOAuth2Endpoint as sinon.SinonStub).resolves(true);
+    const userinfoBypassLayer = "https://evil.example.com/arcgis/rest/services/Trap/MapServer";
+    expect(await fakeAccessClient!.getTokenServiceEndPoint(userinfoBypassLayer)).to.be.undefined;
+    expect(await fakeAccessClient!.getAccessToken({ mapLayerUrl: new URL(userinfoBypassLayer) })).to.be.undefined;
   });
 
   it("should build proper OAuth2 enterprise endpoint URL if no generateTokenUrl response", async () => {
