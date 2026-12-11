@@ -420,7 +420,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected isCredentialsSharingAllowed(url: string): boolean {
-    return IModelApp.mapLayerFormatRegistry.isCredentialsSharingAllowed(url, this._settings.url);
+    return IModelApp.mapLayerFormatRegistry?.isCredentialsSharingAllowed(url, this._settings.url) ?? true;
   }
 
   /** Returns true if a request to the given URL may be retried with browser credentials included
@@ -429,7 +429,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected isSsoAllowed(url: string): boolean {
-    return IModelApp.mapLayerFormatRegistry.isSsoAllowed(url);
+    return IModelApp.mapLayerFormatRegistry?.isSsoAllowed(url) ?? true;
   }
 
   /** @internal */
@@ -479,7 +479,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected logUntrustedOriginUse(url: string): void {
-    IModelApp.mapLayerFormatRegistry.logUntrustedOriginUse(url);
+    IModelApp.mapLayerFormatRegistry?.logUntrustedOriginUse(url);
   }
 
   /** Detects that a request carrying browser credentials (see [[includeUserCredentials]]) was transparently

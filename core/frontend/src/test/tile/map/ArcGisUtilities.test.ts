@@ -4,8 +4,10 @@
  *--------------------------------------------------------------------------------------------*/
 
 /* eslint-disable @typescript-eslint/no-deprecated -- unsavedQueryParams must keep working until it is removed. */
+import { EmptyLocalization } from "@itwin/core-common";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MapLayerSource, MapLayerSourceStatus } from "../../../tile/internal";
+import { IModelApp } from "../../../IModelApp";
+import { MapLayerAccessTokenParams, MapLayerSource, MapLayerSourceStatus } from "../../../tile/internal";
 import { ArcGisGetServiceJsonArgs, ArcGisUtilities } from "../../../internal/tile/map/ArcGisUtilities";
 import { ArcGISMapLayerDataset } from "./ArcGISMapLayerDataset";
 import { wsg84Lods256px, wsg84Lods512px } from "./Wgs84Lods";
@@ -49,7 +51,11 @@ describe("ArcGisUtilities", () => {
   const tolerance = 0.1;
 
   afterEach(async () => {
+    (ArcGisUtilities as any)._serviceCache.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    if (IModelApp.initialized)
+      await IModelApp.shutdown();
   });
 
   it("should compute resolution and scale for LOD range", async () => {
@@ -178,5 +184,82 @@ describe("ArcGisUtilities", () => {
 
     status = ArcGisUtilities.validateUrl(`${featureServerUrl}/`, "FeatureServer");
     expect(status).toEqual(MapLayerSourceStatus.Valid);
+  });
+
+  it("scopes token lookups to layerUrl and blocks untrusted cross-origin getServiceJson targets", async () => {
+    await IModelApp.startup({ localization: new EmptyLocalization() });
+    const layerUrl = "https://gis.corp.example.invalid/arcgis/rest/services/Root/MapServer";
+    const untrustedTargetUrl = "https://evil.example.invalid/arcgis/rest/services/Sub/MapServer";
+    const trustedTargetUrl = "https://federated.corp.example.invalid/arcgis/rest/services/Sub/MapServer";
+
+    const requestedUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      requestedUrls.push(reqUrl.toString());
+      if (reqUrl.searchParams.get("token") === "layer-scoped-token") {
+        return new Response(JSON.stringify({ capabilities: "Map" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: { code: 499, message: "Token Required" } }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }));
+
+    const getAccessToken = vi.fn(async (_params: MapLayerAccessTokenParams) => ({ token: "layer-scoped-token" }));
+    IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", { getAccessToken });
+    IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://federated.corp.example.invalid"];
+
+    // 1. Untrusted target with requireToken: true neither requests nor forwards a token
+    await ArcGisUtilities.getServiceJson({
+      url: untrustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl,
+      requireToken: true,
+      ignoreCache: true,
+    });
+    expect(getAccessToken).not.toHaveBeenCalled();
+    expect(requestedUrls.some((u) => u.includes("token="))).toBe(false);
+
+    // 2. Untrusted target returning 499 Token Required neither requests nor forwards a token on retry
+    requestedUrls.length = 0;
+    await ArcGisUtilities.getServiceJson({
+      url: untrustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl,
+      ignoreCache: true,
+    });
+    expect(getAccessToken).not.toHaveBeenCalled();
+    expect(requestedUrls.some((u) => u.includes("token="))).toBe(false);
+
+    // 3. Trusted target with requireToken: true requests token using layerUrl and attaches it
+    requestedUrls.length = 0;
+    const trustedRequireToken = await ArcGisUtilities.getServiceJson({
+      url: trustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl,
+      requireToken: true,
+      ignoreCache: true,
+    });
+    expect(trustedRequireToken?.errorCode).toBeUndefined();
+    expect(getAccessToken).toHaveBeenCalledTimes(1);
+    expect(getAccessToken.mock.calls[0]?.[0].mapLayerUrl.toString()).toEqual(layerUrl);
+    expect(new URL(requestedUrls[0]).searchParams.get("token")).toEqual("layer-scoped-token");
+
+    // 4. Trusted target returning 499 Token Required requests token using layerUrl on retry
+    requestedUrls.length = 0;
+    const trustedRetry = await ArcGisUtilities.getServiceJson({
+      url: trustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl,
+      ignoreCache: true,
+    });
+    expect(trustedRetry?.errorCode).toBeUndefined();
+    expect(getAccessToken).toHaveBeenCalledTimes(2);
+    expect(getAccessToken.mock.calls[1]?.[0].mapLayerUrl.toString()).toEqual(layerUrl);
+    expect(requestedUrls).toHaveLength(2);
+    expect(new URL(requestedUrls[1]).searchParams.get("token")).toEqual("layer-scoped-token");
   });
 });

@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { Angle, Constant } from "@itwin/core-geometry";
 import { MapLayerProviderProperties, MapSubLayerProps } from "@itwin/core-common";
-import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, ValidateSourceArgs} from "../../../tile/internal";
+import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, tryGetOrigin, ValidateSourceArgs} from "../../../tile/internal";
 import { IModelApp } from "../../../IModelApp";
 import { headersIncludeAuthMethod } from "../../../request/utils";
 
@@ -317,6 +317,18 @@ export class ArcGisUtilities {
       return tmpUrl;
     };
 
+    const urlHasTokenParam = (urlString: string) => {
+      try {
+        const parsed = new URL(urlString, typeof document !== "undefined" ? document.baseURI : undefined);
+        for (const key of parsed.searchParams.keys()) {
+          if (key.toLowerCase() === "token")
+            return true;
+        }
+      } catch {
+      }
+      return false;
+    };
+
     // Routes each request through the registered fetch handler (if any); handler failures propagate.
     // The NTLM/SSO retry applies only to the initial request, and never to sends the handler modified.
     const requestJson = async (target: URL, allowSsoRetry: boolean): Promise<MapLayerFetchResult> => {
@@ -326,9 +338,16 @@ export class ArcGisUtilities {
         layerUrl,
         layerProperties,
         send: async (request, credentialed) => {
-          // Sends the handler modified may carry injected secrets: same redirect policy as credentialed ones.
-          let rsp = await fetch(request.url, { method: "GET", headers: request.headers, redirect: credentialed ? credentialedFetchRedirect() : undefined });
-          if (allowSsoRetry && rsp.status === 401 && !requireToken && !credentialed && headersIncludeAuthMethod(rsp.headers, ["ntlm", "negotiate"])) {
+          const hasToken = urlHasTokenParam(request.url);
+          const isCredentialed = credentialed || hasToken;
+          // Sends carrying handler-injected secrets or an ArcGIS token query parameter share the same redirect policy.
+          let rsp = await fetch(request.url, { method: "GET", headers: request.headers, redirect: isCredentialed ? credentialedFetchRedirect() : undefined });
+          if (isCredentialed && rsp.url) {
+            const finalOrigin = tryGetOrigin(rsp.url);
+            if (finalOrigin !== undefined && finalOrigin !== tryGetOrigin(request.url))
+              IModelApp.mapLayerFormatRegistry?.logUntrustedOriginUse(rsp.url);
+          }
+          if (allowSsoRetry && rsp.status === 401 && !requireToken && !isCredentialed && headersIncludeAuthMethod(rsp.headers, ["ntlm", "negotiate"])) {
             // fetch follows redirects transparently, so trust decisions target the final (post-redirect) URL.
             const challengedUrl = rsp.url || request.url;
             if (!IModelApp.mapLayerFormatRegistry.isSsoAllowed(challengedUrl))
@@ -356,7 +375,7 @@ export class ArcGisUtilities {
       if (requireToken) {
         if (accessClient) {
           accessTokenRequired = true;
-          await ArcGisUtilities.appendSecurityToken(tmpUrl, accessClient, {mapLayerUrl: new URL(url), userName, password});
+          await ArcGisUtilities.appendSecurityToken(tmpUrl, accessClient, {mapLayerUrl: new URL(layerUrl), userName, password});
         }
       }
       let { response, managedByHandler } = await requestJson(tmpUrl, true);
@@ -369,7 +388,7 @@ export class ArcGisUtilities {
         // If token required
         if (accessClient) {
           tmpUrl = createUrlObj();
-          await ArcGisUtilities.appendSecurityToken(tmpUrl, accessClient, {mapLayerUrl: new URL(url), userName, password});
+          await ArcGisUtilities.appendSecurityToken(tmpUrl, accessClient, {mapLayerUrl: new URL(layerUrl), userName, password});
           ({ response, managedByHandler } = await requestJson(tmpUrl, false));
         }
       }
@@ -414,6 +433,19 @@ export class ArcGisUtilities {
 
   // return the appended access token if available.
   public static async appendSecurityToken(url: URL, accessClient: MapLayerAccessClient, accessTokenParams: MapLayerAccessTokenParams): Promise<MapLayerAccessToken|undefined> {
+    const targetOrigin = tryGetOrigin(url.toString());
+    const layerOrigin = tryGetOrigin(accessTokenParams.mapLayerUrl.toString());
+    if (targetOrigin === undefined || layerOrigin === undefined)
+      return undefined;
+
+    // A token obtained for `mapLayerUrl` is scoped to `layerOrigin`; never attach it to a cross-origin request
+    // unless the application explicitly listed the destination origin in `trustedCredentialsOrigins`.
+    const registry = IModelApp.mapLayerFormatRegistry;
+    if (targetOrigin !== layerOrigin && !registry?.trustedCredentialsOrigins.includes(targetOrigin))
+      return undefined;
+
+    if (targetOrigin !== layerOrigin)
+      registry?.logUntrustedOriginUse(url.toString(), accessTokenParams.mapLayerUrl.toString());
 
     // Append security token if available
     let accessToken: MapLayerAccessToken|undefined;
