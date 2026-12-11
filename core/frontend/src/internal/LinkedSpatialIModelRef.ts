@@ -23,7 +23,7 @@ import { Transform } from "@itwin/core-geometry";
 import { FeatureSymbology } from "../render/FeatureSymbology";
 import { IModelApp } from "../IModelApp";
 import type { DisplayStyleState } from "../DisplayStyleState";
-import { addAndLoadViewedModels, changeCategoryDisplay, changeSubCategoryDisplay, getSubCategoryAppearance, isLoadingComplete, isSubCategoryVisible, listenForSubCategoryChanges, scheduleViewedCategoriesLoad, scheduleViewedModelsLoad } from "./IModelDisplayReferenceImpl";
+import { addAndLoadViewedModels, cancelSelectorRefresh, changeCategoryDisplay, changeSubCategoryDisplay, getSubCategoryAppearance, isLoadingComplete, isSubCategoryVisible, listenForSubCategoryChanges, scheduleViewedCategoriesLoad, scheduleViewedModelsLoad } from "./IModelDisplayReferenceImpl";
 
 class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
   public readonly [_implementationProhibited] = undefined;
@@ -121,11 +121,13 @@ class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
       this.onViewedCategoriesLoaded.raiseEvent();
     });
 
+    // Like the primary reference, selector metadata is requested only while attached to a viewport - attaching requests
+    // whatever the selectors need, so changes made while detached are picked up then.
     this.viewedCategories.addAll(args.viewedCategories ?? []);
-    scheduleViewedCategoriesLoad(this);
     this.viewedCategories.onChanged.addListener(() => {
       this.invalidateSymbologyOverrides();
-      scheduleViewedCategoriesLoad(this);
+      if (this.#attached)
+        scheduleViewedCategoriesLoad(this);
     });
 
     this.#boundStyleSettings = view.displayStyle.settings;
@@ -169,14 +171,19 @@ class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
 
     this[_treeRefs] = SpatialTileTreeReferences.create(this);
 
-    scheduleViewedModelsLoad(this);
     this.viewedModels.onChanged.addListener(() => {
       // Refresh the owning tile-reference collection - e.g., batched tile sets copy the viewed model Ids into the set
       // used for visibility and fit ranges - mirroring SpatialViewState.markModelSelectorChanged for the primary reference.
       this[_treeRefs].update();
     });
-    this.viewedModels.onAdded.addListener((id) => scheduleViewedModelsLoad(this, id));
-    this.viewedModels.onBatchAdded.addListener(() => scheduleViewedModelsLoad(this));
+    this.viewedModels.onAdded.addListener((id) => {
+      if (this.#attached)
+        scheduleViewedModelsLoad(this, id);
+    });
+    this.viewedModels.onBatchAdded.addListener(() => {
+      if (this.#attached)
+        scheduleViewedModelsLoad(this);
+    });
 
     this.overrides.onHiddenLineSettingsChanged.addListener(() => this.onActiveHiddenLineSettingsChanged.raiseEvent());
     this.#disposalFunctions.push(this.overrides.onContoursChanged.addListener(() => this.onActiveContoursChanged.raiseEvent()));
@@ -427,12 +434,14 @@ class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
     // would reload it removed - refresh the viewed categories and the symbology overrides baking in their appearances.
     this.invalidateSymbologyOverrides();
     scheduleViewedCategoriesLoad(this);
+    scheduleViewedModelsLoad(this);
 
     this[_treeRefs].attachToViewport(args);
   }
 
   public [_detachFromViewport](): void {
     this.#attached = false;
+    cancelSelectorRefresh(this);
     // The style's settings may outlive this reference's view, and must not retain it through these listeners.
     this.#unbindStyleListeners();
     this[_treeRefs].detachFromViewport();

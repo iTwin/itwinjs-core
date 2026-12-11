@@ -27,7 +27,7 @@ describe("Viewed content loading", () => {
   afterAll(async () => IModelApp.shutdown());
   afterEach(() => vi.restoreAllMocks());
 
-  it.each([false, true])("loads initially selected content for an in-memory primary reference (attached: %s)", async (attach) => {
+  it.each([false, true])("loads initially selected content for an in-memory primary reference once attached (touched before attach: %s)", async (touchBeforeAttach) => {
     using vp = openBlankViewport();
     const db = vp.iModel;
     const props = vp.view.toProps();
@@ -37,9 +37,16 @@ describe("Viewed content loading", () => {
     const categories = vi.spyOn(db, "querySubCategories").mockResolvedValue([{ parentId: "0x10", id: "0x11", appearance: {} }]);
     const models = vi.spyOn(db.models, "getProps").mockResolvedValue([{ id: "0x20", classFullName: "BisCore:PhysicalModel", modeledElement: { id: "0x20" } }]);
     const view = SpatialViewState.createFromProps(props, db);
-    if (attach)
-      vp.changeView(view);
     const ref = view.iModelRefs.primary;
+    if (touchBeforeAttach) {
+      // Constructing or touching the references of a detached view must not request selector data - ViewState.load owns that.
+      expect(ref.viewedCategories.has("0x10")).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(categories).not.toHaveBeenCalled();
+      expect(models).not.toHaveBeenCalled();
+    }
+
+    vp.changeView(view);
     await vi.waitFor(() => {
       expect(ref.isSubCategoryVisible("0x11")).toBe(true);
       expect(db.models.getLoaded("0x20")).toBeDefined();
@@ -287,6 +294,58 @@ describe("Viewed content loading", () => {
     } finally {
       resolveClass.resolve();
       newProps.resolve();
+    }
+  });
+
+  it("requests a linked reference's selector metadata only while its view is attached", async () => {
+    using vp = openBlankViewport();
+    const initialView = vp.view;
+    const view = SpatialViewState.createFromProps(initialView.toProps(), vp.iModel);
+    const other = createBlankConnection();
+    try {
+      vi.spyOn(other, "isClosed", "get").mockReturnValue(false);
+      const categories = vi.spyOn(other, "querySubCategories").mockImplementation(async (compressed) =>
+        [...CompressedId64Set.iterable(compressed)].map((id) => ({ parentId: id, id: Id64.fromLocalAndBriefcaseIds(Id64.getLocalId(id) + 1, 0), appearance: {} })));
+      const models = vi.spyOn(other.models, "getProps").mockImplementation(async (ids) =>
+        [...Id64.iterable(ids)].map((id) => ({ id, classFullName: "BisCore:PhysicalModel", modeledElement: { id } })));
+      const settle = async () => new Promise((resolve) => setTimeout(resolve, 0));
+      const loaded = (categoryId: string, modelId: string) => {
+        expect(other.subcategories.getSubCategories(categoryId)).toBeDefined();
+        expect(other.models.getLoaded(modelId)).toBeDefined();
+      };
+
+      // Linking to, and changing the selectors of, a detached view requests nothing.
+      const ref = view.iModelRefs.link({ iModel: other, viewedCategories: ["0x10"], viewedModels: ["0x20"] });
+      ref.viewedCategories.add("0x12");
+      ref.viewedModels.add("0x22");
+      await settle();
+      expect(categories).not.toHaveBeenCalled();
+      expect(models).not.toHaveBeenCalled();
+
+      // Attaching requests everything the selectors need, once.
+      vp.changeView(view);
+      await vi.waitFor(() => loaded("0x12", "0x22"));
+      expect(categories).toHaveBeenCalledOnce();
+      expect([...CompressedId64Set.iterable(categories.mock.calls[0][0])].sort()).toEqual(["0x10", "0x12"]);
+      expect(models).toHaveBeenCalledOnce();
+      expect([...Id64.iterable(models.mock.calls[0][0])].sort()).toEqual(["0x20", "0x22"]);
+
+      // Detaching cancels selector refreshes scheduled while attached; reattaching requests them.
+      ref.viewedCategories.add("0x14");
+      ref.viewedModels.add("0x24");
+      vp.changeView(initialView);
+      await settle();
+      expect(categories).toHaveBeenCalledOnce();
+      expect(models).toHaveBeenCalledOnce();
+
+      vp.changeView(view);
+      await vi.waitFor(() => loaded("0x14", "0x24"));
+      expect(categories).toHaveBeenCalledTimes(2);
+      expect([...CompressedId64Set.iterable(categories.mock.calls[1][0])]).toEqual(["0x14"]);
+      expect(models).toHaveBeenCalledTimes(2);
+      expect([...Id64.iterable(models.mock.calls[1][0])]).toEqual(["0x24"]);
+    } finally {
+      other.closeSync();
     }
   });
 
