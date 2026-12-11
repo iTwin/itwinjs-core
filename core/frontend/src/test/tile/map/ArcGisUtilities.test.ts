@@ -364,5 +364,50 @@ describe("ArcGisUtilities", () => {
       expect(featureA?.content?.serviceDescription).toEqual("PUBLIC_alpha");
       expect(requestCount).toEqual(3);
     });
+
+    it("does not cache same-origin requests that may carry ambient cookies and evicts stale entries on ignoreCache refresh", async () => {
+      await IModelApp.startup({ localization: new EmptyLocalization() });
+      const sameOriginServiceUrl = `${globalThis.location.origin}/arcgis/rest/services/CookieProtected/MapServer`;
+      const toggleUrl = "https://gis.example.invalid/arcgis/rest/services/ToggledVisibility/MapServer";
+      let activeCookieUser: string | undefined = "alice";
+      let toggleRequiresAuth = false;
+      let sameOriginCalls = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (reqUrl.origin === globalThis.location.origin) {
+          sameOriginCalls++;
+          if (activeCookieUser === "alice")
+            return jsonResponse({ capabilities: "Map", serviceDescription: "ALICE_COOKIE_METADATA" });
+          return jsonResponse({ error: { code: 499, message: "Token Required" } });
+        }
+        if (toggleRequiresAuth)
+          return jsonResponse({ error: { code: 499, message: "Token Required" } });
+        return jsonResponse({ capabilities: "Map", serviceDescription: "PUBLIC_INITIAL_METADATA" });
+      }));
+
+      // Same-origin requests may carry ambient browser cookies and must never populate _serviceCache
+      const aliceCookieMeta = await ArcGisUtilities.getServiceJson({ url: sameOriginServiceUrl, formatId: "ArcGIS" });
+      expect(aliceCookieMeta?.content?.serviceDescription).toEqual("ALICE_COOKIE_METADATA");
+      expect(sameOriginCalls).toEqual(1);
+
+      activeCookieUser = undefined;
+      const afterCookieLogout = await ArcGisUtilities.getServiceJson({ url: sameOriginServiceUrl, formatId: "ArcGIS" });
+      expect(afterCookieLogout?.errorCode).toEqual(499);
+      expect(afterCookieLogout?.content?.serviceDescription).toBeUndefined();
+      expect(sameOriginCalls).toEqual(2);
+
+      // Proven-public cross-origin entry is evicted when an ignoreCache refresh discovers auth is now required
+      const initialPublic = await ArcGisUtilities.getServiceJson({ url: toggleUrl, formatId: "ArcGIS" });
+      expect(initialPublic?.content?.serviceDescription).toEqual("PUBLIC_INITIAL_METADATA");
+
+      toggleRequiresAuth = true;
+      const refreshedAuth = await ArcGisUtilities.getServiceJson({ url: toggleUrl, formatId: "ArcGIS", ignoreCache: true });
+      expect(refreshedAuth?.errorCode).toEqual(499);
+
+      const subsequentDefault = await ArcGisUtilities.getServiceJson({ url: toggleUrl, formatId: "ArcGIS" });
+      expect(subsequentDefault?.errorCode).toEqual(499);
+      expect(subsequentDefault?.content?.serviceDescription).toBeUndefined();
+    });
   });
 });

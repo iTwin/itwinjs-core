@@ -317,6 +317,17 @@ export class ArcGisUtilities {
       return false;
     };
 
+    const tryGetOrigin = (candidate: string | undefined): string | undefined => {
+      if (!candidate)
+        return undefined;
+      try {
+        const parsed = new URL(candidate);
+        return parsed.origin !== "null" ? parsed.origin : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
     let cacheKey: string | undefined;
     let usedSsoCredentials = false;
 
@@ -360,10 +371,12 @@ export class ArcGisUtilities {
       cacheKey = `${formatId}\0${cacheUrl.toString()}`;
 
       // Only proven-public responses are cached, keyed by format and effective URL (including query parameters).
-      // Credentialed, token-bearing, SSO-challenged, or fetch-handler-managed requests neither read nor write the cache.
+      // Credentialed, token-bearing, SSO-challenged, fetch-handler-managed, or same-origin (ambient cookie) requests neither read nor write the cache.
+      const appOrigin = tryGetOrigin(globalThis.location?.origin ?? globalThis.location?.href);
+      const requestSharesAppOrigin = appOrigin !== undefined && tryGetOrigin(tmpUrl.toString()) === appOrigin;
       const hasFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
       const hasCredentials = Boolean(userName || password) || Boolean(requireToken) || hasEmbeddedToken(tmpUrl);
-      if (!ignoreCache && !hasFetchHandler && !hasCredentials) {
+      if (!ignoreCache && !hasFetchHandler && !hasCredentials && !requestSharesAppOrigin) {
         const cached = ArcGisUtilities._serviceCache.get(cacheKey);
         if (cached !== undefined)
           return cached;
@@ -396,16 +409,21 @@ export class ArcGisUtilities {
       const contentErrorCode: ArcGisErrorCode | undefined = json?.error?.code;
       const info: ArcGISServiceMetadata = {content: json, accessTokenRequired, errorCode: managedByHandler ? undefined : contentErrorCode};
       const hasCurrentFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
+      const mayUseSameOriginCookies = requestSharesAppOrigin || (appOrigin !== undefined && tryGetOrigin(response.url) === appOrigin);
       if (
-        !hasCredentials
+        response.ok
+        && !hasCredentials
         && !accessTokenRequired
         && !usedSsoCredentials
         && !hasFetchHandler
         && !hasCurrentFetchHandler
         && !managedByHandler
+        && !mayUseSameOriginCookies
         && contentErrorCode === undefined
       ) {
         ArcGisUtilities._serviceCache.set(cacheKey, info);
+      } else if (accessTokenRequired || usedSsoCredentials || (!hasCredentials && (!response.ok || contentErrorCode !== undefined))) {
+        ArcGisUtilities._serviceCache.delete(cacheKey);
       }
       return info;  // Always return json, even though it contains an error code.
 
