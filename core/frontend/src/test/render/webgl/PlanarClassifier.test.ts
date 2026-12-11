@@ -18,6 +18,7 @@ import { PlanarTextureProjection } from "../../../internal/render/webgl/PlanarTe
 import { Target } from "../../../internal/render/webgl/Target";
 import { Texture } from "../../../internal/render/webgl/Texture";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
+import { SceneContext } from "../../../ViewContext";
 import { createBlankConnection } from "../../createBlankConnection";
 
 describe("PlanarClassifier", () => {
@@ -178,5 +179,52 @@ describe("PlanarClassifier", () => {
     expect(vp.sceneValid).toBe(false);
     collect(classifier, vp);
     expect(getOverrides).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes clip-mask overrides when the linked reference supplying them changes", () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      const linked = refs.link({ iModel: linkedIModel });
+      vp.renderFrame();
+      const classifier = (vp.target as Target).createPlanarClassifier(undefined);
+      vi.spyOn(PlanarTextureProjection, "computePlanarTextureProjection").mockReturnValue({
+        textureFrustum: new Frustum(),
+        projectionMatrix: Matrix4d.createIdentity(),
+        worldToViewMap: {} as any,
+      });
+      const getOverrides = vi.fn(() => new FeatureSymbology.Overrides());
+      classifier.setSource(undefined, {
+        usingViewportOverrides: true,
+        getTileTrees: () => [],
+        getPlanarClipMaskSymbologyOverrides: getOverrides,
+      } as unknown as PlanarClipMaskState);
+
+      const collectLinked = () => classifier.collectGraphics(new SceneContext({ viewport: vp, iModelRef: linked }),
+        { modelId: "0x1c", tiles: [], location: Transform.createIdentity(), isPointCloud: false });
+      collectLinked();
+      expect(getOverrides).toHaveBeenCalledTimes(1);
+
+      // Changing the linked reference's viewed categories sets no viewport feature-override flag, but alters the mask's source overrides.
+      vp.renderFrame();
+      expect(vp.sceneValid).toBe(true);
+      linked.viewedCategories.add("0x10");
+      expect(vp.sceneValid).toBe(false);
+      collectLinked();
+      expect(getOverrides).toHaveBeenCalledTimes(2);
+
+      // Disposal removes the reference listener.
+      classifier[Symbol.dispose]();
+      vp.renderFrame();
+      linked.invalidateSymbologyOverrides();
+      expect(vp.sceneValid).toBe(true);
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
   });
 });

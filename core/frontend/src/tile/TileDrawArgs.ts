@@ -50,6 +50,10 @@ export interface TileDrawArgParams {
   parentsAndChildrenExclusive: boolean;
   /** Symbology overrides to apply to the tiles. */
   symbologyOverrides: FeatureSymbology.Overrides | undefined;
+  /** See [[GraphicBranch.symbologyOverridesSource]].
+   * @internal
+   */
+  symbologyOverridesSource?: IModelDisplayReference;
   /** Optionally customizes the view's symbology overrides for the tiles. */
   appearanceProvider?: FeatureAppearanceProvider;
   /** Optionally overrides the view's hidden line settings. */
@@ -119,6 +123,10 @@ export class TileDrawArgs {
   public get viewFlagOverrides(): ViewFlagOverrides { return this.graphics.viewFlagOverrides; }
   /** If defined, replaces the view's own symbology overrides when drawing the tiles. */
   public get symbologyOverrides(): FeatureSymbology.Overrides | undefined { return this.graphics.symbologyOverrides; }
+  /** See [[GraphicBranch.symbologyOverridesSource]]. Forwarded by subclasses that copy draw args via their constructor.
+   * @internal
+   */
+  public get symbologyOverridesSource(): IModelDisplayReference | undefined { return this.graphics.symbologyOverridesSource; }
   /** If defined, tiles will be culled if they do not intersect this clip. */
   public intersectionClip?: ClipVector;
   /** If defined, a bounding range in tile tree coordinates outside of which tiles should not be selected. */
@@ -282,6 +290,7 @@ export class TileDrawArgs {
 
     this.graphics.setViewFlagOverrides(viewFlagOverrides);
     this.graphics.symbologyOverrides = symbologyOverrides;
+    this.graphics.symbologyOverridesSource = params.symbologyOverridesSource;
     this.graphics.animationId = tree.modelId;
 
     this.viewingSpace = context.viewingSpace;
