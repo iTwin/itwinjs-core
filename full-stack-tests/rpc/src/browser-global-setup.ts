@@ -26,25 +26,30 @@ async function waitFor(promise: Promise<void>, timeout: number): Promise<boolean
 }
 
 export default async function setup(project: TestProject) {
-  // Browser projects inherit this setup. The root owns the backend for the whole run.
-  if (!project.isRootProject())
+  // Each Chrome project provides its RPC transport and owns that transport's backend; the page port Vitest resolved
+  // for the project determines the backend ports. Other projects, including the root project that Vitest always
+  // initializes, provide no transport.
+  const environment: string | undefined = project.getProvidedContext().rpcEnvironment;
+  if (environment === undefined)
     return;
-
-  const environment = process.env.VITEST_RPC_ENVIRONMENT;
   if (environment !== "http" && environment !== "websocket")
-    throw new Error(`Unsupported RPC browser environment: ${environment ?? "undefined"}.`);
+    throw new Error(`Unsupported RPC browser environment: ${environment}.`);
 
   // Use the page port Vitest actually resolved so the backend and its allowed origin always match the page.
   const frontendPort = parseFrontendPort(project.config.browser.api.port, "Vitest browser.api.port");
   const debugging = process.env.VITEST_RPC_DEBUG === "1";
+  // The Chrome projects' backends run in the same Vitest run, so each needs its own inspector port.
+  const inspectorPort = project.getProvidedContext().rpcBackendInspectorPort;
+  if (debugging && !Number.isInteger(inspectorPort))
+    throw new Error(`The ${environment} project must provide rpcBackendInspectorPort to debug its backend.`);
   const backendId = randomUUID();
-  // Browser projects inherit the root's provided context, so the page and backend share this run's token.
+  // The page and backend of this project share this run's token.
   const callbackToken = createBackendCallbackToken();
   project.provide(backendCallbackTokenKey, callbackToken);
   const cacheDir = path.join(packageRoot, "lib/backend/.cache", `browser-${environment}`);
   fs.rmSync(cacheDir, { recursive: true, force: true });
   const backend = spawn(process.execPath, [
-    ...(debugging ? [`--inspect=${loopbackHost}:5858`] : []),
+    ...(debugging ? [`--inspect=${loopbackHost}:${inspectorPort}`] : []),
     path.resolve(packageRoot, `lib/backend/${environment}.js`),
   ], {
     cwd: packageRoot,
