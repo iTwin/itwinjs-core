@@ -74,7 +74,7 @@ jobs:
           nodeVersion: 26.13.1
         Renderer_MacOS_arm64_node_26_x:
           imageName: macos-latest
-          poolName: "iModelTechMacArm"
+          poolName: "TestMacARM"
           nodeVersion: 26.x
         Arch_Linux_arm64_node_26_x:
           imageName:
