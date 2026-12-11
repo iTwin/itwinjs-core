@@ -477,7 +477,9 @@ function fromJSON(props: EmphasizeElementsProps, ref: IModelDisplayReference, st
 /** An implementation of [[FeatureOverrideProvider]] for emphasizing selected elements through simple color/transparency appearance overrides.
  * @public
  * @extensions
+ * @deprecated Use [[EmphasizeIModelElements]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export class EmphasizeElements implements FeatureOverrideProvider {
   // Preserve virtual dispatch through legacy instance methods; applications subclass this provider.
   readonly #state: EmphasizeElementsState = {
@@ -709,6 +711,7 @@ export class EmphasizeElements implements FeatureOverrideProvider {
    */
   #notifyIfChanged(vp: Viewport, changed: boolean): boolean {
     if (changed)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
 
     return changed;
@@ -979,15 +982,20 @@ export class EmphasizeElements implements FeatureOverrideProvider {
   }
 
   /** Return the EmphasizeElements provider currently registered with the specified Viewport, if one is already registered. */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public static get(vp: Viewport): EmphasizeElements | undefined {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     return vp.findFeatureOverrideProviderOfType<EmphasizeElements>(EmphasizeElements);
   }
 
   /** Return the EmphasizeElements provider currently registered with the specified Viewport, or register a new one and return it. */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public static getOrCreate(vp: Viewport): EmphasizeElements {
     let provider = this.get(vp);
     if (!provider) {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       provider = new EmphasizeElements();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider(provider);
     }
 
@@ -1006,6 +1014,7 @@ export class EmphasizeElements implements FeatureOverrideProvider {
     ref.alwaysDrawnElements.clear();
     // Isolation leaves exclusivity enabled; an empty exclusive set would draw no elements at all.
     ref.isAlwaysDrawnExclusive = false;
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     vp.dropFeatureOverrideProvider(provider);
   }
 }

@@ -29,7 +29,8 @@ export default defineConfig({
       ],
       reportsDirectory: "./lib/cjs/test/coverage",
     },
-    minWorkers: 1,
+    // The tests are plain JavaScript with no native modules, so worker threads are safe and start faster than forks.
+    pool: "threads",
     maxWorkers: 3,
   },
   optimizeDeps: {

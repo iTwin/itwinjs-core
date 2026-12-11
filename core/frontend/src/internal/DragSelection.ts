@@ -6,7 +6,7 @@
  * @module SelectionSet
  */
 
-import { BentleyStatus, Id64, Id64Array, Id64Set, Id64String } from "@itwin/core-bentley";
+import { BentleyStatus, Id64, Id64Arg, Id64Array, Id64Set, Id64String } from "@itwin/core-bentley";
 import { ClipPlane, ClipPlaneContainment, ClipPrimitive, ClipUtilities, ClipVector, ConvexClipPlaneSet, Point2d, Point3d, Range2d, Range3d, Vector3d, XAndY } from "@itwin/core-geometry";
 import { GeometryContainmentRequestProps, QueryRowFormat } from "@itwin/core-common";
 import { Viewport } from "../Viewport";
@@ -16,6 +16,7 @@ import { ToolSettings } from "../tools/ToolSettings";
 import { SelectionMethod } from "../tools/SelectTool";
 import { AccuDrawHintBuilder } from "../AccuDraw";
 import { IModelDisplayReference, SpatialIModelDisplayReference } from "../IModelDisplayReference";
+import { IModelConnection } from "../IModelConnection";
 
 type ElementIdsByIModelDisplayRef = Map<IModelDisplayReference, Id64Set>;
 /** @internal */
@@ -52,6 +53,7 @@ class ElementSet {
 
 function getAreaSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, allowExternalIModels: boolean, filter?: (elem: SelectionCandidate) => boolean): ElementIdsByIModelDisplayRef {
   let result: ElementIdsByIModelDisplayRef | undefined;
+  const iModels = new Set(allowExternalIModels ? vp.iModelRefs.iModels : [vp.iModel]);
 
   const pts: Point2d[] = [];
   pts[0] = new Point2d(Math.floor(origin.x + 0.5), Math.floor(origin.y + 0.5));
@@ -85,17 +87,11 @@ function getAreaSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, 
       if (undefined === feature || !vp.isPixelSelectable(pixel))
         return undefined; // reality model, terrain, etc - not selectable
 
-      if (!allowExternalIModels) {
-        if (feature.iModelRef.iModel !== vp.iModel)
-          return undefined;
-
-        // Attachments use their own view's reference; allow their geometry from the primary connection, but exclude ordinary linked references.
-        if (feature.iModelRef !== vp.primaryIModelRef && !pixel.viewAttachmentId && !pixel.inSectionDrawingAttachment)
-          return undefined;
-      }
+      if (!iModels.has(feature.iModelRef.iModel))
+        return undefined;
 
       const element = {
-        iModelRef: allowExternalIModels ? feature.iModelRef : vp.primaryIModelRef,
+        iModelRef: feature.iModelRef,
         id: pixel.elementId,
       };
 
@@ -337,4 +333,19 @@ export async function getAreaOrVolumeSelectionCandidates(vp: Viewport, origin: X
   }
 
   return contents;
+}
+
+/** @internal */
+export function getElementIdsForIModelConnection(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, iModel: IModelConnection): Id64Arg {
+  const ids = new Set<Id64String>();
+
+  for (const [ref, refIds] of elementIds) {
+    if (ref.iModel !== iModel)
+      continue;
+
+    for (const id of Id64.iterable(refIds))
+      ids.add(id);
+  }
+
+  return ids;
 }

@@ -13,7 +13,7 @@ import { SelectionProcessing, SelectionToolBase } from "./SelectTool";
 
 type ElementIdsByIModelConnection = Map<IModelConnection, Id64Arg>;
 
-/** Tool for picking elements across all iModels displayed by a view.
+/** Tool for picking elements in a view's primary and linked iModels.
  * @beta
  */
 export class MultiIModelSelectionTool extends SelectionToolBase {

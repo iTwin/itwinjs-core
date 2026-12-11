@@ -11,8 +11,6 @@ import { ChangeCategoryDisplayArgs, IModelDisplayReference, SpatialIModelDisplay
 import { SubCategoryAppearance, SubCategoryOverride } from "@itwin/core-common";
 import { Transform } from "@itwin/core-geometry";
 import type { ViewState } from "../ViewState";
-import type { SceneContext } from "../ViewContext";
-import type { FeatureSymbology } from "../render/FeatureSymbology";
 import { _backingView } from "../common/internal/Symbols";
 import { modelLoadRequests, retireModelRequests } from "./ModelLoadRequests";
 
@@ -179,29 +177,6 @@ export function getSubCategoryAppearance(ref: IModelDisplayReference, id: Id64St
 
   const ovr = ref.subCategoryOverrides.get(id);
   return ovr?.override(app) ?? app;
-}
-
-// Scene selection fixes one snapshot per external primary, not one snapshot per tile tree or across frames.
-const externalPrimarySnapshots = new WeakMap<SceneContext, Map<IModelDisplayReference, FeatureSymbology.Overrides>>();
-
-/** Overrides to install on a tile branch, or undefined to inherit the drawing viewport's primary snapshot.
- * @internal
- */
-export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-  if (ref === context?.viewport.primaryIModelRef)
-    return undefined;
-  if (!context || ref !== ref.parent.primary)
-    return ref.getSymbologyOverrides(); // Linked references already maintain their own snapshots.
-
-  let snapshots = externalPrimarySnapshots.get(context);
-  if (!snapshots)
-    externalPrimarySnapshots.set(context, snapshots = new Map());
-
-  let overrides = snapshots.get(ref);
-  if (!overrides)
-    snapshots.set(ref, overrides = ref.getSymbologyOverrides());
-
-  return overrides;
 }
 
 const unlinked = new WeakSet<IModelDisplayReference>();

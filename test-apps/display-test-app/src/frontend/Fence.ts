@@ -3,13 +3,13 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { EmphasizeElements, IModelApp, ScreenViewport, Tool } from "@itwin/core-frontend";
+import { EmphasizeIModelElements, IModelApp, ScreenViewport, Tool } from "@itwin/core-frontend";
 import { BentleyStatus, Id64, Id64Array } from "@itwin/core-bentley";
 import { ClipPlaneContainment, ClipVector } from "@itwin/core-geometry";
 import { ColorDef, GeometryContainmentRequestProps } from "@itwin/core-common";
 
 /** Color code current selection set based on containment with current view clip.
- * For selecting elements outside clip, turn off clipvolume in view settings dialog.
+ * For selecting elements outside clip, turn off clip volume in view settings dialog.
  * Use EDIT on clip tools dialog to re-display clip decoration after classification.
  */
 export class FenceClassifySelectedTool extends Tool {
@@ -47,10 +47,13 @@ export class FenceClassifySelectedTool extends Tool {
       }
     });
 
-    EmphasizeElements.getOrCreate(vp).overrideElements(inside, vp, ColorDef.green);
-    EmphasizeElements.getOrCreate(vp).overrideElements(outside, vp, ColorDef.red);
-    EmphasizeElements.getOrCreate(vp).overrideElements(overlap, vp, ColorDef.blue);
-    EmphasizeElements.getOrCreate(vp).defaultAppearance = EmphasizeElements.getOrCreate(vp).createDefaultAppearance();
+    const ref = vp.primaryIModelRef;
+    const emphasis = EmphasizeIModelElements.getOrCreate(ref);
+    emphasis.overrideElements(inside, ColorDef.green);
+    emphasis.overrideElements(outside, ColorDef.red);
+    emphasis.overrideElements(overlap, ColorDef.blue);
+    emphasis.defaultAppearance = emphasis.createDefaultAppearance();
+    ref.invalidateSymbologyOverrides();
   }
 
   public override async run(insideOnly?: true | undefined): Promise<boolean> {
@@ -58,8 +61,9 @@ export class FenceClassifySelectedTool extends Tool {
     if (undefined === vp)
       return false;
 
-    const isActive = EmphasizeElements.getOrCreate(vp).isActive(vp);
-    EmphasizeElements.clear(vp);
+    const ref = vp.primaryIModelRef;
+    const isActive = EmphasizeIModelElements.getOrCreate(ref).isActive;
+    EmphasizeIModelElements.clear(ref);
 
     if (undefined === vp.view.getViewClip() || !vp.iModel.selectionSet.isActive)
       return !isActive;
