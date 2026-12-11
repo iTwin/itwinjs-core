@@ -4,7 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 /* eslint-disable @typescript-eslint/no-deprecated -- unsavedQueryParams must keep working until it is removed. */
+import { EmptyLocalization } from "@itwin/core-common";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { IModelApp } from "../../../IModelApp";
 import { MapLayerSource, MapLayerSourceStatus } from "../../../tile/internal";
 import { ArcGisGetServiceJsonArgs, ArcGisUtilities } from "../../../internal/tile/map/ArcGisUtilities";
 import { ArcGISMapLayerDataset } from "./ArcGISMapLayerDataset";
@@ -49,7 +51,11 @@ describe("ArcGisUtilities", () => {
   const tolerance = 0.1;
 
   afterEach(async () => {
+    (ArcGisUtilities as any)._serviceCache.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    if (IModelApp.initialized)
+      await IModelApp.shutdown();
   });
 
   it("should compute resolution and scale for LOD range", async () => {
@@ -178,5 +184,57 @@ describe("ArcGisUtilities", () => {
 
     status = ArcGisUtilities.validateUrl(`${featureServerUrl}/`, "FeatureServer");
     expect(status).toEqual(MapLayerSourceStatus.Valid);
+  });
+
+  it("restricts getServiceJson queryParams to layerUrl origin or trustedCredentialsOrigins", async () => {
+    await IModelApp.startup({ localization: new EmptyLocalization() });
+    const layerUrl = "https://gis.corp.example.invalid/arcgis/rest/services/Root/MapServer";
+    const untrustedTargetUrl = "https://evil.example.invalid/arcgis/rest/services/Sub/MapServer";
+    const trustedTargetUrl = "https://cdn.corp.example.invalid/arcgis/rest/services/Sub/MapServer";
+    const queryParams = { apikey: "secret-api-key", tenant: "acme" };
+
+    const requestedUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(reqUrl);
+      return new Response(JSON.stringify({ capabilities: "Map" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }));
+
+    // 1. Untrusted cross-origin target omits queryParams (even if restrictCredentialsToTrustedOrigins = false)
+    IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = false;
+    await ArcGisUtilities.getServiceJson({
+      url: untrustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl,
+      queryParams,
+      ignoreCache: true,
+    });
+    expect(requestedUrls).toEqual([`${untrustedTargetUrl}?f=json`]);
+
+    // 2. Non-HTTP(S) layerUrl omits queryParams
+    requestedUrls.length = 0;
+    await ArcGisUtilities.getServiceJson({
+      url: untrustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl: "file:///tmp/layer.json",
+      queryParams,
+      ignoreCache: true,
+    });
+    expect(requestedUrls).toEqual([`${untrustedTargetUrl}?f=json`]);
+
+    // 3. Trusted cross-origin target receives queryParams
+    requestedUrls.length = 0;
+    IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://cdn.corp.example.invalid"];
+    await ArcGisUtilities.getServiceJson({
+      url: trustedTargetUrl,
+      formatId: "ArcGIS",
+      layerUrl,
+      queryParams,
+      ignoreCache: true,
+    });
+    expect(requestedUrls).toEqual([`${trustedTargetUrl}?f=json&apikey=secret-api-key&tenant=acme`]);
   });
 });
