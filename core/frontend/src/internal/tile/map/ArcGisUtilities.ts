@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { Angle, Constant } from "@itwin/core-geometry";
 import { MapLayerProviderProperties, MapSubLayerProps } from "@itwin/core-common";
-import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, ValidateSourceArgs} from "../../../tile/internal";
+import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, tryGetOrigin, ValidateSourceArgs} from "../../../tile/internal";
 import { IModelApp } from "../../../IModelApp";
 import { headersIncludeAuthMethod } from "../../../request/utils";
 
@@ -310,10 +310,21 @@ export class ArcGisUtilities {
       }
     };
 
+    const canShareCustomParams = () => {
+      const targetOrigin = tryGetOrigin(url);
+      const layerOrigin = tryGetOrigin(layerUrl);
+      if (targetOrigin === undefined || layerOrigin === undefined)
+        return false;
+      if (targetOrigin === layerOrigin)
+        return true;
+      return (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(targetOrigin);
+    };
+
     const createUrlObj = () => {
       const tmpUrl = new URL(url);
       tmpUrl.searchParams.append("f", "json");
-      appendParams(tmpUrl, queryParams);
+      if (canShareCustomParams())
+        appendParams(tmpUrl, queryParams);
       return tmpUrl;
     };
 
