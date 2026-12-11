@@ -412,8 +412,8 @@ importers:
         specifier: catalog:runtime
         version: 12.34.0
       '@bentley/imodeljs-native':
-        specifier: 5.17.25
-        version: 5.17.25
+        specifier: 5.17.26
+        version: 5.17.26
       '@itwin/object-storage-azure':
         specifier: catalog:imodels-clients
         version: 3.1.3
@@ -4834,8 +4834,8 @@ packages:
   '@bentley/icons-generic-webfont@1.0.34':
     resolution: {integrity: sha512-5zZgs+himE2vjf39CVlDXMHCFAwSfcoORqJBk3Vji8QVCF8AIX4IX2DO6HlsIAM7szxMNqhz1kd07Xfppro6MA==}
 
-  '@bentley/imodeljs-native@5.17.25':
-    resolution: {integrity: sha512-6TwEmNnQY0UooAyB/yyFCkVgLTlzcni784ffoy+pa9BMt6N4P6IofNwSxNwsgjvq97BZYRvN9Mdul23c3l38HA==}
+  '@bentley/imodeljs-native@5.17.26':
+    resolution: {integrity: sha512-uhRl6OIyx/bVXRbf9pqSDWZyihpQURomOD11HXZGQTslXrVtfVIGqifJ8/M+EuS1F7+WYkVeVS0OR7mIOORnkA==}
 
   '@bentley/linear-referencing-schema@2.0.3':
     resolution: {integrity: sha512-2pFIEN4BS7alIDhGous6N2icKAS8ZhVBfoWB8WvSFaYnneGv5YwbbXl46qATDdPO5jUFezkW6uVxdpp1eOgUHQ==}
@@ -11470,7 +11470,7 @@ snapshots:
 
   '@bentley/icons-generic-webfont@1.0.34': {}
 
-  '@bentley/imodeljs-native@5.17.25': {}
+  '@bentley/imodeljs-native@5.17.26': {}
 
   '@bentley/linear-referencing-schema@2.0.3': {}
 
