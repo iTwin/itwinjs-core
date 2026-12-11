@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { BackgroundMapSettings, Cartographic, EcefLocation, TerrainHeightOriginMode } from "@itwin/core-common";
+import { BackgroundMapSettings, Cartographic, ColorDef, EcefLocation, TerrainHeightOriginMode } from "@itwin/core-common";
 import { CoordSystem, IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
 import { XAndY } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, IntersectionTests, OrthographicFrustum, PerspectiveFrustum, Ray } from "@cesium/core";
@@ -140,6 +140,14 @@ export class CesiumScene {
   public set backgroundMapOn(on: boolean) {
     this._backgroundMapOn = on;
     this.updateGlobeVisibility();
+  }
+
+  /** The color drawn where nothing else is.
+   * ###TODO The view's sky box or gradient is not drawn.
+   */
+  public set backgroundColor(color: ColorDef) {
+    const { r, g, b } = color.colors;
+    Color.fromBytes(r, g, b, 255, this._scene.backgroundColor);
   }
 
   private updateGlobeVisibility(): void {
@@ -321,7 +329,6 @@ export class CesiumScene {
     // The iTwin.js background map is not tinted with distance.
     this._scene.fog.enabled = false;
     this._scene.globe.showGroundAtmosphere = false;
-    this._scene.backgroundColor = Color.FUCHSIA;
     this._scene.debugShowFramesPerSecond = true;
 
     const cesiumKey = IModelApp.tileAdmin.cesiumIonKey;

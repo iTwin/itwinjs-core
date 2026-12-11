@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Logger } from "@itwin/core-bentley";
-import { BackgroundMapProps, Cartographic } from "@itwin/core-common";
+import { BackgroundMapProps, Cartographic, ColorDef } from "@itwin/core-common";
 import { BlankConnection, CoordSystem, IModelApp, IModelConnection, ScreenViewport, SpatialViewState, StandardViewId } from "@itwin/core-frontend";
 import { Angle, AxisIndex, Geometry, Matrix3d, Point3d, Range3d, Vector3d } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3 } from "@cesium/core";
@@ -242,6 +242,18 @@ describe("The globe", () => {
     vp = ScreenViewport.create(div, view);
     return getCesiumSceneForCanvas(vp.canvas)!.cesiumScene.globe;
   }
+
+  it("leaves the view's background color wherever nothing is drawn", () => {
+    openViewport({});
+    const scene = getCesiumSceneForCanvas(vp.canvas)!.cesiumScene;
+    vp.displayStyle.backgroundColor = ColorDef.from(10, 20, 30);
+    vp.renderFrame();
+    expect(scene.backgroundColor.toBytes()).toEqual([10, 20, 30, 255]);
+
+    vp.displayStyle.backgroundColor = ColorDef.from(200, 100, 50);
+    vp.renderFrame();
+    expect(scene.backgroundColor.toBytes()).toEqual([200, 100, 50, 255]);
+  });
 
   it("is drawn only while the view's background map is turned on", () => {
     const globe = openViewport({});
