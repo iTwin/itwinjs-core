@@ -5,9 +5,9 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Cartographic } from "@itwin/core-common";
-import { BlankConnection, IModelApp, IModelConnection, ScreenViewport, SpatialViewState, StandardViewId } from "@itwin/core-frontend";
-import { Geometry, Point3d, Range3d, Vector3d } from "@itwin/core-geometry";
-import { Cartesian3 } from "@cesium/core";
+import { BlankConnection, CoordSystem, IModelApp, IModelConnection, ScreenViewport, SpatialViewState, StandardViewId } from "@itwin/core-frontend";
+import { Angle, AxisIndex, Geometry, Matrix3d, Point3d, Range3d, Vector3d } from "@itwin/core-geometry";
+import { Cartesian2, Cartesian3 } from "@cesium/core";
 import { getCesiumSceneForCanvas, getEcefLocation } from "../CesiumScene.js";
 import { createCesiumRenderSystem } from "../System.js";
 import { createCesiumViewManager } from "../ViewManager.js";
@@ -119,6 +119,60 @@ describe("ScreenViewport rendered by Cesium", () => {
       });
     }
   }
+  it("draws where iTwin.js does when the view looks almost straight down", () => {
+    const div = createViewportDiv(200, 100);
+    const view = SpatialViewState.createBlank(iModel, new Point3d(-50, -50, -50), new Point3d(100, 100, 100));
+    const vp = ScreenViewport.create(div, view);
+    vp.turnCameraOn();
+
+    // A top view, twisted about the vertical and tilted slightly away from it.
+    for (const [twist, tilt] of [[30, 1], [120, 0.5], [-70, 2], [200, 0.2]]) {
+      const rotation = Matrix3d.createRotationAroundAxisIndex(AxisIndex.X, Angle.createDegrees(tilt))
+        .multiplyMatrixMatrix(Matrix3d.createRotationAroundAxisIndex(AxisIndex.Z, Angle.createDegrees(twist)));
+      vp.view.setRotationAboutPoint(rotation, vp.view.getTargetPoint());
+      vp.synchWithView({ animateFrustumChange: false });
+      vp.renderFrame();
+      expect(measureProjectionError(vp), `twist ${twist}, tilt ${tilt}`).toBeLessThan(0.5);
+    }
+
+    vp[Symbol.dispose]();
+    document.body.removeChild(div);
+  });
+  it("keeps an orthographic view's contents and the ground in front of the camera when looking toward the horizon", () => {
+    const div = createViewportDiv(200, 100);
+    const view = SpatialViewState.createBlank(iModel, new Point3d(-50, -50, -50), new Point3d(100, 100, 100));
+    const vp = ScreenViewport.create(div, view);
+
+    // Look from the south-west, a few degrees above the horizon. Rows are screen right, screen up, and toward the viewer.
+    const towardViewer = Vector3d.createSpherical(1, Angle.createDegrees(215), Angle.createDegrees(6));
+    const screenRight = Vector3d.unitZ().unitCrossProduct(towardViewer)!;
+    vp.view.setRotationAboutPoint(Matrix3d.createRows(screenRight, towardViewer.crossProduct(screenRight), towardViewer), Point3d.createZero());
+    vp.synchWithView({ animateFrustumChange: false });
+    vp.zoom(Point3d.createZero(), 0.25, { animateFrustumChange: false });
+    vp.renderFrame();
+    expect(vp.view.is3d() && vp.view.isCameraOn).toBe(false);
+    expect(measureProjectionError(vp)).toBeLessThan(0.5);
+
+    const camera = getCesiumSceneForCanvas(vp.canvas)!.cesiumScene.camera;
+    const distanceInFront = (ecef: Cartesian3) => Cartesian3.dot(Cartesian3.subtract(ecef, camera.positionWC, new Cartesian3()), camera.directionWC);
+
+    // The volume iTwin.js draws, which it extends to enclose the iModel.
+    const toEcef = getEcefLocation(iModel).getTransform();
+    for (const corner of vp.getFrustum(CoordSystem.World, true).points) {
+      const ecef = toEcef.multiplyPoint3d(corner);
+      expect(distanceInFront(new Cartesian3(ecef.x, ecef.y, ecef.z))).toBeGreaterThan(0);
+    }
+
+    // The ground seen at the bottom of the view, which is nearer the viewer than the iModel is.
+    const ground = camera.pickEllipsoid(new Cartesian2(100, 99));
+    expect(ground).toBeDefined();
+    const groundInView = vp.worldToView(toEcef.multiplyInversePoint3d(Point3d.create(ground!.x, ground!.y, ground!.z))!);
+    expect(groundInView.x).toBeCloseTo(100, 0);
+    expect(groundInView.y).toBeCloseTo(99, 0);
+
+    vp[Symbol.dispose]();
+    document.body.removeChild(div);
+  });
 });
 
 describe("getEcefLocation", () => {
