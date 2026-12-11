@@ -19,6 +19,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     // (undocumented)
     get arcGisOnlineClientId(): string | undefined;
     set arcGisOnlineClientId(clientId: string | undefined);
+    clearTokens(): void;
     // (undocumented)
     get expiration(): number | undefined;
     // (undocumented)
@@ -37,6 +38,8 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     get redirectUri(): string | undefined;
     // (undocumented)
     removeEnterpriseClientId(clientId: ArcGisEnterpriseClientId): void;
+    // (undocumented)
+    get sessionId(): string | undefined;
     // (undocumented)
     setEnterpriseClientId(serviceBaseUrl: string, clientId: string): void;
     // (undocumented)
@@ -109,6 +112,7 @@ export interface ArcGisOAuthConfig {
     clientIds: ArcGisOAuthClientIds;
     // (undocumented)
     redirectUri: string;
+    sessionId?: string;
     // (undocumented)
     tokenExpiration?: number;
 }
@@ -149,10 +153,21 @@ export class ArcGisTokenGenerator {
 
 // @internal (undocumented)
 export class ArcGisTokenManager {
+    constructor(sessionId?: string);
+    // (undocumented)
+    clearAll(): void;
+    // (undocumented)
+    getClientOAuth2Token(key: string): ArcGisOAuth2Token | undefined;
+    // (undocumented)
+    getClientToken(arcGisRestServiceUrl: string, userName: string, password: string, options: ArcGisGenerateTokenOptions): Promise<ArcGisToken | undefined>;
     // (undocumented)
     static getOAuth2Token(key: string): ArcGisOAuth2Token | undefined;
     // (undocumented)
     static getToken(arcGisRestServiceUrl: string, userName: string, password: string, options: ArcGisGenerateTokenOptions): Promise<ArcGisToken | undefined>;
+    // (undocumented)
+    invalidateClientOAuth2Token(token: MapLayerAccessToken): boolean;
+    // (undocumented)
+    invalidateClientToken(token: MapLayerAccessToken): boolean;
     // (undocumented)
     static invalidateOAuth2Token(token: MapLayerAccessToken): boolean;
     // (undocumented)
@@ -162,7 +177,11 @@ export class ArcGisTokenManager {
     // (undocumented)
     static saveToBrowserStorage(): void;
     // (undocumented)
+    setClientOAuth2Token(key: string, token: ArcGisOAuth2Token): void;
+    // (undocumented)
     static setOAuth2Token(key: string, token: ArcGisOAuth2Token): void;
+    // (undocumented)
+    setSessionId(sessionId: string | undefined): void;
 }
 
 // @internal (undocumented)

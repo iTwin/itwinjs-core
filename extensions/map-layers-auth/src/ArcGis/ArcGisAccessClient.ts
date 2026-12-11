@@ -48,6 +48,12 @@ export interface ArcGisOAuthConfig {
 
   /* Application client Ids */
   clientIds: ArcGisOAuthClientIds;
+
+  /** Optional non-secret host application session or user identifier used to partition OAuth2 token persistence
+   * in browser `sessionStorage`. When omitted, OAuth2 tokens are cached only in memory for this `ArcGisAccessClient`
+   * instance and are not persisted to browser storage.
+   */
+  sessionId?: string;
 }
 
 interface EndPointsCacheEntry {
@@ -63,6 +69,9 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   private _redirectUri: string | undefined;
   private _expiration: number | undefined;
   private _clientIds: ArcGisOAuthClientIds | undefined;
+  private _sessionId: string | undefined;
+  private _tokenManager = new ArcGisTokenManager();
+  private _oauthCallback: ((redirectLocation?: Location) => void) | undefined;
 
   // Should be kept to 'false'. Debugging purposes only.
   private _forceLegacyToken = false;
@@ -71,18 +80,31 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   }
 
   public initialize(oAuthConfig?: ArcGisOAuthConfig): boolean {
+    this._tokenManager.clearAll();
+    this._endPointsCache.clear();
+    this._sessionId = oAuthConfig?.sessionId;
+    this._tokenManager.setSessionId(oAuthConfig?.sessionId);
+
     if (oAuthConfig) {
       this._redirectUri = oAuthConfig.redirectUri;
       this._expiration = oAuthConfig.tokenExpiration;
       this._clientIds = oAuthConfig.clientIds;
 
       this.initOauthCallbackFunction();
+    } else {
+      this._redirectUri = undefined;
+      this._expiration = undefined;
+      this._clientIds = undefined;
     }
     return true;
   }
 
   private initOauthCallbackFunction() {
-    (globalThis as any).arcGisOAuth2Callback = (redirectLocation?: Location) => {
+    const callback = (redirectLocation?: Location) => {
+      if (this._oauthCallback !== callback) {
+        return;
+      }
+
       let eventSuccess = false;
       let stateData;
 
@@ -107,7 +129,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
           const expiresIn = Number(expiresInStr);
           const expiresAt = (expiresIn * 1000) + (+new Date());   // Converts the token expiration delay (seconds) into a timestamp (UNIX time)
           if (endpointOrigin !== undefined) {
-            ArcGisTokenManager.setOAuth2Token(endpointOrigin, { token, expiresAt, ssl, userName, persist });
+            this._tokenManager.setClientOAuth2Token(endpointOrigin, { token, expiresAt, ssl, userName, persist });
             eventSuccess = true;
           }
 
@@ -115,12 +137,27 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       }
       this.onOAuthProcessEnd.raiseEvent(eventSuccess, stateData);
     };
+    this._oauthCallback = callback;
+    (globalThis as any).arcGisOAuth2Callback = callback;
+  }
+
+  /** Clears all cached legacy and OAuth2 tokens owned by this access client, including any session-scoped browser storage entries. */
+  public clearTokens(): void {
+    this._tokenManager.clearAll();
   }
 
   public unInitialize() {
+    this.clearTokens();
+    this._endPointsCache.clear();
     this._redirectUri = undefined;
     this._expiration = undefined;
-    (globalThis as any).arcGisOAuth2Callback = undefined;
+    this._clientIds = undefined;
+    this._sessionId = undefined;
+    this._tokenManager.setSessionId(undefined);
+    if ((globalThis as any).arcGisOAuth2Callback === this._oauthCallback) {
+      (globalThis as any).arcGisOAuth2Callback = undefined;
+    }
+    this._oauthCallback = undefined;
   }
 
   public async getAccessToken(params: MapLayerAccessTokenParams): Promise<MapLayerAccessToken | undefined> {
@@ -133,7 +170,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     }
 
     if (params.userName && params.password) {
-      return ArcGisTokenManager.getToken(params.mapLayerUrl.toString(), params.userName, params.password, { client: ArcGisTokenClientType.referer });
+      return this._tokenManager.getClientToken(params.mapLayerUrl.toString(), params.userName, params.password, { client: ArcGisTokenClientType.referer });
     }
 
     return undefined;
@@ -154,11 +191,15 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   }
 
   public invalidateToken(token: MapLayerAccessToken): boolean {
-    let found = ArcGisTokenManager.invalidateToken(token);
+    let found = this._tokenManager.invalidateClientToken(token);
     if (!found) {
-      found = ArcGisTokenManager.invalidateOAuth2Token(token);
+      found = this._tokenManager.invalidateClientOAuth2Token(token);
     }
     return found;
+  }
+
+  public get sessionId(): string | undefined {
+    return this._sessionId;
   }
 
   public get redirectUri() {
@@ -242,7 +283,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       const oauthEndpoint = await this.getOAuth2Endpoint(mapLayerUrl, ArcGisOAuth2EndpointType.Authorize);
       if (oauthEndpoint !== undefined) {
         const oauthEndpointUrl = new URL(oauthEndpoint.getUrl());
-        return ArcGisTokenManager.getOAuth2Token(oauthEndpointUrl.origin);
+        return this._tokenManager.getClientOAuth2Token(oauthEndpointUrl.origin);
       }
     } catch { }
     return undefined;

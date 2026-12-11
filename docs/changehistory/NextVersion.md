@@ -5,6 +5,8 @@ publish: false
 
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
+  - [Frontend](#frontend)
+    - [ArcGIS token cache isolation across clients and user sessions](#arcgis-token-cache-isolation-across-clients-and-user-sessions)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -13,6 +15,16 @@ publish: false
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
+
+## Frontend
+
+### ArcGIS token cache isolation across clients and user sessions
+
+`ArcGisAccessClient` in `@itwin/map-layers-auth` now isolates cached legacy and OAuth2 bearer tokens per client instance instead of sharing process-global static caches across clients:
+
+- Legacy username/password token lookups now verify the supplied password against a per-instance salted SHA-256 verifier before returning a cached token, and invalidate the cached entry if a different password is supplied.
+- OAuth2 tokens are cached only in memory for the owning `ArcGisAccessClient` instance by default and are no longer written to an unpartitioned `sessionStorage` entry. Applications that want OAuth2 tokens to survive same-tab reloads for the active user can specify the new `@beta` `ArcGisOAuthConfig.sessionId` property to partition `sessionStorage` per user session.
+- `ArcGisAccessClient.unInitialize` and the new `@beta` `ArcGisAccessClient.clearTokens` method clear all legacy and OAuth2 tokens owned by the client, including any session-scoped browser storage entries. Call `unInitialize` or `clearTokens` when signing out or switching application accounts.
 
 ## Backend
 
