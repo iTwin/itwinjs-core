@@ -307,7 +307,7 @@ describe("MapLayerImageryProvider authorization", () => {
   });
 
   it("escapes html in tooltip text from untrusted origins", async () => {
-    fetchMock.mockResolvedValue(new Response(`<img src="x" onerror="1">`, { status: 200 }));
+    fetchMock.mockResolvedValue(new Response(`<img src="x" onerror="1">`, { status: 200, headers: { "Content-Type": "text/html" } }));
 
     const provider = createProvider();
     const strings: string[] = [];
@@ -321,8 +321,8 @@ describe("MapLayerImageryProvider authorization", () => {
     expect(template.content.textContent).toEqual(`<img src="x" onerror="1">`);
   });
 
-  it("preserves html in tooltip text from the settings origin", async () => {
-    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200 }));
+  it("preserves html in tooltip text from the settings origin when Content-Type is HTML", async () => {
+    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }));
 
     const provider = createProvider();
     const strings: string[] = [];
@@ -331,8 +331,29 @@ describe("MapLayerImageryProvider authorization", () => {
     expect(strings).toEqual(["<b>feature info</b>"]);
   });
 
+  it("escapes non-HTML tooltip responses even from the settings origin", async () => {
+    for (const contentType of ["text/plain; charset=utf-8", "application/vnd.ogc.gml", "text/xml", undefined]) {
+      const response = new Response("<feature><b>1 & 2</b></feature>", { status: 200 });
+      if (contentType !== undefined)
+        response.headers.set("Content-Type", contentType);
+      else
+        response.headers.delete("Content-Type");
+      fetchMock.mockResolvedValueOnce(response);
+
+      const provider = createProvider();
+      const strings: string[] = [];
+      await provider.testToolTipFromUrl(strings, sameOriginUrl);
+
+      expect(strings).toHaveLength(1);
+      const template = document.createElement("template");
+      template.innerHTML = strings[0];
+      expect(template.content.querySelector("feature, b")).toBeNull();
+      expect(template.content.textContent).toEqual("<feature><b>1 & 2</b></feature>");
+    }
+  });
+
   it("escapes html in tooltip text redirected from the settings origin to an untrusted origin", async () => {
-    fetchMock.mockResolvedValue(redirectedTo(new Response("<b>feature info</b>", { status: 200 }), "https://evil.example.net/wms"));
+    fetchMock.mockResolvedValue(redirectedTo(new Response("<b>feature info</b>", { status: 200, headers: { "Content-Type": "text/html" } }), "https://evil.example.net/wms"));
 
     const provider = createProvider();
     const strings: string[] = [];
@@ -347,7 +368,7 @@ describe("MapLayerImageryProvider authorization", () => {
 
   it("preserves html in tooltip text when restriction is disabled (legacy default)", async () => {
     IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = false;
-    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200 }));
+    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200, headers: { "Content-Type": "application/xhtml+xml" } }));
 
     const provider = createProvider();
     const strings: string[] = [];

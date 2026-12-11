@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Escape non-HTML map-layer tooltip responses and exclude external media/resource attributes and form controls from sanitized tooltips.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}

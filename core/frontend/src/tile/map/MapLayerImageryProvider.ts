@@ -23,13 +23,20 @@ const earthRadius = 6378137;
 const doDebugToolTips = false;
 const loggerCategory = "MapLayerImageryProvider";
 
-/** Escapes HTML metacharacters so the text renders literally when assigned to `innerHTML`.
- * Use for any server- or user-supplied string that ends up in the map tooltip, which is rendered
- * as HTML by [[MapLayerTileTreeReference.getToolTip]].
+/** Escapes HTML metacharacters so the text renders literally when passed through tooltip HTML sanitization.
+ * Use for server- or user-supplied text that should display as literal text rather than formatted markup in
+ * [[MapTileTreeReference.getToolTip]].
  * @internal
  */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function isHtmlContentType(contentType: string | null): boolean {
+  if (null === contentType)
+    return false;
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "text/html" || mediaType === "application/xhtml+xml";
 }
 
 /** Returns the origin (scheme + host + port) of the given URL, or undefined if it cannot be parsed or does
@@ -697,9 +704,9 @@ export abstract class MapLayerImageryProvider {
     try {
       let text = await response.text();
       if (text) {
-        // Use the final response URL so redirects to origins disallowed by the credential policy
-        // are displayed as literal text. The renderer sanitizes any markup that remains.
-        if (!this.isCredentialsSharingAllowed(response.url || url))
+        // Non-HTML responses (e.g. text/plain or XML/GML) and responses redirected to origins disallowed by
+        // the credential policy are escaped as literal text; MapTileTreeReference.getToolTip sanitizes any remaining HTML.
+        if (!isHtmlContentType(response.headers.get("Content-Type")) || !this.isCredentialsSharingAllowed(response.url || url))
           text = escapeHtml(text);
         strings.push(text);
       }
