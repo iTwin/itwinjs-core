@@ -33,6 +33,7 @@ export interface DtaBooleanConfiguration {
   devTools?: boolean; // default true
   cacheTileMetadata?: boolean; // default false
   ignoreCache?: boolean; // default is undefined, set to true to delete a cached version of a remote imodel before opening it.
+  frontendTilesFromMeshExport?: boolean; // if true, @itwin/frontend-tiles queries the mesh export service (at urlPrefix) for the tileset of each iModel, unless frontendTilesUrlTemplate is set.
   noElectronAuth?: boolean; // if true, don't initialize auth client. It currently has a bug that produces an exception on every attempt to obtain access token, i.e., every RPC call.
   noImdlWorker?: boolean; // if true, parse iMdl content on main thread instead of web worker (easier to debug).
   googleMapsUi?: boolean; // if set, a Google Maps toolbar icon will be displayed in the UI
@@ -279,6 +280,7 @@ export const getConfig = (): DtaConfiguration => {
   }
 
   configuration.ignoreCache = undefined !== process.env.IMJS_IGNORE_CACHE;
+  configuration.frontendTilesFromMeshExport = undefined !== process.env.IMJS_FRONTEND_TILES_FROM_MESH_EXPORT;
 
   return configuration;
 };

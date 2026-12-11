@@ -9,12 +9,13 @@ import {
   IModelApp, IModelConnection, RenderSystem, ScreenViewport, TileAdmin,
   ViewManager,
 } from "@itwin/core-frontend";
-import { initializeFrontendTiles } from "@itwin/frontend-tiles";
+import { initializeFrontendTiles, obtainMeshExportTilesetUrl } from "@itwin/frontend-tiles";
 import { WebGLExtensionName } from "@itwin/webgl-compatibility";
 import { DtaBooleanConfiguration, DtaConfiguration, DtaNumberConfiguration, DtaStringConfiguration, getConfig } from "../common/DtaConfiguration";
 import { DtaRpcInterface } from "../common/DtaRpcInterface";
 import { DisplayTestApp } from "./App";
 import { MobileMessenger } from "./FileOpen";
+import { getMeshExportId, obtainRegisteredTilesetUrl } from "./MeshExportOverrides";
 import { openIModel, OpenIModelProps } from "./openIModel";
 import { signIn } from "./signIn";
 import { Surface } from "./Surface";
@@ -280,6 +281,27 @@ const dtaFrontendMain = async () => {
       attachCesiumTilesetsOnViewOpen(computeSpatialTilesetBaseUrl);
     else
       initializeFrontendTiles({ enableEdges: true, computeSpatialTilesetBaseUrl });
+  } else if (configuration.frontendTilesFromMeshExport) {
+    // The default lookup of @itwin/frontend-tiles always queries production; honor IMJS_URL_PREFIX (e.g. "qa-") instead.
+    initializeFrontendTiles({
+      enableEdges: true,
+      computeSpatialTilesetBaseUrl: async (iModel: IModelConnection) => {
+        // An export id given when opening the checkpoint takes precedence over the lookup.
+        const exportId = iModel.iModelId ? getMeshExportId(iModel.iModelId) : undefined;
+        if (exportId)
+          return obtainRegisteredTilesetUrl(iModel, exportId, await IModelApp.getAccessToken(), configuration.urlPrefix);
+
+        const url = await obtainMeshExportTilesetUrl({
+          iTwinId: iModel.iTwinId,
+          iModelId: iModel.iModelId,
+          changesetId: iModel.changeset.id,
+          accessToken: await IModelApp.getAccessToken(),
+          urlPrefix: configuration.urlPrefix,
+        });
+        await DtaRpcInterface.getClient().logInfo(url ? `Frontend tiles for iModel ${iModel.iModelId} loaded from ${url}` : `No mesh export tileset found for iModel ${iModel.iModelId}`);
+        return url;
+      },
+    });
   }
 
   const uiReady = displayUi(); // Get the browser started loading our html page and the svgs that it references but DON'T WAIT

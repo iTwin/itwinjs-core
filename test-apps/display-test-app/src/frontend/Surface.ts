@@ -15,12 +15,15 @@ import { TileLoadIndicator } from "./TileLoadIndicator";
 import { createToolButton, ToolBar } from "./ToolBar";
 import { Viewer, ViewerProps } from "./Viewer";
 import { Dock, NamedWindow, NamedWindowProps, Window, WindowProps } from "./Window";
-import { openIModel, OpenIModelProps } from "./openIModel";
+import { openIModel, OpenIModelProps, queryITwinId, resolveChangesetId } from "./openIModel";
 import { setTitle } from "./Title";
 import { openAnalysisStyleExample } from "./AnalysisStyleExample";
 import { openDecorationGeometryExample } from "./DecorationGeometryExample";
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { openEmptyExample } from "./EmptyExample";
+import { DtaRpcInterface } from "../common/DtaRpcInterface";
+import { getConfigurationBoolean, getConfigurationString } from "./DisplayTestApp";
+import { setMeshExportId, validateMeshExport } from "./MeshExportOverrides";
 
 // cspell:ignore textbox topdiv
 
@@ -202,14 +205,16 @@ export class Surface {
     await this.openIModel({ fileName, writable: this.openReadWrite });
   }
 
-  private async openIModel(props: OpenIModelProps): Promise<void> {
+  private async openIModel(props: OpenIModelProps): Promise<Viewer | undefined> {
     try {
       const iModel = await openIModel(props);
       setTitle(iModel);
       const viewer = await this.createViewer({ iModel, configuration: this.configuration });
       viewer.dock(Dock.Full);
+      return viewer;
     } catch (err: any) {
       alert(`Error opening iModel: ${err.toString()}`);
+      return undefined;
     }
   }
 
@@ -224,6 +229,31 @@ export class Surface {
   public async openFile(filename?: string): Promise<void> {
     const viewer = this.firstViewer;
     return undefined !== viewer ? viewer.openFile(filename) : this.openFileIModel(filename);
+  }
+
+  /** Opens the V2 checkpoint of an iModel of the hub in a new viewer, replacing the open viewers.
+   * `changeset` is a changeset id or index (default: the latest).
+   * If `exportId` is specified (and the mesh export frontend tiles are enabled), the tiles of that mesh export are used instead of the most recent export of the iModel.
+   * Nothing is opened if that export was not produced from the iModel at the changeset to open.
+   */
+  public async openCheckpoint(iModelId: string, changeset?: string, exportId?: string): Promise<void> {
+    try {
+      const iTwinId = await queryITwinId(iModelId);
+      const changesetId = await resolveChangesetId(iModelId, changeset);
+      if (exportId) {
+        if (getConfigurationBoolean("frontendTilesFromMeshExport"))
+          await validateMeshExport(iModelId, changesetId, exportId, await IModelApp.getAccessToken(), getConfigurationString("urlPrefix"));
+        else
+          await DtaRpcInterface.getClient().logInfo(`WARNING: export id ${exportId} is ignored because IMJS_FRONTEND_TILES_FROM_MESH_EXPORT is not set`);
+      }
+
+      this.closeAllViewers();
+      setMeshExportId(iModelId, exportId);
+
+      await this.openIModel({ iModelId, iTwinId, changesetId, checkpoint: true, writable: false });
+    } catch (err: any) {
+      alert(`Error opening checkpoint: ${err.toString()}`);
+    }
   }
 
   private getKeyboardShortcutHandler(e: KeyboardEvent): (() => void) | undefined {
@@ -639,6 +669,37 @@ export class OpenIModelTool extends Tool {
 
   public override async parseAndRun(...args: string[]): Promise<boolean> {
     return this.run(args[0]);
+  }
+}
+
+const guidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Splits the optional arguments of the checkpoint tools: a guid is a mesh export id, anything else is a changeset id. */
+function parseCheckpointArgs(args: string[]): { changesetId?: string, exportId?: string } {
+  const result: { changesetId?: string, exportId?: string } = {};
+  for (const arg of args) {
+    if (guidRegex.test(arg))
+      result.exportId = arg;
+    else
+      result.changesetId = arg;
+  }
+
+  return result;
+}
+
+export class OpenCheckpointTool extends Tool {
+  public static override toolId = "OpenCheckpoint";
+  public static override get minArgs() { return 1; }
+  public static override get maxArgs() { return 3; }
+
+  public override async run(iModelId: string, changesetId?: string, exportId?: string): Promise<boolean> {
+    await Surface.instance.openCheckpoint(iModelId, changesetId, exportId);
+    return true;
+  }
+
+  public override async parseAndRun(...args: string[]): Promise<boolean> {
+    const { changesetId, exportId } = parseCheckpointArgs(args.slice(1));
+    return this.run(args[0], changesetId, exportId);
   }
 }
 
