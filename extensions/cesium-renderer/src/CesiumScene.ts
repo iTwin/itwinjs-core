@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Cartographic, EcefLocation, ViewDefinition3dProps } from "@itwin/core-common";
+import { Cartographic, EcefLocation } from "@itwin/core-common";
 import { CoordSystem, IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
 import { XAndY } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, IntersectionTests, OrthographicFrustum, PerspectiveFrustum, Ray } from "@cesium/core";
