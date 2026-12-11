@@ -48,6 +48,11 @@ export class GraphicBranch implements Disposable /* , RenderMemory.Consumer */ {
   public realityModelRange?: Range3d;
   /** Optional symbology overrides to be applied to all graphics in this branch */
   public symbologyOverrides?: FeatureSymbology.Overrides;
+  /** The iModel reference whose symbology overrides the renderer applies to all graphics in this branch, looked up when the branch is drawn.
+   * Ignored if [[symbologyOverrides]] is defined.
+   * @internal
+   */
+  public symbologyOverridesSource?: IModelDisplayReference;
   /** Optional animation branch Id that incorporates the model Id and, for element timelines, the batch Id.
    * @internal
    */
