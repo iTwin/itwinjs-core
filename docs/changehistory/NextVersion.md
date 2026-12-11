@@ -5,6 +5,8 @@ publish: false
 
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
+  - [Frontend](#frontend)
+    - [Map layer custom query parameter origin scoping](#map-layer-custom-query-parameter-origin-scoping)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -13,6 +15,20 @@ publish: false
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
+
+## Frontend
+
+### Map layer custom query parameter origin scoping
+
+Custom query parameters configured on a map layer ([ImageMapLayerSettings.queryParams]($common) and the deprecated `unsavedQueryParams`) are now appended only when the request URL uses `http:` or `https:` and shares the configured map layer URL's origin, or when the destination origin is explicitly listed in [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend).
+
+Previously, metadata-advertised cross-origin URLs — such as WMTS `ResourceURL` templates, OGC API Features `collections` links, or cross-origin ArcGIS service sub-URLs — received the layer's custom query parameters automatically, which could disclose API keys or tokens embedded in `queryParams` to untrusted hosts.
+
+If a legitimate deployment serves tiles or collections from a separate CDN or federated host that requires the layer's custom query parameters, add that origin to [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend):
+
+```ts
+IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://tiles-cdn.example.com"];
+```
 
 ## Backend
 

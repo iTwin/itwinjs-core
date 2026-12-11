@@ -234,11 +234,16 @@ export class WmtsMapLayerImageryProvider extends MapLayerImageryProvider {
       tileMatrix = matrixSetAndLimits.tileMatrixSet.tileMatrix[zoomLevel].identifier;
 
     if (this._resourceUrlTemplate) {
-      const tmpUrl = this._resourceUrlTemplate
+      let tmpUrl = this._resourceUrlTemplate
       .replace(tileMatrixSetToken, matrixSetAndLimits?.tileMatrixSet.identifier??"")
       .replace(tileMatrixToken, tileMatrix??zoomLevel.toString())
       .replace(tileColToken, column.toString())
       .replace(tileRowToken, row.toString());
+      try {
+        tmpUrl = new URL(tmpUrl, this._settings.url).toString();
+      } catch {
+        return "";
+      }
       return this.appendCustomParams(tmpUrl);
     }
 
