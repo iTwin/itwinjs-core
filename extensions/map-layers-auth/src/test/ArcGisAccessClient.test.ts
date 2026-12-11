@@ -200,8 +200,8 @@ describe("ArcGisUtilities tests", () => {
       };
     };
 
-    const buildOAuthCallbackLocation = (token: string, endpointOrigin: string, userName = "alice", expiresInSeconds = 3600): Location => {
-      const state = JSON.stringify({ endpointOrigin, customData: { source: "test" } });
+    const buildOAuthCallbackLocationFromLoginUrl = (loginUrl: string, token: string, userName = "alice", expiresInSeconds = 3600): Location => {
+      const state = new URL(loginUrl).searchParams.get("state") ?? "";
       const hash = `#access_token=${encodeURIComponent(token)}&expires_in=${expiresInSeconds}&username=${encodeURIComponent(userName)}&ssl=true&persist=false&state=${encodeURIComponent(state)}`;
       return { hash } as unknown as Location;
     };
@@ -348,10 +348,10 @@ describe("ArcGisUtilities tests", () => {
       }
     });
 
-    it("keeps OAuth2 tokens strictly per-instance in memory by default and clears them on unInitialize", async () => {
+    it("keeps OAuth2 tokens strictly per-instance in memory, binds OAuth state nonces across account switches, and clears on sign-out", async () => {
       const sessionStorage = createMemoryStorage();
       const localStorage = createMemoryStorage();
-      // Pre-seed legacy unpartitioned key to verify new clients never inherit it
+      // Pre-seed legacy unpartitioned keys to verify clients purge and never inherit them
       sessionStorage.setItem("arcGisOAuth", JSON.stringify({
         "https://www.arcgis.com": {
           token: "LEGACY_UNSCOPED_TOKEN",
@@ -360,6 +360,7 @@ describe("ArcGisUtilities tests", () => {
           userName: "legacy",
         },
       }));
+      localStorage.setItem("arcGisOAuth", "{\"https://www.arcgis.com\":{\"token\":\"LEGACY_LOCAL\"}}");
 
       const mapLayerUrl = new URL("https://services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer");
       const aliceClient = new ArcGisAccessClient();
@@ -372,27 +373,48 @@ describe("ArcGisUtilities tests", () => {
           clientIds: { arcgisOnlineClientId: "app_online_client" },
         });
 
-        // Legacy unpartitioned storage entry is purged on initialize and never inherited
+        // Legacy unpartitioned storage entries are purged on initialize and never inherited
         expect(sessionStorage.getItem("arcGisOAuth")).to.be.null;
+        expect(localStorage.getItem("arcGisOAuth")).to.be.null;
         expect(await aliceClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
+
+        const aliceEndpoint = await aliceClient.getTokenServiceEndPoint(mapLayerUrl.toString());
+        expect(aliceEndpoint).to.not.be.undefined;
+        const aliceLoginUrl = aliceEndpoint!.getLoginUrl({ source: "alice-popup" })!;
 
         // Complete OAuth callback for Alice
         const aliceCallback = (globalThis as any).arcGisOAuth2Callback as (loc?: Location) => void;
         expect(aliceCallback).to.be.a("function");
-        aliceCallback(buildOAuthCallbackLocation("ALICE_VALID_OAUTH_MAP_TOKEN", "https://www.arcgis.com", "alice"));
+        aliceCallback(buildOAuthCallbackLocationFromLoginUrl(aliceLoginUrl, "ALICE_VALID_OAUTH_MAP_TOKEN", "alice"));
 
         const aliceOAuth = await aliceClient.getAccessToken({ mapLayerUrl });
         expect(aliceOAuth?.token).to.equal("ALICE_VALID_OAUTH_MAP_TOKEN");
 
-        // Default mode does not persist Alice's OAuth token to sessionStorage or localStorage
+        // OAuth tokens are never written to sessionStorage or localStorage
         expect(sessionStorage.store.size).to.equal(0);
         expect(localStorage.store.size).to.equal(0);
 
-        // Even before aliceClient.unInitialize(), a new Bob client does not inherit Alice's token
+        // Bob initializes on the global callback slot; a delayed popup from Alice's earlier login URL
+        // calling window.opener.arcGisOAuth2Callback must be rejected by Bob's state nonce check!
         bobClient.initialize({
           redirectUri: "https://test.com/oauth-redirect",
           clientIds: { arcgisOnlineClientId: "app_online_client" },
         });
+        expect(await bobClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
+
+        (globalThis as any).arcGisOAuth2Callback(buildOAuthCallbackLocationFromLoginUrl(aliceLoginUrl, "DELAYED_ALICE_POPUP_TOKEN", "alice"));
+        expect(await bobClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
+
+        // Bob's own login URL with Bob's session nonce succeeds only for Bob
+        const bobEndpoint = await bobClient.getTokenServiceEndPoint(mapLayerUrl.toString());
+        const bobLoginUrl = bobEndpoint!.getLoginUrl({ source: "bob-popup" })!;
+        (globalThis as any).arcGisOAuth2Callback(buildOAuthCallbackLocationFromLoginUrl(bobLoginUrl, "BOB_VALID_OAUTH_TOKEN", "bob"));
+        expect((await bobClient.getAccessToken({ mapLayerUrl }))?.token).to.equal("BOB_VALID_OAUTH_TOKEN");
+
+        // clearTokens() rotates Bob's nonce so a second replay/late popup from bobLoginUrl is also rejected
+        bobClient.clearTokens();
+        expect(await bobClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
+        (globalThis as any).arcGisOAuth2Callback(buildOAuthCallbackLocationFromLoginUrl(bobLoginUrl, "STALE_BOB_REPLAY_TOKEN", "bob"));
         expect(await bobClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
 
         // Calling unInitialize on Alice clears her tokens, legacy storage, and ignores stale callback invocations
@@ -401,9 +423,8 @@ describe("ArcGisUtilities tests", () => {
         expect(await aliceClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
         expect(sessionStorage.getItem("arcGisOAuth")).to.be.null;
 
-        aliceCallback(buildOAuthCallbackLocation("LATE_STALE_CALLBACK_TOKEN", "https://www.arcgis.com", "alice"));
+        aliceCallback(buildOAuthCallbackLocationFromLoginUrl(aliceLoginUrl, "LATE_STALE_CALLBACK_TOKEN", "alice"));
         expect(await aliceClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
-        expect(await bobClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
       } finally {
         aliceClient.unInitialize();
         bobClient.unInitialize();
@@ -412,67 +433,47 @@ describe("ArcGisUtilities tests", () => {
       }
     });
 
-    it("supports opt-in sessionId storage reload, isolates A->B and B->A account switches, and clears on sign-out", async () => {
-      const sessionStorage = createMemoryStorage();
-      const localStorage = createMemoryStorage();
-      const mapLayerUrl = new URL("https://services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer");
+    it("discards in-flight legacy token generation if clearTokens or unInitialize runs before completion", async () => {
+      const serviceInfoUrl = "https://gis.example.test/arcgis/rest/info?f=json";
+      const tokenServiceUrl = "https://gis.example.test/portal/sharing/rest/generateToken";
+      const mapLayerUrl = new URL("https://gis.example.test/arcgis/rest/services/Protected/MapServer");
 
-      const aliceClient = new ArcGisAccessClient();
-      const aliceReloadedClient = new ArcGisAccessClient();
-      const bobClient = new ArcGisAccessClient();
-      const aliceAfterSignOutClient = new ArcGisAccessClient();
+      let resolvePost!: (response: unknown) => void;
+      const postGate = new Promise((resolve) => {
+        resolvePost = resolve;
+      });
 
+      fetchMock.restore();
+      fetchMock.get(serviceInfoUrl, { authInfo: { isTokenBasedSecurity: true, tokenServicesUrl: tokenServiceUrl } });
+      fetchMock.get("https://gis.example.test/arcgis/rest/info?f=pjson", { authInfo: { isTokenBasedSecurity: true, tokenServicesUrl: tokenServiceUrl } });
+      fetchMock.get("https://gis.example.test/portal/sharing/rest/oauth2/authorize", 404);
+      fetchMock.post(tokenServiceUrl, async () => postGate);
+
+      const client = new ArcGisAccessClient();
       try {
-        (globalThis as any).window = { sessionStorage, localStorage };
-
-        aliceClient.initialize({
-          redirectUri: "https://test.com/oauth-redirect",
-          sessionId: "account-alice",
-          clientIds: { arcgisOnlineClientId: "app_online_client" },
+        (globalThis as any).location = { origin: "https://app.example.test" };
+        const inFlightTokenPromise = client.getAccessToken({
+          mapLayerUrl,
+          userName: "alice",
+          password: "alice-password",
         });
-        (globalThis as any).arcGisOAuth2Callback(buildOAuthCallbackLocation("ALICE_SESSION_OAUTH_TOKEN", "https://www.arcgis.com", "alice"));
-        expect((await aliceClient.getAccessToken({ mapLayerUrl }))?.token).to.equal("ALICE_SESSION_OAUTH_TOKEN");
-        expect(sessionStorage.getItem("arcGisOAuth:account-alice")).to.include("ALICE_SESSION_OAUTH_TOKEN");
 
-        // Simulated tab reload for the same user session reloads Alice's unexpired token
-        aliceReloadedClient.initialize({
-          redirectUri: "https://test.com/oauth-redirect",
-          sessionId: "account-alice",
-          clientIds: { arcgisOnlineClientId: "app_online_client" },
+        // Wait a microtask tick so generate() reaches the in-flight POST, then sign out
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        client.clearTokens();
+
+        resolvePost({
+          token: "LATE_IN_FLIGHT_ALICE_TOKEN",
+          expires: Date.now() + 3600 * 1000,
+          ssl: true,
         });
-        expect((await aliceReloadedClient.getAccessToken({ mapLayerUrl }))?.token).to.equal("ALICE_SESSION_OAUTH_TOKEN");
 
-        // Account switch A -> B does not expose Alice's token to Bob
-        bobClient.initialize({
-          redirectUri: "https://test.com/oauth-redirect",
-          sessionId: "account-bob",
-          clientIds: { arcgisOnlineClientId: "app_online_client" },
-        });
-        expect(await bobClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
-
-        // Bob completes his own OAuth login; B -> A remains strictly partitioned
-        (globalThis as any).arcGisOAuth2Callback(buildOAuthCallbackLocation("BOB_SESSION_OAUTH_TOKEN", "https://www.arcgis.com", "bob"));
-        expect((await bobClient.getAccessToken({ mapLayerUrl }))?.token).to.equal("BOB_SESSION_OAUTH_TOKEN");
-        expect((await aliceReloadedClient.getAccessToken({ mapLayerUrl }))?.token).to.equal("ALICE_SESSION_OAUTH_TOKEN");
-
-        // Sign-out without process restart clears Alice's memory and sessionStorage without affecting Bob
-        aliceReloadedClient.unInitialize();
-        expect(sessionStorage.getItem("arcGisOAuth:account-alice")).to.be.null;
-        expect((await bobClient.getAccessToken({ mapLayerUrl }))?.token).to.equal("BOB_SESSION_OAUTH_TOKEN");
-
-        aliceAfterSignOutClient.initialize({
-          redirectUri: "https://test.com/oauth-redirect",
-          sessionId: "account-alice",
-          clientIds: { arcgisOnlineClientId: "app_online_client" },
-        });
-        expect(await aliceAfterSignOutClient.getAccessToken({ mapLayerUrl })).to.be.undefined;
+        const resolvedToken = await inFlightTokenPromise;
+        expect(resolvedToken).to.be.undefined;
+        expect(((client as any)._tokenManager._cache as Map<string, unknown>).size).to.equal(0);
       } finally {
-        aliceClient.unInitialize();
-        aliceReloadedClient.unInitialize();
-        bobClient.unInitialize();
-        aliceAfterSignOutClient.unInitialize();
-        delete (globalThis as any).window;
-        delete (globalThis as any).arcGisOAuth2Callback;
+        client.unInitialize();
+        delete (globalThis as any).location;
       }
     });
   });

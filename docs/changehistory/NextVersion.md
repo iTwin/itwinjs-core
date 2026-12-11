@@ -23,8 +23,8 @@ publish: false
 `ArcGisAccessClient` in `@itwin/map-layers-auth` now isolates cached legacy and OAuth2 bearer tokens per client instance instead of sharing process-global static caches across clients:
 
 - Legacy username/password token lookups now verify the supplied password against a per-instance salted SHA-256 verifier before returning a cached token, and invalidate the cached entry if a different password is supplied.
-- OAuth2 tokens are cached only in memory for the owning `ArcGisAccessClient` instance by default and are no longer written to an unpartitioned `sessionStorage` entry. Applications that want OAuth2 tokens to survive same-tab reloads for the active user can specify the new `@beta` `ArcGisOAuthConfig.sessionId` property to partition `sessionStorage` per user session.
-- `ArcGisAccessClient.unInitialize` and the new `@beta` `ArcGisAccessClient.clearTokens` method clear all legacy and OAuth2 tokens owned by the client, including any session-scoped browser storage entries. Call `unInitialize` or `clearTokens` when signing out or switching application accounts.
+- OAuth2 tokens are now cached strictly in memory for the owning `ArcGisAccessClient` instance (never persisted to `sessionStorage` or `localStorage`), and OAuth2 redirect `state` values are bound to a per-initialization session nonce so delayed popups from an earlier session are ignored.
+- `ArcGisAccessClient.initialize`, `ArcGisAccessClient.unInitialize`, and the new `@beta` `ArcGisAccessClient.clearTokens` method clear all legacy and OAuth2 tokens owned by the client (including in-flight token requests) and purge any legacy `"arcGisOAuth"` browser storage entries. Call `unInitialize` or `clearTokens` when signing out or switching application accounts.
 
 ## Backend
 

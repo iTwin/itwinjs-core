@@ -9,11 +9,6 @@
 import { MapLayerAccessToken } from "@itwin/core-frontend";
 import { ArcGisGenerateTokenOptions, ArcGisOAuth2Token, ArcGisToken, ArcGisTokenGenerator } from "./ArcGisTokenGenerator.js";
 
-/** @internal */
-interface ArcGisTokenProps {
-  [hostname: string]: ArcGisOAuth2Token;
-}
-
 interface CachedLegacyTokenEntry {
   token: ArcGisToken;
   passwordVerifier: string;
@@ -28,11 +23,10 @@ export class ArcGisTokenManager {
   private _cache = new Map<string, CachedLegacyTokenEntry>();
   private _oauth2Cache: Map<string, ArcGisOAuth2Token> | undefined;
   private _generator: ArcGisTokenGenerator | undefined;
-  private _sessionId: string | undefined;
   private _passwordSalt: Uint8Array = ArcGisTokenManager.createPasswordSalt();
+  private _cacheGeneration = 0;
 
-  public constructor(sessionId?: string) {
-    this.setSessionId(sessionId);
+  public constructor() {
   }
 
   private static createPasswordSalt(): Uint8Array {
@@ -65,29 +59,17 @@ export class ArcGisTokenManager {
     return diff === 0;
   }
 
-  public setSessionId(sessionId: string | undefined): void {
-    const normalized = sessionId?.trim();
-    const nextSessionId = normalized && normalized.length > 0 ? normalized : undefined;
-    if (this._sessionId !== nextSessionId) {
-      this._oauth2Cache = undefined;
-      this._sessionId = nextSessionId;
-    }
-  }
-
-  private getSessionStorageKey(): string | undefined {
-    if (this._sessionId === undefined) {
-      return undefined;
-    }
-    return `${ArcGisTokenManager._browserStorageKey}:${encodeURIComponent(this._sessionId)}`;
-  }
-
   public async getClientToken(arcGisRestServiceUrl: string, userName: string, password: string, options: ArcGisGenerateTokenOptions): Promise<ArcGisToken | undefined> {
     if (!this._generator) {
       this._generator = new ArcGisTokenGenerator();
     }
 
+    const generation = this._cacheGeneration;
     const tokenCacheKey = `${encodeURIComponent(userName)}@${arcGisRestServiceUrl}`;
     const passwordVerifier = await this.computePasswordVerifier(arcGisRestServiceUrl, userName, password);
+    if (this._cacheGeneration !== generation) {
+      return undefined;
+    }
 
     // Check in the client-scoped cache and verify the supplied password matches the entry that minted it
     const cachedEntry = this._cache.get(tokenCacheKey);
@@ -103,6 +85,9 @@ export class ArcGisTokenManager {
 
     // Nothing valid in cache, generate a new token
     const newToken = await this._generator.generate(arcGisRestServiceUrl, userName, password, options);
+    if (this._cacheGeneration !== generation) {
+      return undefined;
+    }
     if (newToken?.token) {
       const token = newToken as ArcGisToken;
       this._cache.set(tokenCacheKey, { token, passwordVerifier });
@@ -125,7 +110,6 @@ export class ArcGisTokenManager {
   public getClientOAuth2Token(key: string): ArcGisOAuth2Token | undefined {
     if (this._oauth2Cache === undefined) {
       this._oauth2Cache = new Map<string, ArcGisOAuth2Token>();
-      this.loadClientFromBrowserStorage();
     }
 
     const cachedToken = this._oauth2Cache.get(key);
@@ -133,7 +117,6 @@ export class ArcGisTokenManager {
     // If cached token has expired (or about to expire), invalidate and don't return it.
     if (cachedToken !== undefined && (cachedToken.expiresAt - Date.now() < ArcGisTokenManager.tokenExpiryThreshold)) {
       this._oauth2Cache.delete(key);
-      this.saveClientToBrowserStorage();
       return undefined;
     }
 
@@ -141,17 +124,10 @@ export class ArcGisTokenManager {
   }
 
   public invalidateClientOAuth2Token(token: MapLayerAccessToken): boolean {
-    if (this._oauth2Cache === undefined && this._sessionId !== undefined) {
-      this._oauth2Cache = new Map<string, ArcGisOAuth2Token>();
-      this.loadClientFromBrowserStorage();
-    }
-
     if (this._oauth2Cache) {
       for (const [key, value] of this._oauth2Cache) {
         if (value.token === token.token) {
-          const deleted = this._oauth2Cache.delete(key);
-          this.saveClientToBrowserStorage();
-          return deleted;
+          return this._oauth2Cache.delete(key);
         }
       }
     }
@@ -162,63 +138,17 @@ export class ArcGisTokenManager {
   public setClientOAuth2Token(key: string, token: ArcGisOAuth2Token): void {
     if (this._oauth2Cache === undefined) {
       this._oauth2Cache = new Map<string, ArcGisOAuth2Token>();
-      this.loadClientFromBrowserStorage();
     }
     this._oauth2Cache.set(key, token);
-    this.saveClientToBrowserStorage();
   }
 
   public clearAll(): void {
+    this._cacheGeneration++;
     this._cache.clear();
     this._passwordSalt = ArcGisTokenManager.createPasswordSalt();
     this._oauth2Cache?.clear();
     this._oauth2Cache = undefined;
     this.clearClientBrowserStorage();
-  }
-
-  private loadClientFromBrowserStorage(): void {
-    const storageKey = this.getSessionStorageKey();
-    if (this._oauth2Cache === undefined || storageKey === undefined || typeof window === "undefined") {
-      return;
-    }
-
-    try {
-      const json = window.sessionStorage?.getItem(storageKey) ?? undefined;
-      if (json) {
-        const tokens: ArcGisTokenProps | undefined = JSON.parse(json);
-        if (tokens && typeof tokens === "object") {
-          for (const [key, value] of Object.entries(tokens)) {
-            if (value && typeof value.token === "string" && typeof value.expiresAt === "number" && (value.expiresAt - Date.now() >= ArcGisTokenManager.tokenExpiryThreshold)) {
-              this._oauth2Cache.set(key, value);
-            }
-          }
-        }
-      }
-    } catch {
-      // Ignore malformed browser storage data
-    }
-  }
-
-  private saveClientToBrowserStorage(): void {
-    const storageKey = this.getSessionStorageKey();
-    if (this._oauth2Cache === undefined || storageKey === undefined || typeof window === "undefined") {
-      return;
-    }
-
-    try {
-      if (this._oauth2Cache.size === 0) {
-        window.sessionStorage?.removeItem(storageKey);
-        return;
-      }
-
-      const sessionTokens: ArcGisTokenProps = {};
-      this._oauth2Cache.forEach((value: ArcGisOAuth2Token, key: string) => {
-        sessionTokens[key] = value;
-      });
-      window.sessionStorage?.setItem(storageKey, JSON.stringify(sessionTokens));
-    } catch {
-      // Ignore storage quota or availability errors
-    }
   }
 
   private clearClientBrowserStorage(): void {
@@ -227,11 +157,6 @@ export class ArcGisTokenManager {
     }
 
     try {
-      const storageKey = this.getSessionStorageKey();
-      if (storageKey !== undefined) {
-        window.sessionStorage?.removeItem(storageKey);
-        window.localStorage?.removeItem(storageKey);
-      }
       window.sessionStorage?.removeItem(ArcGisTokenManager._browserStorageKey);
       window.localStorage?.removeItem(ArcGisTokenManager._browserStorageKey);
     } catch {
@@ -260,11 +185,11 @@ export class ArcGisTokenManager {
   }
 
   public static loadFromBrowserStorage() {
-    ArcGisTokenManager._defaultInstance.loadClientFromBrowserStorage();
+    // OAuth2 tokens are retained strictly in memory; browser storage persistence is intentionally disabled.
   }
 
   public static saveToBrowserStorage() {
-    ArcGisTokenManager._defaultInstance.saveClientToBrowserStorage();
+    // OAuth2 tokens are retained strictly in memory; browser storage persistence is intentionally disabled.
   }
 
 }

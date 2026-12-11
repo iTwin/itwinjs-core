@@ -39,8 +39,6 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     // (undocumented)
     removeEnterpriseClientId(clientId: ArcGisEnterpriseClientId): void;
     // (undocumented)
-    get sessionId(): string | undefined;
-    // (undocumented)
     setEnterpriseClientId(serviceBaseUrl: string, clientId: string): void;
     // (undocumented)
     unInitialize(): void;
@@ -70,7 +68,7 @@ export interface ArcGisGenerateTokenOptions {
 
 // @internal (undocumented)
 export class ArcGisOAuth2Endpoint implements MapLayerTokenEndpoint {
-    constructor(url: string, loginUrl: string, isArcgisOnline: boolean);
+    constructor(url: string, loginUrl: string, isArcgisOnline: boolean, sessionNonce?: string);
     getLoginUrl(stateData?: any): string;
     // (undocumented)
     getUrl(): string;
@@ -112,7 +110,6 @@ export interface ArcGisOAuthConfig {
     clientIds: ArcGisOAuthClientIds;
     // (undocumented)
     redirectUri: string;
-    sessionId?: string;
     // (undocumented)
     tokenExpiration?: number;
 }
@@ -153,7 +150,7 @@ export class ArcGisTokenGenerator {
 
 // @internal (undocumented)
 export class ArcGisTokenManager {
-    constructor(sessionId?: string);
+    constructor();
     // (undocumented)
     clearAll(): void;
     // (undocumented)
@@ -180,8 +177,6 @@ export class ArcGisTokenManager {
     setClientOAuth2Token(key: string, token: ArcGisOAuth2Token): void;
     // (undocumented)
     static setOAuth2Token(key: string, token: ArcGisOAuth2Token): void;
-    // (undocumented)
-    setSessionId(sessionId: string | undefined): void;
 }
 
 // @internal (undocumented)
