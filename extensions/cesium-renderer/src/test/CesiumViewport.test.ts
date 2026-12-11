@@ -243,6 +243,21 @@ describe("The globe", () => {
     return getCesiumSceneForCanvas(vp.canvas)!.cesiumScene.globe;
   }
 
+  it("is drawn only while the view's background map is turned on", () => {
+    const globe = openViewport({});
+    expect(vp.viewFlags.backgroundMap).toBe(false);
+    vp.renderFrame();
+    expect(globe.show).toBe(false);
+
+    vp.viewFlags = vp.viewFlags.with("backgroundMap", true);
+    vp.renderFrame();
+    expect(globe.show).toBe(true);
+
+    vp.viewFlags = vp.viewFlags.with("backgroundMap", false);
+    vp.renderFrame();
+    expect(globe.show).toBe(false);
+  });
+
   it("is smooth, at the map's ground bias, and never hides the model when the view's terrain is off", () => {
     const createWorldTerrain = vi.spyOn(terrainSource, "createWorldTerrain").mockResolvedValue(worldTerrain);
     const globe = openViewport({ groundBias: -27.5 });
@@ -293,7 +308,7 @@ describe("The globe", () => {
     const globe = openViewport({ applyTerrain: true });
     const before = globe.terrainProvider;
     vp.renderFrame();
-    await vi.waitFor(() => expect(logError).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(logError).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to load terrain")));
     expect(globe.terrainProvider).toBe(before);
   });
 });

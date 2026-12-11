@@ -90,6 +90,8 @@ export class CesiumScene {
   private _groundBias = 0;
   private _applyTerrain = false;
   private _terrainRequest = 0;
+  private _isSpatial = true;
+  private _backgroundMapOn = true;
   private _canvasClientWidth: number = 0;
   private _canvasClientHeight: number = 0;
   private _lastDevicePixelRatio: number = 1;
@@ -132,6 +134,16 @@ export class CesiumScene {
       // The globe stays as it was.
       Logger.logError(loggerCategory, `Failed to load terrain: ${String(err)}`);
     });
+  }
+
+  /** Whether the view's background map is turned on. The globe is drawn only if it is. */
+  public set backgroundMapOn(on: boolean) {
+    this._backgroundMapOn = on;
+    this.updateGlobeVisibility();
+  }
+
+  private updateGlobeVisibility(): void {
+    this._scene.globe.show = this._isSpatial && this._backgroundMapOn;
   }
 
   private createSmoothTerrain(height: number): TerrainProvider {
@@ -366,7 +378,8 @@ export class CesiumScene {
   public syncCamera(viewport: Viewport): void {
     // ###TODO Drawings and sheets have no place on the globe. Only decorations could be drawn for them, and those are not positioned for 2d views.
     const isSpatial = viewport.view.isSpatialView();
-    this._scene.globe.show = isSpatial;
+    this._isSpatial = isSpatial;
+    this.updateGlobeVisibility();
     if (!isSpatial)
       return;
 

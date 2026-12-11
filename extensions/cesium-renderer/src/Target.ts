@@ -227,8 +227,9 @@ export class CesiumOnScreenTarget extends RenderTarget {
     return undefined;
   }
 
-  public changeRenderPlan(_plan: RenderPlan) {
-    // ###TODO Implement render plan change logic for Cesium
+  public changeRenderPlan(plan: RenderPlan) {
+    // ###TODO Only the background map view flag is applied. The plan's other view flags, colors, lighting, clipping and so on are ignored.
+    this._scene.backgroundMapOn = plan.backgroundMapOn;
   }
 
   public drawFrame(_sceneMilSecElapsed?: number) {
