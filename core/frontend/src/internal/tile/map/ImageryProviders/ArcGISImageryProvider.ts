@@ -7,10 +7,22 @@
  */
 
 import { ImageMapLayerSettings } from "@itwin/core-common";
-import { ArcGisErrorCode, ArcGISServiceMetadata, ArcGisUtilities, credentialedFetchRedirect, fetchMapLayerRequest, MapLayerAccessClient, MapLayerAccessToken, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerImageryProvider, MapLayerImageryProviderStatus, MapLayerRequest, MapLayerUntrustedOriginError } from "../../../../tile/internal";
+import { ArcGisErrorCode, ArcGISServiceMetadata, ArcGisUtilities, credentialedFetchRedirect, fetchMapLayerRequest, MapLayerAccessClient, MapLayerAccessToken, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerImageryProvider, MapLayerImageryProviderStatus, MapLayerRequest, MapLayerUntrustedOriginError, tryGetOrigin } from "../../../../tile/internal";
 import { IModelApp } from "../../../../IModelApp";
 import { NotifyMessageDetails, OutputMessagePriority } from "../../../../NotificationManager";
 import { headersIncludeAuthMethod } from "../../../../request/utils";
+
+function urlHasTokenParam(urlString: string): boolean {
+  try {
+    const parsed = new URL(urlString, typeof document !== "undefined" ? document.baseURI : undefined);
+    for (const key of parsed.searchParams.keys()) {
+      if (key.toLowerCase() === "token")
+        return true;
+    }
+  } catch {
+  }
+  return false;
+}
 
 /** Base class for ArcGIS map-layer imagery providers.
  *
@@ -93,18 +105,20 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
    */
   private async sendArcGisRequest(request: MapLayerRequest, credentialed: boolean, allowSsoRetry: boolean, options?: RequestInit): Promise<Response> {
     const includeCredentials = this.includeUserCredentials(request.url);
+    const hasToken = urlHasTokenParam(request.url);
+    const isCredentialed = includeCredentials || credentialed || hasToken;
     let rsp = await fetch(request.url, {
       ...options,
       headers: request.headers,
       credentials: includeCredentials ? "include" : undefined,
-      // Sends the handler modified may carry injected secrets: same redirect policy as credentialed ones.
-      redirect: (includeCredentials || credentialed) ? (credentialedFetchRedirect() ?? options?.redirect) : options?.redirect,
+      // Sends carrying browser credentials, handler-injected values, or an ArcGIS token query parameter share the same redirect policy.
+      redirect: isCredentialed ? (credentialedFetchRedirect() ?? options?.redirect) : options?.redirect,
     });
 
-    if (includeCredentials || credentialed)
+    if (isCredentialed)
       this.checkCredentialedRedirect(request.url, rsp);
 
-    if (allowSsoRetry && rsp.status === 401 && !this._lastAccessToken && !credentialed && headersIncludeAuthMethod(rsp.headers, ["ntlm", "negotiate"])) {
+    if (allowSsoRetry && rsp.status === 401 && !this._lastAccessToken && !isCredentialed && headersIncludeAuthMethod(rsp.headers, ["ntlm", "negotiate"])) {
       // fetch follows redirects transparently, so trust decisions target the final (post-redirect) URL.
       const challengedUrl = rsp.url || request.url;
       if (this.isSsoAllowed(challengedUrl)) {
@@ -167,7 +181,15 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
     };
 
     const urlObj = buildRequestUrl();
-    if (this._accessTokenRequired && this._accessClient) {
+    const isAuthorizedTokenTarget = (targetUrl: URL) => {
+      const targetOrigin = tryGetOrigin(targetUrl.toString());
+      return targetOrigin !== undefined && (
+        this.matchesSettingsUrlOrigin(targetUrl.toString())
+        || Boolean(IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins.includes(targetOrigin))
+      );
+    };
+    const tokenWithheldForUntrustedOrigin = this._accessTokenRequired && Boolean(this._accessClient) && !isAuthorizedTokenTarget(urlObj);
+    if (this._accessTokenRequired && this._accessClient && !tokenWithheldForUntrustedOrigin) {
       this._lastAccessToken = await ArcGisUtilities.appendSecurityToken(urlObj, this._accessClient, accessTokenParams);
     }
 
@@ -183,14 +205,14 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
     try {
       ({ response, managedByHandler } = await this.requestViaHandler(urlObj, true, options));
 
-      if ((this._lastAccessToken && response.status === 400)
+      if ((this._lastAccessToken && !tokenWithheldForUntrustedOrigin && response.status === 400)
        || response.headers.get("content-type")?.toLowerCase().includes("htm")) {
       // For some reasons when we make a request with the fetch() api and there is a token error
       // we receive a status 400 instead of proper json response. (i.e doing the same request in the browser gives a different response)
       // For some other request, we also seen error message  in html.
       // When it occurs, we fall back to root service request so we get a proper JSON response with error code.
         const tmpUrl = new URL(this._settings.url);
-        if (this._lastAccessToken && this._accessTokenRequired)
+        if (this._lastAccessToken && this._accessTokenRequired && isAuthorizedTokenTarget(tmpUrl))
           tmpUrl.searchParams.append("token", this._lastAccessToken.token);
         tmpUrl.searchParams.append("f","json");
         ({ response, managedByHandler } = await this.requestViaHandler(tmpUrl, false, options));
@@ -204,7 +226,7 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
         || errorCode === ArcGisErrorCode.MissingPermissions
        ) ) {
 
-        if (this._settings.userName && this._settings.userName.length > 0 && this._lastAccessToken ) {
+        if (this._settings.userName && this._settings.userName.length > 0 && this._lastAccessToken && !tokenWithheldForUntrustedOrigin) {
         // **** Legacy token ONLY ***
 
           // Token might have expired, make a second attempt by forcing new token.
@@ -231,9 +253,9 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
            || errorCode === ArcGisErrorCode.InvalidToken
            || errorCode === ArcGisErrorCode.MissingPermissions
           ) ) {
-          // Looks like the initially generated token has expired.
-
-          if (this.status === MapLayerImageryProviderStatus.Valid ) {
+          if (tokenWithheldForUntrustedOrigin) {
+            this.reportBlockedOrigin(urlObj.toString());
+          } else if (this.status === MapLayerImageryProviderStatus.Valid ) {
             // Only report new status change to avoid spamming the UI
             this.setStatus(MapLayerImageryProviderStatus.RequireAuth);
             this.onStatusChanged.raiseEvent(this);
