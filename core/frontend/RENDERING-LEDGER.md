@@ -2,20 +2,22 @@
 
 ## Current measurements
 
-At `c0c11708c22`, **neither overall target has been reached**. The original comparison point remains `b659791f1f8`. Production TypeScript in `core/frontend` fell from 140,054 to 138,454 lines (−1,600, 1.14%). The `render` and `gltf` directory subset fell from 47,611 to 46,030 (−1,581, 3.32%). The local hot-path results below do not imply a 100× frame-rate improvement.
+At `4aed0aef986`, **neither overall target has been reached**. The original comparison point remains `b659791f1f8`. Production TypeScript in `core/frontend` fell from 140,054 to 137,758 lines (−2,296, 1.64%). The `render` and `gltf` directory subset fell from 47,611 to 45,334 (−2,277, 4.78%). The local hot-path results below do not imply a 100× frame-rate improvement.
 
-On the four local iModels, the current bundle matched the baseline on 68 RGBA comparisons, 6,947 sampled feature hits and selected tile IDs. Selected tile GPU bytes fell 22.1% on JoesHouse, 40.3% on test_ec_4003, 0.4% on sim-master and 34.0% on 3dLinestyle. This does not establish parity on every device, data set or display setting. The frontend build, lint, API extraction and 1,755 tests across 161 files passed. No tracked API report changed.
+The renderer now creates 28 rather than 1,884 WebGL programs at startup. In the instrumented launch comparison in section 27, initial registry construction took 134.65 → 3.50 ms and `IModelApp.startup` took 163.0 → 30.6 ms. The app's two startup calls plus its first viewport and loaded scene took 972.85 → 731.35 ms. First use of a previously unused shader now builds its source synchronously.
+
+On the four local iModels, the current bundle matched the baseline on 68 RGBA comparisons, 6,947 sampled feature hits and selected tile IDs. Selected tile GPU bytes fell 22.1% on JoesHouse, 40.3% on test_ec_4003, 0.4% on sim-master and 34.0% on 3dLinestyle. This does not establish parity on every device, data set or display setting. The frontend build, lint, API extraction and 1,760 tests across 161 files passed. No tracked API report changed. Seven standalone Chromium suites using local iModels passed 58 tests; one existing flaky symbology test in `RenderTarget.test.ts` was already skipped.
 
 Four alternating pairs in Chrome with 16 warm-up groups and 21 timed groups per workload gave these median times (ms). Each frame group includes eight frames and a synchronization read. The last column is a separate full-frame read.
 
 | iModel | Redraw | Rebuild scene | Pan | Read pixels |
 | --- | ---: | ---: | ---: | ---: |
-| JoesHouse | 0.475 → 0.475 | 1.325 → 0.688 | 1.375 → 1.175 | 3.200 → 3.200 |
-| test_ec_4003 | 0.563 → 0.563 | 1.225 → 0.625 | 1.275 → 0.638 | 2.500 → 2.500 |
-| sim-master | 0.638 → 0.638 | 1.125 → 0.688 | 1.150 → 0.850 | 2.850 → 2.900 |
-| 3dLinestyle | 1.175 → 1.069 | 1.469 → 1.375 | 1.356 → 1.375 | 6.300 → 6.150 |
+| JoesHouse | 0.475 → 0.475 | 1.344 → 0.663 | 1.375 → 1.163 | 3.100 → 3.200 |
+| test_ec_4003 | 0.575 → 0.563 | 1.175 → 0.638 | 1.263 → 0.663 | 2.500 → 2.500 |
+| sim-master | 0.638 → 0.638 | 1.113 → 0.675 | 1.138 → 0.850 | 2.800 → 3.000 |
+| 3dLinestyle | 1.406 → 1.513 | 1.613 → 1.394 | 1.450 → 1.213 | 6.700 → 6.350 |
 
-The 3dLinestyle redraw p95 increased from 1.325 to 1.675 ms in separate launches. In the same-browser interleaved check described below, with launch order reversed and 480 groups per revision, the redraw p95 instead fell from 1.775 to 1.613 ms. Rebuild and pan p95 in the latter check each rose about 0.013 ms. The large tail change did not reproduce under tighter controls. No guarantee of zero regressions follows from these observations.
+Separate launches showed a 3dLinestyle pan p95 increase from 2.075 to 2.463 ms and a sim-master read-pixel p95 increase from 3.000 to 3.600 ms. With both revisions running in one browser and the launch order reversed (480 samples per revision), the 3dLinestyle pan median / p95 was 1.463 / 2.175 → 1.363 / 2.250 ms; sim-master read-pixel median / p95 was 2.8 / 3.3 → 2.9 / 3.4 ms. The larger differences did not repeat under these controls. Smaller tail increases remain, so these checks do not prove that all workloads are regression-free.
 
 ## Goal and baseline
 
@@ -326,3 +328,7 @@ Remove console dumps guarded by hard-coded `false` values and their duplicate va
 ## 29. Resolve dynamic techniques by assigned ID
 
 A registry review identified a pre-existing duplicate offset in `getDynamicTechniqueId`: the second named effect received ID 39 but looked up ID 40. The focused test reproduced the mismatch. Store the actual ID assigned by the list in a name-to-ID map. This avoids rescanning names and preserves registration order, including duplicates. The three-name regression test and four screen-space effect tests passed. No public signature changed.
+
+## 30. Keep the 28 startup programs
+
+An isolated follow-up deferred even the singular programs and canonical slot descriptions until the first technique lookup. All four inventories and all view comparisons matched, and the initial registry creation measurement fell below timer resolution. But the JoesHouse first render had to create 13 programs instead of eight. In four paired launches it took 66.30 rather than 62.15 ms; test_ec_4003 increased 22.65 → 23.15 ms and sim-master 2.50 → 2.90 ms. The app's two startups plus first viewport and loaded scene fell only 727.25 → 722.55 ms. Reject the extra deferral. A near-zero registry microbenchmark is not worth a longer first draw. The branch retains the measured 28-program startup and lazy individual variants.
