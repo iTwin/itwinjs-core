@@ -7,7 +7,7 @@ import { Id64 } from "@itwin/core-bentley";
 import { Point2d, Point3d, Range2d, Range3d } from "@itwin/core-geometry";
 import {
   ColorDef, ColorIndex, Feature, FeatureIndex, FeatureTable, FillFlags, LinePixels, OctEncodedNormal, PackedFeatureTable,
-  QParams2d, QPoint3d, QPoint3dList, RenderMaterial, RenderTexture,
+  PolylineTypeFlags, QParams2d, QPoint3d, QPoint3dList, RenderMaterial, RenderTexture,
 } from "@itwin/core-common";
 import {
   IModelApp,
@@ -21,8 +21,8 @@ import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { MeshParams } from "../../../common/internal/render/MeshParams";
 import { createMeshParams } from "../../../common/internal/render/VertexTableBuilder";
 import { TesselatedPolyline } from "../../../common/internal/render/PolylineParams";
-import { ComputeAnimationNodeId, IndexBuffer, splitMeshParams, splitPointStringParams } from "../../../common/internal/render/VertexTableSplitter";
-import { EdgeParams, SegmentEdgeParams } from "../../../common/internal/render/EdgeParams";
+import { ComputeAnimationNodeId, IndexBuffer, splitMeshParams, splitPointStringParams, splitPolylineParams } from "../../../common/internal/render/VertexTableSplitter";
+import { allocateIndexedEdges, EdgeParams, SegmentEdgeParams, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
 
 interface Point {
   x: number; // quantized or unquantized x coordinate - y will be x+1 and z will be x+5.
@@ -834,12 +834,101 @@ describe("VertexTableSplitter", () => {
     });
   });
 
-  it("omits edges for nodes that lack them", () => {
+  it.each([0, 32])("splits interleaved polylines in first-use order with %i unused vertices", (unused) => {
+    const { vertices } = makePointStringParams([
+      { x: 0, color: 0, feature: 0 },
+      { x: 1, color: 0, feature: 1 },
+      { x: 2, color: 0, feature: 0 },
+      { x: 3, color: 0, feature: 1 },
+      ...Array.from({ length: unused }, (_, i) => ({ x: i + 4, color: 0, feature: 0 })),
+    ], ColorDef.red, true);
+    const polyline = makePolyline([
+      [3, 3, 1, 0xff], [2, 2, 0, 0x80], [1, 3, 3, 1], [0, 2, 2, 2], [3, 1, 3, 0],
+    ]);
+    const split = splitPolylineParams({
+      params: { vertices, polyline, isPlanar: true, type: PolylineTypeFlags.Normal, weight: 2, linePixels: LinePixels.Solid, hasCumulativeDistances: false },
+      featureTable: makePackedFeatureTable("0x1", "0x2"), maxDimension: 2048,
+      computeNodeId: (feature) => feature === 1 ? 0x1ffffffff : -1,
+    });
+
+    expect([...split.keys()]).toEqual([0x1ffffffff, -1]);
+    expectPolyline(split.get(0x1ffffffff)!.polyline, [[0, 0, 1, 0xff], [1, 0, 0, 1], [0, 1, 0, 0]]);
+    expectPolyline(split.get(-1)!.polyline, [[0, 0, 1, 0x80], [1, 0, 0, 2]]);
   });
 
-  it("creates rectangular edge tables", () => {
+  it("omits edges for nodes that lack them", () => {
+    const { params, featureTable } = makeSurface();
+    params.edges = makeEdgeParams({ segments: [[7, 8, 0]] });
+    const split = splitMeshParams({ params, featureTable, maxDimension: 2048, computeNodeId: (id) => id, createMaterial: () => undefined });
+    expect(split.get(0)!.edges).toBeUndefined();
+    expectEdges(split.get(1)!.edges, { segments: [[0, 1, 0]] });
+    expect(split.get(2)!.edges).toBeUndefined();
+  });
+
+  it("rejects unused vertices and endpoints from other nodes", () => {
+    const { params, featureTable } = makeSurface();
+    params.surface.indices.setNthIndex(0, 1); // Vertex 0 is now unused.
+    params.edges = makeEdgeParams({ segments: [[0, 1, 1], [8, 3, 2], [9, 0, 3]] });
+    const run = () => splitMeshParams({ params, featureTable, maxDimension: 2048, computeNodeId: (id) => id, createMaterial: () => undefined });
+    if (process.env.NODE_ENV === "development") {
+      expect(run).toThrow("Assert:");
+      return;
+    }
+
+    // With assertions disabled, missing primary indices are skipped and missing endpoints encode as zero.
+    const split = run();
+    expect(split.get(0)!.edges).toBeUndefined();
+    expectEdges(split.get(1)!.edges, { segments: [[1, 0, 2], [2, 0, 3]] });
+  });
+
+  it("remaps indexed edges and copies normal bytes across different silhouette padding", () => {
+    const { params, featureTable } = makeSurface(setNormal);
+    const indexed = allocateIndexedEdges(2, 8, 15);
+    setIndexedEdge(indexed.edges, 0, 14, 18);
+    setIndexedEdge(indexed.edges, 1, 9, 7);
+    const first = allocateIndexedEdges(1, 6, 15);
+    const second = allocateIndexedEdges(1, 2, 15);
+    setIndexedEdge(first.edges, 0, 2, 0);
+    setIndexedEdge(second.edges, 0, 0, 4);
+    for (let i = 0; i < 8; i++) {
+      const normals = 0xfedcba98 + i;
+      if (i < 2) {
+        setIndexedEdge(indexed.edges, i, 17, 14, normals);
+        setIndexedEdge(second.edges, i, 3, 0, normals);
+      } else {
+        setIndexedEdge(indexed.edges, i, 7, 13, normals);
+        setIndexedEdge(first.edges, i - 2, 0, 6, normals);
+      }
+    }
+
+    params.edges = { ...makeEdgeParams({}), indexed };
+    const split = splitMeshParams({ params, featureTable, maxDimension: 15, computeNodeId: (id) => id, createMaterial: () => undefined });
+    expect(split.get(1)!.edges!.indexed).toEqual(first);
+    expect(split.get(2)!.edges!.indexed).toEqual(second);
   });
 
   it("reconstructs or collapses material atlases and remaps material indices", () => {
+    const { params, featureTable } = makeSurface();
+    const source = getVertexTableData(params.vertices, 3);
+    const data = new Uint32Array(source.length + 8);
+    data.set(source);
+    data[2] |= 1 << 24; // The first vertex uses the second atlas entry; all others use the first.
+    data.set([1, 2, 3, 4, 5, 6, 7, 8], source.length);
+    const atlas = { isAtlas: true, vertexTableOffset: 3, numMaterials: 2, hasTranslucency: true, overridesAlpha: true } as const;
+    params.vertices = { ...params.vertices, data: new Uint8Array(data.buffer), width: data.length };
+    params.surface = { ...params.surface, material: atlas };
+    class Material extends RenderMaterial {
+      public constructor() { super({}); }
+    }
+    const material = new Material();
+    const split = splitMeshParams({ params, featureTable, maxDimension: 2048, computeNodeId: (id) => id, createMaterial: () => material });
+
+    const first = split.get(0)!;
+    expect(first.surface.material).toEqual({ ...atlas, vertexTableOffset: 2 });
+    const remapped = getVertexTableData(first.vertices, 2 + 8);
+    expect(remapped[2] >>> 24).toEqual(0);
+    expect(remapped[5] >>> 24).toEqual(1);
+    expect([...remapped.slice(-8)]).toEqual([5, 6, 7, 8, 1, 2, 3, 4]);
+    expect(split.get(1)!.surface.material).toEqual({ isAtlas: false, material });
   });
 });

@@ -243,14 +243,15 @@ class MaterialAtlasRemapper {
 /** A node in a split vertex table. Each node corresponds to one or more elements. */
 class Node {
   public readonly vertices: VertexBuffer;
-  public readonly remappedIndices = new Map<number, number>();
+  public edges?: RemappedEdges;
+  public polyline?: { prevIndices: IndexBuffer, nextIndicesAndParams: Uint32ArrayBuilder };
   public readonly indices = new IndexBuffer();
   public readonly colors?: ColorTableRemapper;
   public readonly atlas?: MaterialAtlasRemapper;
   public readonly usesUnquantizedPositions?: boolean;
 
   /** `vertexTable` is the source table containing vertex data for all nodes, from which this node will extract the vertices belong to it. */
-  public constructor(vertexTable: VertexTable, atlas?: AtlasInfo) {
+  public constructor(vertexTable: VertexTable, public readonly ordinal: number, atlas?: AtlasInfo) {
     this.vertices = new VertexBuffer(vertexTable);
     if (undefined === vertexTable.uniformColor)
       this.colors = new ColorTableRemapper(new Uint32Array(vertexTable.data.buffer, vertexTable.data.byteOffset + 4 * vertexTable.numVertices * vertexTable.numRgbaPerVertex));
@@ -263,18 +264,10 @@ class Node {
     this.usesUnquantizedPositions = vertexTable.usesUnquantizedPositions;
   }
 
-  public addVertex(originalIndex: number, vertex: Uint32Array): void {
-    let newIndex = this.remappedIndices.get(originalIndex);
-    if (undefined === newIndex) {
-      newIndex = this.vertices.length;
-      this.remappedIndices.set(originalIndex, newIndex);
-
-      this.colors?.remap(vertex, this.usesUnquantizedPositions);
-      this.atlas?.remap(vertex, this.usesUnquantizedPositions);
-      this.vertices.push(vertex);
-    }
-
-    this.indices.push(newIndex);
+  public addVertex(vertex: Uint32Array): void {
+    this.colors?.remap(vertex, this.usesUnquantizedPositions);
+    this.atlas?.remap(vertex, this.usesUnquantizedPositions);
+    this.vertices.push(vertex);
   }
 
   public buildOutput(maxDimension: number, surfaceMaterial?: SurfaceMaterial): VertexTableWithIndices {
@@ -307,77 +300,81 @@ interface AtlasInfo {
   createMaterial: CreateRenderMaterial;
 }
 
-interface VertexTableSplitArgs extends VertexTableWithIndices {
-  featureTable: RenderFeatureTable;
-  atlasInfo?: AtlasInfo;
-}
-
 /** @internal */
 export type ComputeAnimationNodeId = (featureIndex: number) => number;
 
-class VertexTableSplitter {
-  private readonly _input: VertexTableSplitArgs;
-  private readonly _computeNodeId: ComputeAnimationNodeId;
-  private readonly _nodes = new Map<number, Node>();
+// A local vertex index occupies 24 bits. Store its node ordinal above it, not the arbitrary animation ID.
+// Both fit exactly in one JS number because there are at most 2^24 distinct source vertices.
+const vertexStride = 0x1000000;
+class RemappedIndices {
+  public readonly nodes: Array<Node | undefined> = [undefined]; // Ordinal zero means the vertex hasn't been visited.
+  private readonly _entries: Float64Array | Map<number, number>;
 
-  private constructor(input: VertexTableSplitArgs, computeNodeId: ComputeAnimationNodeId) {
-    this._input = input;
-    this._computeNodeId = computeNodeId;
+  public constructor(numVertices: number, numIndices: number) {
+    // A primitive may reference only a small subset of a shared vertex table.
+    this._entries = numVertices > 2 * numIndices ? new Map() : new Float64Array(numVertices);
   }
 
-  /** Split the source into one or more output nodes, returning a mapping of integer node Id to node. */
-  public static split(source: VertexTableSplitArgs, computeNodeId: ComputeAnimationNodeId): Map<number, Node> {
-    const splitter = new VertexTableSplitter(source, computeNodeId);
-    splitter.split();
-    return splitter._nodes;
+  public set(source: number, node: Node, local: number): void {
+    const packed = vertexStride * node.ordinal + local;
+    if (this._entries instanceof Float64Array)
+      this._entries[source] = packed;
+    else
+      this._entries.set(source, packed);
   }
 
-  private split(): void {
-    // Track the most recent feature and corresponding node to avoid repeated lookups - vertices for
-    // individual features are largely contiguous.
-    const curState = {
-      featureIndex: -1,
-      node: undefined as unknown as Node,
-    };
+  public get(source: number): number {
+    return this._entries instanceof Float64Array ? this._entries[source] : this._entries.get(source) ?? 0;
+  }
 
-    const vertSize = this._input.vertices.numRgbaPerVertex;
-    const vertex = new Uint32Array(vertSize);
-    const vertexTable = new Uint32Array(this._input.vertices.data.buffer, this._input.vertices.data.byteOffset, this._input.vertices.numVertices * vertSize);
+  public owner(packed: number): Node | undefined {
+    return this.nodes[Math.floor(packed / vertexStride)];
+  }
+}
 
-    let extractFeatureIndex: () => number;
-    if (this._input.vertices.usesUnquantizedPositions) {
-      const vertexBytes = new Uint8Array(vertex.buffer);
-      extractFeatureIndex = () => {
-        return vertexBytes[3]
-          | (vertexBytes[7] << 8)
-          | (vertexBytes[11] << 16);
-      };
-    } else {
-      extractFeatureIndex = () => vertex[2] & 0x00ffffff;
+function splitVertexTable(vertices: VertexTable, indices: VertexIndices, computeNodeId: ComputeAnimationNodeId, atlas?: AtlasInfo) {
+  const nodes = new Map<number, Node>();
+  const vertSize = vertices.numRgbaPerVertex;
+  const vertex = new Uint32Array(vertSize);
+  const vertexBytes = vertices.usesUnquantizedPositions ? new Uint8Array(vertex.buffer) : undefined;
+  const vertexTable = new Uint32Array(vertices.data.buffer, vertices.data.byteOffset, vertices.numVertices * vertSize);
+  const remappedIndices = new RemappedIndices(vertices.numVertices, indices.length);
+
+  let lastFeature = -1;
+  let node: Node | undefined;
+  for (let i = 0; i < indices.length; i++) {
+    // Each source vertex belongs to one feature and thus one node. Only record vertices used by the primitive.
+    const sourceIndex = indices.decodeIndex(i);
+    const packed = remappedIndices.get(sourceIndex);
+    const owner = remappedIndices.owner(packed);
+    if (owner) {
+      owner.indices.push(packed & 0x00ffffff);
+      continue;
     }
 
-    for (const index of this._input.indices) {
-      // Extract the data for this vertex without allocating new typed arrays.
-      const vertexOffset = index * vertSize;
-      for (let i = 0; i < vertex.length; i++)
-        vertex[i] = vertexTable[vertexOffset + i];
+    const offset = sourceIndex * vertSize;
+    for (let j = 0; j < vertSize; j++)
+      vertex[j] = vertexTable[offset + j];
 
-      // Determine to which element the vertex belongs and find the corresponding Node.
-      const featureIndex = extractFeatureIndex();
-      if (curState.featureIndex !== featureIndex) {
-        curState.featureIndex = featureIndex;
-        const nodeId = this._computeNodeId(featureIndex);
-        let node = this._nodes.get(nodeId);
-        if (undefined === node)
-          this._nodes.set(nodeId, node = new Node(this._input.vertices, this._input.atlasInfo));
-
-        curState.node = node;
+    const feature = vertexBytes ? vertexBytes[3] | (vertexBytes[7] << 8) | (vertexBytes[11] << 16) : vertex[2] & 0x00ffffff;
+    if (!node || feature !== lastFeature) {
+      lastFeature = feature;
+      const id = computeNodeId(feature);
+      node = nodes.get(id);
+      if (!node) {
+        node = new Node(vertices, remappedIndices.nodes.length, atlas);
+        remappedIndices.nodes.push(node);
+        nodes.set(id, node);
       }
-
-      // Add the vertex to the appropriate node.
-      curState.node.addVertex(index, vertex);
     }
+
+    const index = node.vertices.length;
+    remappedIndices.set(sourceIndex, node, index);
+    node.addVertex(vertex);
+    node.indices.push(index);
   }
+
+  return { nodes, remappedIndices };
 }
 
 /** @internal */
@@ -397,11 +394,7 @@ export interface SplitPointStringArgs extends SplitVertexTableArgs {
  * @internal
  */
 export function splitPointStringParams(args: SplitPointStringArgs): Map<number, PointStringParams> {
-  const nodes = VertexTableSplitter.split({
-    indices: args.params.indices,
-    vertices: args.params.vertices,
-    featureTable: args.featureTable,
-  }, args.computeNodeId);
+  const { nodes } = splitVertexTable(args.params.vertices, args.params.indices, args.computeNodeId);
 
   const result = new Map<number, PointStringParams>();
   for (const [id, node] of nodes) {
@@ -439,235 +432,160 @@ interface RemappedEdges {
   indexed?: RemappedIndexEdges;
 }
 
-interface RemappedIndex {
-  node: Node;
-  id: number;
-  index: number;
-}
-
-function remapIndex(out: RemappedIndex, srcIndex: number, nodes: Map<number, Node>): boolean {
-  for (const [id, node] of nodes) {
-    const index = node.remappedIndices.get(srcIndex);
-    if (undefined !== index) {
-      out.index = index;
-      out.node = node;
-      out.id = id;
-      return true;
-    }
+function remapEndpoint(indices: RemappedIndices, node: Node, source: number): number {
+  const packed = indices.get(source);
+  if (indices.owner(packed) !== node) {
+    // Missing or foreign endpoints previously encoded as zero when assertions were disabled.
+    assert(false);
+    return 0;
   }
 
-  assert(false);
-  return false;
+  return packed & 0x00ffffff;
 }
 
-function remapSegmentEdges(type: "segments" | "silhouettes", source: EdgeParams, nodes: Map<number, Node>, edges: Map<number, RemappedEdges>): void {
+function remapPackedEndpoint(indices: RemappedIndices, node: Node, packed: number): number {
+  return (packed & 0xff000000) | remapEndpoint(indices, node, packed & 0x00ffffff);
+}
+
+function asUint32Array(bytes: Uint8Array): Uint32Array {
+  return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
+}
+
+function remapSegmentEdges(type: "segments" | "silhouettes", source: EdgeParams, indices: RemappedIndices): void {
   const src = source[type];
   if (!src)
     return;
 
-  const srcEndPts = new Uint32Array(src.endPointAndQuadIndices.buffer, src.endPointAndQuadIndices.byteOffset, src.endPointAndQuadIndices.length / 4);
-  let srcNormalPairs;
-  if (type === "silhouettes") {
-    assert(undefined !== source.silhouettes);
-    srcNormalPairs = new Uint32Array(source.silhouettes.normalPairs.buffer, source.silhouettes.normalPairs.byteOffset, source.silhouettes.normalPairs.length / 4);
-  }
+  const srcEndPts = asUint32Array(src.endPointAndQuadIndices);
+  const srcNormalPairs = type === "silhouettes" && source.silhouettes ? asUint32Array(source.silhouettes.normalPairs) : undefined;
+  for (let i = 0; i < src.indices.length; i++) {
+    const packed = indices.get(src.indices.decodeIndex(i));
+    const node = indices.owner(packed);
+    assert(undefined !== node);
+    if (!node)
+      continue;
 
-  let curIndexIndex = 0;
-  const remappedIndex = { } as unknown as RemappedIndex;
-  for (const srcIndex of src.indices) {
-    if (remapIndex(remappedIndex, srcIndex, nodes)) {
-      let endPointAndQuad = srcEndPts[curIndexIndex];
-      const otherIndex = (endPointAndQuad & 0x00ffffff) >>> 0;
-      const newOtherIndex = remappedIndex.node.remappedIndices.get(otherIndex);
-      assert(undefined !== newOtherIndex);
-      endPointAndQuad = (endPointAndQuad & 0xff000000) | newOtherIndex;
-
-      let entry = edges.get(remappedIndex.id);
-      if (!entry)
-        edges.set(remappedIndex.id, entry = { });
-
-      if (srcNormalPairs) {
-        if (!entry.silhouettes)
-          entry.silhouettes = { indices: new IndexBuffer(), endPointAndQuadIndices: new Uint32ArrayBuilder(), normalPairs: new Uint32ArrayBuilder() };
-
-        entry.silhouettes.normalPairs.push(srcNormalPairs[curIndexIndex]);
-      } else if (!entry.segments) {
-        entry.segments = { indices: new IndexBuffer(), endPointAndQuadIndices: new Uint32ArrayBuilder() };
-      }
-
-      const segments = entry[type];
-      assert(undefined !== segments);
-
-      segments.indices.push(remappedIndex.index);
-      segments.endPointAndQuadIndices.push(endPointAndQuad);
+    const edges: RemappedEdges = node.edges ??= {};
+    if (srcNormalPairs) {
+      edges.silhouettes ??= { indices: new IndexBuffer(), endPointAndQuadIndices: new Uint32ArrayBuilder(), normalPairs: new Uint32ArrayBuilder() };
+      edges.silhouettes.normalPairs.push(srcNormalPairs[i]);
+    } else {
+      edges.segments ??= { indices: new IndexBuffer(), endPointAndQuadIndices: new Uint32ArrayBuilder() };
     }
 
-    ++curIndexIndex;
+    const segments = edges[type];
+    assert(undefined !== segments);
+    segments.indices.push(packed & 0x00ffffff);
+    segments.endPointAndQuadIndices.push(remapPackedEndpoint(indices, node, srcEndPts[i]));
   }
 }
 
-function remapPolylineEdges(src: TesselatedPolyline, nodes: Map<number, Node>, edges: Map<number, RemappedEdges>): void {
-  const srcNextAndParam = new Uint32Array(src.nextIndicesAndParams.buffer, src.nextIndicesAndParams.byteOffset, src.nextIndicesAndParams.length / 4);
+function remapPolylineEdges(src: TesselatedPolyline, indices: RemappedIndices): void {
+  const srcNextAndParam = asUint32Array(src.nextIndicesAndParams);
   const prevIter = src.prevIndices[Symbol.iterator]();
-  let curIndexIndex = 0;
-  const remappedIndex = { } as unknown as RemappedIndex;
-  for (const srcIndex of src.indices) {
-    if (remapIndex(remappedIndex, srcIndex, nodes)) {
-      const prevIndex = prevIter.next().value;
-      assert(undefined !== prevIndex);
-      const newPrevIndex = remappedIndex.node.remappedIndices.get(prevIndex);
-      assert(undefined !== newPrevIndex);
+  for (let i = 0; i < src.indices.length; i++) {
+    const packed = indices.get(src.indices.decodeIndex(i));
+    const node = indices.owner(packed);
+    assert(undefined !== node);
+    if (!node)
+      continue;
 
-      let nextAndParam = srcNextAndParam[curIndexIndex];
-      const nextIndex = (nextAndParam & 0x00ffffff) >>> 0;
-      const newNextIndex = remappedIndex.node.remappedIndices.get(nextIndex);
-      assert(undefined !== newNextIndex);
-      nextAndParam = (nextAndParam & 0xff000000) | newNextIndex;
-
-      let entry = edges.get(remappedIndex.id);
-      if (!entry)
-        edges.set(remappedIndex.id, entry = { });
-
-      if (!entry.polylines)
-        entry.polylines = new RemappedPolylineEdges();
-
-      entry.polylines.indices.push(remappedIndex.index);
-      entry.polylines.prevIndices.push(newPrevIndex);
-      entry.polylines.nextIndicesAndParams.push(nextAndParam);
-    }
-
-    ++curIndexIndex;
+    const prevIndex = prevIter.next().value;
+    assert(undefined !== prevIndex);
+    const edges: RemappedEdges = node.edges ??= {};
+    const polyline = edges.polylines ??= new RemappedPolylineEdges();
+    polyline.indices.push(packed & 0x00ffffff);
+    polyline.prevIndices.push(remapEndpoint(indices, node, prevIndex));
+    polyline.nextIndicesAndParams.push(remapPackedEndpoint(indices, node, srcNextAndParam[i]));
   }
 }
 
-function remapIndexedEdges(src: IndexedEdgeParams, nodes: Map<number, Node>, edges: Map<number, RemappedEdges>): void {
-  const srcEdgeData = src.edges.data;
-  const numSegments = src.edges.numSegments;
-  const silhouetteStartByteIndex = numSegments * 6 + src.edges.silhouettePadding;
+function remapIndexedEdges(src: IndexedEdgeParams, indices: RemappedIndices): void {
+  const { data, numSegments, silhouettePadding } = src.edges;
+  const silhouetteStart = numSegments * 6 + silhouettePadding;
 
-  function getUint24EdgePair(byteIndex: number): [number, number] {
-    return [srcEdgeData[byteIndex + 0] | (srcEdgeData[byteIndex + 1] << 8) | srcEdgeData[byteIndex + 2] << 16,
-      srcEdgeData[byteIndex + 3] | (srcEdgeData[byteIndex + 4] << 8) | srcEdgeData[byteIndex + 5] << 16];
+  function readIndex(offset: number): number {
+    return data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
   }
 
-  function setUint24EdgePair(indEdges: RemappedIndexEdges, value1: number, value2: number): void {
-    indEdges.edges.push(value1 & 0x0000ff);
-    indEdges.edges.push((value1 & 0x00ff00) >>> 8);
-    indEdges.edges.push((value1 & 0xff0000) >>> 16);
-    indEdges.edges.push(value2 & 0x0000ff);
-    indEdges.edges.push((value2 & 0x00ff00) >>> 8);
-    indEdges.edges.push((value2 & 0xff0000) >>> 16);
-  }
-
-  function getUint24SilPair(byteIndex: number): [number, number, number, number] {
-    return [srcEdgeData[byteIndex + 0] | (srcEdgeData[byteIndex + 1] << 8) | srcEdgeData[byteIndex + 2] << 16,
-      srcEdgeData[byteIndex + 3] | (srcEdgeData[byteIndex + 4] << 8) | srcEdgeData[byteIndex + 5] << 16,
-      srcEdgeData[byteIndex + 6] | (srcEdgeData[byteIndex + 7] << 8), srcEdgeData[byteIndex + 8] | (srcEdgeData[byteIndex + 9] << 8)];
-  }
-
-  function setUint24SilPair(indSil: RemappedIndexEdges, value1: number, value2: number, norm1: number, norm2: number): void {
-    indSil.silhouettes.push(value1 & 0x0000ff);
-    indSil.silhouettes.push((value1 & 0x00ff00) >>> 8);
-    indSil.silhouettes.push((value1 & 0xff0000) >>> 16);
-    indSil.silhouettes.push(value2 & 0x0000ff);
-    indSil.silhouettes.push((value2 & 0x00ff00) >>> 8);
-    indSil.silhouettes.push((value2 & 0xff0000) >>> 16);
-    indSil.silhouettes.push(norm1 & 0x0000ff);
-    indSil.silhouettes.push((norm1 & 0x00ff00) >>> 8);
-    indSil.silhouettes.push(norm2 & 0x0000ff);
-    indSil.silhouettes.push((norm2 & 0x00ff00) >>> 8);
+  function pushIndex(bytes: Uint8ArrayBuilder, index: number): void {
+    bytes.push(index);
+    bytes.push(index >>> 8);
+    bytes.push(index >>> 16);
   }
 
   let maxIndex = 0;
-  for (const srcIndex of src.indices)
-    maxIndex = Math.max (srcIndex, maxIndex);
+  for (let i = 0; i < src.indices.length; i++)
+    maxIndex = Math.max(src.indices.decodeIndex(i), maxIndex);
 
-  const remappedIndex = { } as unknown as RemappedIndex;
-  let es1Index = 0, es2Index = 0, n1 = 0, n2 = 0;
-  for (let curSegment = 0, byteIndex = 0; curSegment <= maxIndex; ++curSegment) {
-    if (curSegment < numSegments) {  // edges
-      [es1Index, es2Index] = getUint24EdgePair(byteIndex);
-      byteIndex += 6;
-    } else {  // silhouettes
-      byteIndex = silhouetteStartByteIndex + (curSegment - numSegments) * 10;
-      [es1Index, es2Index, n1, n2] = getUint24SilPair(byteIndex);
-    }
+  for (let i = 0; i <= maxIndex; i++) {
+    const isSegment = i < numSegments;
+    const offset = isSegment ? i * 6 : silhouetteStart + (i - numSegments) * 10;
+    const packed = indices.get(readIndex(offset));
+    const node = indices.owner(packed);
+    assert(undefined !== node);
+    if (!node)
+      continue;
 
-    if (remapIndex(remappedIndex, es1Index, nodes)) {
-      let entry = edges.get(remappedIndex.id);
-      if (!entry)
-        edges.set(remappedIndex.id, entry = { });
-
-      if (!entry.indexed)
-        entry.indexed = { edges: new Uint8ArrayBuilder(), silhouettes: new Uint8ArrayBuilder() };
-
-      if (curSegment < numSegments) {  // edges
-        const newE1Index = remappedIndex.node.remappedIndices.get(es1Index);
-        assert(undefined !== newE1Index);
-        const newE2Index = remappedIndex.node.remappedIndices.get(es2Index);
-        assert(undefined !== newE2Index);
-        setUint24EdgePair(entry.indexed, newE1Index, newE2Index);
-      } else {  // silhouettes
-        const newS1Index = remappedIndex.node.remappedIndices.get(es1Index);
-        assert(undefined !== newS1Index);
-        const newS2Index = remappedIndex.node.remappedIndices.get(es2Index);
-        assert(undefined !== newS2Index);
-        setUint24SilPair(entry.indexed, newS1Index, newS2Index, n1, n2);
-      }
+    const edges: RemappedEdges = node.edges ??= {};
+    const indexed = edges.indexed ??= { edges: new Uint8ArrayBuilder(), silhouettes: new Uint8ArrayBuilder() };
+    const bytes = isSegment ? indexed.edges : indexed.silhouettes;
+    pushIndex(bytes, packed & 0x00ffffff);
+    pushIndex(bytes, remapEndpoint(indices, node, readIndex(offset + 3)));
+    if (!isSegment) {
+      // Copy both oct-encoded normals verbatim.
+      for (let j = 6; j < 10; j++)
+        bytes.push(data[offset + j]);
     }
   }
 }
 
-function splitEdges(source: EdgeParams, nodes: Map<number, Node>, maxDimension: number): Map<number, EdgeParams> {
-  const edges = new Map<number, RemappedEdges>();
-  remapSegmentEdges("segments", source, nodes, edges);
-  remapSegmentEdges("silhouettes", source, nodes, edges);
+function remapEdges(source: EdgeParams, indices: RemappedIndices): void {
+  remapSegmentEdges("segments", source, indices);
+  remapSegmentEdges("silhouettes", source, indices);
 
   if (source.polylineGroups?.length === 1)
-    remapPolylineEdges(source.polylineGroups[0].polyline, nodes, edges);
+    remapPolylineEdges(source.polylineGroups[0].polyline, indices);
 
   if (source.indexed)
-    remapIndexedEdges(source.indexed, nodes, edges);
+    remapIndexedEdges(source.indexed, indices);
+}
 
-  const result = new Map<number, EdgeParams>();
-  for (const [id, remappedEdges] of edges) {
-    if (!remappedEdges.segments && !remappedEdges.silhouettes && !remappedEdges.indexed)
-      continue;
+function buildEdges(source: EdgeParams, remappedEdges: RemappedEdges, maxDimension: number): EdgeParams | undefined {
+  if (!remappedEdges.segments && !remappedEdges.silhouettes && !remappedEdges.indexed)
+    return undefined;
 
-    let indexed: IndexedEdgeParams | undefined;
-    if (remappedEdges.indexed) {
-      const { edges: segments, silhouettes } = remappedEdges.indexed;
-      indexed = allocateIndexedEdges(segments.length / 6, silhouettes.length / 10, maxDimension);
-      const { data, silhouettePadding } = indexed.edges;
-      data.set(segments.toTypedArray());
-      if (silhouettes.length > 0)
-        data.set(silhouettes.toTypedArray(), segments.length + silhouettePadding);
-    }
-
-    result.set(id, {
-      weight: source.weight,
-      linePixels: source.linePixels,
-      segments: remappedEdges.segments ? {
-        indices: remappedEdges.segments.indices.toVertexIndices(),
-        endPointAndQuadIndices: remappedEdges.segments.endPointAndQuadIndices.toUint8Array(),
-      } : undefined,
-      silhouettes: remappedEdges.silhouettes ? {
-        indices: remappedEdges.silhouettes.indices.toVertexIndices(),
-        endPointAndQuadIndices: remappedEdges.silhouettes.endPointAndQuadIndices.toUint8Array(),
-        normalPairs: remappedEdges.silhouettes.normalPairs.toUint8Array(),
-      } : undefined,
-      polylineGroups: remappedEdges.polylines ? [{
-        polyline: {
-          indices: remappedEdges.polylines.indices.toVertexIndices(),
-          prevIndices: remappedEdges.polylines.prevIndices.toVertexIndices(),
-          nextIndicesAndParams: remappedEdges.polylines.nextIndicesAndParams.toUint8Array(),
-        },
-      }] : undefined,
-      indexed,
-    });
+  let indexed: IndexedEdgeParams | undefined;
+  if (remappedEdges.indexed) {
+    const { edges: segments, silhouettes } = remappedEdges.indexed;
+    indexed = allocateIndexedEdges(segments.length / 6, silhouettes.length / 10, maxDimension);
+    const { data, silhouettePadding } = indexed.edges;
+    data.set(segments.toTypedArray());
+    if (silhouettes.length > 0)
+      data.set(silhouettes.toTypedArray(), segments.length + silhouettePadding);
   }
 
-  return result;
+  return {
+    weight: source.weight,
+    linePixels: source.linePixels,
+    segments: remappedEdges.segments ? {
+      indices: remappedEdges.segments.indices.toVertexIndices(),
+      endPointAndQuadIndices: remappedEdges.segments.endPointAndQuadIndices.toUint8Array(),
+    } : undefined,
+    silhouettes: remappedEdges.silhouettes ? {
+      indices: remappedEdges.silhouettes.indices.toVertexIndices(),
+      endPointAndQuadIndices: remappedEdges.silhouettes.endPointAndQuadIndices.toUint8Array(),
+      normalPairs: remappedEdges.silhouettes.normalPairs.toUint8Array(),
+    } : undefined,
+    polylineGroups: remappedEdges.polylines ? [{
+      polyline: {
+        indices: remappedEdges.polylines.indices.toVertexIndices(),
+        prevIndices: remappedEdges.polylines.prevIndices.toVertexIndices(),
+        nextIndicesAndParams: remappedEdges.polylines.nextIndicesAndParams.toUint8Array(),
+      },
+    }] : undefined,
+    indexed,
+  };
 }
 
 /** @internal */
@@ -684,14 +602,10 @@ export function splitMeshParams(args: SplitMeshArgs): Map<number, MeshParams> {
   const atlasOffset = undefined !== mat && mat.isAtlas ? mat.vertexTableOffset : undefined;
   const atlasInfo = undefined !== atlasOffset ? { offset: atlasOffset, createMaterial: args.createMaterial } : undefined;
 
-  const nodes = VertexTableSplitter.split({
-    indices: args.params.surface.indices,
-    vertices: args.params.vertices,
-    featureTable: args.featureTable,
-    atlasInfo,
-  }, args.computeNodeId);
-
-  const edges = args.params.edges ? splitEdges(args.params.edges, nodes, args.maxDimension) : undefined;
+  const { nodes, remappedIndices } = splitVertexTable(args.params.vertices, args.params.surface.indices, args.computeNodeId, atlasInfo);
+  const edges = args.params.edges;
+  if (edges)
+    remapEdges(edges, remappedIndices);
 
   for (const [id, node] of nodes) {
     const { vertices, indices, material } = node.buildOutput(args.maxDimension, args.params.surface.material);
@@ -705,7 +619,7 @@ export function splitMeshParams(args: SplitMeshArgs): Map<number, MeshParams> {
         textureMapping: args.params.surface.textureMapping,
         material: material !== undefined ? material : args.params.surface.material,
       },
-      edges: edges?.get(id),
+      edges: edges && node.edges ? buildEdges(edges, node.edges, args.maxDimension) : undefined,
       isPlanar: args.params.isPlanar,
       // ###TODO handle aux channels.......
       auxChannels: args.params.auxChannels,
@@ -722,58 +636,37 @@ export interface SplitPolylineArgs extends SplitVertexTableArgs {
   params: PolylineParams;
 }
 
-interface PolylineNode extends Node {
-  prevIndices?: IndexBuffer;
-  nextIndicesAndParams?: Uint32ArrayBuilder;
-}
-
 /** @internal */
 export function splitPolylineParams(args: SplitPolylineArgs): Map<number, PolylineParams> {
-  const nodes = VertexTableSplitter.split({
-    indices: args.params.polyline.indices,
-    vertices: args.params.vertices,
-    featureTable: args.featureTable,
-  }, args.computeNodeId) as Map<number, PolylineNode>;
-
   const src = args.params.polyline;
-  const srcNextAndParam = new Uint32Array(src.nextIndicesAndParams.buffer, src.nextIndicesAndParams.byteOffset, src.nextIndicesAndParams.length / 4);
-  let curIndexIndex = 0;
-  const remappedIndex = { } as unknown as RemappedIndex;
-  for (const prevIndex of src.prevIndices) {
-    if (remapIndex(remappedIndex, prevIndex, nodes)) {
-      const node = remappedIndex.node as PolylineNode;
-      if (!node.prevIndices) {
-        assert(undefined === node.nextIndicesAndParams);
-        node.prevIndices = new IndexBuffer(node.indices.numIndices);
-        node.nextIndicesAndParams = new Uint32ArrayBuilder({ initialCapacity: node.indices.numIndices });
-      } else {
-        assert(undefined !== node.nextIndicesAndParams);
-      }
+  const { nodes, remappedIndices } = splitVertexTable(args.params.vertices, src.indices, args.computeNodeId);
+  const srcNextAndParam = asUint32Array(src.nextIndicesAndParams);
+  for (let i = 0; i < src.prevIndices.length; i++) {
+    const packed = remappedIndices.get(src.prevIndices.decodeIndex(i));
+    const node = remappedIndices.owner(packed);
+    assert(undefined !== node);
+    if (!node)
+      continue;
 
-      node.prevIndices.push(remappedIndex.index);
-
-      let nextAndParam = srcNextAndParam[curIndexIndex];
-      const nextIndex = (nextAndParam & 0x00ffffff) >>> 0;
-      const newNextIndex = remappedIndex.node.remappedIndices.get(nextIndex);
-      assert(undefined !== newNextIndex);
-      nextAndParam = (nextAndParam & 0xff000000) | newNextIndex;
-      node.nextIndicesAndParams.push(nextAndParam);
-    }
-
-    ++curIndexIndex;
+    const polyline = node.polyline ??= {
+      prevIndices: new IndexBuffer(node.indices.numIndices),
+      nextIndicesAndParams: new Uint32ArrayBuilder({ initialCapacity: node.indices.numIndices }),
+    };
+    polyline.prevIndices.push(packed & 0x00ffffff);
+    polyline.nextIndicesAndParams.push(remapPackedEndpoint(remappedIndices, node, srcNextAndParam[i]));
   }
 
   const result = new Map<number, PolylineParams>();
   for (const [id, node] of nodes) {
-    assert(undefined !== node.prevIndices && undefined !== node.nextIndicesAndParams);
+    assert(undefined !== node.polyline);
     const { vertices, indices } = node.buildOutput(args.maxDimension);
     const params: PolylineParams = {
       ...args.params,
       vertices,
       polyline: {
         indices,
-        prevIndices: node.prevIndices.toVertexIndices(),
-        nextIndicesAndParams: node.nextIndicesAndParams.toUint8Array(),
+        prevIndices: node.polyline.prevIndices.toVertexIndices(),
+        nextIndicesAndParams: node.polyline.nextIndicesAndParams.toUint8Array(),
       },
     };
 
