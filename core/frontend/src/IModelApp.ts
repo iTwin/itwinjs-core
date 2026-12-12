@@ -36,7 +36,7 @@ import { NotificationManager } from "./NotificationManager";
 import { FormatsProviderManager, QuantityFormatter, QuantityTypeFormatsProvider } from "./quantity-formatting/QuantityFormatter";
 import { RenderSystem } from "./render/RenderSystem";
 import { System } from "./internal/render/webgl/System";
-import { sanitizeHtml } from "./internal/SanitizeHtml";
+import { sanitizeHtml, sanitizeTooltipHtml } from "./internal/SanitizeHtml";
 import * as sheetState from "./SheetViewState";
 import * as spatialViewState from "./SpatialViewState";
 import { TentativePoint } from "./TentativePoint";
@@ -875,7 +875,7 @@ export class IModelApp {
     let out = "";
     msg.forEach((line) => out += `${IModelApp.localization?.getLocalizedKeys(line)}<br>`);
     const div = document.createElement("div");
-    div.appendChild(sanitizeHtml(out));
+    div.appendChild(sanitizeTooltipHtml(out));
     return div;
   }
 
