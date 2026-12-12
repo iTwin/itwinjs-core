@@ -334,8 +334,6 @@ class PrimaryIModelRef2d extends PrimaryIModelRef implements IModelDisplayRefere
     this.parent = refs;
 
     this.overrides.onClipStyleChanged.addListener(() => this.onActiveClipStyleChanged.raiseEvent());
-
-    scheduleViewedCategoriesLoad(this);
   }
 
   public override is2d(): this is IModelDisplayReference2d {
@@ -413,9 +411,6 @@ class PrimarySpatialIModelRef extends PrimaryIModelRef implements SpatialIModelD
       return removals;
     });
 
-    scheduleViewedCategoriesLoad(this);
-
-    scheduleViewedModelsLoad(this);
     this._view.onViewedModelsChanged.addListener(() => this.#syncViewedModelsBinding());
   }
 
@@ -542,8 +537,6 @@ class GenericPrimaryIModelRef extends PrimaryIModelRef {
     this.parent = refs;
 
     this.overrides.onClipStyleChanged.addListener(() => this.onActiveClipStyleChanged.raiseEvent());
-
-    scheduleViewedCategoriesLoad(this);
   }
 
   public override get tileTreeRefs(): Iterable<TileTreeReference> {
