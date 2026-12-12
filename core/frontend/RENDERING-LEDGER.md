@@ -1,5 +1,22 @@
 # Frontend rendering decision ledger
 
+## Current measurements
+
+At `c0c11708c22`, **neither overall target has been reached**. The original comparison point remains `b659791f1f8`. Production TypeScript in `core/frontend` fell from 140,054 to 138,454 lines (−1,600, 1.14%). The `render` and `gltf` directory subset fell from 47,611 to 46,030 (−1,581, 3.32%). The local hot-path results below do not imply a 100× frame-rate improvement.
+
+On the four local iModels, the current bundle matched the baseline on 68 RGBA comparisons, 6,947 sampled feature hits and selected tile IDs. Selected tile GPU bytes fell 22.1% on JoesHouse, 40.3% on test_ec_4003, 0.4% on sim-master and 34.0% on 3dLinestyle. This does not establish parity on every device, data set or display setting. The frontend build, lint, API extraction and 1,755 tests across 161 files passed. No tracked API report changed.
+
+Four alternating pairs in Chrome with 16 warm-up groups and 21 timed groups per workload gave these median times (ms). Each frame group includes eight frames and a synchronization read. The last column is a separate full-frame read.
+
+| iModel | Redraw | Rebuild scene | Pan | Read pixels |
+| --- | ---: | ---: | ---: | ---: |
+| JoesHouse | 0.475 → 0.475 | 1.325 → 0.688 | 1.375 → 1.175 | 3.200 → 3.200 |
+| test_ec_4003 | 0.563 → 0.563 | 1.225 → 0.625 | 1.275 → 0.638 | 2.500 → 2.500 |
+| sim-master | 0.638 → 0.638 | 1.125 → 0.688 | 1.150 → 0.850 | 2.850 → 2.900 |
+| 3dLinestyle | 1.175 → 1.069 | 1.469 → 1.375 | 1.356 → 1.375 | 6.300 → 6.150 |
+
+The 3dLinestyle redraw p95 increased from 1.325 to 1.675 ms in separate launches. In the same-browser interleaved check described below, with launch order reversed and 480 groups per revision, the redraw p95 instead fell from 1.775 to 1.613 ms. Rebuild and pan p95 in the latter check each rose about 0.013 ms. The large tail change did not reproduce under tighter controls. No guarantee of zero regressions follows from these observations.
+
 ## Goal and baseline
 
 Compare with `b659791f1f8` on `perf/frontend-rendering-reduction`. The goals are 50% less production source and 100× faster rendering, with unchanged behavior and no performance regressions. Neither target is a reason to remove functionality or tests.
