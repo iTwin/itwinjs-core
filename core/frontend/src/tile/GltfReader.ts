@@ -41,6 +41,7 @@ import {
 import { PickableGraphicOptions } from "../common/render/BatchOptions";
 import { createGraphicTemplate, GraphicTemplateBatch, GraphicTemplateBranch, GraphicTemplateNode } from "../internal/render/GraphicTemplateImpl";
 import { RenderGeometry } from "../internal/render/RenderGeometry";
+import { computeInstanceRange } from "../internal/render/RenderInstancesParamsImpl";
 import { GraphicTemplate } from "../render/GraphicTemplate";
 import { LayerTileData } from "../internal/render/webgl/MapLayerParams";
 import { compactEdgeIterator } from "../common/imdl/CompactEdges";
@@ -1443,44 +1444,19 @@ export abstract class GltfReader {
   private readMeshPrimitives(node: GltfNode, featureTable?: FeatureTable, thisTransform?: Transform, thisBias?: Vector3d, instances?: InstancedGraphicParams): GltfPrimitiveData[] {
     const meshes: GltfPrimitiveData[] = [];
     for (const meshKey of getGltfNodeMeshIds(node)) {
-      const nodeMesh = this._meshes[meshKey];
-      const primitives = getMeshPrimitives(nodeMesh);
-      if (primitives) {
-        for (const primitive of primitives) {
-          const mesh = this.readMeshPrimitive(primitive, featureTable, thisBias);
-          if (mesh) {
-            meshes.push(mesh);
-            if (this._computedContentRange && mesh.pointRange) {
-              const meshRange = thisTransform ? thisTransform .multiplyRange(mesh.pointRange) : mesh.pointRange;
-              if (!instances) {
-                this._computedContentRange.extendRange(meshRange);
-              } else {
-                const tfs = instances.transforms;
-                const nodeRange = new Range3d();
-                const extendTransformedRange = (i: number, x: number, y: number, z: number) => {
-                  nodeRange.extendXYZ(tfs[i + 3] + tfs[i + 0] * x + tfs[i + 1] * y + tfs[i + 2] * z,
-                    tfs[i + 7] + tfs[i + 4] * x + tfs[i + 5] * y + tfs[i + 6] * z,
-                    tfs[i + 11] + tfs[i + 8] * x + tfs[i + 9] * y + tfs[i + 10] * z);
-                };
+      const primitives = getMeshPrimitives(this._meshes[meshKey]);
+      if (!primitives)
+        continue;
 
-                for (let i = 0; i < tfs.length; i += 3 * 4) {
-                  extendTransformedRange(i, meshRange.low.x, meshRange.low.y, meshRange.low.z);
-                  extendTransformedRange(i, meshRange.low.x, meshRange.low.y, meshRange.high.z);
-                  extendTransformedRange(i, meshRange.low.x, meshRange.high.y, meshRange.low.z);
-                  extendTransformedRange(i, meshRange.low.x, meshRange.high.y, meshRange.high.z);
-                  extendTransformedRange(i, meshRange.high.x, meshRange.low.y, meshRange.low.z);
-                  extendTransformedRange(i, meshRange.high.x, meshRange.low.y, meshRange.high.z);
-                  extendTransformedRange(i, meshRange.high.x, meshRange.high.y, meshRange.low.z);
-                  extendTransformedRange(i, meshRange.high.x, meshRange.high.y, meshRange.high.z);
-                }
+      for (const primitive of primitives) {
+        const mesh = this.readMeshPrimitive(primitive, featureTable, thisBias);
+        if (!mesh)
+          continue;
 
-                nodeRange.low.addInPlace(instances.transformCenter);
-                nodeRange.high.addInPlace(instances.transformCenter);
-
-                this._computedContentRange.extendRange(nodeRange);
-              }
-            }
-          }
+        meshes.push(mesh);
+        if (this._computedContentRange && mesh.pointRange) {
+          const range = thisTransform ? thisTransform.multiplyRange(mesh.pointRange) : mesh.pointRange;
+          this._computedContentRange.extendRange(instances ? computeInstanceRange(range, instances.transforms, instances.transformCenter) : range);
         }
       }
     }

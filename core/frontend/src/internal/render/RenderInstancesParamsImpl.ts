@@ -7,6 +7,7 @@
  */
 
 import { Id64String } from "@itwin/core-bentley";
+import { Range3d, XYAndZ } from "@itwin/core-geometry";
 import { _implementationProhibited } from "../../common/internal/Symbols";
 import { InstancedGraphicProps } from "../../common/render/InstancedGraphicParams";
 import { CreateRenderInstancesParamsBuilderArgs, Instance, RenderInstancesParams, RenderInstancesParamsBuilder } from "../../common/render/RenderInstancesParams";
@@ -90,4 +91,33 @@ export function collectRenderInstancesParamsTransferables(xfers: Set<Transferabl
   if (params.features) {
     xfers.add(params.features.data.buffer);
   }
+}
+
+/** @internal */
+export function computeInstanceRange(reprRange: Range3d, transforms: Float32Array, rtcCenter: XYAndZ, out?: Range3d): Range3d {
+  const range = out ?? new Range3d();
+  const { low, high } = reprRange;
+  const extend = (i: number, x: number, y: number, z: number) => {
+    range.extendXYZ(
+      transforms[i + 3] + transforms[i] * x + transforms[i + 1] * y + transforms[i + 2] * z,
+      transforms[i + 7] + transforms[i + 4] * x + transforms[i + 5] * y + transforms[i + 6] * z,
+      transforms[i + 11] + transforms[i + 8] * x + transforms[i + 9] * y + transforms[i + 10] * z,
+    );
+  };
+
+  // Read corners in order because out can alias reprRange and each extension can change the next corner.
+  for (let i = 0; i < transforms.length; i += 12) {
+    extend(i, low.x, low.y, low.z);
+    extend(i, low.x, low.y, high.z);
+    extend(i, low.x, high.y, low.z);
+    extend(i, low.x, high.y, high.z);
+    extend(i, high.x, low.y, low.z);
+    extend(i, high.x, low.y, high.z);
+    extend(i, high.x, high.y, low.z);
+    extend(i, high.x, high.y, high.z);
+  }
+
+  range.low.addInPlace(rtcCenter);
+  range.high.addInPlace(rtcCenter);
+  return range;
 }

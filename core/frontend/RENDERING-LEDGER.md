@@ -202,3 +202,15 @@ The isolated +16.5% median redraw increase did not repeat with matched workloads
 Source at this commit: 138,675 frontend production lines (−1,379, 0.98%) and 46,156 in the `render`/`gltf` subset (−1,455, 3.06%). A 100× reduction of the baseline line-style pan time would require 0.013 ms/frame; measured time was 1.300 ms.
 
 At `7493a084ad`, `rushx build`, `rushx lint`, `rushx extract-api` and `rushx test` passed in `core/frontend`: 1,745 tests across 160 files. No tracked API report changed. The reviewed draw trace does not establish that any of the eight draws is redundant; preserve all eight. In particular, the two calls with 284 instances submit different geometry. Do not infer a safe culling rule from vertex counts.
+
+### Integrated timing and visibility evidence
+
+A separate four-pair replay of `7493a084ad` confirmed matching images and picks. With 16 warm-up groups, median pan times changed from 1.388 → 1.213 ms (JoesHouse), 1.275 → 0.631 ms (test_ec_4003), 1.125 → 0.838 ms (sim-master), and 1.325 → 1.394 ms (3dLinestyle). The last case still shows variable p95 across separate browser launches (1.850 → 2.625 ms in this run); the interleaved test above did not reproduce an increase of that size.
+
+Instrumenting the 3dLinestyle draw transforms in a separate build found **zero of 284** instance boxes wholly outside the viewing volume for either instanced draw in the saved view or on the ±2% pan. The non-instanced model bounds also intersected the view. A 45% pan put 116 instance boxes outside, but a box test without stroke expansion is not a safe rejection rule. Do not add a per-instance CPU scan or change drawing order to optimize a case that cannot benefit in the measured path.
+
+## 18. Compute instanced bounds in one place
+
+The glTF reader and WebGL implementation independently transformed the same eight corners. Share the calculation without importing WebGL into the reader. Keep the translation-first floating-point order, the optional output and its aliasing semantics. Calculating extrema from coefficients alone would not reproduce the case where each new corner extends its own source range. Return the already-owned range instead of cloning it again.
+
+Build, package lint and 59 focused tests passed. Differential checks included rotations, reflections, shear, empty and null ranges, large coordinates, multiple instances and an aliased destination. A separate Node run matched 1,000 deterministic cases and measured 30.615 → 24.621 µs per group of 284 general transforms. One-instance and 10,000-instance cases improved as well. Net reduction: 18 production lines.
