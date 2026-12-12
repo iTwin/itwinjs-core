@@ -395,7 +395,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public addBatch(batch: Batch) {
-    assert(this._batches.indexOf(batch) < 0);
+    assert(() => !this._batches.includes(batch));
     this._batches.push(batch);
   }
 

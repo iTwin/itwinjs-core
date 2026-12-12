@@ -42,3 +42,24 @@ Rejected a separate change to store all WebGL target batches in a set: faster ma
 The live vertex-array path binds attributes on the WebGL context. Nothing called the parallel `System` state tracker. Delete the two state arrays, enum and update methods. Use the buffer container's existing context for the same enable, divisor and pointer calls in the same order. Remove three unreferenced internal methods: `BatchState.getElementId`, `ShaderProgramExecutor.drawInterrupt` and `TexturedViewportQuadGeometry.createTexturedViewportQuadGeometry`. Keep feature lookup, shader selection and the concrete quad factories. Repository searches and API reports found no consumers of the removed methods.
 
 Net reduction: 101 more production lines. Build, lint, API extraction (no report diff) and all 1,731 frontend tests in 159 files passed. The same four-instance glTF check measured 3.695 ms/frame median and 3.805 ms/frame p95. Neither increased in this run; the difference is too small to claim a material rendering gain.
+
+## 4. Skip the WebGL duplicate scan when assertions are disabled
+
+`Target.addBatch` passed the result of `indexOf` into `assert`. JavaScript evaluated the search even when the assertion immediately returned. Pass a predicate instead, as documented in `core/bentley/src/Assert.ts`. Keep the array, registration order, development check and disposal behavior. This changes first registration, not already registered batches or eviction.
+
+Compared the original and revised `addBatch` methods with the repository's `assert` implementation in Chromium. Each iteration registers distinct objects on a fresh target stub, checks the count and excludes GPU work. The development check also rejects duplicate registration. Medians of 15 alternating samples after five warm-ups, in microseconds per group:
+
+| Batches | Production baseline | Production revised | Development baseline | Development revised |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 0.0315 | 0.0240 | 0.0390 | 0.0355 |
+| 32 | 0.3500 | 0.0933 | 0.4000 | 0.3700 |
+| 256 | 6.1000 | 0.9000 | 6.7000 | 6.3000 |
+| 2,048 | 245 | 6.9531 | 255 | 252.5 |
+| 16,384 | 13,300 | 51.3672 | 13,500 | 13,450 |
+
+## Verification and remaining gap
+
+- `rushx build`, `rushx test` (1,731 passed in 159 files), `rushx lint` and `rushx extract-api` passed in `core/frontend` after the last code change. No API report changed.
+- One final scene run showed a higher p95 (3.985 vs 3.865 ms). To check it, run six pairs of the same scene from separate baseline and branch source trees, reversing order each pair. Over 126 timed samples per version the nearest-rank median was **3.775 → 3.760 ms/frame** and p95 **4.295 → 4.315 ms/frame**. Per-run p95 ranged from 3.830 to 4.490 ms before and 3.845 to 4.355 ms after. The 0.020 ms pooled tail increase is within run-to-run variation, not proof of parity. Colors and feature IDs passed in every run.
+- **139,405 production lines in 461 files**, down 649 (0.46%). Another 69,378 lines would have to go to halve the baseline. The remaining live code cannot be treated as unused. Do not remove functionality, compress formatting, reduce coverage or move code between packages to hit a line count.
+- **Neither overall target is met.** The large tile and registration stress cases exceeded 100× locally. Frame time was effectively flat in this scene. No production iModel flight, additional browser, physical GPU matrix or memory profile was measured. The default display-performance configuration requires sign-in and models such as `LinesTest.bim` that are not in the checkout. No universal no-regression claim follows from these tests.
