@@ -394,6 +394,65 @@ describe("TileRequestChannel", () => {
     expect(channel.numPending).toBe(0);
   });
 
+  it("drops abandoned dynamic responses before decoding and refills the channel", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const [old, next] = [0, 1].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [old, next]);
+    await processOnce();
+    old[Symbol.dispose]();
+    old.resolveRequest();
+    await runMicroTasks();
+    expect(old.readContentCalled).toBe(false);
+    expect(old.request).toBeUndefined();
+    old.expectStatus(TileLoadStatus.Abandoned);
+    expect(next.awaitingRequest).toBe(true);
+    await next.resolveBoth();
+    next.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("still finishes a temporarily unselected dynamic tile without a replacement", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const tile = new TestTile(tree, channel);
+    requestTiles(mockViewport(imodel), [tile]);
+    await processOnce();
+    tile.request!.cancel();
+    await tile.resolveBoth();
+    tile.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("disposes obsolete decoded graphics without overwriting a replacement or reviving an abandoned tile", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const vp = mockViewport(imodel);
+    const [abandoned, replaced, failed] = [0, 1, 2].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(vp, [abandoned, replaced, failed]);
+    await processOnce();
+    abandoned.resolveRequest();
+    replaced.resolveRequest();
+    await runMicroTasks();
+    abandoned[Symbol.dispose]();
+    failed[Symbol.dispose]();
+    failed.rejectRequest();
+    replaced.request!.cancel();
+    const replacement = replaced.request = new TileRequest(replaced, vp);
+    const graphics = [new MockRender.Graphic(), new MockRender.Graphic()];
+    const disposals = graphics.map((graphic) => vi.spyOn(graphic, "dispose"));
+    abandoned.resolveRead({ graphic: graphics[0] });
+    replaced.resolveRead({ graphic: graphics[1] });
+    await runMicroTasks();
+    for (const disposal of disposals)
+      expect(disposal).toHaveBeenCalledTimes(1);
+    expect(replaced.request).toBe(replacement);
+    replaced.expectStatus(TileLoadStatus.Queued);
+    abandoned.expectStatus(TileLoadStatus.Abandoned);
+    failed.expectStatus(TileLoadStatus.Abandoned);
+    expect(channel.numActive).toBe(0);
+    replacement.cancel();
+  });
+
   it("leaves ordinary element requests on the frame scheduler and respects a reduced concurrency limit", async () => {
     const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
     channel.concurrency = 2;

@@ -11,8 +11,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 1 | Index model clipping membership | Implemented | Preserve the first matching group in primary and linked views, including exemptions and catch-alls. |
 | 2 | Read transform properties progressively in batches | Implemented | Reduce property calls without delaying the first preview or losing partial results. |
 | 3 | Retain valid transform previews | Implemented | Replace one member without requesting unchanged graphics. Reject obsolete completions. |
-| 4 | Skip obsolete dynamic graphics | Next | Avoid stale decode and installation without canceling temporarily unselected tiles. |
-| 5 | Restrict small GPU picks to the requested rectangle | Pending | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
+| 4 | Skip obsolete dynamic graphics | Implemented | Avoid stale decode and installation without canceling temporarily unselected tiles. |
+| 5 | Restrict small GPU picks to the requested rectangle | Next | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Deferred | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Deferred | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
 | 8 | Combine compatible geometry submissions | Deferred | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
@@ -26,6 +26,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 2. `TransformGraphicsProvider` requests the first placement independently and groups the remaining reads by 32. The full-stack test delays and reorders the group and omits an unknown ID. See [preview measurements](./RENDERING-LEDGER.md#33-group-transform-preview-property-reads).
 
 3. Completed briefcase previews retain unchanged owners on selection changes. A one-member swap retained 255 of 256 graphics in both local trials. See [agenda validation](./RENDERING-LEDGER.md#34-retain-completed-transform-previews).
+
+4. Guard dynamic responses and dispose obsolete results. In the overlapping edit probe none of the 14 abandoned responses reached decode. See [request validation](./RENDERING-LEDGER.md#35-discard-superseded-dynamic-graphics).
 
 ### Already done
 
