@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { IModelApp } from "../../../IModelApp";
 import { AttributeMap } from "../../../internal/render/webgl/AttributeMap";
 import { CompileStatus } from "../../../internal/render/webgl/ShaderProgram";
@@ -13,8 +13,8 @@ import { SingularTechnique, Techniques } from "../../../internal/render/webgl/Te
 import { System } from "../../../internal/render/webgl/System";
 import { Target } from "../../../internal/render/webgl/Target";
 import { TechniqueId } from "../../../internal/render/webgl/TechniqueId";
-import { ViewportQuadGeometry } from "../../../internal/render/webgl/CachedGeometry";
-import { Logger, LogLevel } from "@itwin/core-bentley";
+import { EDLCalcFullGeometry, IndexedGeometryParams, ViewportQuadGeometry } from "../../../internal/render/webgl/CachedGeometry";
+import { expectDefined, Logger, LogLevel } from "@itwin/core-bentley";
 import { EmptyLocalization } from "@itwin/core-common";
 
 function createPurpleQuadBuilder(): ProgramBuilder {
@@ -86,6 +86,25 @@ describe("Techniques", () => {
     const drawParams = new DrawParams();
     drawParams.init(progParams, geom!);
     target.techniques.draw(drawParams);
+  });
+
+  it("allocates independent viewport quads after a failed allocation", () => {
+    const color = expectDefined(System.instance.lineCodeTexture?.getHandle());
+    const depth = expectDefined(System.instance.noiseTexture?.getHandle());
+    using createParams = vi.spyOn(IndexedGeometryParams, "create");
+    createParams.mockReturnValueOnce(undefined);
+    expect(EDLCalcFullGeometry.createGeometry(color, depth, 2, 8, 4)).toBeUndefined();
+
+    using quad = expectDefined(EDLCalcFullGeometry.createGeometry(color, depth, 2, 8, 4));
+    expect(quad).toBeInstanceOf(EDLCalcFullGeometry);
+    expect(quad.techniqueId).toBe(TechniqueId.EDLCalcFull);
+    expect(quad.colorTexture).toBe(color);
+    expect(quad.depthTexture).toBe(depth);
+    expect(quad.texInfo).toEqual(new Float32Array([1 / 8, 1 / 4, 2]));
+
+    const other = expectDefined(ViewportQuadGeometry.create(TechniqueId.ClearPickAndColor));
+    other[Symbol.dispose]();
+    expect(quad.isDisposed).toBe(false);
   });
 
   async function compileAllShaders(): Promise<void> {

@@ -63,3 +63,24 @@ Compared the original and revised `addBatch` methods with the repository's `asse
 - One final scene run showed a higher p95 (3.985 vs 3.865 ms). To check it, run six pairs of the same scene from separate baseline and branch source trees, reversing order each pair. Over 126 timed samples per version the nearest-rank median was **3.775 → 3.760 ms/frame** and p95 **4.295 → 4.315 ms/frame**. Per-run p95 ranged from 3.830 to 4.490 ms before and 3.845 to 4.355 ms after. The 0.020 ms pooled tail increase is within run-to-run variation, not proof of parity. Colors and feature IDs passed in every run.
 - **139,405 production lines in 461 files**, down 649 (0.46%). Another 69,378 lines would have to go to halve the baseline. The remaining live code cannot be treated as unused. Do not remove functionality, compress formatting, reduce coverage or move code between packages to hit a line count.
 - **Neither overall target is met.** The large tile and registration stress cases exceeded 100× locally. Frame time was effectively flat in this scene. No production iModel flight, additional browser, physical GPU matrix or memory profile was measured. The default display-performance configuration requires sign-in and models such as `LinesTest.bim` that are not in the checkout. No universal no-regression claim follows from these tests.
+
+## 5. Validate with repository iModels
+
+Keep the original package baseline. Also track production TypeScript in frontend directories named `render` or `gltf`: 47,611 lines at `b659791f1f8`, 46,952 at `17ffd6aa85a`. This is a diagnostic subset; the original target includes the rest of the frontend and related rendering code.
+
+Use the repository's display-performance app instead of relying on synthetic glTF. Build isolated production bundles directly from each revision and check the resolved `core-frontend` module path. Run the local backend with copies of tracked `.bim` files, sign-in off, external requests blocked, saved views at 800 × 600 and DPR 1. Chrome 158 used the Apple M4 Max GPU through ANGLE Metal. Require selected tiles, visible geometry and valid picks. The first file is in `test-apps/display-test-app/test-models`; the other three are in `core/backend/src/test/assets`.
+
+| File | Saved view | Tiles | Selected GPU bytes | Pick hits on 5 px grid |
+| --- | --- | ---: | ---: | ---: |
+| `JoesHouse.bim` | 3D Imperial Design - View 1 | 6 | 15,615 | 5,479 |
+| `test_ec_4003.bim` | A Views - View 1 | 4 | 254,144 | 12 |
+| `sim-master.bim` | xref-Base | 4 | 1,328,145 | 1,259 |
+| `3dLinestyle.bim` | Multi-Model Views - View 2 | 1 | 8,256,223 | 197 |
+
+Reject `sim-master.bim`'s `Main Spatial View`: zero selected tiles and zero selected GPU bytes. Its `xref-Base` wireframe view returns real geometry. Keep the geometry-heavy line style case even though the image contains only two lines.
+
+Time redraws, full scene invalidations and deterministic pans separately after warming tiles. Synchronize with a one-pixel WebGL readback before and after each eight-frame group. Discard four groups, then measure 21 groups per case. Time seven full-viewport `Pixel.Selector.All` reads separately after two warm-ups. Exclude startup, browser launch and network from frame times. The first pair (`b659791f1f8` vs `17ffd6aa85a`) matched all eight saved and panned RGBA hashes, selected tile IDs and GPU bytes, and 6,947 sampled hits including element ID, type and depth. Do not infer a speedup from a single pair.
+
+## 6. Simplify viewport quad construction
+
+Share only the CPU-side quad coordinates and indices. Each factory still allocates its own indexed geometry and can return `undefined` on failure. Share sky color and eye-dome lighting (EDL) parameter initialization; preserve texture order, concrete types and independent disposal. The Astra worker removed 78 net production lines. Its new test checks allocation failure, retry and independent disposal. The 27 focused tests, frontend type check and changed-file lint passed. Rerun the model comparison after integrating the shader changes.

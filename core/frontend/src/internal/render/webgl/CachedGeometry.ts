@@ -8,7 +8,7 @@
 
 import { assert, dispose, expectDefined } from "@itwin/core-bentley";
 import { Angle, Point2d, Point3d, Range3d, Vector2d, Vector3d } from "@itwin/core-geometry";
-import { Npc, QParams2d, QParams3d, QPoint2dList, QPoint3dList, RenderMode, RenderTexture } from "@itwin/core-common";
+import { ColorDef, Npc, QParams2d, QParams3d, QPoint2dList, QPoint3dList, RenderMode, RenderTexture } from "@itwin/core-common";
 import { RenderSkyGradientParams, RenderSkySphereParams } from "../RenderSkyBoxParams";
 import { FlashMode } from "../../../FlashSettings";
 import { TesselatedPolyline } from "../../../common/internal/render/PolylineParams";
@@ -454,11 +454,12 @@ export class SkyBoxQuadsGeometry extends CachedGeometry {
  * @internal
  */
 class ViewportQuad {
+  private static _instance?: ViewportQuad;
   public readonly vertices: Uint16Array;
   public readonly vertexParams: QParams3d;
-  public readonly indices = new Uint32Array(6);
+  public readonly indices = new Uint32Array([0, 1, 2, 0, 2, 3]);
 
-  public constructor() {
+  private constructor() {
     const pt = new Point3d(-1, -1, 0);
     const vertices = new QPoint3dList(QParams3d.fromNormalizedRange());
     vertices.add(pt);
@@ -471,29 +472,11 @@ class ViewportQuad {
 
     this.vertices = vertices.toTypedArray();
     this.vertexParams = vertices.params;
-
-    this.indices[0] = 0;
-    this.indices[1] = 1;
-    this.indices[2] = 2;
-    this.indices[3] = 0;
-    this.indices[4] = 2;
-    this.indices[5] = 3;
   }
 
-  public createParams() {
-    return IndexedGeometryParams.create(this.vertices, this.vertexParams, this.indices);
-  }
-}
-
-/** @internal */
-namespace ViewportQuad {
-  let viewportQuad: ViewportQuad | undefined;
-
-  export function getInstance(): ViewportQuad {
-    if (undefined === viewportQuad)
-      viewportQuad = new ViewportQuad();
-
-    return viewportQuad;
+  public static createParams() {
+    const quad = this._instance ??= new ViewportQuad();
+    return IndexedGeometryParams.create(quad.vertices, quad.vertexParams, quad.indices);
   }
 }
 
@@ -508,7 +491,7 @@ export class ViewportQuadGeometry extends IndexedGeometry {
     this._techniqueId = techniqueId;
   }
   public static create(techniqueId: TechniqueId) {
-    const params = ViewportQuad.getInstance().createParams();
+    const params = ViewportQuad.createParams();
     return undefined !== params ? new this(params, techniqueId) : undefined;
   }
 
@@ -535,6 +518,13 @@ export class TexturedViewportQuadGeometry extends ViewportQuadGeometry {
     // There is no such 'type' as WebGLTexture at run-time.
     assert(this._textures.every((tx) => !(tx instanceof TextureHandle)));
   }
+}
+
+function setSkyColor(rgb: Float32Array, color: ColorDef): void {
+  const { r, g, b } = color.colors;
+  rgb[0] = r / 255;
+  rgb[1] = g / 255;
+  rgb[2] = b / 255;
 }
 
 /** Geometry used for rendering default gradient-style or single texture spherical skybox.
@@ -660,57 +650,30 @@ export class SkySphereViewportQuadGeometry extends ViewportQuadGeometry {
     this.rotation = "sphere" === skybox.type ? skybox.rotation : 0;
     if (skybox.type === "sphere") {
       this.skyTexture = skybox.texture;
-      this.typeAndExponents[0] = 0.0;
       this.typeAndExponents[1] = 1.0;
       this.typeAndExponents[2] = 1.0;
-      this.zenithColor[0] = 0.0;
-      this.zenithColor[1] = 0.0;
-      this.zenithColor[2] = 0.0;
-      this.nadirColor[0] = 0.0;
-      this.nadirColor[1] = 0.0;
-      this.nadirColor[2] = 0.0;
-      this.skyColor[0] = 0.0;
-      this.skyColor[1] = 0.0;
-      this.skyColor[2] = 0.0;
-      this.groundColor[0] = 0.0;
-      this.groundColor[1] = 0.0;
-      this.groundColor[2] = 0.0;
     } else {
       const gradient = skybox.gradient;
 
-      this.zenithColor[0] = gradient.zenithColor.colors.r / 255.0;
-      this.zenithColor[1] = gradient.zenithColor.colors.g / 255.0;
-      this.zenithColor[2] = gradient.zenithColor.colors.b / 255.0;
-      this.nadirColor[0] = gradient.nadirColor.colors.r / 255.0;
-      this.nadirColor[1] = gradient.nadirColor.colors.g / 255.0;
-      this.nadirColor[2] = gradient.nadirColor.colors.b / 255.0;
+      setSkyColor(this.zenithColor, gradient.zenithColor);
+      setSkyColor(this.nadirColor, gradient.nadirColor);
 
       if (gradient.twoColor) {
         this.typeAndExponents[0] = -1.0;
         this.typeAndExponents[1] = 4.0;
         this.typeAndExponents[2] = 4.0;
-        this.skyColor[0] = 0.0;
-        this.skyColor[1] = 0.0;
-        this.skyColor[2] = 0.0;
-        this.groundColor[0] = 0.0;
-        this.groundColor[1] = 0.0;
-        this.groundColor[2] = 0.0;
       } else {
         this.typeAndExponents[0] = 1.0;
         this.typeAndExponents[1] = gradient.skyExponent;
         this.typeAndExponents[2] = gradient.groundExponent;
-        this.skyColor[0] = gradient.skyColor.colors.r / 255.0;
-        this.skyColor[1] = gradient.skyColor.colors.g / 255.0;
-        this.skyColor[2] = gradient.skyColor.colors.b / 255.0;
-        this.groundColor[0] = gradient.groundColor.colors.r / 255.0;
-        this.groundColor[1] = gradient.groundColor.colors.g / 255.0;
-        this.groundColor[2] = gradient.groundColor.colors.b / 255.0;
+        setSkyColor(this.skyColor, gradient.skyColor);
+        setSkyColor(this.groundColor, gradient.groundColor);
       }
     }
   }
 
   public static createGeometry(skybox: RenderSkySphereParams | RenderSkyGradientParams) {
-    const params = ViewportQuad.getInstance().createParams();
+    const params = ViewportQuad.createParams();
     if (undefined === params)
       return undefined;
 
@@ -731,13 +694,9 @@ export class SkySphereViewportQuadGeometry extends ViewportQuadGeometry {
  */
 export class AmbientOcclusionGeometry extends TexturedViewportQuadGeometry {
   public static createGeometry(depthAndOrder: WebGLTexture, depth: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params) {
-      return undefined;
-    }
-
+    const params = ViewportQuad.createParams();
     // Will derive positions and normals from depthAndOrder.
-    return new AmbientOcclusionGeometry(params, [depth, depthAndOrder]);
+    return undefined !== params ? new AmbientOcclusionGeometry(params, [depth, depthAndOrder]) : undefined;
   }
 
   public get depthAndOrder() { return this._textures[1]; }
@@ -760,14 +719,14 @@ export class BlurGeometry extends TexturedViewportQuadGeometry {
   public readonly blurDir: Vector2d;
 
   public static createGeometry(texToBlur: WebGLTexture, depthAndOrder: WebGLTexture, depthAndOrderHidden: WebGLTexture | undefined, blurDir: Vector2d, blurType: BlurType) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params) {
+    const params = ViewportQuad.createParams();
+    if (undefined === params)
       return undefined;
-    }
-    if (undefined === depthAndOrderHidden || BlurType.NoTest === blurType)
-      return new BlurGeometry(params, [texToBlur, depthAndOrder], blurDir, blurType);
-    else
-      return new BlurGeometry(params, [texToBlur, depthAndOrder, depthAndOrderHidden], blurDir, blurType);
+
+    const textures = undefined === depthAndOrderHidden || BlurType.NoTest === blurType
+      ? [texToBlur, depthAndOrder]
+      : [texToBlur, depthAndOrder, depthAndOrderHidden];
+    return new BlurGeometry(params, textures, blurDir, blurType);
   }
 
   public get textureToBlur() { return this._textures[0]; }
@@ -780,16 +739,19 @@ export class BlurGeometry extends TexturedViewportQuadGeometry {
   }
 }
 
+function setEDLTexInfo(texInfo: Float32Array, scale: number, width: number, height: number): void {
+  texInfo[0] = 1.0 / width;
+  texInfo[1] = 1.0 / height;
+  texInfo[2] = scale;
+}
+
 /** @internal */
 export class EDLCalcBasicGeometry extends TexturedViewportQuadGeometry {
   public readonly texInfo = new Float32Array(3);
 
   public static createGeometry(colorBuffer: WebGLTexture, depthBuffer: WebGLTexture, width: number, height: number) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    return new EDLCalcBasicGeometry(params, [colorBuffer, depthBuffer], width, height);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new EDLCalcBasicGeometry(params, [colorBuffer, depthBuffer], width, height) : undefined;
   }
 
   public get colorTexture() { return this._textures[0]; }
@@ -797,9 +759,7 @@ export class EDLCalcBasicGeometry extends TexturedViewportQuadGeometry {
 
   private constructor(params: IndexedGeometryParams, textures: WebGLTexture[], width: number, height: number) {
     super(params, TechniqueId.EDLCalcBasic, textures);
-    this.texInfo[0] = 1.0 / width;
-    this.texInfo[1] = 1.0 / height;
-    this.texInfo[2] = 1.0;
+    setEDLTexInfo(this.texInfo, 1.0, width, height);
   }
 }
 
@@ -808,11 +768,8 @@ export class EDLCalcFullGeometry extends TexturedViewportQuadGeometry {
   public readonly texInfo = new Float32Array(3);
 
   public static createGeometry(colorBuffer: WebGLTexture, depthBuffer: WebGLTexture, scale: number, width: number, height: number) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    return new EDLCalcFullGeometry(params, [colorBuffer, depthBuffer], scale, width, height);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new EDLCalcFullGeometry(params, [colorBuffer, depthBuffer], scale, width, height) : undefined;
   }
 
   public get colorTexture() { return this._textures[0]; }
@@ -820,9 +777,7 @@ export class EDLCalcFullGeometry extends TexturedViewportQuadGeometry {
 
   private constructor(params: IndexedGeometryParams, textures: WebGLTexture[], scale: number, width: number, height: number) {
     super(params, TechniqueId.EDLCalcFull, textures);
-    this.texInfo[0] = 1.0 / width;
-    this.texInfo[1] = 1.0 / height;
-    this.texInfo[2] = scale;
+    setEDLTexInfo(this.texInfo, scale, width, height);
   }
 }
 
@@ -831,11 +786,8 @@ export class EDLFilterGeometry extends TexturedViewportQuadGeometry {
   public readonly texInfo = new Float32Array(3);
 
   public static createGeometry(colorBuffer: WebGLTexture, depthBuffer: WebGLTexture, scale: number, width: number, height: number) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    return new EDLFilterGeometry(params, [colorBuffer, depthBuffer], scale, width, height);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new EDLFilterGeometry(params, [colorBuffer, depthBuffer], scale, width, height) : undefined;
   }
 
   public get colorTexture() { return this._textures[0]; }
@@ -843,9 +795,7 @@ export class EDLFilterGeometry extends TexturedViewportQuadGeometry {
 
   private constructor(params: IndexedGeometryParams, textures: WebGLTexture[], scale: number, width: number, height: number) {
     super(params, TechniqueId.EDLFilter, textures);
-    this.texInfo[0] = 1.0 / width;
-    this.texInfo[1] = 1.0 / height;
-    this.texInfo[2] = scale;
+    setEDLTexInfo(this.texInfo, scale, width, height);
   }
 }
 
@@ -853,11 +803,8 @@ export class EDLFilterGeometry extends TexturedViewportQuadGeometry {
 export class EDLMixGeometry extends TexturedViewportQuadGeometry {
 
   public static createGeometry(colorTexture1: WebGLTexture, colorTexture2: WebGLTexture, colorTexture4: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    return new EDLMixGeometry(params, [colorTexture1, colorTexture2, colorTexture4]);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new EDLMixGeometry(params, [colorTexture1, colorTexture2, colorTexture4]) : undefined;
   }
 
   public get colorTexture1() { return this._textures[0]; }
@@ -874,11 +821,8 @@ export class EVSMGeometry extends TexturedViewportQuadGeometry {
   public readonly stepSize = new Float32Array(2);
 
   public static createGeometry(depthBuffer: WebGLTexture, width: number, height: number) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    return new EVSMGeometry(params, [depthBuffer], width, height);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new EVSMGeometry(params, [depthBuffer], width, height) : undefined;
   }
 
   public get depthTexture() { return this._textures[0]; }
@@ -895,12 +839,8 @@ export class EVSMGeometry extends TexturedViewportQuadGeometry {
  */
 export class CompositeGeometry extends TexturedViewportQuadGeometry {
   public static createGeometry(opaque: WebGLTexture, accum: WebGLTexture, reveal: WebGLTexture, hilite: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    const textures = [opaque, accum, reveal, hilite];
-    return new CompositeGeometry(params, textures);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new CompositeGeometry(params, [opaque, accum, reveal, hilite]) : undefined;
   }
 
   public get opaque() { return this._textures[0]; }
@@ -936,12 +876,8 @@ export class CompositeGeometry extends TexturedViewportQuadGeometry {
  */
 export class CopyPickBufferGeometry extends TexturedViewportQuadGeometry {
   public static createGeometry(featureId: WebGLTexture, depthAndOrder: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined !== params) {
-      return new CopyPickBufferGeometry(params, [featureId, depthAndOrder]);
-    } else {
-      return undefined;
-    }
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new CopyPickBufferGeometry(params, [featureId, depthAndOrder]) : undefined;
   }
 
   public get featureId() { return this._textures[0]; }
@@ -953,12 +889,8 @@ export class CopyPickBufferGeometry extends TexturedViewportQuadGeometry {
 }
 export class CombineTexturesGeometry extends TexturedViewportQuadGeometry {
   public static createGeometry(texture0: WebGLTexture, texture1: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined !== params) {
-      return new CombineTexturesGeometry(params, [texture0, texture1]);
-    } else {
-      return undefined;
-    }
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new CombineTexturesGeometry(params, [texture0, texture1]) : undefined;
   }
 
   public get texture0() { return this._textures[0]; }
@@ -971,12 +903,8 @@ export class CombineTexturesGeometry extends TexturedViewportQuadGeometry {
 
 export class Combine3TexturesGeometry extends TexturedViewportQuadGeometry {
   public static createGeometry(texture0: WebGLTexture, texture1: WebGLTexture, texture2: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined !== params) {
-      return new Combine3TexturesGeometry(params, [texture0, texture1, texture2]);
-    } else {
-      return undefined;
-    }
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new Combine3TexturesGeometry(params, [texture0, texture1, texture2]) : undefined;
   }
 
   public get texture0() { return this._textures[0]; }
@@ -991,12 +919,8 @@ export class Combine3TexturesGeometry extends TexturedViewportQuadGeometry {
 /** @internal */
 export class SingleTexturedViewportQuadGeometry extends TexturedViewportQuadGeometry {
   public static createGeometry(texture: WebGLTexture, techId: TechniqueId) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params) {
-      return undefined;
-    }
-
-    return new SingleTexturedViewportQuadGeometry(params, texture, techId);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new SingleTexturedViewportQuadGeometry(params, texture, techId) : undefined;
   }
 
   public get texture(): WebGLTexture { return this._textures[0]; }
@@ -1019,10 +943,8 @@ export class VolumeClassifierGeometry extends SingleTexturedViewportQuadGeometry
   public boundaryType: BoundaryType = BoundaryType.Inside;
 
   public static createVCGeometry(texture: WebGLTexture) {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-    return new VolumeClassifierGeometry(params, texture);
+    const params = ViewportQuad.createParams();
+    return undefined !== params ? new VolumeClassifierGeometry(params, texture) : undefined;
   }
 
   private constructor(params: IndexedGeometryParams, texture: WebGLTexture) {
