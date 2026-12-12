@@ -3,8 +3,8 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "vitest";
-import { DbResult, ProcessDetector } from "@itwin/core-bentley";
-import { QueryRowFormat } from "@itwin/core-common";
+import { DbResult, Id64String, ProcessDetector } from "@itwin/core-bentley";
+import { QueryBinder, QueryRowFormat } from "@itwin/core-common";
 import { IModelConnection } from "@itwin/core-frontend";
 import { TestUtility } from "../TestUtility";
 import { TestSnapshotConnection } from "../TestSnapshotConnection";
@@ -173,6 +173,79 @@ describe("ECSql Query", () => {
       }
       const entry = dbs.indexOf(db);
       expect(rowCounts[entry]).toBe(resultSet.length);
+    }
+  });
+
+  it("executes spatial geometry queries on ConcurrentQuery workers from frontend", async () => {
+    // Experimental opt-in is enforced on frontend RPC queries by default.
+    await expect(
+      imodel1.createQueryReader("SELECT COUNT(*) FROM GeomVLib.Capabilities(NULL)").toArray(),
+    ).rejects.toThrow();
+    await expect(
+      imodel1.createQueryReader("SELECT ST_AsText(ST_GeomFromText('POINT(1 2)')) FROM BisCore.Subject LIMIT 1").toArray(),
+    ).rejects.toThrow();
+
+    // Standalone ST_* and GeomVLib.Capabilities work via frontend createQueryReader with ECSQLOPTIONS.
+    const wktRows = await imodel1.createQueryReader(
+      "SELECT ST_AsText(ST_GeomFromText('POINT(1 2)')) AS Wkt FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES",
+      undefined,
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    ).toArray();
+    expect(wktRows).toHaveLength(1);
+    expect(wktRows[0].Wkt).toBe("POINT(1 2)");
+
+    const capRows = await imodel1.createQueryReader(
+      "SELECT COUNT(*) AS Cnt FROM GeomVLib.Capabilities(NULL) ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES",
+      undefined,
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    ).toArray();
+    expect(capRows).toHaveLength(1);
+    expect(capRows[0].Cnt).toBeGreaterThan(25);
+
+    // Find a spatially-located 3D element in test.bim and run a CTE + ElementGeometry + Candidates3d query over RPC.
+    const elemRows = await imodel1.createQueryReader(
+      "SELECT e.ECInstanceId AS Id FROM BisCore.SpatialElement e JOIN BisCore.GeometricModel3d m ON m.ECInstanceId = e.Model.Id WHERE e.GeometryStream IS NOT NULL AND m.IsTemplate = false LIMIT 1",
+      undefined,
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    ).toArray();
+    expect(elemRows).toHaveLength(1);
+    const elemId = elemRows[0].Id as Id64String;
+
+    const cteSql = `
+      WITH g AS (
+        SELECT ElementId, FrameId, CoordinateDimension, BBox
+        FROM GeomVLib.ElementGeometry(:id)
+      )
+      SELECT g.ElementId, g.FrameId, g.CoordinateDimension, COUNT(c.ElementId) AS CandCount
+      FROM g, GeomVLib.Candidates3d(g.BBox, 0.0) c
+      GROUP BY g.ElementId, g.FrameId, g.CoordinateDimension
+      ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
+    `;
+    const cteRows = await imodel1.createQueryReader(
+      cteSql,
+      new QueryBinder().bindId("id", elemId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    ).toArray();
+    expect(cteRows).toHaveLength(1);
+    expect(cteRows[0].ElementId).toBe(elemId);
+    expect(cteRows[0].FrameId).toBe("spatial3d");
+    expect(cteRows[0].CoordinateDimension).toBe(3);
+    expect(cteRows[0].CandCount).toBeGreaterThanOrEqual(1);
+
+    // Run parallel frontend queries to verify multi-worker RPC execution.
+    const parallel = await Promise.all(
+      Array.from({ length: 6 }, async () =>
+        imodel1.createQueryReader(
+          cteSql,
+          new QueryBinder().bindId("id", elemId),
+          { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+        ).toArray(),
+      ),
+    );
+    for (const rows of parallel) {
+      expect(rows).toHaveLength(1);
+      expect(rows[0].ElementId).toBe(elemId);
+      expect(rows[0].CandCount).toBe(cteRows[0].CandCount);
     }
   });
 });

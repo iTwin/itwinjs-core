@@ -388,7 +388,7 @@ describe("ECSQL spatial geometry query examples", () => {
     iModel.close();
   });
 
-  it("executes geometry queries on primary connection via createQueryReader", async () => {
+  it("executes geometry queries via ConcurrentQuery workers and primary connection", async () => {
     // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.CreateQueryReaderPrimaryConn
     const sql = `
       SELECT g.ElementId, g.FrameId, g.CoordinateDimension, g.Representation
@@ -396,7 +396,15 @@ describe("ECSQL spatial geometry query examples", () => {
       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
     `;
 
-    // Option 1: Synchronous primary-connection reader (always bind Id64Strings via bindId)
+    // Option 1 (recommended): Async createQueryReader on ConcurrentQuery worker connections
+    const workerReader = iModel.createQueryReader(
+      sql,
+      new QueryBinder().bindId("elementId", pipeAId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    const workerRows = await workerReader.toArray();
+
+    // Option 2: Synchronous primary-connection reader (always bind Id64Strings via bindId)
     const syncRow = iModel.withQueryReader(
       sql,
       (queryReader) => queryReader.step() ? queryReader.current.toRow() : undefined,
@@ -404,7 +412,7 @@ describe("ECSQL spatial geometry query examples", () => {
       { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
     );
 
-    // Option 2: Async createQueryReader explicitly routed to the primary connection
+    // Option 3: Async createQueryReader explicitly routed to the primary connection (sees uncommitted edits)
     const reader = iModel.createQueryReader(
       sql,
       new QueryBinder().bindId("elementId", pipeAId),
@@ -413,6 +421,8 @@ describe("ECSQL spatial geometry query examples", () => {
     const asyncRows = await reader.toArray();
     // __PUBLISH_EXTRACT_END__
 
+    assert.equal(workerRows.length, 1);
+    assert.equal(workerRows[0].ElementId, pipeAId);
     assert.isDefined(syncRow);
     assert.equal(syncRow.FrameId, "spatial3d");
     assert.equal(syncRow.CoordinateDimension, 3);

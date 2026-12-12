@@ -5,8 +5,8 @@
 import { assert, expect } from "chai";
 import { Id64String } from "@itwin/core-bentley";
 import {
-  Arc3d, Box, Cone, GeometryQuery, IModelJson, LinearSweep, LineSegment3d, LineString3d, Loop, ParityRegion,
-  Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, Vector3d, YawPitchRollAngles,
+  Arc3d, BagOfCurves, Box, Cone, GeometryQuery, IModelJson, LinearSweep, LineSegment3d, LineString3d, Loop, ParityRegion,
+  Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, Transform, UnionRegion, Vector3d, YawPitchRollAngles,
 } from "@itwin/core-geometry";
 import {
   Code, GeometricElement2dProps, GeometryPartProps, GeometryStreamBuilder, IModel,
@@ -16,6 +16,7 @@ import {
   _nativeDb, DocumentListModel, Drawing, DrawingCategory, DrawingGraphic, EditTxn, GenericSchema,
   GeometryPart, PhysicalModel, PhysicalObject, SpatialCategory, StandaloneDb, SubCategory, withEditTxn,
 } from "../../core-backend";
+import { createBRepDataProps } from "../GeometryTestUtil";
 import { IModelTestUtils } from "../IModelTestUtils";
 import { TestUtils } from "../TestUtils";
 
@@ -300,13 +301,14 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       expectQueryError(`SELECT ST_AsText(ST_GeomFromText('POINT(5 6)'))`);
     });
 
-    it("works via createQueryReader({ usePrimaryConn: true }) and rejects default ConcurrentQuery workers", async () => {
+    it("executes geometry queries on default ConcurrentQuery workers and primary connection", async () => {
       const sql = `
         SELECT g.ElementId, g.FrameId, iModel_volume(g.Geometry) AS Vol
         FROM GeomVLib.ElementGeometry(:id) g
         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
       `;
 
+      // Primary connection via createQueryReader({ usePrimaryConn: true })
       const primaryRows = await iModel.createQueryReader(
         sql,
         new QueryBinder().bindId("id", solidBoxAId),
@@ -317,23 +319,214 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       assert.equal(primaryRows[0].FrameId, "spatial3d");
       assert.approximately(primaryRows[0].Vol, 8.0, 1e-6);
 
-      // Default worker connection must cleanly reject GeomVLib, ST_*, and new iModel_* functions
-      const workerQueries: Array<[string, QueryBinder | undefined]> = [
-        [sql, new QueryBinder().bindId("id", solidBoxAId)],
-        [`SELECT ST_AsText(ST_GeomFromText('POINT(1 2)')) FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`, undefined],
-        [`SELECT iModel_is_solid(NULL) FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`, undefined],
+      // Default worker connection enforces experimental gate when opt-in is omitted
+      const ungatedQueries: Array<[string, QueryBinder | undefined]> = [
+        [`SELECT ElementId FROM GeomVLib.ElementGeometry(:id)`, new QueryBinder().bindId("id", solidBoxAId)],
+        [`SELECT ST_AsText(ST_GeomFromText('POINT(1 2)')) FROM BisCore.Subject LIMIT 1`, undefined],
+        [`SELECT iModel_is_solid(NULL) FROM BisCore.Subject LIMIT 1`, undefined],
       ];
-      for (const [workerSql, workerParams] of workerQueries) {
+      for (const [ungatedSql, ungatedParams] of ungatedQueries) {
         let failed = false;
         try {
-          await iModel.createQueryReader(workerSql, workerParams).toArray();
+          await iModel.createQueryReader(ungatedSql, ungatedParams).toArray();
         } catch {
           failed = true;
         }
-        assert.isTrue(failed, `Expected worker query to fail:\n${workerSql}`);
+        assert.isTrue(failed, `Expected ungated worker query to fail:\n${ungatedSql}`);
       }
 
-      // Existing iModel_bbox functions still succeed on default ConcurrentQuery workers
+      // Default worker connection succeeds with ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES (including WITH CTEs)
+      const workerRows = await iModel.createQueryReader(
+        sql,
+        new QueryBinder().bindId("id", solidBoxAId),
+        { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+      ).toArray();
+      assert.equal(workerRows.length, 1);
+      assert.equal(workerRows[0].ElementId, solidBoxAId);
+      assert.equal(workerRows[0].FrameId, "spatial3d");
+      assert.approximately(workerRows[0].Vol, 8.0, 1e-6);
+
+      const cteWorkerRows = await iModel.createQueryReader(
+        `WITH g AS (SELECT ElementId, Geometry, BBox FROM GeomVLib.ElementGeometry(:id))
+         SELECT g.ElementId,
+                iModel_volume(g.Geometry) AS Vol,
+                iModel_surface_area(g.Geometry) AS Area,
+                ST_Area(iModel_footprint(g.Geometry)) AS FootprintArea,
+                (SELECT COUNT(*) FROM GeomVLib.Candidates3d(g.BBox, 0.0) c WHERE c.ModelId = :modelId) AS CandCount
+         FROM g
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("id", solidBoxAId).bindId("modelId", modelAId),
+        { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+      ).toArray();
+      assert.equal(cteWorkerRows.length, 1);
+      assert.approximately(cteWorkerRows[0].Vol, 8.0, 1e-6);
+      assert.approximately(cteWorkerRows[0].Area, 24.0, 1e-6);
+      assert.approximately(cteWorkerRows[0].FootprintArea, 4.0, 1e-6);
+      assert.isAtLeast(cteWorkerRows[0].CandCount, 1);
+
+      // Step errors propagate cleanly through default worker createQueryReader()
+      let workerStepErr: Error | undefined;
+      try {
+        await iModel.createQueryReader(
+          `SELECT ST_GeomFromText('NOT_VALID_WKT') FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        ).toArray();
+      } catch (err) {
+        workerStepErr = err as Error;
+      }
+      assert.isDefined(workerStepErr, "Expected step error on default ConcurrentQuery worker");
+      expect(workerStepErr!.message).to.match(/WKT|expected|token|geometry/i);
+
+      // Primary PRAGMA experimental_features_enabled propagates to workers and invalidates worker statement cache
+      const pragmaSql = `SELECT iModel_volume(Geometry) AS Vol FROM GeomVLib.ElementGeometry(:id)`;
+      queryRows(`PRAGMA experimental_features_enabled=true`);
+      try {
+        const enabledRows = await iModel.createQueryReader(
+          pragmaSql,
+          new QueryBinder().bindId("id", solidBoxAId),
+          { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+        ).toArray();
+        assert.equal(enabledRows.length, 1);
+        assert.approximately(enabledRows[0].Vol, 8.0, 1e-6);
+      } finally {
+        queryRows(`PRAGMA experimental_features_enabled=false`);
+      }
+
+      let failedAfterDisable = false;
+      try {
+        await iModel.createQueryReader(pragmaSql, new QueryBinder().bindId("id", solidBoxAId)).toArray();
+      } catch {
+        failedAfterDisable = true;
+      }
+      assert.isTrue(failedAfterDisable, "Expected worker query to fail after disabling experimental_features_enabled");
+
+      // Insert a BRep solid (and a 2x-scaled copy sharing the identical BRep payload) to verify
+      // parallel multi-worker execution and transform-aware BRep mass-property caching.
+      let brepModelId: Id64String = "";
+      let brepElemId: Id64String = "";
+      let brepScaledElemId: Id64String = "";
+      withEditTxn(iModel, "Insert BRep solid for ConcurrentQuery worker test", (txn) => {
+        brepModelId = PhysicalModel.insert(txn, IModel.rootSubjectId, "ConcurrentQueryBRepModel");
+        const brepBuilder = new GeometryStreamBuilder();
+        brepBuilder.setLocalToWorld3d(Point3d.createZero(), YawPitchRollAngles.createDegrees(0, 0, 0));
+        assert.isTrue(brepBuilder.appendBRepData(createBRepDataProps(Point3d.createZero(), YawPitchRollAngles.createDegrees(0, 0, 0))));
+        brepElemId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: brepModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: brepBuilder.geometryStream,
+        } as PhysicalElementProps);
+
+        const scaledProps = createBRepDataProps(Point3d.createZero(), YawPitchRollAngles.createDegrees(0, 0, 0));
+        scaledProps.transform = Transform.createScaleAboutPoint(Point3d.createZero(), 2).toJSON();
+        const scaledBuilder = new GeometryStreamBuilder();
+        scaledBuilder.setLocalToWorld3d(Point3d.createZero(), YawPitchRollAngles.createDegrees(0, 0, 0));
+        assert.isTrue(scaledBuilder.appendBRepData(scaledProps));
+        brepScaledElemId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: brepModelId,
+          category: catSteelId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: scaledBuilder.geometryStream,
+        } as PhysicalElementProps);
+      });
+
+      // Baseline BRep metrics on primary connection to compare against parallel worker results
+      const brepSql = `
+        SELECT iModel_is_solid(g.Geometry) AS IsSolid,
+               iModel_is_solid(g.Geometry, 'volume') AS IsVolSolid,
+               iModel_volume(g.Geometry) AS Vol,
+               iModel_surface_area(g.Geometry) AS Area,
+               ST_Area(iModel_footprint(g.Geometry, 0.05)) AS FootprintArea
+        FROM GeomVLib.ElementGeometry(:id) g
+        ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
+      `;
+      const expectedBrep = queryOne(brepSql, new QueryBinder().bindId("id", brepElemId));
+      assert.equal(expectedBrep.IsSolid, 1);
+      assert.equal(expectedBrep.IsVolSolid, 1);
+      assert.isAbove(expectedBrep.Vol, 0);
+      assert.isAbove(expectedBrep.Area, 0);
+      assert.isAbove(expectedBrep.FootprintArea, 0);
+
+      // Verify identical BRep payload with 2x scale produces 8x volume and 4x area (no false cache aliasing)
+      const scaledPairSql = `
+        SELECT e.ECInstanceId AS Id,
+               iModel_is_solid(g.Geometry, 'any') AS IsAny,
+               iModel_is_solid(g.Geometry, 'volume') AS IsVol,
+               iModel_volume(g.Geometry) AS Vol,
+               iModel_surface_area(g.Geometry) AS Area
+        FROM BisCore.PhysicalElement e, GeomVLib.ElementGeometry(e.ECInstanceId) g
+        WHERE e.ECInstanceId IN (:id1, :id2)
+        ORDER BY Vol ASC
+        ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
+      `;
+      const scaledPairPrimary = queryRows(scaledPairSql, new QueryBinder().bindId("id1", brepElemId).bindId("id2", brepScaledElemId));
+      assert.equal(scaledPairPrimary.length, 2);
+      assert.approximately(scaledPairPrimary[0].Vol, expectedBrep.Vol, 1e-4);
+      assert.approximately(scaledPairPrimary[1].Vol, expectedBrep.Vol * 8, 1e-3);
+      assert.approximately(scaledPairPrimary[1].Area, expectedBrep.Area * 4, 1e-3);
+      const scaledPairWorker = await iModel.createQueryReader(
+        scaledPairSql,
+        new QueryBinder().bindId("id1", brepElemId).bindId("id2", brepScaledElemId),
+        { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+      ).toArray();
+      assert.equal(scaledPairWorker.length, 2);
+      assert.equal(scaledPairWorker[0].IsAny, 1);
+      assert.equal(scaledPairWorker[0].IsVol, 1);
+      assert.equal(scaledPairWorker[1].IsAny, 1);
+      assert.equal(scaledPairWorker[1].IsVol, 1);
+      assert.approximately(scaledPairWorker[0].Vol, expectedBrep.Vol, 1e-4);
+      assert.approximately(scaledPairWorker[1].Vol, expectedBrep.Vol * 8, 1e-3);
+      assert.approximately(scaledPairWorker[1].Area, expectedBrep.Area * 4, 1e-3);
+
+      const parallelPromises = Array.from({ length: 12 }, async (_, idx) => {
+        if (idx % 3 === 0) {
+          return iModel.createQueryReader(
+            brepSql,
+            new QueryBinder().bindId("id", brepElemId),
+            { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+          ).toArray();
+        }
+        if (idx % 3 === 1) {
+          return iModel.createQueryReader(
+            `SELECT iModel_volume(g.Geometry) AS Vol, iModel_surface_area(g.Geometry) AS Area
+             FROM GeomVLib.ElementGeometry(:id) g
+             ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+            new QueryBinder().bindId("id", solidBoxAId),
+            { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+          ).toArray();
+        }
+        return iModel.createQueryReader(
+          `SELECT n.ElementId, n.Distance
+           FROM GeomVLib.ElementGeometry(:id) g,
+                GeomVLib.Nearest3d(g.Geometry, 2, :id, :modelId, 0.01) n
+           ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+          new QueryBinder().bindId("id", solidBoxAId).bindId("modelId", modelAId),
+          { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+        ).toArray();
+      });
+
+      const parallelResults = await Promise.all(parallelPromises);
+      parallelResults.forEach((rows, idx) => {
+        if (idx % 3 === 0) {
+          assert.equal(rows.length, 1);
+          assert.equal(rows[0].IsSolid, 1);
+          assert.approximately(rows[0].Vol, expectedBrep.Vol, 1e-4);
+          assert.approximately(rows[0].Area, expectedBrep.Area, 1e-4);
+          assert.approximately(rows[0].FootprintArea, expectedBrep.FootprintArea, 1e-4);
+        } else if (idx % 3 === 1) {
+          assert.equal(rows.length, 1);
+          assert.approximately(rows[0].Vol, 8.0, 1e-6);
+          assert.approximately(rows[0].Area, 24.0, 1e-6);
+        } else {
+          assert.equal(rows.length, 2);
+          assert.approximately(rows[0].Distance, 0.0, 1e-6);
+        }
+      });
+
+      // Existing iModel_bbox functions still succeed on default ConcurrentQuery workers without experimental opt-in
       const workerBbox = await iModel.createQueryReader(
         `SELECT iModel_bbox_areaxy(iModel_bbox(0, 0, 0, 2, 5, 1)) AS AreaXY`,
         undefined,
@@ -1292,6 +1485,125 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       assert.equal(hits[1].ElementId, midBoxId);
       assert.approximately(hits[1].Distance, 2.0, 1e-6);
       assert.isFalse(hits.some((r) => r.ElementId === farOnlyPartHostId));
+    });
+
+    it("supports 2-arg iModel_is_solid modes, linear UnionRegion/BagOfCurves OGC, State Plane ST_Contains, and GeometryEntries pushdown", () => {
+      let unionElemId: Id64String = "";
+      let bagElemId: Id64String = "";
+
+      withEditTxn(iModel, "Insert linear UnionRegion and BagOfCurves fixtures", (txn) => {
+        const loop1 = Loop.createPolygon([
+          Point3d.create(0, 0, 0), Point3d.create(2, 0, 0), Point3d.create(2, 3, 0), Point3d.create(0, 3, 0), Point3d.create(0, 0, 0),
+        ]);
+        const loop2 = Loop.createPolygon([
+          Point3d.create(5, 0, 0), Point3d.create(7, 0, 0), Point3d.create(7, 4, 0), Point3d.create(5, 4, 0), Point3d.create(5, 0, 0),
+        ]);
+        const unionReg = UnionRegion.create(loop1, loop2);
+
+        const bag = BagOfCurves.create(
+          LineSegment3d.create(Point3d.create(0, 0, 0), Point3d.create(3, 4, 0)),
+          Loop.createPolygon([
+            Point3d.create(10, 0, 0), Point3d.create(12, 0, 0), Point3d.create(12, 2, 0), Point3d.create(10, 2, 0), Point3d.create(10, 0, 0),
+          ]),
+        );
+
+        unionElemId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: modelAId,
+          category: catCivilId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(unionReg),
+        } as PhysicalElementProps);
+
+        bagElemId = txn.insertElement({
+          classFullName: PhysicalObject.classFullName,
+          model: modelAId,
+          category: catCivilId,
+          code: Code.createEmpty(),
+          placement: { origin: Point3d.createZero(), angles: YawPitchRollAngles.createDegrees(0, 0, 0) },
+          geom: geomOf(bag),
+        } as PhysicalElementProps);
+      });
+
+      const solidModes = queryOne(
+        `SELECT iModel_is_solid(bx.Geometry, 'any') AS BoxAny,
+                iModel_is_solid(bx.Geometry, 'exact') AS BoxExact,
+                iModel_is_solid(bx.Geometry, 'volume') AS BoxVolume,
+                iModel_is_solid(cy.Geometry, 'any') AS CylAny,
+                iModel_is_solid(cy.Geometry, 'exact') AS CylExact,
+                iModel_is_solid(cy.Geometry, 'volume') AS CylVolume,
+                iModel_is_solid(ms.Geometry, 'any') AS MultiAny,
+                iModel_is_solid(ms.Geometry, 'exact') AS MultiExact,
+                iModel_is_solid(ms.Geometry, 'volume') AS MultiVolume
+         FROM GeomVLib.ElementGeometry(:boxId) bx,
+              GeomVLib.ElementGeometry(:cylId) cy,
+              GeomVLib.ElementGeometry(:multiId) ms
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder()
+          .bindId("boxId", solidBoxAId)
+          .bindId("cylId", solidCylinderId)
+          .bindId("multiId", multiSolidId),
+      );
+      assert.equal(solidModes.BoxAny, 1);
+      assert.equal(solidModes.BoxExact, 1);
+      assert.equal(solidModes.BoxVolume, 1);
+      assert.equal(solidModes.CylAny, 1);
+      assert.equal(solidModes.CylExact, 0);
+      assert.equal(solidModes.CylVolume, 1);
+      assert.equal(solidModes.MultiAny, 1);
+      assert.equal(solidModes.MultiExact, 1);
+      assert.equal(solidModes.MultiVolume, 0);
+
+      const linearOgc = queryOne(
+        `SELECT iModel_is_ogc(u.Geometry) AS UnionIsOgc,
+                ST_GeometryType(u.Geometry) AS UnionType,
+                ST_Area(u.Geometry) AS UnionArea,
+                ST_Area(iModel_footprint(iModel_tessellate(u.Geometry, 0.05))) AS UnionTessArea,
+                iModel_is_ogc(b.Geometry) AS BagIsOgc,
+                ST_GeometryType(b.Geometry) AS BagType,
+                ST_Area(b.Geometry) AS BagArea,
+                ST_Length(b.Geometry) AS BagLen
+         FROM GeomVLib.ElementGeometry(:uId) u,
+              GeomVLib.ElementGeometry(:bId) b
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("uId", unionElemId).bindId("bId", bagElemId),
+      );
+      assert.equal(linearOgc.UnionIsOgc, 1);
+      assert.equal(linearOgc.UnionType, "ST_MultiPolygon");
+      assert.approximately(linearOgc.UnionArea, 14.0, 1e-9);
+      assert.approximately(linearOgc.UnionTessArea, 14.0, 1e-6);
+      assert.equal(linearOgc.BagIsOgc, 1);
+      assert.equal(linearOgc.BagType, "ST_GeometryCollection");
+      assert.approximately(linearOgc.BagArea, 4.0, 1e-9);
+      assert.approximately(linearOgc.BagLen, 5.0, 1e-9);
+
+      const statePlane = queryOne(
+        `SELECT ST_Contains(
+                  ST_GeomFromText('POLYGON ((2500000 5500000, 2500100 5500000, 2500100 5500100, 2500000 5500100, 2500000 5500000))'),
+                  ST_GeomFromText('POLYGON ((2500010 5500010, 2500090 5500010, 2500090 5500090, 2500010 5500090, 2500010 5500010))')
+                ) AS InsideContains,
+                ST_Contains(
+                  ST_GeomFromText('POLYGON ((2500000 5500000, 2500100 5500000, 2500100 5500100, 2500000 5500100, 2500000 5500000))'),
+                  ST_GeomFromText('POLYGON ((2500090 5500010, 2500110 5500010, 2500110 5500090, 2500090 5500090, 2500090 5500010))')
+                ) AS SpillOverContains
+         FROM BisCore.Subject LIMIT 1
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+      assert.equal(statePlane.InsideContains, 1);
+      assert.equal(statePlane.SpillOverContains, 0);
+
+      const pushedRows = queryRows(
+        `SELECT p.EntryPath, p.SubCategoryId
+         FROM GeomVLib.GeometryEntries(:hostId) p
+         WHERE p.SubCategoryId = :subCatId
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("hostId", partHostId).bindId("subCatId", partTrimSubCategoryId),
+      );
+      assert.isAtLeast(pushedRows.length, 1);
+      for (const row of pushedRows) {
+        assert.equal(row.SubCategoryId, partTrimSubCategoryId);
+      }
     });
   });
 });

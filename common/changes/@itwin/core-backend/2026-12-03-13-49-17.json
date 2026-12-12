@@ -2,7 +2,7 @@
   "changes": [
     {
       "packageName": "@itwin/core-backend",
-      "comment": "",
+      "comment": "Add experimental GeomVLib virtual tables, PostGIS-compatible ST_* 2D/3D spatial predicates and metrics, and explicit iModel_* geometry and solid ECSQL query functions.",
       "type": "none"
     }
   ],
