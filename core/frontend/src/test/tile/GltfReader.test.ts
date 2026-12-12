@@ -117,6 +117,52 @@ describe("GltfReader", () => {
     expectBinaryData(reader, minimalBin);
   });
 
+  it("transforms glTF points and keeps optional attributes aligned across validated facets", async () => {
+    const binary = new Uint8Array(148);
+    new Float32Array(binary.buffer).set([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, // positions
+      1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0, // normals
+      0, 0, 1, 0, 0, 1, 1, 1, // UVs
+    ]);
+    new Uint16Array(binary.buffer, 128).set([2, 0, 1, 2, 4, 3, 1, 3, 2]); // Invalid middle triangle.
+    const glb = makeGlb({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0, translation: [2, 3, 4] }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3 }] }],
+      buffers: [{ byteLength: binary.length }],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 48 },
+        { buffer: 0, byteOffset: 48, byteLength: 48 },
+        { buffer: 0, byteOffset: 96, byteLength: 32 },
+        { buffer: 0, byteOffset: 128, byteLength: 18 },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: GltfDataType.Float, count: 4, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+        { bufferView: 1, componentType: GltfDataType.Float, count: 4, type: "VEC3" },
+        { bufferView: 2, componentType: GltfDataType.Float, count: 4, type: "VEC2" },
+        { bufferView: 3, componentType: GltfDataType.UnsignedShort, count: 9, type: "SCALAR" },
+      ],
+    }, binary);
+
+    for (const [normals, params] of [[false, false], [true, false], [false, true], [true, true]]) {
+      const { polyfaces } = await createReader(glb)!.readGltfAndCreateGeometry(undefined, normals, params);
+      const { data, facetCount } = polyfaces![0];
+      expect(facetCount).toEqual(2);
+      expect(data.pointIndex).toEqual([2, 0, 1, 1, 3, 2]);
+      expect(data.normalIndex).toEqual(normals ? data.pointIndex : undefined);
+      expect(data.paramIndex).toEqual(params ? data.pointIndex : undefined);
+      // The reader converts Y-up to Z-up after applying the node translation.
+      expect(data.getPoint(0)?.isAlmostEqualXYZ(2, -4, 3)).toBe(true);
+      expect(data.getPoint(3)?.isAlmostEqualXYZ(3, -4, 4)).toBe(true);
+      expect(data.getNormal(0)?.x).toEqual(normals ? expect.closeTo(1) : undefined);
+      expect(data.getNormal(1)?.y).toEqual(normals ? expect.closeTo(1) : undefined);
+      expect(data.getParam(1)?.toJSON()).toEqual(params ? [1, 0] : undefined);
+      expect(data.getParam(2)?.toJSON()).toEqual(params ? [0, 1] : undefined);
+    }
+  });
+
   it("rejects glb with invalid header", () => {
     function test(version: number, format: number, length?: number, expectValid = false) {
       const glb = makeGlb(minimalJson, minimalBin);

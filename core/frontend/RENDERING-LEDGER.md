@@ -273,3 +273,9 @@ The integrated `b06a0f50172` build passed API extraction and 1,753 tests. It mat
 The Astra reviewer identified a missed synchronous change in step 17. A custom appearance provider can change the hilite set before the viewport notifies its target. Removing the test's manual target invalidation reproduced incorrect first-frame flags: 2048 instead of 2304. Track a per-set change version internally and check it across initial evaluation, so we rescan only if necessary. Check mode changes too, since a later row can change the mode applicable to earlier rows. Do not add an API or change the normal warm-update path.
 
 Frontend build, lint, API extraction, 58 focused tests and three standalone browser tests passed. Repeated Chromium cold timings for 10,000 features were 560 → 260 µs with no hilites and 900 → 440 µs with half hilited. The single-feature case remained 2 µs.
+
+## 25. Share glTF polyface emission
+
+Keep the point and UV decoding rules specific to each input representation but use one loop for normals, one for indices and one validation path for all triangles. Reuse scratch points, normals and UVs only where the polyface copies coordinates. Retain the original UV precision for decoded Draco data. The new GLB test exercises transforms, every combination of the two optional attributes and rejection of an invalid middle triangle.
+
+Frontend build, lint and 68 glTF and reality-tile tests passed. Differential Node checks matched polyfaces for typed, quantized and floating-point inputs with 12 and 30,000 vertices and all four normal/UV combinations. With all attributes at 30,000 vertices, median conversion times were 5.047 → 3.065, 4.653 → 3.316 and 3.690 → 2.864 ms respectively. These tests use decoded inputs, not the Draco decoder. Net reduction: 54 production lines.

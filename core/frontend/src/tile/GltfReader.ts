@@ -22,7 +22,7 @@ import { IModelApp } from "../IModelApp";
 import { InstancedGraphicParams } from "../common/render/InstancedGraphicParams";
 import { RealityMeshParams } from "../render/RealityMeshParams";
 import { Mesh } from "../common/internal/render/MeshPrimitives";
-import { Triangle, TriangleList } from "../common/internal/render/Primitives";
+import { Triangle } from "../common/internal/render/Primitives";
 import { RenderGraphic } from "../render/RenderGraphic";
 import { RenderSystem } from "../render/RenderSystem";
 import { BatchedTileIdMap, decodeMeshoptBuffer, RealityTileGeometry,TileContent } from "./internal";
@@ -31,7 +31,7 @@ import { CreateRenderMaterialArgs } from "../render/CreateRenderMaterialArgs";
 import { DisplayParams } from "../common/internal/render/DisplayParams";
 import { FrontendLoggerCategory } from "../common/FrontendLoggerCategory";
 import { getImageSourceFormatForMimeType, imageBitmapFromImageSource, imageElementFromImageSource, tryImageElementFromUrl } from "../common/ImageUtil";
-import { MeshPointList, MeshPrimitiveType } from "../common/internal/render/MeshPrimitive";
+import { MeshPrimitiveType } from "../common/internal/render/MeshPrimitive";
 import { PointCloudArgs } from "../common/internal/render/PointCloudPrimitive";
 import { TextureImageSource } from "../common/render/TextureParams";
 import {
@@ -975,110 +975,56 @@ export abstract class GltfReader {
     }
   }
 
-  private polyfaceFromGltfMesh(mesh: GltfMeshData, transform: Transform | undefined , needNormals: boolean, needParams: boolean): IndexedPolyface | undefined {
-    if (mesh.pointQParams && mesh.points && mesh.indices)
-      return this.polyfaceFromQuantizedData(mesh.pointQParams, mesh.points, mesh.indices, mesh.normals, mesh.uvQParams, mesh.uvs, transform, needNormals, needParams);
-
-    const meshPrim = mesh.primitive;
-    const triangles = meshPrim.triangles;
-    const points = meshPrim.points;
-    if (!triangles || triangles.isEmpty || points.length === 0)
+  private polyfaceFromGltfMesh(mesh: GltfMeshData, transform: Transform | undefined, needNormals: boolean, needParams: boolean): IndexedPolyface | undefined {
+    // Draco meshes store their attributes on the primitive instead of in quantized buffers.
+    const { primitive, pointQParams, points, indices: bufferIndices, uvQParams, uvs } = mesh;
+    const useBuffers = undefined !== pointQParams && undefined !== points && undefined !== bufferIndices;
+    const indices = useBuffers ? bufferIndices : primitive.triangles?.indices;
+    if (!indices || (!useBuffers && (primitive.triangles?.isEmpty || primitive.points.length === 0)))
       return undefined;
 
-    // This will likely only be the case for Draco-compressed meshes-- see where readDracoMeshPrimitive is called within readMeshPrimitive
-    // That is the only case where mesh.primitive is populated but mesh.pointQParams, mesh.points, & mesh.indices are not
-    return this.polyfaceFromMeshPrimitive(triangles, points, meshPrim.normals, meshPrim.uvParams, transform, needNormals, needParams);
-  }
-
-  private polyfaceFromQuantizedData(
-    pointQParams: QParams3d,
-    points: Uint16Array,
-    indices: Uint8Array | Uint16Array | Uint32Array,
-    normals: Uint16Array | undefined,
-    uvQParams: QParams2d | undefined,
-    uvs: Uint16Array | undefined,
-    transform: Transform | undefined,
-    needNormals: boolean,
-    needParams: boolean
-  ): IndexedPolyface {
-    const includeNormals = needNormals && undefined !== normals;
-    const includeParams = needParams && undefined !== uvQParams && undefined !== uvs;
-
+    const normals = useBuffers ? mesh.normals : primitive.normals;
+    const includeNormals = needNormals && undefined !== normals && (useBuffers || normals.length > 0);
+    const includeParams = needParams && (useBuffers ? undefined !== uvQParams && undefined !== uvs : primitive.uvParams.length > 0);
     const polyface = IndexedPolyface.create(includeNormals, includeParams);
-    for (let i = 0; i < points.length; ) {
-      const point = pointQParams.unquantize(points[i++], points[i++], points[i++]);
-      if (transform)
-        transform.multiplyPoint3d(point, point);
-
-      polyface.addPoint(point);
-    }
-
-    if (includeNormals && normals)
-      for (let i = 0; i < normals.length; )
-        polyface.addNormal(OctEncodedNormal.decodeValue(normals[i++]));
-
-    if (includeParams && uvs && uvQParams)
-      for (let i = 0; i < uvs.length; )
-        polyface.addParam(uvQParams.unquantize(uvs[i++], uvs[i++]));
-
-    let j = 0;
-    for (const index of indices) {
-      polyface.addPointIndex(index);
-      if (includeNormals)
-        polyface.addNormalIndex(index);
-
-      if (includeParams)
-        polyface.addParamIndex(index);
-
-      if (0 === (++j % 3))
-        polyface.terminateFacet();
-    }
-
-    return polyface;
-  }
-
-  private polyfaceFromMeshPrimitive(
-    triangles: TriangleList,
-    points: MeshPointList,
-    normals: OctEncodedNormal[],
-    uvParams: Point2d[],
-    transform: Transform | undefined,
-    needNormals: boolean,
-    needParams: boolean
-  ): IndexedPolyface {
-    const includeNormals = needNormals && normals.length > 0;
-    const includeParams = needParams && uvParams.length > 0;
-
-    const polyface = IndexedPolyface.create(includeNormals, includeParams);
-
-    if (points instanceof QPoint3dList) {
-      for (let i = 0; i < points.length; i++) {
-        const point = points.unquantize(i);
-        if (transform)
-          transform.multiplyPoint3d(point, point);
-        polyface.addPoint(point);
+    const point = new Point3d();
+    if (useBuffers) {
+      for (let i = 0; i < points.length; ) {
+        pointQParams.unquantize(points[i++], points[i++], points[i++], point);
+        polyface.addPoint(transform ? transform.multiplyPoint3d(point, point) : point);
+      }
+    } else if (primitive.points instanceof QPoint3dList) {
+      for (let i = 0; i < primitive.points.length; i++) {
+        primitive.points.unquantize(i, point);
+        polyface.addPoint(transform ? transform.multiplyPoint3d(point, point) : point);
       }
     } else {
-      const center = points.range.center;
-      for (const pt of points) {
-        const point = pt.plus(center);
-        if (transform)
-          transform.multiplyPoint3d(point, point);
-        polyface.addPoint(point);
+      const center = primitive.points.range.center;
+      for (const pt of primitive.points) {
+        pt.plus(center, point);
+        polyface.addPoint(transform ? transform.multiplyPoint3d(point, point) : point);
       }
     }
 
-    if (includeNormals)
-      for (const normal of normals)
-        polyface.addNormal(OctEncodedNormal.decodeValue(normal.value));
+    if (includeNormals) {
+      const normal = new Vector3d();
+      for (const encoded of normals)
+        polyface.addNormal(OctEncodedNormal.decodeValue(typeof encoded === "number" ? encoded : encoded.value, normal));
+    }
 
-    if (includeParams)
-      for (const uv of uvParams)
-        polyface.addParam(uv);
+    if (includeParams) {
+      if (useBuffers && uvQParams && uvs) {
+        const param = new Point2d();
+        for (let i = 0; i < uvs.length; )
+          polyface.addParam(uvQParams.unquantize(uvs[i++], uvs[i++], param));
+      } else {
+        for (const uv of primitive.uvParams)
+          polyface.addParam(uv);
+      }
+    }
 
-    const indices = triangles.indices;
-    let j = 0;
-    for (const index of indices) {
+    for (let i = 0; i < indices.length; i++) {
+      const index = indices[i];
       polyface.addPointIndex(index);
       if (includeNormals)
         polyface.addNormalIndex(index);
@@ -1086,7 +1032,7 @@ export abstract class GltfReader {
       if (includeParams)
         polyface.addParamIndex(index);
 
-      if (0 === (++j % 3))
+      if (2 === i % 3)
         polyface.terminateFacet();
     }
 
