@@ -184,3 +184,21 @@ Six isolated pairs of `3dLinestyle.bim` at `ca47ee4341`, 101 groups after 16 war
 `PerTargetBatchData` immediately calls `update` after initialization. Snapshot the target's hilite and pick state and matching iModel flash before evaluating appearances so that the second call only rescans if inputs changed. Refresh single-feature uniform flags once the texture exists. Direct callers of `initFromMap` retain their first-update refresh because a standalone viewport can change hilites without notifying the target. Five new tests cover scan count, mid-scan changes, uniform flags, hidden and disabled cases, callback cleanup and context loss.
 
 The frontend build, package lint, 14 override tests and 11 standalone Chromium tests for feature overrides and primitive building passed. In Chromium, alternating old and new `PerTargetBatchData` instances with the same packed table, appearance provider and target produced identical lookup bytes and flags. At 10,000 features, cold registration and disposal took 580 → 260 µs with no hilites and 960 → 440 µs with half hilited. One-feature medians stayed at 2 µs. Fifteen measured samples followed five warm-ups. These are CPU-side initialization costs, not GPU completion times. Net reduction: 5 production lines.
+
+### Interleaved line-style control at `7493a084ad`
+
+All 68 view captures, sampled picks, tile IDs and selected GPU bytes matched `b659791f1f8` again. To investigate the inconsistent 3dLinestyle timings, load the same local snapshot into two separate contexts in **one** Chrome process. Verify both RGBA hashes and the eight WebGL draw calls including vertex and instance counts before and after each replay. Alternate ten groups per context, reverse the order each round, discard four warm-up rounds, and measure 24 rounds. Repeat with context launch order reversed.
+
+A baseline-versus-baseline control gave identical redraw medians (1.400 ms) but p95 values of 1.788 and 2.175 ms. The two baseline-versus-branch runs gave these pooled times over 480 groups per version:
+
+| 3dLinestyle workload | Median before → after (ms) | p95 before → after (ms) |
+| --- | ---: | ---: |
+| Redraw | 1.375 → 1.400 | 1.850 → 1.838 |
+| Rebuild scene | 1.313 → 1.313 | 2.050 → 2.088 |
+| Pan | 1.300 → 1.300 | 1.625 → 1.650 |
+
+The isolated +16.5% median redraw increase did not repeat with matched workloads. The revised version was slower in 24 of 48 paired redraw rounds; the pooled median was 1.8% higher. Do not claim an improvement on this file or zero regressions elsewhere. The scene submits approximately 3.23 million vertices per frame. The line-style GPU workload is unchanged by the axis cache.
+
+Source at this commit: 138,675 frontend production lines (−1,379, 0.98%) and 46,156 in the `render`/`gltf` subset (−1,455, 3.06%). A 100× reduction of the baseline line-style pan time would require 0.013 ms/frame; measured time was 1.300 ms.
+
+At `7493a084ad`, `rushx build`, `rushx lint`, `rushx extract-api` and `rushx test` passed in `core/frontend`: 1,745 tests across 160 files. No tracked API report changed. The reviewed draw trace does not establish that any of the eight draws is redundant; preserve all eight. In particular, the two calls with 284 instances submit different geometry. Do not infer a safe culling rule from vertex counts.
