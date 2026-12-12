@@ -13,7 +13,7 @@ import {
 } from "../../render/GraphicDescriptionBuilder";
 import { GraphicType } from "../../render/GraphicType";
 import { GraphicAssembler } from "../../render/GraphicAssembler";
-import { Gradient, PackedFeatureTable, QPoint3dList } from "@itwin/core-common";
+import { Gradient, PackedFeatureTable } from "@itwin/core-common";
 import { BatchOptions } from "../../render/BatchOptions";
 import { assert, Id64String, TransientIdSequence } from "@itwin/core-bentley";
 import { Mesh } from "./MeshPrimitives";
@@ -96,42 +96,8 @@ export class GraphicDescriptionBuilderImpl extends GraphicAssembler implements G
       return description;
     }
 
-    // If the meshes contain quantized positions, they are all quantized to the same range. If that range is small relative to the distance
-    // from the origin, quantization errors can produce display artifacts. Remove the translation from the quantization parameters and apply
-    // it in the transform instead.
-    // If the positions are not quantized, they have already been transformed to be relative to the center of the meshes' range.
-    // Apply the inverse translation to put them back into model space.
-    let transformOrigin: Point3d | undefined;
-    let meshesRangeOffset = false;
-
+    const translation = meshes.extractOrigin();
     for (const mesh of meshes) {
-      const verts = mesh.points;
-      if (!transformOrigin) {
-        // This is the first mesh we've processed.
-        if (verts instanceof QPoint3dList) {
-          transformOrigin = verts.params.origin.clone();
-          verts.params.origin.setZero();
-        } else {
-          // In this case we need to modify the qOrigin of the graphic that will get created later since we have translated the origin.
-          // We can't modify it directly, but if we temporarily modify the range of the mesh used to create it the qOrigin will get created properly.
-          // Range is shared (not cloned) by all meshes and the mesh list itself, so modifying the range of the meshlist will modify it for all meshes.
-          // This will become the range in local coordinates of the batch, if we are creating a batch.
-          transformOrigin = verts.range.center;
-          if (!meshesRangeOffset) {
-            meshes.range?.low.subtractInPlace(transformOrigin);
-            meshes.range?.high.subtractInPlace(transformOrigin);
-            meshesRangeOffset = true;
-          }
-        }
-      } else {
-        if (verts instanceof QPoint3dList) {
-          assert(transformOrigin.isAlmostEqual(verts.params.origin));
-          verts.params.origin.setZero();
-        } else {
-          assert(verts.range.center.isAlmostZero);
-        }
-      }
-
       const primitive = this.createPrimitive(mesh);
       if (primitive) {
         const origin = this._viewIndependentOrigin;
@@ -147,9 +113,7 @@ export class GraphicDescriptionBuilderImpl extends GraphicAssembler implements G
     }
 
     this[_accumulator].clear();
-    if (transformOrigin) {
-      description.translation = { x: transformOrigin.x, y: transformOrigin.y, z: transformOrigin.z };
-    }
+    description.translation = { x: translation.x, y: translation.y, z: translation.z };
 
     const featureTable = this.pickable && meshes.features?.anyDefined ? meshes.features : undefined;
     if (featureTable) {

@@ -365,4 +365,26 @@ export class MeshList extends Array<Mesh> {
     this.features = features;
     this.range = range;
   }
+
+  /** Move a nonempty builder's meshes into local coordinates and return the translation back to model space. */
+  public extractOrigin(): Point3d {
+    const first = this[0].points;
+    if (first instanceof QPoint3dList) {
+      // Apply the common origin in the transform to avoid losing precision far from the origin.
+      const origin = first.params.origin.clone();
+      for (const { points } of this) {
+        assert(points instanceof QPoint3dList && points.params.origin.isAlmostEqual(origin));
+        points.params.origin.setZero();
+      }
+
+      return origin;
+    }
+
+    // Unquantized positions are already centered. All meshes share one range, so offset it just once.
+    assert(() => this.every(({ points }) => !(points instanceof QPoint3dList) && points.range === this.range));
+    const center = first.range.center;
+    this.range?.low.subtractInPlace(center);
+    this.range?.high.subtractInPlace(center);
+    return center;
+  }
 }

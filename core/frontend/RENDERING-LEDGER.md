@@ -104,3 +104,24 @@ Net reduction: 114 production lines. The Astra worker reported 12 matching befor
 Only `GeometryAccumulator.test.ts` called the internal `PrimitiveBuilder.saveToGraphicList`. Remove the duplicate implementation and exercise `createGraphic()` / `finish()` with the same mesh and path. Assert that the single translated branch contains both children and release them according to the actual branch ownership. Keep `RenderSystem.createMeshGraphics` because it appears in the API report, and `PrimitiveBuilder.primitives` because a full-stack test reads it.
 
 The isolated frontend build and eight geometry accumulator tests passed. Net reduction: 67 production lines. The combined branch now has 139,146 production frontend lines, 908 fewer than the baseline; `render` and `gltf` directories account for 46,693.
+
+### Integrated model check at `46d4fd6d42`
+
+Build, lint, API extraction and 1,732 tests passed. Across four alternating pairs the RGBA hashes, selected tiles and GPU bytes and pick results matched the original baseline. One driver process stayed open after writing results for pair three. The backend had logged completion; I stopped the driver and ran the final pair separately. The same report checks passed for all four pairs.
+
+| iModel | Baseline pan median / p95 (ms) | Revised pan median / p95 (ms) |
+| --- | ---: | ---: |
+| JoesHouse | 1.363 / 1.463 | 1.363 / 1.463 |
+| test_ec_4003 | 1.200 / 1.350 | 1.238 / 1.313 |
+| sim-master | 1.088 / 1.238 | 1.100 / 1.313 |
+| 3dLinestyle | 1.675 / 2.075 | 1.531 / 2.400 |
+
+These results do not establish a general speedup. Recheck the line-style p95 increase. A control doing only the synchronization read took about 0.05 ms per read, amortized across eight frames. It is a measurement cost, not a renderer improvement.
+
+## 9. Share mesh coordinate conversion
+
+The live and worker builders each normalized mesh coordinates. `MeshBuilderMap` creates one shared range and uses one position representation for all meshes. Extract the common translation once, before building geometry. Preserve independent quantization origins and the distinction between local-space worker batches and model-space locate ranges. Test both representations with two meshes far from the origin. Build and 101 focused tests passed. Renamed a shadowed local after lint flagged it; the package lint rerun passed. Net reduction: 55 production lines.
+
+## 10. Trial coordinate-axis reuse
+
+A test-app-only prototype reused the first active axis graphic and applied subsequent translations through a non-owning branch. Each of the three affected views built the axes once for 404 submissions. Saved, panned and restored images and picks matched; pan medians fell 36–49% versus one `46d4fd6d42` run. This is not yet a production change. Require validation of scale, orientation, style, target lifecycle, picking and camera transitions before accepting it.

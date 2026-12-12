@@ -4,10 +4,10 @@
 *--------------------------------------------------------------------------------------------*/
 import { describe, expect, it } from "vitest";
 import { Point2d, Point3d, Range3d } from "@itwin/core-geometry";
-import { ColorDef, MeshPolyline, OctEncodedNormal } from "@itwin/core-common";
+import { ColorDef, MeshPolyline, OctEncodedNormal, QPoint3dList } from "@itwin/core-common";
 import { DisplayParams } from "../../../common/internal/render/DisplayParams";
 import { MeshPrimitiveType } from "../../../common/internal/render/MeshPrimitive";
-import { Mesh } from "../../../common/internal/render/MeshPrimitives";
+import { Mesh, MeshList } from "../../../common/internal/render/MeshPrimitives";
 import { Triangle } from "../../../common/internal/render/Primitives";
 import { VertexKey } from "../../../common/internal/render/VertexKey";
 
@@ -20,6 +20,26 @@ export class FakeDisplayParams extends DisplayParams {
  * tests all paths for each public method
  */
 describe("MeshPrimitive Tests", () => {
+  it.each([false, true])("extracts one shared origin for quantizePositions=%s", (quantizePositions) => {
+    const range = Range3d.createXYZXYZ(1e6, 2e6, 3e6, 1e6 + 2, 2e6 + 4, 3e6 + 6);
+    const original = range.clone();
+    const meshes = new MeshList(undefined, range);
+    for (const type of [MeshPrimitiveType.Mesh, MeshPrimitiveType.Polyline])
+      meshes.push(Mesh.create({ quantizePositions, type, range, displayParams: new FakeDisplayParams(), is2d: false, isPlanar: false }));
+
+    const origin = meshes.extractOrigin();
+    expect(origin).toEqual(quantizePositions ? original.low : original.center);
+    for (const { points } of meshes) {
+      if (points instanceof QPoint3dList) {
+        expect(points.params.origin.isZero).toBe(true);
+        expect(range).toEqual(original);
+      } else {
+        expect(points.range).toBe(range);
+        expect(range.center.isZero).toBe(true);
+      }
+    }
+  });
+
   it("constructor", () => {
     const displayParams = new FakeDisplayParams();
     let type = MeshPrimitiveType.Mesh;
