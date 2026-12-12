@@ -120,7 +120,7 @@ These results do not establish a general speedup. Recheck the line-style p95 inc
 
 ## 9. Share mesh coordinate conversion
 
-The live and worker builders each normalized mesh coordinates. `MeshBuilderMap` creates one shared range and uses one position representation for all meshes. Extract the common translation once, before building geometry. Preserve independent quantization origins and the distinction between local-space worker batches and model-space locate ranges. Test both representations with two meshes far from the origin. Build and 101 focused tests passed. Renamed a shadowed local after lint flagged it; the package lint rerun passed. Net reduction: 55 production lines.
+The live and worker builders each normalized mesh coordinates. `MeshBuilderMap` creates one shared range and uses one position representation for all meshes. Extract the common translation once, before building geometry. Preserve independent quantization origins and the distinction between local-space worker batches and model-space locate ranges. Test both representations with two meshes far from the origin. Build and 101 focused tests passed. Renamed a shadowed local after lint flagged it; the package lint rerun passed. Net reduction: 53 production lines (corrected from 55 by counting the three source files separately from the test).
 
 ## 10. Trial coordinate-axis reuse
 
@@ -141,3 +141,11 @@ At `681491967f` the original baseline and revised bundles matched all 68 image c
 ## 13. Keep one render-state copy path
 
 A TypeScript symbol scan and repository searches found no calls to the five nested render-state clone helpers or their copy constructors. No other module imports those internal types. Remove them; keep `RenderState.clone`, its constructor and the nested `copyFrom` methods that it uses. Unsupported deep imports relying on the removed methods would no longer work. Build and 15 tests covering render state, branch state and shader techniques passed. Net reduction: 75 production lines.
+
+At `60490855bc`, 138,851 production lines remain across the frontend (1,203 fewer, 0.86%). The `render` and `gltf` subset is 46,398 lines (1,213 fewer, 2.55%). Neither reaches 50%. The original goal remains open.
+
+## 14. Test bounded active-axis reuse
+
+The Astra implementation holds at most one active orthographic axis graphic per viewport and uses a non-owning translated branch for each submission. Cache replacement and viewport disposal release the owner's graphics only after the last live submission is also released. Dynamic, perspective, inactive, custom-context and pickable paths stay uncached. Compare effective flags, target, matrix, view rotation, colors and actual geometry-range chord tolerance before reuse. The independent pickable origin remains on the original path.
+
+The first translation test produced different scales (0.11130434782608617 and 0.11130434782608745) on a horizontal pan. The cache correctly missed. Keep exact comparisons rather than introducing a tolerance that could silently change pixels. A vertical clamped pan isolates translation without changing the scale. All 15 focused tests passed, including deferred disposal, independent viewports, skew, rotation, LOD and bypasses. The change adds 65 production lines; accept that cost only if real model timings and view transitions support it.

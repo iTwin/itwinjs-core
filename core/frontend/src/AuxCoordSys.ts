@@ -6,14 +6,18 @@
  * @module Views
  */
 
-import { JsonUtils } from "@itwin/core-bentley";
+import { expectDefined, JsonUtils } from "@itwin/core-bentley";
 import { Angle, AngleSweep, Arc3d, Matrix3d, Point2d, Point3d, Transform, Vector3d, XAndY, XYAndZ, YawPitchRollAngles } from "@itwin/core-geometry";
 import {
   AuxCoordSystem2dProps, AuxCoordSystem3dProps, AuxCoordSystemProps, Code, ColorDef, IModel, LinePixels, Npc,
 } from "@itwin/core-common";
 import { ElementState } from "./EntityState";
 import { IModelConnection } from "./IModelConnection";
+import { PrimitiveBuilder } from "./internal/render/PrimitiveBuilder";
+import { GraphicBranch } from "./render/GraphicBranch";
 import { GraphicBuilder } from "./render/GraphicBuilder";
+import { RenderGraphicOwner } from "./render/RenderGraphic";
+import { RenderTarget } from "./render/RenderTarget";
 import { DecorateContext } from "./ViewContext";
 import { CoordSystem } from "./CoordSystem";
 import { Viewport } from "./Viewport";
@@ -56,6 +60,69 @@ const enum ACSDisplaySizes { // eslint-disable-line no-restricted-syntax
   LabelStart = 0.4, // eslint-disable-line @typescript-eslint/no-duplicate-enum-values
   LabelEnd = 0.8,
   LabelWidth = 0.15,
+}
+
+interface ActiveTriad {
+  owner: RenderGraphicOwner;
+  target: RenderTarget;
+  placement: Transform;
+  rotation: Matrix3d;
+  options: ACSDisplayOptions;
+  background: ColorDef;
+  contrast: ColorDef;
+  tolerance: number;
+  references: number;
+}
+
+const activeTriads = new WeakMap<Viewport, ActiveTriad>();
+
+// The cache and each live decoration hold a reference. Replacement can precede disposal of the previous frame.
+function releaseTriad(triad: ActiveTriad) {
+  if (--triad.references === 0)
+    triad.owner.disposeGraphic();
+}
+
+class TriadBranch extends GraphicBranch {
+  public constructor(private readonly _triad: ActiveTriad) {
+    super();
+    _triad.references++;
+    this.add(_triad.owner);
+  }
+
+  public override clear() {
+    if (!this.isEmpty)
+      releaseTriad(this._triad);
+
+    super.clear();
+  }
+}
+
+function addActiveTriad(context: DecorateContext, builder: PrimitiveBuilder, options: ACSDisplayOptions) {
+  const { viewport: vp, target } = context;
+  const background = vp.view.backgroundColor;
+  const contrast = vp.getContrastToBackgroundColor();
+  // Placement includes scale and aspect skew. Use the actual geometry range and device/LOD adjustment for stroking.
+  const placement = builder.placement;
+  const tolerance = builder.computeTolerance();
+  let triad = activeTriads.get(vp);
+  if (!triad || triad.target !== target || triad.options !== options || triad.tolerance !== tolerance
+    || !triad.placement.matrix.isExactEqual(placement.matrix) || !triad.rotation.isExactEqual(vp.rotation)
+    || !triad.background.equals(background) || !triad.contrast.equals(contrast)) {
+    const owner = target.renderSystem.createGraphicOwner(builder.finish(tolerance));
+    if (triad)
+      releaseTriad(triad);
+    else
+      vp.onDisposed.addOnce((disposed) => {
+        releaseTriad(expectDefined(activeTriads.get(disposed)));
+        activeTriads.delete(disposed);
+      });
+
+    triad = { owner, target, placement, rotation: vp.rotation.clone(), options, background, contrast, tolerance, references: 1 };
+    activeTriads.set(vp, triad);
+  }
+
+  const delta = Transform.createTranslation(Vector3d.createStartEnd(triad.placement.origin, placement.origin));
+  context.addDecoration(GraphicType.WorldOverlay, context.createGraphicBranch(new TriadBranch(triad), delta));
 }
 
 /** The state of an AuxCoordSystem element in the frontend
@@ -267,22 +334,23 @@ export abstract class AuxCoordSystemState extends ElementState implements AuxCoo
     builder.addShape(shapePts);
   }
 
-  /** Returns a GraphicBuilder for this AuxCoordSystemState. */
-  private createGraphicBuilder(context: DecorateContext, options: ACSDisplayOptions): GraphicBuilder {
+  public display(context: DecorateContext, options: ACSDisplayOptions) {
+    const vp = context.viewport;
+    const active = options === (ACSDisplayOptions.Active | ACSDisplayOptions.CheckVisible);
     const checkOutOfView = (options & ACSDisplayOptions.CheckVisible) !== ACSDisplayOptions.None;
     const drawOrigin = this.getOrigin();
 
-    if (checkOutOfView && !AuxCoordSystemState.isOriginInView(drawOrigin, context.viewport, true))
+    if (checkOutOfView && !AuxCoordSystemState.isOriginInView(drawOrigin, vp, true))
       options = options | ACSDisplayOptions.Deemphasized;
 
-    let pixelSize = context.viewport.pixelsFromInches(ACSDisplaySizes.TriadSizeInches);
+    let pixelSize = vp.pixelsFromInches(ACSDisplaySizes.TriadSizeInches);
 
     if ((options & ACSDisplayOptions.Deemphasized) !== ACSDisplayOptions.None)
       pixelSize *= 0.8;
     else if ((options & ACSDisplayOptions.Active) !== ACSDisplayOptions.None)
       pixelSize *= 0.9;
 
-    const exaggerate = context.viewport.view.getAspectRatioSkew();
+    const exaggerate = vp.view.getAspectRatioSkew();
     const scale = context.getPixelSizeAtPoint(drawOrigin) * pixelSize;
     const rMatrix = this.getRotation();
 
@@ -291,16 +359,14 @@ export abstract class AuxCoordSystemState extends ElementState implements AuxCoo
     const transform = Transform.createRefs(drawOrigin, rMatrix);
 
     const builder = context.createGraphicBuilder(GraphicType.WorldOverlay, transform);
-    const vp = context.viewport;
     this.addAxis(builder, 0, options, vp);
     this.addAxis(builder, 1, options, vp);
     this.addAxis(builder, 2, options, vp);
-    return builder;
-  }
 
-  public display(context: DecorateContext, options: ACSDisplayOptions) {
-    const builder = this.createGraphicBuilder(context, options);
-    if (undefined !== builder)
+    if (active && !vp.isCameraOn && vp.view.auxiliaryCoordinateSystem === this && context.constructor === DecorateContext
+      && builder instanceof PrimitiveBuilder && builder.constructor === PrimitiveBuilder && !builder.pickable)
+      addActiveTriad(context, builder, options);
+    else
       context.addDecorationFromBuilder(builder);
   }
 }

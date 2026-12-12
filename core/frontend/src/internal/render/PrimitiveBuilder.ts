@@ -32,8 +32,8 @@ export class PrimitiveBuilder extends GraphicBuilder {
     this._viewIndependentOrigin = options.viewIndependentOrigin?.clone();
   }
 
-  public override finish(): RenderGraphic {
-    const template = this.toTemplate(false);
+  public override finish(tolerance?: number): RenderGraphic {
+    const template = this.toTemplate(false, tolerance);
     const graphic = this.system.createGraphicFromTemplate({ template });
     return graphic ?? this.system.createGraphicList([]);
   }
@@ -42,16 +42,15 @@ export class PrimitiveBuilder extends GraphicBuilder {
     return this.toTemplate(true);
   }
 
-  private toTemplate(noDispose: boolean): GraphicTemplate {
+  private toTemplate(noDispose: boolean, tolerance = this.computeTolerance()): GraphicTemplate {
     const accum = this[_accumulator];
-    const tolerance = this.computeTolerance(accum);
     const result = this.saveToTemplate(tolerance, noDispose);
     accum.clear();
 
     return result ?? createGraphicTemplate({ nodes: [], noDispose });
   }
 
-  public computeTolerance(accum: GeometryAccumulator): number {
+  public computeTolerance(accum: GeometryAccumulator = this[_accumulator]): number {
     return this._computeChordTolerance({
       graphic: this,
       computeRange: () => accum.geometries.computeRange(),
