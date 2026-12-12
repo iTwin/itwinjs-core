@@ -3,18 +3,17 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { disposeArray } from "@itwin/core-bentley";
 import { LineString3d, Loop, Path, Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { ColorDef, EmptyLocalization, GraphicParams } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
 import { IModelConnection } from "../../../IModelConnection";
-import { RenderGraphic } from "../../../render/RenderGraphic";
 import { StandardViewId } from "../../../StandardView";
 import { SpatialViewState } from "../../../SpatialViewState";
 import { Branch } from "../../../internal/render/webgl/Graphic";
 import { createBlankConnection } from "../../createBlankConnection";
 import { FakeGeometry } from "./Fake";
 import { GraphicType } from "../../../common";
-import { PrimitiveBuilder } from "../../../internal/render/PrimitiveBuilder";
 import { GeometryAccumulator } from "../../../common/internal/render/GeometryAccumulator";
 import { DisplayParams } from "../../../common/internal/render/DisplayParams";
 import { Geometry } from "../../../common/internal/render/GeometryPrimitives";
@@ -228,10 +227,11 @@ describe("GeometryAccumulator tests", () => {
     expect(meshes.length).toEqual(2);
   });
 
-  it("saveToGraphicList works as expected", () => {
-    const builder = new PrimitiveBuilder(IModelApp.renderSystem, {
+  it("finishes a polyface and path as one translated branch", () => {
+    const builder = IModelApp.renderSystem.createGraphic({
       type: GraphicType.Scene,
-      computeChordTolerance: () => 0,
+      generateEdges: false,
+      computeChordTolerance: () => 0.22,
     });
     const accum = builder[_accumulator];
 
@@ -268,11 +268,11 @@ describe("GeometryAccumulator tests", () => {
     accum.addPolyface(loopGeom.getPolyfaces(0)![0].indexedPolyface, displayParams, Transform.createIdentity());
     accum.addPath(pth, displayParams2, Transform.createIdentity(), false);
 
-    const graphics = new Array<RenderGraphic>();
-    builder.saveToGraphicList(graphics, { wantEdges: false, preserveOrder: false }, 0.22, undefined);
-    expect(graphics.length).toEqual(1);
-    const graphic = graphics[0];
-    expect(graphic instanceof Branch).toBe(true);
-    expect((graphic as Branch).branch.entries.length).toEqual(2);
+    using graphic = builder.finish() as Branch;
+    expect(graphic).toBeInstanceOf(Branch);
+    expect(graphic.branch.entries).toHaveLength(2);
+    expect(graphic.localToWorldTransform.isAlmostEqual(Transform.createTranslation(loopRange.center))).toBe(true);
+    expect(graphic.branch.ownsEntries).toBe(false);
+    disposeArray(graphic.branch.entries);
   });
 });

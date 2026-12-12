@@ -97,4 +97,10 @@ In a 16-frame pan replay the three axes retained their linear transform and pixe
 
 Polyline and point-string techniques use the same slot layout. Share the layout and program construction, retaining different builders, symbology and the polyline-only early-Z list. Share the basic and full EDL calculation at shader construction time. Keep the named factory functions and generate the same discard, scale division and texture units without a new per-fragment branch.
 
-Net reduction: 114 production lines. The Astra worker reported 12 matching before/after shader hashes covering source, slot selection, uniform order, clipping, hilite, log-Z and early-Z configurations. It also checked the EDL binding order, ran 15 focused tests, typechecked and linted the changed files. The repository iModel comparison remains a separate gate.
+Net reduction: 114 production lines. The Astra worker reported 12 matching before/after shader hashes covering source, slot selection, uniform order, clipping, hilite, log-Z and early-Z configurations. It also checked the EDL binding order, ran 15 focused tests, typechecked and linted the changed files. I separately compared both generated calculation strings with `b659791f1f8`: all 1,371 Basic and 1,427 Full characters matched. The repository iModel comparison remains a separate gate.
+
+## 8. Exercise the actual primitive-building path
+
+Only `GeometryAccumulator.test.ts` called the internal `PrimitiveBuilder.saveToGraphicList`. Remove the duplicate implementation and exercise `createGraphic()` / `finish()` with the same mesh and path. Assert that the single translated branch contains both children and release them according to the actual branch ownership. Keep `RenderSystem.createMeshGraphics` because it appears in the API report, and `PrimitiveBuilder.primitives` because a full-stack test reads it.
+
+The isolated frontend build and eight geometry accumulator tests passed. Net reduction: 67 production lines. The combined branch now has 139,146 production frontend lines, 908 fewer than the baseline; `render` and `gltf` directories account for 46,693.
