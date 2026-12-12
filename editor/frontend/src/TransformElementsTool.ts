@@ -241,6 +241,63 @@ export class TransformGraphicsProvider {
   }
 }
 
+// Only the built-in agenda path can assume exclusive ownership of these previews.
+class AgendaGraphicsProvider extends TransformGraphicsProvider {
+  private readonly _removeListeners: Array<() => void> = [];
+  private _expected?: number;
+  private _tolerance?: number;
+  private _revision = 0;
+
+  public constructor(iModel: IModelConnection, prefix: string) {
+    super(iModel, prefix);
+    if (iModel.isBriefcaseConnection()) {
+      // A change to a shared geometry part can affect elements not listed in the notification.
+      const invalidate = () => { this._expected = undefined; };
+      const txns = iModel.txns;
+      this._removeListeners.push(
+        txns.onCommit.addListener(invalidate), txns.onChangesApplied.addListener(invalidate), txns.onChangesDiscarded.addListener(invalidate),
+        txns.onElementsChanged.addListener(invalidate), txns.onModelsChanged.addListener(invalidate), txns.onModelGeometryChanged.addListener(invalidate),
+      );
+    }
+  }
+
+  public override async cleanupGraphics(): Promise<void> {
+    ++this._revision;
+    for (const remove of this._removeListeners)
+      remove();
+    this._removeListeners.length = 0;
+    await super.cleanupGraphics();
+  }
+
+  public async update(ids: Id64String[]): Promise<void> {
+    const revision = ++this._revision;
+    let missing = ids;
+    if (this._removeListeners.length && this.iModel.isOpen && this._expected === this.data.length && this._tolerance === this.chordTolerance) {
+      const wanted = new Set(ids);
+      let retained = 0;
+      for (const entry of this.data) {
+        if (wanted.delete(entry.id))
+          this.data[retained++] = entry;
+        else
+          entry.graphic.disposeGraphic();
+      }
+      this.data.length = retained;
+      missing = [...wanted];
+    } else if (revision > 1) {
+      await super.cleanupGraphics();
+      if (revision !== this._revision)
+        return;
+    }
+
+    this._expected = ids.length;
+    this._tolerance = this.chordTolerance;
+    if (ids.length === 1 && missing.length)
+      await this.createSingleGraphic(ids[0]);
+    else if (missing.length)
+      this.createGraphics(missing);
+  }
+}
+
 /** Edit tool base class for applying a transform to element placements.
  * Example of a tool that would translate elements:
  * ```ts
@@ -283,11 +340,14 @@ export abstract class TransformElementsTool extends ElementSetTool {
         return; // Use existing graphics...
     }
 
-    if (undefined === this._graphicsProvider)
-      this._graphicsProvider = new TransformGraphicsProvider(this.iModel, this.toolId);
-    else
-      await this._graphicsProvider.cleanupGraphics();
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider && this._graphicsProvider.iModel !== this.iModel)
+      await this.clearAgendaGraphics();
 
+    this._graphicsProvider ??= new AgendaGraphicsProvider(this.iModel, this.toolId);
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider)
+      return this._graphicsProvider.update(this.agenda.elements);
+
+    await this._graphicsProvider.cleanupGraphics();
     if (1 === this.agenda.length) {
       await this._graphicsProvider.createSingleGraphic(this.agenda.elements[0]);
       return;
@@ -467,12 +527,15 @@ export abstract class TransformElementsToolBase extends MultiIModelElementSetToo
         return; // Use existing graphics...
     }
 
-    if (undefined === this._graphicsProvider)
-      this._graphicsProvider = new TransformGraphicsProvider(this.iModel, this.toolId);
-    else
-      await this._graphicsProvider.cleanupGraphics();
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider && this._graphicsProvider.iModel !== this.iModel)
+      await this.clearAgendaGraphics();
 
+    this._graphicsProvider ??= new AgendaGraphicsProvider(this.iModel, this.toolId);
     const ids = [...this.agenda.getElementIds()];
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider)
+      return this._graphicsProvider.update(ids);
+
+    await this._graphicsProvider.cleanupGraphics();
     if (1 === ids.length) {
       await this._graphicsProvider.createSingleGraphic(ids[0]);
       return;
