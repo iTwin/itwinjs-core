@@ -208,30 +208,18 @@ class ProxyTileTreeReference extends TileTreeReference {
 
 // Serves as a placeholder while we asynchronously obtain the base URL for a pre-published tileset (or asynchronously determine
 // that no such tileset exists).
-class ProxySpatialTileTreeReferences implements SpatialTileTreeReferences {
+/** @internal */
+export class ProxySpatialTileTreeReferences implements SpatialTileTreeReferences {
   // Once async loading completes, all methods will be forwarded to this implementation.
   private _impl?: SpatialTileTreeReferences;
   private readonly _proxyRef: ProxyTileTreeReference;
   // Retained if attachToViewport is called while we are still loading; and reset if detachFromViewport is called while loading.
   private _attachArgs?: AttachToViewportArgs;
 
-  public constructor(iModelRef: SpatialIModelDisplayReference, getSpec: Promise<BatchedTilesetSpec | null>, nopFallback: boolean = false) {
-    this._proxyRef = new ProxyTileTreeReference(iModelRef.iModel);
-    getSpec.then((spec: BatchedTilesetSpec | null) => {
-      if (spec) {
-        this.setTreeRefs(new BatchedSpatialTileTreeReferences(spec, iModelRef));
-      } else if(nopFallback) {
-        this.setTreeRefs(new EmptySpatialTileTreeReferences());
-      }else {
-        this.setTreeRefs(createSpatialTileTreeReferences(iModelRef));
-      }
-    }).catch(() => {
-      if(nopFallback) {
-        this.setTreeRefs(new EmptySpatialTileTreeReferences());
-      }else {
-        this.setTreeRefs(createSpatialTileTreeReferences(iModelRef));
-      }
-    });
+  /** @param getRefs Resolves to the implementation to forward to. Must not reject. */
+  public constructor(iModel: IModelConnection, getRefs: Promise<SpatialTileTreeReferences>) {
+    this._proxyRef = new ProxyTileTreeReference(iModel);
+    void getRefs.then((refs) => this.setTreeRefs(refs));
   }
 
   private setTreeRefs(refs: SpatialTileTreeReferences): void {
@@ -288,21 +276,35 @@ class ProxySpatialTileTreeReferences implements SpatialTileTreeReferences {
 
 const iModelToTilesetSpec = new Map<IModelConnection, BatchedTilesetSpec | null | Promise<BatchedTilesetSpec | null>>();
 
+/** Fetch the tileset.json published for an iModel, if any.
+ * @internal
+ */
+export async function fetchTilesetJson(iModel: IModelConnection, computeBaseUrl: ComputeSpatialTilesetBaseUrl): Promise<{ baseUrl: URL, url: URL, json: unknown } | undefined> {
+  const baseUrl = await computeBaseUrl(iModel);
+  if (undefined === baseUrl)
+    return undefined;
+
+  const url = new URL("tileset.json", baseUrl);
+  url.search = baseUrl.search;
+  const response = await fetch(url.toString());
+  return { baseUrl, url, json: await response.json() };
+}
+
 async function fetchTilesetSpec(iModel: IModelConnection, computeBaseUrl: ComputeSpatialTilesetBaseUrl): Promise<BatchedTilesetSpec | null> {
   try {
-    const baseUrl = await computeBaseUrl(iModel);
-    if (undefined === baseUrl)
-      return null;
-
-    const url = new URL("tileset.json", baseUrl);
-    url.search = baseUrl.search;
-    const response = await fetch(url.toString());
-    const json = await response.json();
-    return BatchedTilesetSpec.create(baseUrl, json);
+    const tileset = await fetchTilesetJson(iModel, computeBaseUrl);
+    return tileset ? BatchedTilesetSpec.create(tileset.baseUrl, tileset.json) : null;
   } catch (err) {
     Logger.logError(loggerCategory, err);
     return null;
   }
+}
+
+/** The references to use for an iModel that has no usable published tileset: none if `nopFallback`, else those of the default tile generation.
+ * @internal
+ */
+export function createFallbackTileTreeReferences(iModelRef: SpatialIModelDisplayReference, nopFallback: boolean): SpatialTileTreeReferences {
+  return nopFallback ? new EmptySpatialTileTreeReferences() : createSpatialTileTreeReferences(iModelRef);
 }
 
 class EmptySpatialTileTreeReferences implements SpatialTileTreeReferences {
@@ -341,19 +343,11 @@ export function createBatchedSpatialTileTreeReferences(iModelRef: SpatialIModelD
     });
   }
 
-  if (null === entry) {
-    // No tileset could be obtained for this iModel - use empty tile tree if requested.
-    if (nopFallback) {
-      return new EmptySpatialTileTreeReferences();
-    }
-
-    // No tileset could be obtained for this iModel - use default tile generation instead.
-    return createSpatialTileTreeReferences(iModelRef);
-  }
-
+  // If no tileset could be obtained for this iModel, use an empty tile tree if requested, else default tile generation.
+  const createRefs = (spec: BatchedTilesetSpec | null) => spec ? new BatchedSpatialTileTreeReferences(spec, iModelRef) : createFallbackTileTreeReferences(iModelRef, nopFallback);
   if (entry instanceof Promise)
-    return new ProxySpatialTileTreeReferences(iModelRef, entry, nopFallback);
+    return new ProxySpatialTileTreeReferences(iModel, entry.then(createRefs).catch(() => createFallbackTileTreeReferences(iModelRef, nopFallback)));
 
-  return new BatchedSpatialTileTreeReferences(entry, iModelRef);
+  return createRefs(entry);
 }
 

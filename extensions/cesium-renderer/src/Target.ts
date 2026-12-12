@@ -7,6 +7,7 @@ import { Id64String } from "@itwin/core-bentley";
 import { _implementationProhibited, Decorations, GraphicList, IModelApp, IModelDisplayReference, Pixel, RenderPlan, RenderTarget, Scene, Viewport, ViewRect } from "@itwin/core-frontend";
 import { CesiumScene, DecorationBucket } from "./CesiumScene.js";
 import { CesiumSystem } from "./System.js";
+import { CesiumTilesetGraphic, CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
 import { PrimitiveConverterFactory } from "./decorations/PrimitiveConverterFactory.js";
 import { CesiumCameraHelpers } from "./decorations/CesiumCameraHelpers.js";
 
@@ -71,8 +72,17 @@ export class CesiumOnScreenTarget extends RenderTarget {
   public get screenSpaceEffects(): Iterable<string> { return []; }
   public set screenSpaceEffects(_effectNames: Iterable<string>) { /* no-op */ }
 
-  public changeScene(_scene: Scene) {
-    // ###TODO Implement scene change logic for Cesium
+  public changeScene(scene: Scene) {
+    // ###TODO Only tilesets are drawn. Graphics produced by iTwin.js tile trees are ignored.
+    const specs: CesiumTilesetSpec[] = [];
+    for (const graphics of [scene.background, scene.foreground, scene.overlay]) {
+      for (const graphic of graphics) {
+        if (graphic instanceof CesiumTilesetGraphic)
+          specs.push(graphic.spec);
+      }
+    }
+
+    this._scene.changeTilesets(specs);
   }
 
   public changeDynamics(_foreground: GraphicList | undefined, _overlay: GraphicList | undefined) {
