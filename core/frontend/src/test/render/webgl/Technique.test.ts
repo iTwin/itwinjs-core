@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { IModelApp } from "../../../IModelApp";
 import { AttributeMap } from "../../../internal/render/webgl/AttributeMap";
-import { CompileStatus } from "../../../internal/render/webgl/ShaderProgram";
+import { CompileStatus, ShaderProgram } from "../../../internal/render/webgl/ShaderProgram";
 import { DrawParams, ShaderProgramParams } from "../../../internal/render/webgl/DrawCommand";
 import { FeatureMode, TechniqueFlags } from "../../../internal/render/webgl/TechniqueFlags";
 import { FragmentShaderComponent, ProgramBuilder, VariableType, VertexShaderComponent } from "../../../internal/render/webgl/ShaderBuilder";
@@ -107,6 +107,61 @@ describe("Techniques", () => {
     expect(quad.isDisposed).toBe(false);
   });
 
+  it("builds only the requested surface variant and lets idle compilation warm its basic counterpart", () => {
+    using build = vi.spyOn(ProgramBuilder.prototype, "buildProgram");
+    using techniques = Techniques.create(System.instance.context);
+    build.mockClear();
+
+    const surface = techniques.getTechnique(TechniqueId.Surface);
+    const flags = new TechniqueFlags();
+    flags.numClipPlanes = 1;
+    const clipped = surface.getShader(flags);
+    flags.numClipPlanes = 6;
+    expect(surface.getShader(flags)).toBe(clipped);
+    expect(build).toHaveBeenCalledTimes(1);
+
+    expect(techniques.idleCompileNextShader()).toBe(true);
+    flags.numClipPlanes = 0;
+    const basic = surface.getShader(flags);
+    expect(surface.getShaderByIndex(0)).toBe(basic);
+    expect(basic.isCompiled).toBe(true);
+    expect(clipped.isCompiled).toBe(false);
+    expect(build).toHaveBeenCalledTimes(2);
+
+    techniques[Symbol.dispose]();
+    expect(clipped.isDisposed).toBe(true);
+    expect(basic.isDisposed).toBe(true);
+    expect(surface.getShaderCount()).toBe(0);
+    expect(() => surface.getShaderByIndex(0)).toThrow();
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it("builds the canonical point cloud overrides shader even when pick is requested first", () => {
+    using techniques = Techniques.create(System.instance.context);
+    const pointCloud = techniques.getTechnique(TechniqueId.PointCloud);
+    const flags = TechniqueFlags.fromDescription("Opaque-Pick-Clip");
+    const clipped = pointCloud.getShader(flags);
+    expect(clipped.description).toContain("PointCloud: Opaque-Overrides-Clip");
+    flags.featureMode = FeatureMode.Overrides;
+    expect(pointCloud.getShader(flags)).toBe(clipped);
+    flags.numClipPlanes = 0;
+    expect(`${pointCloud.getShader(flags).description}-Clip`).toBe(clipped.description);
+  });
+
+  it("compiles all basic and clipped variants in order even after a failure", () => {
+    using techniques = Techniques.create(System.instance.context);
+    const pointCloud = techniques.getTechnique(TechniqueId.PointCloud);
+    const count = pointCloud.getShaderCount();
+    using compile = vi.spyOn(ShaderProgram.prototype, "compile").mockReturnValue(CompileStatus.Success).mockReturnValueOnce(CompileStatus.Failure);
+    expect(pointCloud.compileShaders()).toBe(false);
+    expect(compile).toHaveBeenCalledTimes(2 * count);
+    for (let i = 0; i < count; i++) {
+      const basic = pointCloud.getShaderByIndex(i);
+      expect(compile.mock.contexts[i]).toBe(basic);
+      expect(compile.mock.contexts[i + count]).toHaveProperty("description", `${basic.description}-Clip`);
+    }
+  });
+
   async function compileAllShaders(): Promise<void> {
     expect(System.instance.techniques.compileShaders()).toBe(true);
   }
@@ -192,7 +247,10 @@ describe("Techniques", () => {
         return buildProgram.apply(this, [gl]);
       };
 
-      Techniques.create(System.instance.context);
+      using compile = vi.spyOn(ShaderProgram.prototype, "compile").mockReturnValue(CompileStatus.Success);
+      using techniques = Techniques.create(System.instance.context);
+      techniques.compileShaders();
+      expect(compile).toHaveBeenCalledTimes(numBuilt);
       expect(numBuilt).least(100);
       expect(maxNumVaryings).least(8);
     });

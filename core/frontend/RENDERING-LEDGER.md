@@ -306,3 +306,13 @@ The worker checked callback syntax, names, comments and ordering against `a0dbd8
 ### Next performance question
 
 Constructing all 1,884 programs generated about 72 MB of UTF-8 shader text and binding metadata in the measurement fixture. That is serialized length, not heap usage. Test whether building variants only when requested reduces initialization time without moving the cost onto the first draw. Require exact exhaustive shader and compile-order comparisons, stable warm lookups, disposal, explicit debug enumeration and paired iModel timings.
+
+## 27. Build shader variants on first use
+
+Register canonical flags by shader slot rather than constructing an entire `ProgramBuilder` and two WebGL programs per combination. Populate independent basic and clipped caches on demand. A request can carry flags ignored by the slot calculation, so build from the registered flags, not the first caller's flags. Preserve idle priorities, diagnostic compilation of the full inventory, early-Z behavior and disposal of only the programs actually created. Remove the one-program clipping wrapper. Net reduction: 185 production lines.
+
+The four inventory digests and the 910-step idle trace matched the eager implementation (`f9d28fd08be`). All 1,884 slots, including clipping, had the same GLSL, uniform order, attribute maps, descriptions and pick flags. Real debug captures with and without the translation extension correctly marked programs used and released all 30 GL programs in the probe. Build, lint, API extraction, 34 focused tests including real compile-all and 68 iModel images passed.
+
+Four balanced Chrome launch pairs against the eager version reduced initial registry creation from 132.35 to 3.50 ms and initial GL program creation from 1,884 to 28. The app starts the renderer twice: the second registry took 99.70 → 0.90 ms. First `IModelApp.startup` was 158.95 → 30.30 ms; the sum of the two startups and first loaded viewport fell from 959.95 to 732.45 ms. JoesHouse first-frame time was 62.15 → 61.80 ms. test_ec_4003 was 22.30 → 22.90 ms; the other two first-frame medians were unchanged. This shifts some work onto cold shader requests. A six-technique cold lookup went from below timer resolution to 0.6 ms. The microbenchmark for 100,000 warm lookups measured 2.4 → 2.6 ms.
+
+JoesHouse pan medians were inconsistent across separate launches (0.613 → 1.188 ms in this run). In two same-browser, alternating tests with launch order reversed, the paired medians were 0.600 → 0.650 and 0.588 → 0.600 ms. Each side reused one axis graphic for all 4,480 submissions per test; the separate-launch difference did not reproduce at that magnitude. Continue checking the warmed path against the original baseline.

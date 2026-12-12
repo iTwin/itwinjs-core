@@ -6,9 +6,8 @@
  * @module WebGL
  */
 
-import { assert, dispose } from "@itwin/core-bentley";
+import { assert, dispose, expectDefined } from "@itwin/core-bentley";
 import { BlurType } from "./CachedGeometry";
-import { ClippingProgram, createClippingProgram } from "./ClippingProgram";
 import { WebGLDisposable } from "./Disposable";
 import { DrawCommands, DrawParams } from "./DrawCommand";
 import { createAmbientOcclusionProgram } from "./glsl/AmbientOcclusion";
@@ -16,6 +15,7 @@ import { createBlurProgram } from "./glsl/Blur";
 import { createEDLCalcBasicProgram, createEDLCalcFullProgram, createEDLFilterProgram, createEDLMixProgram } from "./glsl/EDL";
 import { createClearPickAndColorProgram } from "./glsl/ClearPickAndColor";
 import { createClearTranslucentProgram } from "./glsl/ClearTranslucent";
+import { addClipping } from "./glsl/Clipping";
 import { createCombine3TexturesProgram } from "./glsl/Combine3Textures";
 import { createCombineTexturesProgram } from "./glsl/CombineTextures";
 import { addEyeSpace, addFrustum, addShaderFlags } from "./glsl/Common";
@@ -99,65 +99,107 @@ function numFeatureVariants(numBaseShaders: number) {
 const numHiliteVariants = 2; // instanced and non-instanced.
 const featureModes = [FeatureMode.None, FeatureMode.Pick, FeatureMode.Overrides];
 const scratchTechniqueFlags = new TechniqueFlags();
-const scratchHiliteFlags = new TechniqueFlags();
 
-type CreateHiliter = (instanced: IsInstanced, classified: IsClassified, posType: PositionType) => ProgramBuilder;
-
-/** A rendering technique implemented using multiple shader programs, selected based on TechniqueFlags.
- * @internal
+/** Register canonical flags by index, but build each program only on its first use. Draw flags
+ * can include irrelevant options or alias a different feature mode, so never build from them.
  */
-export abstract class VariedTechnique implements Technique {
-  private readonly _basicPrograms: ShaderProgram[] = [];
-  private readonly _clippingPrograms: ClippingProgram[] = [];
+abstract class MultipleTechnique implements Technique {
+  private readonly _canonicalFlags: TechniqueFlags[];
+  private readonly _basicPrograms: Array<ShaderProgram | undefined> = [];
+  private readonly _clippingPrograms?: Array<ShaderProgram | undefined>;
 
-  /** TechniqueFlags identifying shader programs for which the fragment shader writes depth but does not contain any discards.
-   * Buggy Intel HD 620/630 drivers incorrectly apply early-Z optimization in this case; we must insert a never-executed
-   * conditional discard to prevent that.
-   */
-  protected _earlyZFlags: TechniqueFlags[] = [];
+  protected constructor(protected readonly gl: WebGL2RenderingContext, numPrograms: number, supportsClipping: boolean) {
+    this._canonicalFlags = new Array<TechniqueFlags>(numPrograms);
+    if (supportsClipping)
+      this._clippingPrograms = [];
+  }
+
+  protected abstract computeShaderIndex(flags: TechniqueFlags): number;
+  protected abstract buildProgram(flags: TechniqueFlags, clipped: boolean): ShaderProgram;
+
+  private getShaderIndex(flags: TechniqueFlags) {
+    assert(!flags.isHilite || (!flags.isTranslucent && (flags.isClassified === IsClassified.Yes || flags.hasFeatures)), "invalid technique flags");
+    const index = this.computeShaderIndex(flags);
+    assert(index >= 0 && index < this._canonicalFlags.length, "shader index out of bounds");
+    return index;
+  }
+
+  protected registerShader(flags: TechniqueFlags): void {
+    const index = this.getShaderIndex(flags);
+    assert(undefined === this._canonicalFlags[index], "duplicate shader index");
+    this._canonicalFlags[index] = flags;
+  }
+
+  protected finishConstruction(): void {
+    const missing = this._canonicalFlags.findIndex((flags) => undefined === flags);
+    assert(missing === -1, `Shader index ${missing} is undefined in ${this.constructor.name}`);
+  }
+
+  private getProgram(index: number, programs: Array<ShaderProgram | undefined>): ShaderProgram {
+    return programs[index] ??= this.buildProgram(expectDefined(this._canonicalFlags[index]), programs === this._clippingPrograms);
+  }
+
+  public getShader(flags: TechniqueFlags): ShaderProgram {
+    const programs = flags.hasClip && this._clippingPrograms ? this._clippingPrograms : this._basicPrograms;
+    return this.getProgram(this.getShaderIndex(flags), programs);
+  }
+
+  // Indexed access for idle compilation ignores clipping shaders.
+  public getShaderByIndex(index: number): ShaderProgram {
+    return this.getProgram(index, this._basicPrograms);
+  }
+
+  public getShaderCount(): number { return this._canonicalFlags.length; }
+
+  public forEachProgram(func: (program: ShaderProgram) => void): void {
+    for (let i = 0; i < this._canonicalFlags.length; i++)
+      func(this.getShaderByIndex(i));
+
+    if (this._clippingPrograms) {
+      for (let i = 0; i < this._canonicalFlags.length; i++)
+        func(this.getProgram(i, this._clippingPrograms));
+    }
+  }
 
   public compileShaders(): boolean {
     let allCompiled = true;
-    for (const program of this._basicPrograms) {
+    this.forEachProgram((program) => {
       if (program.compile() !== CompileStatus.Success)
         allCompiled = false;
-    }
-
-    for (const clipper of this._clippingPrograms)
-      if (!clipper.compile())
-        allCompiled = false;
+    });
 
     return allCompiled;
   }
 
-  protected finishConstruction(): void {
-    this._earlyZFlags.length = 0;
-
-    // Confirm no empty entries in our array.
-    let emptyShaderIndex = -1;
-    assert(-1 === (emptyShaderIndex = this._basicPrograms.findIndex((prog) => undefined === prog)), `Shader index ${emptyShaderIndex} is undefined in ${this.constructor.name}`);
-  }
-
-  private _isDisposed = false;
-  public get isDisposed(): boolean { return this._isDisposed; }
+  public get isDisposed(): boolean { return this._canonicalFlags.length === 0; }
 
   public [Symbol.dispose](): void {
-    if (this._isDisposed)
-      return;
-
-    for (const program of this._basicPrograms) {
-      assert(undefined !== program);
-      program[Symbol.dispose]();
-    }
+    for (const program of this._basicPrograms)
+      program?.[Symbol.dispose]();
 
     this._basicPrograms.length = 0;
-    for (const clipShaderObj of this._clippingPrograms) {
-      assert(undefined !== clipShaderObj);
-      clipShaderObj[Symbol.dispose]();
+    if (this._clippingPrograms) {
+      for (const program of this._clippingPrograms)
+        program?.[Symbol.dispose]();
+
+      this._clippingPrograms.length = 0;
     }
 
-    this._clippingPrograms.length = 0;
-    this._isDisposed = true;
+    this._canonicalFlags.length = 0;
+  }
+}
+
+/** A rendering technique implemented using multiple shader programs, selected based on TechniqueFlags.
+ * @internal
+ */
+export abstract class VariedTechnique extends MultipleTechnique {
+  private readonly _useLogZ = System.instance.supportsLogZBuffer;
+  private readonly _workaroundForHilite: boolean;
+
+  protected constructor(gl: WebGL2RenderingContext, numPrograms: number, hiliteWritesDepthWithoutDiscard = false) {
+    super(gl, numPrograms, true);
+    // Buggy Intel HD 620/630 drivers incorrectly apply early-Z to shaders writing depth without a discard.
+    this._workaroundForHilite = hiliteWritesDepthWithoutDiscard && !!System.instance.fragDepthDoesNotDisableEarlyZ;
   }
 
   /** @deprecated in 5.0 - might be removed in next major version. Use [Symbol.dispose] instead. */
@@ -165,55 +207,28 @@ export abstract class VariedTechnique implements Technique {
     this[Symbol.dispose]();
   }
 
-
-  protected constructor(numPrograms: number) {
-    this._basicPrograms.length = numPrograms;
-  }
-
-  protected abstract computeShaderIndex(flags: TechniqueFlags): number;
   protected abstract get _debugDescription(): string;
+  protected abstract createBuilder(flags: TechniqueFlags): ProgramBuilder;
 
-  protected addShader(builder: ProgramBuilder, flags: TechniqueFlags, gl: WebGL2RenderingContext): void {
-    const descr = `${this._debugDescription}: ${flags.buildDescription()}`;
-    builder.setDebugDescription(descr);
-
-    if (System.instance.supportsLogZBuffer) {
+  protected buildProgram(flags: TechniqueFlags, clipped: boolean): ShaderProgram {
+    const builder = this.createBuilder(flags);
+    builder.setDebugDescription(`${this._debugDescription}: ${flags.buildDescription()}${clipped ? "-Clip" : ""}`);
+    if (this._useLogZ) {
       addLogDepth(builder);
-
-      assert(!builder.frag.requiresEarlyZWorkaround);
-      if (System.instance.fragDepthDoesNotDisableEarlyZ)
-        builder.frag.requiresEarlyZWorkaround = -1 !== this._earlyZFlags.findIndex((x) => x.equals(flags));
+      // Clipping always includes a discard, even for hilite shaders.
+      builder.frag.requiresEarlyZWorkaround = !clipped && flags.isHilite && this._workaroundForHilite;
     }
 
-    const index = this.getShaderIndex(flags);
-    this.addProgram(builder, index, gl);
+    if (clipped)
+      addClipping(builder);
 
-    assert(!builder.frag.requiresEarlyZWorkaround);
+    return builder.buildProgram(this.gl);
   }
 
-  private addProgram(builder: ProgramBuilder, index: number, gl: WebGL2RenderingContext): void {
-    assert(this._basicPrograms[index] === undefined);
-    this._basicPrograms[index] = builder.buildProgram(gl);
-    assert(this._basicPrograms[index] !== undefined);
-
-    // Clipping programs always include a discard, so never require workaround.
-    builder.frag.requiresEarlyZWorkaround = false;
-
-    assert(this._clippingPrograms[index] === undefined);
-    this._clippingPrograms[index] = createClippingProgram(builder);
-    assert(this._clippingPrograms[index] !== undefined);
-  }
-
-  protected addHiliteShader(gl: WebGL2RenderingContext, instanced: IsInstanced, classified: IsClassified, posType: PositionType, create: CreateHiliter): void {
-    const builder = create(instanced, classified, posType);
-    scratchHiliteFlags.initForHilite(0, instanced, classified, posType);
-    this.addShader(builder, scratchHiliteFlags, gl);
-  }
-
-  protected addTranslucentShader(builder: ProgramBuilder, flags: TechniqueFlags, gl: WebGL2RenderingContext): void {
-    flags.isTranslucent = true;
-    addTranslucency(builder);
-    this.addShader(builder, flags, gl);
+  protected registerHilite(instanced: IsInstanced, classified: IsClassified, posType: PositionType): void {
+    const flags = new TechniqueFlags();
+    flags.initForHilite(0, instanced, classified, posType);
+    this.registerShader(flags);
   }
 
   protected addFeatureId(builder: ProgramBuilder, feat: FeatureMode) {
@@ -228,51 +243,6 @@ export abstract class VariedTechnique implements Technique {
       addRenderOrder(frag);
       addFeatureId(builder, false);
       addPickBufferOutputs(frag);
-    }
-  }
-
-  private getShaderIndex(flags: TechniqueFlags) {
-    assert(!flags.isHilite || (!flags.isTranslucent && (flags.isClassified === IsClassified.Yes || flags.hasFeatures)), "invalid technique flags");
-    const index = this.computeShaderIndex(flags);
-    assert(index < this._basicPrograms.length, "shader index out of bounds");
-    return index;
-  }
-
-  public getShader(flags: TechniqueFlags): ShaderProgram {
-    const index = this.getShaderIndex(flags);
-    let program: ShaderProgram | undefined;
-
-    if (flags.hasClip) {
-      const entry = this._clippingPrograms[index];
-      assert(undefined !== entry);
-      program = entry.getProgram(flags.numClipPlanes);
-    }
-
-    if (program === undefined)
-      program = this._basicPrograms[index];
-
-    return program;
-  }
-
-  // NB: Will ignore clipping shaders.
-  public getShaderByIndex(index: number): ShaderProgram {
-    return this._basicPrograms[index];
-  }
-
-  // NB: Will ignore clipping shaders.
-  public getShaderCount(): number {
-    return this._basicPrograms.length;
-  }
-
-  /** For tests. */
-  public forEachProgram(func: (program: ShaderProgram) => void): void {
-    for (const basic of this._basicPrograms)
-      func(basic);
-
-    for (const clip of this._clippingPrograms) {
-      const prog = clip.getProgram(1);
-      assert(undefined !== prog);
-      func(prog);
     }
   }
 }
@@ -303,21 +273,11 @@ class SurfaceTechnique extends VariedTechnique {
   private static readonly _kUnquantized = SurfaceTechnique._kClassified + 19;
 
   public constructor(gl: WebGL2RenderingContext) {
-    super(SurfaceTechnique._kUnquantized * 2);
+    super(gl, SurfaceTechnique._kUnquantized * 2, true);
 
-    this._earlyZFlags = [
-      TechniqueFlags.fromDescription("Opaque-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Opaque-Instanced-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Opaque-Hilite-Classified"),
-      TechniqueFlags.fromDescription("Unquantized-Opaque-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Unquantized-Opaque-Instanced-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Unquantized-Opaque-Hilite-Classified"),
-    ];
-
-    const flags = scratchTechniqueFlags;
     for (const posType of positionTypes) {
       for (let instanced = IsInstanced.No; instanced <= IsInstanced.Yes; instanced++) {
-        this.addHiliteShader(gl, instanced, IsClassified.No, posType, createSurfaceHiliter);
+        this.registerHilite(instanced, IsClassified.No, posType);
         for (let iAnimate = IsAnimated.No; iAnimate <= IsAnimated.Yes; iAnimate++) {
           for (let shadowable = IsShadowable.No; shadowable <= IsShadowable.Yes; shadowable++) {
             for (let wiremesh = IsWiremesh.No; wiremesh <= IsWiremesh.Yes; wiremesh++) {
@@ -329,14 +289,13 @@ class SurfaceTechnique extends VariedTechnique {
                         if (IsThematic.Yes === thematic && IsShadowable.Yes === shadowable)
                           continue; // currently this combination is disallowed.
 
+                        const flags = new TechniqueFlags();
                         flags.reset(featureMode, instanced, shadowable, thematic, posType);
                         flags.isAnimated = iAnimate;
                         flags.isEdgeTestNeeded = edgeTestNeeded;
                         flags.isTranslucent = 1 === iTranslucent;
                         flags.isWiremesh = wiremesh;
-
-                        const builder = createSurfaceBuilder(flags);
-                        this.addShader(builder, flags, gl);
+                        this.registerShader(flags);
                       }
                     }
                   }
@@ -348,10 +307,8 @@ class SurfaceTechnique extends VariedTechnique {
       }
     }
 
-    this.addHiliteShader(gl, IsInstanced.No, IsClassified.Yes, "quantized", createSurfaceHiliter);
-    this.addHiliteShader(gl, IsInstanced.No, IsClassified.Yes, "unquantized", createSurfaceHiliter);
-
     for (const posType of positionTypes) {
+      this.registerHilite(IsInstanced.No, IsClassified.Yes, posType);
       for (let translucent = 0; translucent < 2; translucent++) {
         for (let shadowable = IsShadowable.No; shadowable <= IsShadowable.Yes; shadowable++) {
           for (let thematic = IsThematic.No; thematic <= IsThematic.Yes; thematic++) {
@@ -359,15 +316,11 @@ class SurfaceTechnique extends VariedTechnique {
               if (IsThematic.Yes === thematic && IsShadowable.Yes === shadowable)
                 continue; // currently this combination is disallowed.
 
+              const flags = new TechniqueFlags();
               flags.reset(featureMode, IsInstanced.No, shadowable, thematic, posType);
               flags.isClassified = IsClassified.Yes;
               flags.isTranslucent = (0 !== translucent);
-
-              const builder = createSurfaceBuilder(flags);
-              if (flags.isTranslucent)
-                addTranslucency(builder);
-
-              this.addShader(builder, flags, gl);
+              this.registerShader(flags);
             }
           }
         }
@@ -378,6 +331,17 @@ class SurfaceTechnique extends VariedTechnique {
   }
 
   protected get _debugDescription() { return "Surface"; }
+
+  protected createBuilder(flags: TechniqueFlags): ProgramBuilder {
+    if (flags.isHilite)
+      return createSurfaceHiliter(flags.isInstanced, flags.isClassified, flags.positionType);
+
+    const builder = createSurfaceBuilder(flags);
+    if (flags.isClassified && flags.isTranslucent)
+      addTranslucency(builder);
+
+    return builder;
+  }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
     assert(!(flags.isThematic && flags.isShadowable));
@@ -426,7 +390,38 @@ class SurfaceTechnique extends VariedTechnique {
   }
 }
 
-class PolylineOrPointStringTechnique extends VariedTechnique {
+abstract class LinearTechnique extends VariedTechnique {
+  protected registerLinearShaders(instanced: IsInstanced, posType: PositionType, animated = IsAnimated.No): void {
+    for (const featureMode of featureModes) {
+      for (const translucent of [false, true]) {
+        const flags = new TechniqueFlags(translucent);
+        flags.featureMode = featureMode;
+        flags.isInstanced = instanced;
+        flags.positionType = posType;
+        flags.isAnimated = animated;
+        this.registerShader(flags);
+      }
+    }
+  }
+
+  protected finishLinearBuilder(builder: ProgramBuilder, flags: TechniqueFlags, symbology: FeatureSymbologyOptions): ProgramBuilder {
+    addUnlitMonochrome(builder.frag);
+    // Translucent shaders need overrides but not element IDs.
+    if (flags.featureMode === FeatureMode.Overrides)
+      addFeatureSymbology(builder, flags.featureMode, symbology);
+    else if (!flags.isTranslucent)
+      addFeatureSymbology(builder, flags.featureMode, FeatureSymbologyOptions.None);
+
+    if (flags.isTranslucent)
+      addTranslucency(builder);
+    else
+      this.addFeatureId(builder, flags.featureMode);
+
+    return builder;
+  }
+}
+
+class PolylineOrPointStringTechnique extends LinearTechnique {
   private static readonly _kOpaque = 0;
   private static readonly _kTranslucent = 1;
   private static readonly _kInstanced = 2;
@@ -435,46 +430,12 @@ class PolylineOrPointStringTechnique extends VariedTechnique {
   private static readonly _kUnquantized = PolylineOrPointStringTechnique._kHilite + numHiliteVariants;
 
   public constructor(gl: WebGL2RenderingContext, private readonly _type: "Polyline" | "PointString") {
-    super(PolylineOrPointStringTechnique._kUnquantized * 2);
+    super(gl, PolylineOrPointStringTechnique._kUnquantized * 2, _type === "Polyline");
 
-    const isPolyline = _type === "Polyline";
-    const createBuilder = isPolyline ? createPolylineBuilder : createPointStringBuilder;
-    const createHiliter = isPolyline ? createPolylineHiliter : createPointStringHiliter;
-    const symbology = isPolyline ? FeatureSymbologyOptions.Linear : FeatureSymbologyOptions.Point;
-    if (isPolyline) {
-      this._earlyZFlags = [
-        TechniqueFlags.fromDescription("Opaque-Hilite-Overrides"),
-        TechniqueFlags.fromDescription("Opaque-Instanced-Hilite-Overrides"),
-        TechniqueFlags.fromDescription("Unquantized-Opaque-Hilite-Overrides"),
-        TechniqueFlags.fromDescription("Unquantized-Opaque-Instanced-Hilite-Overrides"),
-      ];
-    }
-
-    const flags = scratchTechniqueFlags;
     for (const posType of positionTypes) {
       for (let instanced = IsInstanced.No; instanced <= IsInstanced.Yes; instanced++) {
-        this.addHiliteShader(gl, instanced, IsClassified.No, posType, (inst, _class, pos) => createHiliter(inst, pos));
-        for (const featureMode of featureModes) {
-          flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-          const builder = createBuilder(instanced, posType);
-          addUnlitMonochrome(builder.frag);
-
-          // The translucent shaders do not need the element IDs.
-          const builderTrans = createBuilder(instanced, posType);
-          addUnlitMonochrome(builderTrans.frag);
-          if (FeatureMode.Overrides === featureMode) {
-            addFeatureSymbology(builderTrans, featureMode, symbology);
-            addFeatureSymbology(builder, featureMode, symbology);
-            this.addTranslucentShader(builderTrans, flags, gl);
-          } else {
-            this.addTranslucentShader(builderTrans, flags, gl);
-            addFeatureSymbology(builder, featureMode, FeatureSymbologyOptions.None);
-          }
-
-          this.addFeatureId(builder, featureMode);
-          flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-          this.addShader(builder, flags, gl);
-        }
+        this.registerHilite(instanced, IsClassified.No, posType);
+        this.registerLinearShaders(instanced, posType);
       }
     }
 
@@ -482,6 +443,18 @@ class PolylineOrPointStringTechnique extends VariedTechnique {
   }
 
   protected get _debugDescription() { return this._type; }
+
+  protected createBuilder(flags: TechniqueFlags): ProgramBuilder {
+    const isPolyline = this._type === "Polyline";
+    if (flags.isHilite) {
+      const createHiliter = isPolyline ? createPolylineHiliter : createPointStringHiliter;
+      return createHiliter(flags.isInstanced, flags.positionType);
+    }
+
+    const create = isPolyline ? createPolylineBuilder : createPointStringBuilder;
+    const symbology = isPolyline ? FeatureSymbologyOptions.Linear : FeatureSymbologyOptions.Point;
+    return this.finishLinearBuilder(create(flags.isInstanced, flags.positionType), flags, symbology);
+  }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
     const idxOffset = flags.positionType === "unquantized" ? PolylineOrPointStringTechnique._kUnquantized : 0;
@@ -497,47 +470,21 @@ class PolylineOrPointStringTechnique extends VariedTechnique {
   }
 }
 
-class EdgeTechnique extends VariedTechnique {
+class EdgeTechnique extends LinearTechnique {
   private static readonly _kOpaque = 0;
   private static readonly _kTranslucent = 1;
   private static readonly _kAnimated = 2;
   private static readonly _kInstanced = 4;
   private static readonly _kFeature = 8;
   private static readonly _kUnquantized = numFeatureVariants(EdgeTechnique._kFeature);
-  private readonly _type: EdgeBuilderType;
 
-  public constructor(gl: WebGL2RenderingContext, type: EdgeBuilderType) {
-    super(EdgeTechnique._kUnquantized * 2);
-    this._type = type;
+  public constructor(gl: WebGL2RenderingContext, private readonly _type: EdgeBuilderType) {
+    super(gl, EdgeTechnique._kUnquantized * 2);
 
-    const flags = scratchTechniqueFlags;
     for (const posType of positionTypes) {
       for (let instanced = IsInstanced.No; instanced <= IsInstanced.Yes; instanced++) {
-        for (let iAnimate = IsAnimated.No; iAnimate <= IsAnimated.Yes; iAnimate++) {
-          for (const featureMode of featureModes) {
-            flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-            flags.isAnimated = iAnimate;
-            const builder = createEdgeBuilder(type, flags.isInstanced, flags.isAnimated, posType);
-            addUnlitMonochrome(builder.frag);
-
-            // The translucent shaders do not need the element IDs.
-            const builderTrans = createEdgeBuilder(type, flags.isInstanced, flags.isAnimated, posType);
-            addUnlitMonochrome(builderTrans.frag);
-            if (FeatureMode.Overrides === featureMode) {
-              addFeatureSymbology(builderTrans, featureMode, FeatureSymbologyOptions.Linear);
-              addFeatureSymbology(builder, featureMode, FeatureSymbologyOptions.Linear);
-              this.addTranslucentShader(builderTrans, flags, gl);
-            } else {
-              this.addTranslucentShader(builderTrans, flags, gl);
-              addFeatureSymbology(builder, featureMode, FeatureSymbologyOptions.None);
-            }
-
-            this.addFeatureId(builder, featureMode);
-            flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-            flags.isAnimated = iAnimate;
-            this.addShader(builder, flags, gl);
-          }
-        }
+        for (let animated = IsAnimated.No; animated <= IsAnimated.Yes; animated++)
+          this.registerLinearShaders(instanced, posType, animated);
       }
     }
 
@@ -545,6 +492,11 @@ class EdgeTechnique extends VariedTechnique {
   }
 
   protected get _debugDescription() { return this._type; }
+
+  protected createBuilder(flags: TechniqueFlags): ProgramBuilder {
+    const builder = createEdgeBuilder(this._type, flags.isInstanced, flags.isAnimated, flags.positionType);
+    return this.finishLinearBuilder(builder, flags, FeatureSymbologyOptions.Linear);
+  }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
     let index = flags.isTranslucent ? EdgeTechnique._kTranslucent : EdgeTechnique._kOpaque;
@@ -566,25 +518,16 @@ class PointCloudTechnique extends VariedTechnique {
   private static readonly _kHilite = 8;
 
   public constructor(gl: WebGL2RenderingContext) {
-    super(PointCloudTechnique._kHilite + 2);
+    super(gl, PointCloudTechnique._kHilite + 2);
 
-    for (let iClassified = IsClassified.No; iClassified <= IsClassified.Yes; iClassified++) {
-      this.addHiliteShader(gl, IsInstanced.No, iClassified, "quantized", (_inst, classified) => createPointCloudHiliter(classified));
-      const flags = scratchTechniqueFlags;
+    for (let classified = IsClassified.No; classified <= IsClassified.Yes; classified++) {
+      this.registerHilite(IsInstanced.No, classified, "quantized");
       for (let thematic = IsThematic.No; thematic <= IsThematic.Yes; thematic++) {
-        const pointCloudFeatureModes = [FeatureMode.None, FeatureMode.Overrides];
-        for (const featureMode of pointCloudFeatureModes) {
+        for (const featureMode of [FeatureMode.None, FeatureMode.Overrides]) {
+          const flags = new TechniqueFlags();
           flags.reset(featureMode, IsInstanced.No, IsShadowable.No, thematic, "quantized");
-          flags.isClassified = iClassified;
-          const builder = createPointCloudBuilder(flags.isClassified, featureMode, thematic);
-          if (FeatureMode.Overrides === featureMode) {
-            addUniformFeatureSymbology(builder, true);
-            addColorOverrideMix(builder.vert);
-            builder.vert.set(VertexShaderComponent.ApplyFeatureColor, mixFeatureColor);
-          }
-
-          this.addFeatureId(builder, featureMode);
-          this.addShader(builder, flags, gl);
+          flags.isClassified = classified;
+          this.registerShader(flags);
         }
       }
     }
@@ -593,6 +536,21 @@ class PointCloudTechnique extends VariedTechnique {
   }
 
   protected get _debugDescription() { return "PointCloud"; }
+
+  protected createBuilder(flags: TechniqueFlags): ProgramBuilder {
+    if (flags.isHilite)
+      return createPointCloudHiliter(flags.isClassified);
+
+    const builder = createPointCloudBuilder(flags.isClassified, flags.featureMode, flags.isThematic);
+    if (FeatureMode.Overrides === flags.featureMode) {
+      addUniformFeatureSymbology(builder, true);
+      addColorOverrideMix(builder.vert);
+      builder.vert.set(VertexShaderComponent.ApplyFeatureColor, mixFeatureColor);
+    }
+
+    this.addFeatureId(builder, flags.featureMode);
+    return builder;
+  }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
     assert(flags.positionType === "quantized", "Unquantized point cloud positions not currently supported");
@@ -615,36 +573,24 @@ class RealityMeshTechnique extends VariedTechnique {
   private static readonly _numVariants = 194;
 
   public constructor(gl: WebGL2RenderingContext) {
-    super(RealityMeshTechnique._numVariants);
-    this._earlyZFlags = [
-      TechniqueFlags.fromDescription("Opaque-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Opaque-Hilite-Classified"),
-    ];
+    super(gl, RealityMeshTechnique._numVariants, true);
 
-    this.addHiliteShader(gl, IsInstanced.No, IsClassified.No, "quantized", createRealityMeshHiliter);
-    this.addHiliteShader(gl, IsInstanced.No, IsClassified.Yes, "quantized", createClassifierRealityMeshHiliter);
+    this.registerHilite(IsInstanced.No, IsClassified.No, "quantized");
+    this.registerHilite(IsInstanced.No, IsClassified.Yes, "quantized");
     for (let iClassified = IsClassified.No; iClassified <= IsClassified.Yes; iClassified++) {
       for (let iTranslucent = 0; iTranslucent <= 1; iTranslucent++) {
         for (let shadowable = IsShadowable.No; shadowable <= IsShadowable.Yes; shadowable++) {
           for (let thematic = IsThematic.No; thematic <= IsThematic.Yes; thematic++) {
             for (let wiremesh = IsWiremesh.No; wiremesh <= IsWiremesh.Yes; wiremesh++) {
               for (let enableAtmosphere = EnableAtmosphere.No; enableAtmosphere <= EnableAtmosphere.Yes; enableAtmosphere++) {
-                const flags = scratchTechniqueFlags;
                 for (const featureMode of featureModes) {
+                  const flags = new TechniqueFlags();
                   flags.reset(featureMode, IsInstanced.No, shadowable, thematic, "quantized");
                   flags.isClassified = iClassified;
                   flags.isWiremesh = wiremesh;
                   flags.isTranslucent = 1 === iTranslucent;
                   flags.enableAtmosphere = enableAtmosphere;
-                  const builder = createRealityMeshBuilder(flags);
-
-                  if (flags.isTranslucent) {
-                    addShaderFlags(builder);
-                    addTranslucency(builder);
-                  } else
-                    this.addFeatureId(builder, featureMode);
-
-                  this.addShader(builder, flags, gl);
+                  this.registerShader(flags);
                 }
               }
             }
@@ -657,6 +603,20 @@ class RealityMeshTechnique extends VariedTechnique {
   }
 
   protected get _debugDescription() { return "RealityMesh"; }
+
+  protected createBuilder(flags: TechniqueFlags): ProgramBuilder {
+    if (flags.isHilite)
+      return flags.isClassified ? createClassifierRealityMeshHiliter() : createRealityMeshHiliter();
+
+    const builder = createRealityMeshBuilder(flags);
+    if (flags.isTranslucent) {
+      addShaderFlags(builder);
+      addTranslucency(builder);
+    } else
+      this.addFeatureId(builder, flags.featureMode);
+
+    return builder;
+  }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
     assert("quantized" === flags.positionType, "Unquantized reality mesh positions not currently supported.");
@@ -681,116 +641,24 @@ class RealityMeshTechnique extends VariedTechnique {
   }
 }
 
-/**
- * More generalized version of VariedTechnique, without assuming usage of clipping, logDepth, eyeSpace, etc.
- * Similar to SingularTechnique in its simplicity, but with support for multiple shader programs per technique.
- */
-abstract class MultipleTechnique implements Technique {
-  private readonly _programs: ShaderProgram[] = [];
-
-  private _isDisposed = false;
-  public get isDisposed(): boolean { return this._isDisposed; }
-
-  public constructor(numPrograms: number) {
-    this._programs.length = numPrograms;
-  }
-
-  protected abstract computeShaderIndex(flags: TechniqueFlags): number;
-
-  private getShaderIndex(flags: TechniqueFlags) {
-    assert(!flags.isHilite || (!flags.isTranslucent && (flags.isClassified === IsClassified.Yes || flags.hasFeatures)), "invalid technique flags");
-    const index = this.computeShaderIndex(flags);
-    assert(index < this._programs.length, "shader index out of bounds");
-    return index;
-  }
-
-  public getShader(flags: TechniqueFlags): ShaderProgram {
-    const index = this.getShaderIndex(flags);
-    let program: ShaderProgram | undefined;
-
-    if (program === undefined)
-      program = this._programs[index];
-
-    return program;
-  }
-
-  public getShaderByIndex(index: number): ShaderProgram {
-    return this._programs[index];
-  }
-
-  public getShaderCount() {
-    return this._programs.length;
-  }
-
-  public compileShaders(): boolean {
-    let allCompiled = true;
-    for (const program of this._programs) {
-      if (program.compile() !== CompileStatus.Success)
-        allCompiled = false;
-    }
-
-    return allCompiled;
-  }
-
-  public [Symbol.dispose](): void {
-    if (this._isDisposed)
-      return;
-
-    for (const program of this._programs) {
-      assert(undefined !== program);
-      dispose(program);
-    }
-    this._programs.length = 0;
-    this._isDisposed = true;
-  }
-
-  protected abstract get _debugDescription(): string;
-
-  protected addShader(builder: ProgramBuilder, flags: TechniqueFlags, gl: WebGL2RenderingContext): void {
-    const descr = `${this._debugDescription}: ${flags.buildDescription()}`;
-    builder.setDebugDescription(descr);
-
-    const index = this.getShaderIndex(flags);
-    this.addProgram(builder, index, gl);
-
-    assert(!builder.frag.requiresEarlyZWorkaround);
-  }
-
-  private addProgram(builder: ProgramBuilder, index: number, gl: WebGL2RenderingContext): void {
-    assert(this._programs[index] === undefined);
-    this._programs[index] = builder.buildProgram(gl);
-    assert(this._programs[index] !== undefined);
-  }
-
-  protected finishConstruction(): void {
-    // Confirm no empty entries in our array.
-    let emptyShaderIndex = -1;
-    assert(-1 === (emptyShaderIndex = this._programs.findIndex((prog) => undefined === prog)), `Shader index ${emptyShaderIndex} is undefined in ${this.constructor.name}`);
-  }
-}
-
 class SkySphereTechnique extends MultipleTechnique {
-  private static readonly _numVariants = 2; // one binary flag (2 ** 1)
-  private readonly _isGradient: boolean;
-
-  public constructor(gl: WebGL2RenderingContext, isGradient: boolean) {
-    super(SkySphereTechnique._numVariants);
-    this._isGradient = isGradient;
+  public constructor(gl: WebGL2RenderingContext, private readonly _isGradient: boolean) {
+    super(gl, 2, false);
 
     for (let enableAtmosphere = EnableAtmosphere.No; enableAtmosphere <= EnableAtmosphere.Yes; enableAtmosphere++) {
-      const tempFlags = scratchTechniqueFlags;
-
-      tempFlags.reset(FeatureMode.None, IsInstanced.No, IsShadowable.No, IsThematic.No, "quantized");
-      tempFlags.enableAtmosphere = enableAtmosphere;
-      const builder = createSkySphereBuilder(isGradient, tempFlags);
-
-      this.addShader(builder, tempFlags, gl);
+      const flags = new TechniqueFlags();
+      flags.enableAtmosphere = enableAtmosphere;
+      this.registerShader(flags);
     }
 
     this.finishConstruction();
   }
 
-  protected get _debugDescription() { return `SkySphere-${this._isGradient ? "Gradient" : "Texture"}`; }
+  protected buildProgram(flags: TechniqueFlags): ShaderProgram {
+    const builder = createSkySphereBuilder(this._isGradient, flags);
+    builder.setDebugDescription(`SkySphere-${this._isGradient ? "Gradient" : "Texture"}: ${flags.buildDescription()}`);
+    return builder.buildProgram(this.gl);
+  }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
     let index = 0;

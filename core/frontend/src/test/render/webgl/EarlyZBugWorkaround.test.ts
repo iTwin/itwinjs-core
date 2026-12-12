@@ -9,6 +9,8 @@ import { RenderSystem } from "../../../render/RenderSystem";
 import { IModelApp } from "../../../IModelApp";
 import { CompileStatus, ShaderProgram } from "../../../internal/render/webgl/ShaderProgram";
 import { System } from "../../../internal/render/webgl/System";
+import { TechniqueFlags } from "../../../internal/render/webgl/TechniqueFlags";
+import { TechniqueId } from "../../../internal/render/webgl/TechniqueId";
 import { EmptyLocalization } from "@itwin/core-common";
 
 class TestSystem extends System {
@@ -60,6 +62,12 @@ describe("Early Z driver bug workaround", () => {
     // Now simulate the bug and confirm (1) workaround applied *only* to shaders that require it and (2) those shaders compile cleanly.
     await IModelApp.shutdown();
     await TestSystem.startIModelApp(true);
+    const surface = TestSystem.instance.techniques.getTechnique(TechniqueId.Surface);
+    const flags = TechniqueFlags.fromDescription("Opaque-Hilite-Overrides-Clip");
+    expect(containsWorkaround(surface.getShader(flags))).toBe(false);
+    flags.numClipPlanes = 0;
+    expect(containsWorkaround(surface.getShader(flags))).toBe(true);
+
     index = 0;
     TestSystem.instance.techniques.forEachVariedProgram((program: ShaderProgram) => {
       expect(containsDiscardStatement(program)).toBe(true);
