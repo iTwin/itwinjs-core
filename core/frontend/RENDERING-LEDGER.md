@@ -450,3 +450,20 @@ The `BriefcaseConnection` listener needs only the changed model IDs. Use the not
 An isolated Chromium run used the same mocked connection and real tree listeners as the earlier notification benchmark. Median times over 19 groups with one changed element per model were 2.53 → 2.23 µs for one tree/one changed model, 330 → 295 µs for 128/128, 1.33 → 1.20 ms for 512/512, 2.76 → 2.44 ms for 1,024/1,024 and 1.37 → 1.13 ms for 1,024 models with no trees. These numbers exclude database saves and drawing.
 
 In nine real Electron moves of 256 elements in one model, the synchronous `notifyGeometryChanged` call including listeners took a median 1.1 ms on `planprojection.bim` and 1.0 ms on `test_ec_4003.bim`. Both save calls took 16.3 ms. The measurements overlap: do not attribute the remainder to native code without profiling. Native save work is deferred. Both files passed the 16- and 256-element pick, pan, restore, deletion and exit checks. Frontend build, lint, API extraction and 48 focused tests passed.
+
+### Build commands only for passes that draw a single-primitive batch
+
+Previously the renderer pushed each ordinary batch onto every render pass and then removed it from unused passes. When a batch contains just one primitive, emit the push, draw and pop together in the passes that draw it. Keep the original path for nested graphics, layers and forced passes. Clear command arrays in place without creating discarded arrays. Track a target's live batches in an insertion-ordered set instead of repeatedly searching and splicing an array. This trades some registry memory for faster removal. The ordered `BatchState` used to map picks to features is unchanged.
+
+Compared with `8244d3a8245`, two opposite-order pairs per runtime and BIM measured CPU command construction for loaded graphics, including batch state reset. Each run used 17 timed groups of 47 iterations at 256 edits. All 64 paired render-pass/opcode signatures and 64 paired RGBA hashes matched across 16 and 256 edits with no, one, all and cleared highlights. This reduces CPU work, not the number of GPU draws.
+
+| Runtime and file, 256 edits | Ordinary commands (µs) | All highlighted (µs) | Save-to-frame median (ms) | Save-to-frame p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Electron, `planprojection.bim` | 394.68 → 381.91 | 401.06 → 379.79 | 40.75 → 41.9 | 48.3 → 48.4 |
+| Electron, `test_ec_4003.bim` | 70.21 → 57.45 | 76.6 → 61.7 | 38.4 → 39.15 | 44.5 → 45.8 |
+| Chromium, `planprojection.bim` | 338.3 → 320.21 | 346.81 → 325.53 | 73.7 → 75.5 | 77.5 → 76.3 |
+| Chromium, `test_ec_4003.bim` | 68.09 → 53.19 | 74.47 → 59.57 | 71.35 → 70.6 | 77.6 → 77.4 |
+
+Save-to-frame columns are separate runs without command or WebGL counters, 40 translations per size, file, version and runtime. The end-to-end medians were mixed (−0.75 to +1.8 ms at 256 and −0.2 to +1.45 ms at 16). Do not count the isolated improvements as faster saves. All requests and picks, pan, restoration, deletion and scope exit passed.
+
+An isolated Chromium target registry test registered existing batches and removed them in forward or reverse order, excluding graphics allocation and disposal. Medians over 13 groups were 19.35 → 6.45 µs for 256 in either order, 0.5 → 0.1 ms forward and 1.0 → 0.1 ms reverse at 4,096, and 7.3 → 0.9 ms forward and 13.5 → 0.8 ms reverse at 16,384. The new renderer test checks untouched passes, balanced opaque, translucent and highlight commands, and the next unbatched draw. Frontend build, lint, API extraction and all 1,770 tests passed. Eight full-stack suites passed 80 tests with two existing skips in each of Chromium and Electron.

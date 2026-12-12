@@ -42,6 +42,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
   private _stack: BranchStack; // refers to the Target's BranchStack
   private _batchState: BatchState; // refers to the Target's BatchState
   private _forcedRenderPass: RenderPass = RenderPass.None;
+  private _primitiveBatch?: PushBatchCommand;
   private _addLayersAsNormalGraphics = false;
   private _opaqueOverrides = false;
   private _translucentOverrides = false;
@@ -175,6 +176,14 @@ export class RenderCommands implements Iterable<DrawCommands> {
     this._forcedRenderPass = RenderPass.None;
   }
 
+  public appendPrimitive(pass: RenderPass, command: PrimitiveCommand): void {
+    const commands = this.getCommands(pass);
+    if (this._primitiveBatch)
+      commands.push(this._primitiveBatch, command, PopBatchCommand.instance);
+    else
+      commands.push(command);
+  }
+
   public addPrimitiveCommand(command: PrimitiveCommand, pass?: Pass): void {
     if (undefined === pass)
       pass = command.getPass(this.target);
@@ -184,7 +193,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
 
     if (RenderPass.None !== this._forcedRenderPass) {
       // Add the command to the forced render pass (background).
-      this.getCommands(this._forcedRenderPass).push(command);
+      this.appendPrimitive(this._forcedRenderPass, command);
       return;
     }
 
@@ -243,15 +252,15 @@ export class RenderCommands implements Iterable<DrawCommands> {
         }
       }
 
-      this.getCommands(opaquePass).push(command);
+      this.appendPrimitive(opaquePass, command);
     }
 
     const renderOpaqueDuringTranslucent = isDoublePass || (this._translucentOverrides && haveFeatureOverrides);
     if (renderOpaqueDuringTranslucent && Pass.rendersOpaque(pass) && !this._addTranslucentAsOpaque)
-      this.getCommands(RenderPass.Translucent).push(command);
+      this.appendPrimitive(RenderPass.Translucent, command);
 
     if (!Pass.rendersOpaqueAndTranslucent(pass))
-      this.getCommands(Pass.toRenderPass(pass)).push(command);
+      this.appendPrimitive(Pass.toRenderPass(pass), command);
   }
 
   public getCommands(pass: RenderPass): DrawCommands {
@@ -265,7 +274,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
 
   public replaceCommands(pass: RenderPass, cmds: DrawCommands): void {
     const idx = pass;
-    this._commands[idx].splice(0);
+    this._commands[idx].length = 0;
     this._commands[idx] = cmds;
   }
 
@@ -383,6 +392,17 @@ export class RenderCommands implements Iterable<DrawCommands> {
     }
 
     if (RenderPass.None === this._forcedRenderPass) {
+      // A lone primitive has no nested state. Bracket it only in passes where it actually draws.
+      if (push.opcode === "pushBatch" && push.batch.graphic instanceof Primitive) {
+        this._primitiveBatch = push;
+        try {
+          func();
+        } finally {
+          this._primitiveBatch = undefined;
+        }
+        return;
+      }
+
       // Need to make sure the push command precedes any subsequent commands added to any render pass.
       for (const cmds of this._commands)
         cmds.push(push);
@@ -457,7 +477,8 @@ export class RenderCommands implements Iterable<DrawCommands> {
   }
 
   private _clearCommands(): void {
-    this._commands.forEach((cmds: DrawCommands) => cmds.splice(0));
+    for (const cmds of this._commands)
+      cmds.length = 0;
     this._layers.clear();
   }
 
@@ -571,7 +592,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
     if (RenderPass.None === this._forcedRenderPass && prim.isEdge) {
       const vf: ViewFlags = this.target.currentViewFlags;
       if (vf.renderMode !== RenderMode.Wireframe && vf.hiddenEdges)
-        this.getCommands(RenderPass.HiddenEdge).push(command);
+        this.appendPrimitive(RenderPass.HiddenEdge, command);
     }
   }
 

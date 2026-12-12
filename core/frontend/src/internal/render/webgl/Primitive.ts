@@ -103,7 +103,7 @@ export class Primitive extends Graphic {
     // Edges do not contribute to hilite pass.
     // Note that IsEdge() does not imply geom->ToEdge() => true...polylines can be edges too...
     if (!this.isEdge)
-      commands.getCommands(pass).push(new PrimitiveCommand(this));
+      commands.appendPrimitive(pass, new PrimitiveCommand(this));
   }
 
   public get hasAnimation(): boolean { return this.cachedGeometry.hasAnimation; }

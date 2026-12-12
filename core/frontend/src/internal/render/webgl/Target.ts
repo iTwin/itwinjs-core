@@ -122,7 +122,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public analysisTexture?: RenderTexture;
   public ambientOcclusionSettings = AmbientOcclusion.Settings.defaults;
   private _wantAmbientOcclusion = false;
-  private _batches: Batch[] = [];
+  private readonly _batches = new Set<Batch>();
   public plan = createEmptyRenderPlan();
   private _animationBranches?: AnimationBranchStates;
   private _isReadPixelsInProgress = false;
@@ -296,7 +296,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       && undefined === this._planarClassifiers
       && undefined === this._textureDrapes
       && this._renderCommands.isEmpty
-      && 0 === this._batches.length
+      && 0 === this._batches.size
       && this.uniforms.thematic.isDisposed
       && this._isDisposed;
   }
@@ -395,14 +395,13 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public addBatch(batch: Batch) {
-    assert(() => !this._batches.includes(batch));
-    this._batches.push(batch);
+    assert(() => !this._batches.has(batch));
+    this._batches.add(batch);
   }
 
   public onBatchDisposed(batch: Batch) {
-    const index = this._batches.indexOf(batch);
-    assert(index > -1);
-    this._batches.splice(index, 1);
+    const removed = this._batches.delete(batch);
+    assert(removed);
   }
 
   public get wantAmbientOcclusion(): boolean {
@@ -624,7 +623,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     for (const batch of this._batches)
       batch.onTargetDisposed(this);
 
-    this._batches = [];
+    this._batches.clear();
     this.disposeAnimationBranches();
 
     freeDrawParams();

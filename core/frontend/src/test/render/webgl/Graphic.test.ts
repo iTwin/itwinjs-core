@@ -3,14 +3,19 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { IModelApp } from "../../../IModelApp";
-import { EmptyLocalization, FeatureTable, PackedFeatureTable } from "@itwin/core-common";
+import { EmptyLocalization, Feature, FeatureAppearance, FeatureTable, PackedFeatureTable } from "@itwin/core-common";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { GraphicBuilder } from "../../../render/GraphicBuilder";
 import { GraphicBranch } from "../../../render/GraphicBranch";
 import { GraphicType } from "../../../common/render/GraphicType";
+import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
+import { Primitive } from "../../../internal/render/webgl/Primitive";
+import { RenderPass } from "../../../internal/render/webgl/RenderFlags";
+import { Target } from "../../../internal/render/webgl/Target";
+import { openBlankViewport } from "../../openBlankViewport";
 
 describe("Graphic", () => {
   beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
@@ -55,6 +60,32 @@ describe("Graphic", () => {
 
     return IModelApp.renderSystem.createBranch(branch, transform);
   }
+
+  it("brackets a single primitive only in passes that draw it", () => {
+    using vp = openBlankViewport();
+    const target = vp.target as Target;
+    const commands = target.uniforms.branch.createRenderCommands(target.uniforms.batch.state);
+    commands.appearanceProvider = { getFeatureAppearance: () => FeatureAppearance.defaults };
+    using branch = createGraphic((builder) => builder.addLineString([new Point3d(-1, 0, 0), new Point3d(1, 0, 0)])) as Branch;
+    const line = branch.branch.entries.pop() as Primitive;
+    const features = new FeatureTable(1, "0x123");
+    features.insertWithIndex(new Feature("0x456", "0x789"), 0);
+    using batch = new Batch(line, PackedFeatureTable.pack(features), computeRange(line));
+    expect(line).toBeInstanceOf(Primitive);
+    using pass = vi.spyOn(line, "getPass");
+    pass.mockReturnValue("opaque-translucent");
+    using unused = vi.spyOn(commands.getCommands(RenderPass.Background), "push");
+    vp.iModel.hilited.elements.addId("0x456");
+    commands.addBatch(batch);
+    target.uniforms.batch.resetBatchState();
+    expect(unused).not.toHaveBeenCalled();
+    for (const drawPass of [RenderPass.OpaqueGeneral, RenderPass.Translucent, RenderPass.Hilite])
+      expect(commands.getCommands(drawPass).map((cmd) => cmd.opcode)).toEqual(["pushBatch", "drawPrimitive", "popBatch"]);
+
+    pass.mockReturnValue("opaque");
+    commands.addPrimitive(line);
+    expect(commands.getCommands(RenderPass.OpaqueGeneral)).toHaveLength(4);
+  });
 
   it("computes range", () => {
     const boxRange = new Range3d(0, -1, -2, 1, 2, 3);

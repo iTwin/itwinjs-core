@@ -66,7 +66,7 @@ class ExposedTarget {
   public get clipMask(): TextureHandle | undefined { return (this.target as any)._clipMask; }
   public get environmentMap(): TextureHandle | undefined { return (this.target as any)._environmentMap; }
   public get diffuseMap(): TextureHandle | undefined { return (this.target as any)._diffuseMap; }
-  public get batchesClone(): Batch[] { return (this.target as any)._batches.slice(); }
+  public get batchesClone(): Batch[] { return Array.from((this.target as any)._batches); }
   public get planarClassifiers(): PlanarClassifierMap | undefined { return (this.target as any)._planarClassifiers; }
   public get textureDrapes(): TextureDrapeMap | undefined { return (this.target as any)._textureDrapes; }
 
