@@ -9,8 +9,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | # | Work | Status | Acceptance check |
 | ---: | --- | --- | --- |
 | 1 | Index model clipping membership | Implemented | Preserve the first matching group in primary and linked views, including exemptions and catch-alls. |
-| 2 | Read transform properties progressively in batches | Next | Reduce property calls without delaying the first preview or losing partial results. |
-| 3 | Retain valid transform previews | Pending | Replace one member without requesting unchanged graphics. Reject obsolete completions. |
+| 2 | Read transform properties progressively in batches | Implemented | Reduce property calls without delaying the first preview or losing partial results. |
+| 3 | Retain valid transform previews | Next | Replace one member without requesting unchanged graphics. Reject obsolete completions. |
 | 4 | Skip obsolete dynamic graphics | Pending | Avoid stale decode and installation without canceling temporarily unselected tiles. |
 | 5 | Restrict small GPU picks to the requested rectangle | Pending | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Deferred | Measure idle slots, first usable view and wasted fetches during camera reversals. |
@@ -22,6 +22,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 ### Implementation results
 
 1. `createModelClipLookup` now serves primary and linked views. It scans up to 32 memberships and indexes larger lists on assignment. The viewport test verifies first-match semantics and replacement. See [clip validation](./RENDERING-LEDGER.md#32-index-model-clip-membership).
+
+2. `TransformGraphicsProvider` requests the first placement independently and groups the remaining reads by 32. The full-stack test delays and reorders the group and omits an unknown ID. See [preview measurements](./RENDERING-LEDGER.md#33-group-transform-preview-property-reads).
 
 ### Already done
 

@@ -2,7 +2,8 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
+import { TransformGraphicsProvider } from "@itwin/editor-frontend";
 import { BeDuration, compareStrings, DbOpcode, Guid, Id64String, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { BatchType, ChangedEntities, ElementGeometryChange, IModelError, RenderSchedule } from "@itwin/core-common";
@@ -153,6 +154,42 @@ describe("GraphicalEditingScope", () => {
       await addAllowedChannel(rwConn, "shared");
       return rwConn;
     }
+
+    it("displays the first transform preview while grouped placements are pending and ignores removed elements", async () => {
+      const db = imodel = await openWritable();
+      const model = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(db.key, await makeModelCode(db, db.models.repositoryModelId, Guid.createValue()));
+      const category = await coreFullStackTestCommandIpc.createAndInsertSpatialCategory(db.key, await db.models.getDictionaryModel(), Guid.createValue(), { color: 0 });
+      const ids: Id64String[] = [];
+      for (let i = 0; i < 4; i++) {
+        const start = db.projectExtents.low.plusXYZ(1, i + 1, 0);
+        ids.push(await insertLineElement(db, model, category, makeLineSegment(start, start.plusXYZ(1, 0, 0))));
+      }
+      await saveBriefcaseChanges(db);
+
+      const provider = new TransformGraphicsProvider(db, "preview");
+      const getProps = db.elements.getProps.bind(db.elements);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      using reads = vi.spyOn(db.elements, "getProps");
+      reads.mockImplementation(async (arg) => {
+        if (typeof arg !== "string")
+          await gate;
+        return (await getProps(arg)).reverse();
+      });
+      try {
+        provider.createGraphics([...ids, "0xabcdef"]);
+        expect(reads).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(provider.data.map((entry) => entry.id)).toEqual([ids[0]]));
+        release();
+        await vi.waitFor(() => expect(new Set(provider.data.map((entry) => entry.id))).toEqual(new Set(ids)));
+        for (const entry of provider.data)
+          expect(entry.placement.origin.y).toBeCloseTo(db.projectExtents.low.y + ids.indexOf(entry.id) + 1);
+        expect(provider.pending.size).toBe(0);
+      } finally {
+        release();
+        await provider.cleanupGraphics();
+      }
+    });
 
     it("throws if enter is called repeatedly", async () => {
       imodel = await openWritable();

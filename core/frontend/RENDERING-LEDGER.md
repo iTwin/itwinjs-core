@@ -473,3 +473,11 @@ An isolated Chromium target registry test registered existing batches and remove
 [Research item 1](./RENDERING-RESEARCH.md#1-clip-membership). Build the model-to-group index alongside the view's render clip volumes, not on the public mutable collection. Preserve the first match, including explicit exemptions, and stop indexing at the first catch-all. Use the original scan for up to 32 memberships. Replacing groups rebuilds the lookup independently for primary and linked views.
 
 A Chromium sweep with the implemented helper, mocked volume creation and groups of 100 IDs measured 0.035 → 0.0024 ms at 256 IDs and 0.485 → 0.011 ms at 1,024. The 10,000-ID scan varied substantially (481 ms in this run vs 40–45 ms in the earlier prototype); indexed lookup took 0.16 ms. These are isolated measurements, not real frame timings. Build, lint and 127 viewport and spatial-view tests passed.
+
+## 33. Group transform preview property reads
+
+[Research item 2](./RENDERING-RESEARCH.md#23-transform-previews). Start one placement read immediately, then read groups of up to 32 IDs. Use returned IDs because a grouped response can omit missing elements. Fall back to individual reads if a group fails. Graphics still arrive independently. Invalidate pending work on cleanup so a late placement or graphics response cannot repopulate a disposed preview.
+
+Temporary writable copies, 256 seeded lines, two warmups and nine timed runs per variant measured time to the first and last preview owner, not a rendered frame or save. All requested IDs matched. On Chromium `planprojection.bim`, first/all medians went from 20.2/33.5 to 13.6/25.6 ms. On Electron `test_ec_4003.bim` they went from 20.2/27.9 to 13.2/20.7 ms. Property calls fell from 256 to nine. At 16 lines the two complete-preview medians were 2.7 → 2.2 and 1.9 → 1.8 ms. These are individual local trials, not a claim of broad latency improvement.
+
+Editor build, lint and API extraction passed. Full-stack build and lint passed with existing warnings. The editing suite passed 17 tests per runtime, one existing skip.

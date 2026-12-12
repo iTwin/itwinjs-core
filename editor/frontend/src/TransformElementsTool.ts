@@ -47,15 +47,12 @@ export class TransformGraphicsProvider {
     this.pending = new Map<Id64String, string>();
   }
 
-  private getRequestId(id: Id64String): string { return `${this.prefix}-${id}`; }
+  private _generation = 0;
+  private getRequestId(id: Id64String): string { return `${this.prefix}-${this._generation}-${id}`; }
   private getToleranceLog10(): number { return Math.floor(Math.log10(this.chordTolerance)); }
 
-  private async createRequest(id: Id64String): Promise<TransformGraphicsData | undefined> {
-    const elementProps = (await this.iModel.elements.getProps(id)) as GeometricElementProps[];
-    if (0 === elementProps.length)
-      return;
-
-    const placementProps = elementProps[0].placement;
+  private async createRequest(id: Id64String, element: GeometricElementProps, generation: number): Promise<TransformGraphicsData | undefined> {
+    const placementProps = element.placement;
     if (undefined === placementProps)
       return;
 
@@ -72,10 +69,10 @@ export class TransformGraphicsProvider {
     this.pending.set(id, requestProps.id); // keep track of requests so they can be cancelled...
 
     const graphicData = await IModelApp.tileAdmin.requestElementGraphics(this.iModel, requestProps);
-    if (undefined === graphicData)
+    if (!graphicData || generation !== this._generation)
       return;
 
-    const modelId = elementProps[0].model;
+    const modelId = element.model;
     const graphic = await readElementGraphics(graphicData, this.iModel, modelId, placement.is3d, { noFlash: true, noHilite: true });
     if (undefined === graphic)
       return;
@@ -107,19 +104,49 @@ export class TransformGraphicsProvider {
  * @see [[cleanupGraphics]] Must be called when the tool exits.
  */
   public async createSingleGraphic(id: Id64String): Promise<boolean> {
+    const generation = this._generation;
     try {
-      const info = await this.createRequest(id);
+      const [element] = await this.iModel.elements.getProps(id);
+      return element && generation === this._generation ? this.loadGraphic(id, element as GeometricElementProps, generation) : false;
+    } catch {
+      return false;
+    }
+  }
 
-      if (undefined !== info?.id)
-        this.pending.delete(info.id);
-
-      if (undefined === info?.graphic)
+  private async loadGraphic(id: Id64String, element: GeometricElementProps, generation: number): Promise<boolean> {
+    try {
+      const info = await this.createRequest(id, element, generation);
+      if (!info)
         return false;
+
+      if (generation !== this._generation) {
+        info.graphic.disposeGraphic();
+        return false;
+      }
 
       this.data.push(info);
       return true;
     } catch {
       return false;
+    } finally {
+      if (generation === this._generation)
+        this.pending.delete(id);
+    }
+  }
+
+  private async loadGroup(ids: Id64String[], generation: number): Promise<void> {
+    try {
+      const elements = await this.iModel.elements.getProps(ids);
+      if (generation !== this._generation)
+        return;
+
+      // Missing elements are omitted from a multi-ID response. Match by ID, not array position.
+      for (const element of elements)
+        void this.loadGraphic(element.id, element as GeometricElementProps, generation);
+    } catch {
+      if (generation === this._generation)
+        for (const id of ids)
+          void this.createSingleGraphic(id);
     }
   }
 
@@ -129,31 +156,23 @@ export class TransformGraphicsProvider {
    * @see [[cleanupGraphics]] Must be called when the tool exits.
    */
   public createGraphics(elements: Id64Arg): void {
-    if (0 === Id64.sizeOf(elements))
-      return;
+    const ids = Array.from(Id64.iterable(elements));
+    // Start the first preview independently of the larger property responses.
+    if (ids.length)
+      void this.createSingleGraphic(ids[0]);
 
-    try {
-      for (const id of Id64.iterable(elements)) {
-        const promise = this.createRequest(id);
-
-        // eslint-disable-next-line @typescript-eslint/no-floating-promises
-        promise.then((info) => {
-          if (undefined !== info?.id)
-            this.pending.delete(info.id);
-
-          if (undefined !== info?.graphic)
-            this.data.push(info);
-        });
-      }
-    } catch { }
+    const groupSize = 32;
+    for (let i = 1; i < ids.length; i += groupSize)
+      void this.loadGroup(ids.slice(i, i + groupSize), this._generation);
   }
 
   /** Call to dispose of [[RenderGraphic]] held by [[RenderGraphicOwner]] and cancel requests that are still pending.
    * @note Must be called when the tool exits to avoid leaks of graphics memory or other webgl resources.
    */
   public async cleanupGraphics(): Promise<void> {
-    await this.cancelPendingRequests();
+    ++this._generation;
     this.disposeOfGraphics();
+    await this.cancelPendingRequests();
   }
 
   private isOverlayModel(vp: Viewport, modelId?: Id64String): boolean {
