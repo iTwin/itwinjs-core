@@ -171,14 +171,35 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       return undefined;
     }
 
+    let targetUrl: URL;
+    try {
+      targetUrl = new URL(url);
+    } catch {
+      return undefined;
+    }
+
+    if ((targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") || this.isArcGisHostValid(targetUrl)) {
+      return undefined;
+    }
+
+    const targetPath = targetUrl.pathname.replace(/\/+$/, "").toLowerCase();
     let clientId: string | undefined;
     let defaultClientId: string | undefined;
     for (const entry of clientIds) {
       if (entry.serviceBaseUrl === "") {
         defaultClientId = entry.clientId;
       } else {
-        if (url.toLowerCase().startsWith(entry.serviceBaseUrl)) {
-          clientId = entry.clientId;
+        try {
+          const baseUrl = new URL(entry.serviceBaseUrl);
+          if (targetUrl.origin !== baseUrl.origin) {
+            continue;
+          }
+          const basePath = baseUrl.pathname.replace(/\/+$/, "").toLowerCase();
+          if (basePath === "" || targetPath === basePath || targetPath.startsWith(`${basePath}/`)) {
+            clientId = entry.clientId;
+          }
+        } catch {
+          continue;
         }
       }
     }
@@ -239,9 +260,16 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   /** @internal */
   private async getOAuthTokenForMapLayerUrl(mapLayerUrl: string): Promise<ArcGisOAuth2Token | undefined> {
     try {
+      const mapLayerUrlObj = new URL(mapLayerUrl);
       const oauthEndpoint = await this.getOAuth2Endpoint(mapLayerUrl, ArcGisOAuth2EndpointType.Authorize);
       if (oauthEndpoint !== undefined) {
         const oauthEndpointUrl = new URL(oauthEndpoint.getUrl());
+        if (oauthEndpointUrl.username !== "" || oauthEndpointUrl.password !== "") {
+          return undefined;
+        }
+        if ((oauthEndpoint.isArcgisOnline || this.isArcGisOnlineHostname(oauthEndpointUrl)) && !this.isArcGisHostValid(mapLayerUrlObj)) {
+          return undefined;
+        }
         return ArcGisTokenManager.getOAuth2Token(oauthEndpointUrl.origin);
       }
     } catch { }
@@ -268,10 +296,20 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
  * @internal
  */
   private async createEndpoint(mapLayerUrl: MapLayerUrl, oauthEndpointUrl: string, endpointType: ArcGisOAuth2EndpointType): Promise<ArcGisOAuth2Endpoint | undefined> {
+    const parsedEndpointUrl = new URL(oauthEndpointUrl);
+    if (parsedEndpointUrl.username !== "" || parsedEndpointUrl.password !== "" || this.isArcGisOnlineHostname(parsedEndpointUrl)) {
+      return undefined;
+    }
+
     // Validate the URL we just composed
     const oauthEndpoint = new ArcGisOAuth2Endpoint(oauthEndpointUrl, this.constructLoginUrl(oauthEndpointUrl, false), false);
     this.cacheEndpoint(mapLayerUrl, endpointType, oauthEndpoint);
     return oauthEndpoint;
+  }
+
+  private isArcGisOnlineHostname(url: URL): boolean {
+    const hostname = url.hostname.toLowerCase();
+    return hostname === "arcgis.com" || hostname.endsWith(".arcgis.com");
   }
 
   /**
@@ -279,11 +317,11 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   * @internal
   */
   private isArcGisHostValid(url: URL): boolean {
-    const allowedHosts = [
-      "arcgis.com",
-    ];
+    if (url.protocol !== "https:" || url.port !== "" || url.username !== "" || url.password !== "") {
+      return false;
+    }
 
-    return allowedHosts.some((host: string) => url.hostname.toLowerCase().endsWith(host));
+    return this.isArcGisOnlineHostname(url);
   }
 
   private async validateEndpointUrl(url: string) {

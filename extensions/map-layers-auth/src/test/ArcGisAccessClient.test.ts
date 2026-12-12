@@ -6,7 +6,7 @@
 import { expect } from "chai";
 import fetchMock from "fetch-mock";
 import sinon from "sinon";
-import { ArcGisAccessClient, ArcGisOAuth2Endpoint, ArcGisUrl } from "../map-layers-auth.js";
+import { ArcGisAccessClient, ArcGisOAuth2Endpoint, ArcGisTokenManager, ArcGisUrl } from "../map-layers-auth.js";
 
 describe("ArcGisUtilities tests", () => {
   const sandbox = sinon.createSandbox();
@@ -34,6 +34,7 @@ describe("ArcGisUtilities tests", () => {
   });
 
   afterEach(async () => {
+    (ArcGisTokenManager as any)._oauth2Cache = undefined;
     sandbox.restore();
     fetchMock.restore();
     fakeAccessClient = undefined;
@@ -108,14 +109,79 @@ describe("ArcGisUtilities tests", () => {
   });
 
   it("should only allow URLs with valid host", async () => {
-    const validUrl = new URL("https://services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer");
-    expect((fakeAccessClient as any).isArcGisHostValid(validUrl)).to.true;
+    const validUrls = [
+      "https://arcgis.com/sharing/rest/services/World/MapServer",
+      "https://www.arcgis.com/sharing/rest/services/World/MapServer",
+      "https://services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer",
+      "https://org.maps.arcgis.com/arcgis/rest/services/Sample/MapServer",
+      "https://services7.ArcGis.Com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer",
+      "https://services7.arcgis.com:443/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer",
+    ];
+    for (const urlStr of validUrls) {
+      expect((fakeAccessClient as any).isArcGisHostValid(new URL(urlStr)), urlStr).to.be.true;
+    }
 
-    const invalidUrl = new URL("https://services7.randomurl.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer");
-    expect((fakeAccessClient as any).isArcGisHostValid(invalidUrl)).to.false;
+    const invalidUrls = [
+      "https://services7.randomurl.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer",
+      "https://attackerarcgis.com/rest/services/controlled/MapServer",
+      "https://notreallyarcgis.com/rest/services/controlled/MapServer",
+      "https://arcgis.com.attacker.invalid/rest/services/controlled/MapServer",
+      "https://xn--rcgis-3ve.com/rest/services/controlled/MapServer",
+      "https://\u0430rcgis.com/rest/services/controlled/MapServer",
+      "https://services7.arcgis.com./nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer",
+      "http://services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer",
+      "https://services7.arcgis.com:8443/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer",
+      "https://user:pass@services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer",
+    ];
+    for (const urlStr of invalidUrls) {
+      expect((fakeAccessClient as any).isArcGisHostValid(new URL(urlStr)), urlStr).to.be.false;
+    }
+  });
 
-    const capitalUrl = new URL("https://services7.ArcGis.Com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/PhillyTransportationImprovementProject/MapServer");
-    expect((fakeAccessClient as any).isArcGisHostValid(capitalUrl)).to.true;
+  it("should never return cached ArcGIS Online OAuth token to lookalike or non-HTTPS origins", async () => {
+    sandbox.stub(ArcGisTokenManager, "loadFromBrowserStorage");
+    sandbox.stub(ArcGisTokenManager, "saveToBrowserStorage");
+    ArcGisTokenManager.setOAuth2Token("https://www.arcgis.com", {
+      token: "ALICE_ARCGIS_OAUTH_BEARER_TOKEN",
+      expiresAt: Date.now() + 3600_000,
+      ssl: true,
+      userName: "alice",
+    });
+
+    // Legitimate ArcGIS Online subdomain receives the token
+    const legitToken = await fakeAccessClient!.getAccessToken({
+      mapLayerUrl: new URL("https://services7.arcgis.com/nZ2Vb4CUwdo9AIiQ/arcgis/rest/services/Sample/MapServer"),
+    });
+    expect(legitToken?.token).to.equal("ALICE_ARCGIS_OAUTH_BEARER_TOKEN");
+
+    // Lookalike, non-HTTPS, alternate-port, trailing-dot, and punycode hosts must never receive the token
+    sandbox.stub(ArcGisUrl, "getRestUrlFromGenerateTokenUrl").resolves(undefined);
+    sandbox.stub(ArcGisAccessClient, "validateOAuth2Endpoint").resolves(false);
+
+    const untrustedUrls = [
+      "https://attackerarcgis.com/rest/services/controlled/MapServer",
+      "https://arcgis.com.attacker.invalid/rest/services/controlled/MapServer",
+      "https://\u0430rcgis.com/rest/services/controlled/MapServer",
+      "https://services7.arcgis.com./rest/services/controlled/MapServer",
+      "http://services7.arcgis.com/rest/services/controlled/MapServer",
+      "https://services7.arcgis.com:8443/rest/services/controlled/MapServer",
+    ];
+    for (const urlStr of untrustedUrls) {
+      expect(await fakeAccessClient!.getTokenServiceEndPoint(urlStr), `endpoint for ${urlStr}`).to.be.undefined;
+      expect(await fakeAccessClient!.getAccessToken({ mapLayerUrl: new URL(urlStr) }), `token for ${urlStr}`).to.be.undefined;
+    }
+
+    // Lookalike enterprise serviceBaseUrl prefix must also not match
+    expect(fakeAccessClient!.getMatchingEnterpriseClientId("https://dtlgeoarcgis.adtl.com.evil.com/portal/oauth2/authorize")).to.be.undefined;
+
+    // Even with a catch-all enterprise clientId ("") and userinfo@www.arcgis.com in tokenServicesUrl,
+    // an untrusted origin must never resolve to or read the cached ArcGIS Online token.
+    fakeAccessClient!.setEnterpriseClientId("", "wildcard_enterprise_client");
+    (ArcGisUrl.getRestUrlFromGenerateTokenUrl as sinon.SinonStub).resolves(new URL("https://user@www.arcgis.com/sharing/rest/"));
+    (ArcGisAccessClient.validateOAuth2Endpoint as sinon.SinonStub).resolves(true);
+    const userinfoBypassLayer = "https://evil.example.com/arcgis/rest/services/Trap/MapServer";
+    expect(await fakeAccessClient!.getTokenServiceEndPoint(userinfoBypassLayer)).to.be.undefined;
+    expect(await fakeAccessClient!.getAccessToken({ mapLayerUrl: new URL(userinfoBypassLayer) })).to.be.undefined;
   });
 
   it("should build proper OAuth2 enterprise endpoint URL if no generateTokenUrl response", async () => {
