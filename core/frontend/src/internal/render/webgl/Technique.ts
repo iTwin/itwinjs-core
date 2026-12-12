@@ -426,39 +426,45 @@ class SurfaceTechnique extends VariedTechnique {
   }
 }
 
-class PolylineTechnique extends VariedTechnique {
+class PolylineOrPointStringTechnique extends VariedTechnique {
   private static readonly _kOpaque = 0;
   private static readonly _kTranslucent = 1;
   private static readonly _kInstanced = 2;
   private static readonly _kFeature = 4;
-  private static readonly _kHilite = numFeatureVariants(PolylineTechnique._kFeature);
-  private static readonly _kUnquantized = PolylineTechnique._kHilite + numHiliteVariants;
+  private static readonly _kHilite = numFeatureVariants(PolylineOrPointStringTechnique._kFeature);
+  private static readonly _kUnquantized = PolylineOrPointStringTechnique._kHilite + numHiliteVariants;
 
-  public constructor(gl: WebGL2RenderingContext) {
-    super(PolylineTechnique._kUnquantized * 2);
+  public constructor(gl: WebGL2RenderingContext, private readonly _type: "Polyline" | "PointString") {
+    super(PolylineOrPointStringTechnique._kUnquantized * 2);
 
-    this._earlyZFlags = [
-      TechniqueFlags.fromDescription("Opaque-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Opaque-Instanced-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Unquantized-Opaque-Hilite-Overrides"),
-      TechniqueFlags.fromDescription("Unquantized-Opaque-Instanced-Hilite-Overrides"),
-    ];
+    const isPolyline = _type === "Polyline";
+    const createBuilder = isPolyline ? createPolylineBuilder : createPointStringBuilder;
+    const createHiliter = isPolyline ? createPolylineHiliter : createPointStringHiliter;
+    const symbology = isPolyline ? FeatureSymbologyOptions.Linear : FeatureSymbologyOptions.Point;
+    if (isPolyline) {
+      this._earlyZFlags = [
+        TechniqueFlags.fromDescription("Opaque-Hilite-Overrides"),
+        TechniqueFlags.fromDescription("Opaque-Instanced-Hilite-Overrides"),
+        TechniqueFlags.fromDescription("Unquantized-Opaque-Hilite-Overrides"),
+        TechniqueFlags.fromDescription("Unquantized-Opaque-Instanced-Hilite-Overrides"),
+      ];
+    }
 
     const flags = scratchTechniqueFlags;
     for (const posType of positionTypes) {
       for (let instanced = IsInstanced.No; instanced <= IsInstanced.Yes; instanced++) {
-        this.addHiliteShader(gl, instanced, IsClassified.No, posType, (inst, _class, pos) => createPolylineHiliter(inst, pos));
+        this.addHiliteShader(gl, instanced, IsClassified.No, posType, (inst, _class, pos) => createHiliter(inst, pos));
         for (const featureMode of featureModes) {
           flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-          const builder = createPolylineBuilder(instanced, posType);
+          const builder = createBuilder(instanced, posType);
           addUnlitMonochrome(builder.frag);
 
           // The translucent shaders do not need the element IDs.
-          const builderTrans = createPolylineBuilder(instanced, posType);
+          const builderTrans = createBuilder(instanced, posType);
           addUnlitMonochrome(builderTrans.frag);
           if (FeatureMode.Overrides === featureMode) {
-            addFeatureSymbology(builderTrans, featureMode, FeatureSymbologyOptions.Linear);
-            addFeatureSymbology(builder, featureMode, FeatureSymbologyOptions.Linear);
+            addFeatureSymbology(builderTrans, featureMode, symbology);
+            addFeatureSymbology(builder, featureMode, symbology);
             this.addTranslucentShader(builderTrans, flags, gl);
           } else {
             this.addTranslucentShader(builderTrans, flags, gl);
@@ -475,18 +481,18 @@ class PolylineTechnique extends VariedTechnique {
     this.finishConstruction();
   }
 
-  protected get _debugDescription() { return "Polyline"; }
+  protected get _debugDescription() { return this._type; }
 
   public computeShaderIndex(flags: TechniqueFlags): number {
-    const idxOffset = flags.positionType === "unquantized" ? PolylineTechnique._kUnquantized : 0;
+    const idxOffset = flags.positionType === "unquantized" ? PolylineOrPointStringTechnique._kUnquantized : 0;
     if (flags.isHilite) {
       assert(flags.hasFeatures);
-      return PolylineTechnique._kHilite + flags.isInstanced + idxOffset;
+      return PolylineOrPointStringTechnique._kHilite + flags.isInstanced + idxOffset;
     }
 
-    let index = flags.isTranslucent ? PolylineTechnique._kTranslucent : PolylineTechnique._kOpaque;
-    index += PolylineTechnique._kFeature * flags.featureMode;
-    index += PolylineTechnique._kInstanced * flags.isInstanced;
+    let index = flags.isTranslucent ? PolylineOrPointStringTechnique._kTranslucent : PolylineOrPointStringTechnique._kOpaque;
+    index += PolylineOrPointStringTechnique._kFeature * flags.featureMode;
+    index += PolylineOrPointStringTechnique._kInstanced * flags.isInstanced;
     return index + idxOffset;
   }
 }
@@ -553,64 +559,6 @@ class EdgeTechnique extends VariedTechnique {
       index += EdgeTechnique._kUnquantized;
 
     return index;
-  }
-}
-
-class PointStringTechnique extends VariedTechnique {
-  private static readonly _kOpaque = 0;
-  private static readonly _kTranslucent = 1;
-  private static readonly _kInstanced = 2;
-  private static readonly _kFeature = 4;
-  private static readonly _kHilite = numFeatureVariants(PointStringTechnique._kFeature);
-  private static readonly _kUnquantized = PointStringTechnique._kHilite + numHiliteVariants;
-
-  public constructor(gl: WebGL2RenderingContext) {
-    super(PointStringTechnique._kUnquantized * 2);
-
-    const flags = scratchTechniqueFlags;
-    for (const posType of positionTypes) {
-      for (let instanced = IsInstanced.No; instanced <= IsInstanced.Yes; instanced++) {
-        this.addHiliteShader(gl, instanced, IsClassified.No, posType, (inst, _class, pos) => createPointStringHiliter(inst, pos));
-        for (const featureMode of featureModes) {
-          flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-          const builder = createPointStringBuilder(instanced, posType);
-          addUnlitMonochrome(builder.frag);
-
-          // The translucent shaders do not need the element IDs.
-          const builderTrans = createPointStringBuilder(instanced, posType);
-          addUnlitMonochrome(builderTrans.frag);
-          if (FeatureMode.Overrides === featureMode) {
-            addFeatureSymbology(builderTrans, featureMode, FeatureSymbologyOptions.Point);
-            addFeatureSymbology(builder, featureMode, FeatureSymbologyOptions.Point);
-            this.addTranslucentShader(builderTrans, flags, gl);
-          } else {
-            this.addTranslucentShader(builderTrans, flags, gl);
-            addFeatureSymbology(builder, featureMode, FeatureSymbologyOptions.None);
-          }
-
-          this.addFeatureId(builder, featureMode);
-          flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
-          this.addShader(builder, flags, gl);
-        }
-      }
-    }
-
-    this.finishConstruction();
-  }
-
-  protected get _debugDescription() { return "PointString"; }
-
-  public computeShaderIndex(flags: TechniqueFlags): number {
-    const idxOffset = "quantized" === flags.positionType ? 0 : PointStringTechnique._kUnquantized;
-    if (flags.isHilite) {
-      assert(flags.hasFeatures);
-      return PointStringTechnique._kHilite + flags.isInstanced + idxOffset;
-    }
-
-    let index = flags.isTranslucent ? PointStringTechnique._kTranslucent : PointStringTechnique._kOpaque;
-    index += PointStringTechnique._kFeature * flags.featureMode;
-    index += PointStringTechnique._kInstanced * flags.isInstanced;
-    return index + idxOffset;
   }
 }
 
@@ -1087,8 +1035,8 @@ export class Techniques implements WebGLDisposable {
     this._list[TechniqueId.Surface] = new SurfaceTechnique(gl);
     this._list[TechniqueId.Edge] = new EdgeTechnique(gl, "SegmentEdge");
     this._list[TechniqueId.SilhouetteEdge] = new EdgeTechnique(gl, "Silhouette");
-    this._list[TechniqueId.Polyline] = new PolylineTechnique(gl);
-    this._list[TechniqueId.PointString] = new PointStringTechnique(gl);
+    this._list[TechniqueId.Polyline] = new PolylineOrPointStringTechnique(gl, "Polyline");
+    this._list[TechniqueId.PointString] = new PolylineOrPointStringTechnique(gl, "PointString");
     this._list[TechniqueId.PointCloud] = new PointCloudTechnique(gl);
     this._list[TechniqueId.RealityMesh] = new RealityMeshTechnique(gl);
     this._list[TechniqueId.PlanarGrid] = new SingularTechnique(createPlanarGridProgram(gl));

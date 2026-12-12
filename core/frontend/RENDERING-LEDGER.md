@@ -83,4 +83,18 @@ Time redraws, full scene invalidations and deterministic pans separately after w
 
 ## 6. Simplify viewport quad construction
 
-Share only the CPU-side quad coordinates and indices. Each factory still allocates its own indexed geometry and can return `undefined` on failure. Share sky color and eye-dome lighting (EDL) parameter initialization; preserve texture order, concrete types and independent disposal. The Astra worker removed 78 net production lines. Its new test checks allocation failure, retry and independent disposal. The 27 focused tests, frontend type check and changed-file lint passed. Rerun the model comparison after integrating the shader changes.
+Share only the CPU-side quad coordinates and indices. Each factory still allocates its own indexed geometry and can return `undefined` on failure. Share sky color and eye-dome lighting (EDL) parameter initialization; preserve texture order, concrete types and independent disposal. The Astra worker removed 78 net production lines. Its new test checks allocation failure, retry and independent disposal. The 27 focused tests, frontend type check and changed-file lint passed.
+
+Two pairs in alternating order against `b659791f1f8` matched all eight images, all selected tile IDs and bytes, and all 6,947 pick hits at `8f12fcff39`. Median full-scene times fell by 0.6–5.8% in these runs. Some redraw and pick cases were slower, including +5.4% median picking for `sim-master` and +14.8% p95 picking for `test_ec_4003`. These small samples do not establish parity. Repeat timing after integration with other builds and tests stopped.
+
+### Profiling decision
+
+Four baseline CPU profiles of 400 warmed pans showed that the active coordinate axes repeatedly build and upload geometry for three of the models. Their display path accounted for roughly 18–23% of samples. The one-pixel readback, which waits on queued GPU work, accounted for 77% in `3dLinestyle`. The profiler process timed out at shutdown; all four profiles were written. Treat profiles as a guide to where work occurs, not as benchmark results.
+
+In a 16-frame pan replay the three axes retained their linear transform and pixel scale, but their translations changed. `sim-master` moves its out-of-view axes several world units; the other two origins vary by roundoff. Reject a cache that ignores translation or assumes a fixed viewport. Validate any reuse against saved and shifted pixel hashes and the pick grid.
+
+## 7. Consolidate shader variants
+
+Polyline and point-string techniques use the same slot layout. Share the layout and program construction, retaining different builders, symbology and the polyline-only early-Z list. Share the basic and full EDL calculation at shader construction time. Keep the named factory functions and generate the same discard, scale division and texture units without a new per-fragment branch.
+
+Net reduction: 114 production lines. The Astra worker reported 12 matching before/after shader hashes covering source, slot selection, uniform order, clipping, hilite, log-Z and early-Z configurations. It also checked the EDL binding order, ran 15 focused tests, typechecked and linted the changed files. The repository iModel comparison remains a separate gate.

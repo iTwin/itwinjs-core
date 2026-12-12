@@ -14,17 +14,19 @@ import { Texture2DHandle } from "../Texture";
 import { assignFragColor } from "./Fragment";
 import { createViewportQuadBuilder } from "./ViewportQuad";
 
-// This shader calculates a more basic version of EDL, and only for the original size, so single pass
-const calcBasicEDL = `
+// Basic EDL runs once at full size. Full EDL also runs at 1/2 and 1/4 scale.
+function calcEDL(full: boolean): string {
+  const scaleDeclaration = full ? "\n    float scale = u_texInfo.z;  // 1, 2, 4" : "";
+  return `
     float strength = u_pointCloudEDL1.x;
     float scaleFactor = u_pointCloudEDL1.z;
-    float pixRadius = u_pointCloudEDL1.y;
+    float pixRadius = u_pointCloudEDL1.y;${scaleDeclaration}
     vec2 invTexSize = u_texInfo.xy;
     float is3d = u_pointCloudEDL1.w;
 
     vec4 color = TEXTURE(u_colorTexture, v_texCoord);
     if (color.a == 0.0)
-        discard;
+        ${full ? "return color" : "discard"};
     else {
         const vec2 neighbors[8] = vec2[8] (  //neighbor relative position
             vec2( 1.0, 0.0), vec2( 0.70710678,  0.70710678), vec2(0.0,  1.0), vec2(-0.70710678,  0.70710678),
@@ -38,39 +40,41 @@ const calcBasicEDL = `
             vec2 nRelPos = posScale * neighbors[c];
             vec2 nPos = v_texCoord + nRelPos;
             float zN = TEXTURE(u_depthTexture, nPos).r;  // neighbor depth
-            sum += max(0.0, (is3d > 0.5) ? depth - zN : log (depth/zN));
+            sum += max(0.0, (is3d > 0.5) ? depth - zN : log (depth/zN))${full ? " / scale" : ""};
         }
         float f = sum / 8.0;
         f = exp(-f * 33.5 * strength * scaleFactor); // 33.5 factor to aim for a typical (unfactored) strength of 5
         return vec4(f * color.rgb, 1.0);
     }
 `;
+}
 
-/** @internal */
-export function createEDLCalcBasicProgram(context: WebGL2RenderingContext): ShaderProgram {
+type EDLCalcGeometry = EDLCalcBasicGeometry | EDLCalcFullGeometry;
+
+function createEDLCalcProgram(context: WebGL2RenderingContext, mode: "Basic" | "Full"): ShaderProgram {
   const builder = createViewportQuadBuilder(true);
   const frag = builder.frag;
 
-  frag.set(FragmentShaderComponent.ComputeBaseColor, calcBasicEDL);
+  frag.set(FragmentShaderComponent.ComputeBaseColor, calcEDL(mode === "Full"));
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
   frag.addUniform("u_texInfo", VariableType.Vec3, (prog) => {
     prog.addGraphicUniform("u_texInfo", (uniform, params) => {
-      const geom = params.geometry as EDLCalcBasicGeometry;
+      const geom = params.geometry as EDLCalcGeometry;
       uniform.setUniform3fv(geom.texInfo);
     });
   });
 
   frag.addUniform("u_colorTexture", VariableType.Sampler2D, (prog) => {
     prog.addGraphicUniform("u_colorTexture", (uniform, params) => {
-      const geom = params.geometry as EDLCalcBasicGeometry;
+      const geom = params.geometry as EDLCalcGeometry;
       Texture2DHandle.bindSampler(uniform, geom.colorTexture, TextureUnit.Zero);
     });
   });
 
   frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
     prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as EDLCalcBasicGeometry;
+      const geom = params.geometry as EDLCalcGeometry;
       Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.One);
     });
   });
@@ -82,85 +86,19 @@ export function createEDLCalcBasicProgram(context: WebGL2RenderingContext): Shad
     });
   });
 
-  builder.vert.headerComment = "//!V! EDLCalcBasic";
-  builder.frag.headerComment = "//!F! EDLCalcBasic";
+  builder.setDebugDescription(`EDLCalc${mode}`);
 
   return builder.buildProgram(context);
 }
 
-// This shader calculates the full version of EDL, and can be run at full, 1/2 and 1/4 scale
-const calcFullEDL = `
-    float strength = u_pointCloudEDL1.x;
-    float scaleFactor = u_pointCloudEDL1.z;
-    float pixRadius = u_pointCloudEDL1.y;
-    float scale = u_texInfo.z;  // 1, 2, 4
-    vec2 invTexSize = u_texInfo.xy;
-    float is3d = u_pointCloudEDL1.w;
-
-    vec4 color = TEXTURE(u_colorTexture, v_texCoord);
-    if (color.a == 0.0)
-        return color;
-    else {
-        const vec2 neighbors[8] = vec2[8] (  //neighbor relative position
-            vec2( 1.0, 0.0), vec2( 0.70710678,  0.70710678), vec2(0.0,  1.0), vec2(-0.70710678,  0.70710678),
-            vec2(-1.0, 0.0), vec2(-0.70710678, -0.70710678), vec2(0.0, -1.0), vec2( 0.70710678, -0.70710678));
-        float depth = TEXTURE(u_depthTexture, v_texCoord).r;
-        float sum = 0.0;
-        vec2 posScale = pixRadius * invTexSize;
-        // contribution of each neighbor
-        // NOTE: this is currently using neighbor depths regardless of if they were written by point cloud
-        for (int c = 0; c < 8; c++) {
-            vec2 nRelPos = posScale * neighbors[c];
-            vec2 nPos = v_texCoord + nRelPos;
-            float zN = TEXTURE(u_depthTexture, nPos).r;  // neighbor depth
-            sum += max(0.0, (is3d > 0.5) ? depth - zN : log (depth/zN)) / scale;
-        }
-        float f = sum / 8.0;
-        f = exp(-f * 33.5 * strength * scaleFactor); // 33.5 factor to aim for a typical (unfactored) strength of 5
-        return vec4(f * color.rgb, 1.0);
-    }
-`;
+/** @internal */
+export function createEDLCalcBasicProgram(context: WebGL2RenderingContext): ShaderProgram {
+  return createEDLCalcProgram(context, "Basic");
+}
 
 /** @internal */
 export function createEDLCalcFullProgram(context: WebGL2RenderingContext): ShaderProgram {
-  const builder = createViewportQuadBuilder(true);
-  const frag = builder.frag;
-
-  frag.set(FragmentShaderComponent.ComputeBaseColor, calcFullEDL);
-  frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
-
-  frag.addUniform("u_texInfo", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_texInfo", (uniform, params) => {
-      const geom = params.geometry as EDLCalcFullGeometry;
-      uniform.setUniform3fv(geom.texInfo);
-    });
-  });
-
-  frag.addUniform("u_colorTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_colorTexture", (uniform, params) => {
-      const geom = params.geometry as EDLCalcFullGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.colorTexture, TextureUnit.Zero);
-    });
-  });
-
-  frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as EDLCalcFullGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.One);
-    });
-  });
-
-  // Uniforms based on the PointCloudDisplaySettings.
-  frag.addUniform("u_pointCloudEDL1", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_pointCloudEDL1", (uniform, params) => {
-      params.target.uniforms.realityModel.pointCloud.bindEDL1(uniform);
-    });
-  });
-
-  builder.vert.headerComment = "//!V! EDLCalcFull";
-  builder.frag.headerComment = "//!F! EDLCalcFull";
-
-  return builder.buildProgram(context);
+  return createEDLCalcProgram(context, "Full");
 }
 
 // This shader filters the EDL image, and can be run at 1/2 and 1/4 scale
