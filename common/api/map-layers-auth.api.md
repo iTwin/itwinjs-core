@@ -38,7 +38,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     // (undocumented)
     removeEnterpriseClientId(clientId: ArcGisEnterpriseClientId): void;
     // (undocumented)
-    setEnterpriseClientId(serviceBaseUrl: string, clientId: string): void;
+    setEnterpriseClientId(serviceBaseUrl: string, clientId: string, allowedServiceOrigins?: string[]): void;
     // (undocumented)
     unInitialize(): void;
     // @internal (undocumented)
@@ -47,6 +47,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
 
 // @beta (undocumented)
 export interface ArcGisEnterpriseClientId {
+    allowedServiceOrigins?: string[];
     // (undocumented)
     clientId: string;
     // (undocumented)
