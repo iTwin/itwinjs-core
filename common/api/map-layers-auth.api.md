@@ -19,6 +19,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     // (undocumented)
     get arcGisOnlineClientId(): string | undefined;
     set arcGisOnlineClientId(clientId: string | undefined);
+    clearTokens(): void;
     // (undocumented)
     get expiration(): number | undefined;
     // (undocumented)
@@ -67,7 +68,7 @@ export interface ArcGisGenerateTokenOptions {
 
 // @internal (undocumented)
 export class ArcGisOAuth2Endpoint implements MapLayerTokenEndpoint {
-    constructor(url: string, loginUrl: string, isArcgisOnline: boolean);
+    constructor(url: string, loginUrl: string, isArcgisOnline: boolean, sessionNonce?: string);
     getLoginUrl(stateData?: any): string;
     // (undocumented)
     getUrl(): string;
@@ -149,10 +150,21 @@ export class ArcGisTokenGenerator {
 
 // @internal (undocumented)
 export class ArcGisTokenManager {
+    constructor();
+    // (undocumented)
+    clearAll(): void;
+    // (undocumented)
+    getClientOAuth2Token(key: string): ArcGisOAuth2Token | undefined;
+    // (undocumented)
+    getClientToken(arcGisRestServiceUrl: string, userName: string, password: string, options: ArcGisGenerateTokenOptions): Promise<ArcGisToken | undefined>;
     // (undocumented)
     static getOAuth2Token(key: string): ArcGisOAuth2Token | undefined;
     // (undocumented)
     static getToken(arcGisRestServiceUrl: string, userName: string, password: string, options: ArcGisGenerateTokenOptions): Promise<ArcGisToken | undefined>;
+    // (undocumented)
+    invalidateClientOAuth2Token(token: MapLayerAccessToken): boolean;
+    // (undocumented)
+    invalidateClientToken(token: MapLayerAccessToken): boolean;
     // (undocumented)
     static invalidateOAuth2Token(token: MapLayerAccessToken): boolean;
     // (undocumented)
@@ -161,6 +173,8 @@ export class ArcGisTokenManager {
     static loadFromBrowserStorage(): void;
     // (undocumented)
     static saveToBrowserStorage(): void;
+    // (undocumented)
+    setClientOAuth2Token(key: string, token: ArcGisOAuth2Token): void;
     // (undocumented)
     static setOAuth2Token(key: string, token: ArcGisOAuth2Token): void;
 }

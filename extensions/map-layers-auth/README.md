@@ -49,9 +49,14 @@ More details on how to configure the ArcGis Server can be found in the [ESRI doc
   const accessClient = new ArcGisAccessClient();
   const initStatus = accessClient.initialize({
     redirectUri: "http://localhost:3000/esri-oauth2-callback",
+    sessionId: currentApplicationUserId, // Optional: opt into per-user sessionStorage persistence across same-tab reloads
     clientIds: {
       arcgisOnlineClientId: SampleAppIModelApp?.testAppConfiguration?.arcGisOnlineClientId,
       enterpriseClientIds,
     }});
   IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", accessClient);
 ```
+
+3. __Session isolation and sign-out__\
+Each `ArcGisAccessClient` instance keeps its own in-memory legacy and OAuth2 token caches. By default, OAuth2 tokens are kept only in memory for that `ArcGisAccessClient` instance and are not written to `window.sessionStorage`. To persist OAuth2 tokens across same-tab page reloads for a specific signed-in application user, supply a stable, non-secret `sessionId` in `ArcGisOAuthConfig`, and call `accessClient.unInitialize()` (or `accessClient.clearTokens()`) on sign-out or account change.
+
