@@ -77,6 +77,7 @@ export * from "../internal/tile/map/ImageryProviders/FeatureGraphicsRenderer";
 export * from "../internal/tile/map/ImageryProviders/ArcGisGeometryReaderJSON";
 export * from "../internal/tile/map/ImageryProviders/ArcGISMapLayerImageryProvider";
 export * from "../internal/tile/map/ImageryProviders/BingImageryProvider";
+export { CesiumIonImageryProvider } from "../internal/tile/map/ImageryProviders/CesiumIonImageryProvider";
 export * from "../internal/tile/map/ImageryProviders/MapBoxLayerImageryProvider";
 export * from "../internal/tile/map/ImageryProviders/TileUrlImageryProvider";
 export * from "../internal/tile/map/ImageryProviders/WmsMapLayerImageryProvider";

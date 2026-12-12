@@ -15,7 +15,7 @@ import {
 } from "@itwin/core-common";
 import { EditTools } from "@itwin/editor-frontend";
 import {
-  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MultiIModelSelectionTool, RenderSystem,
+  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MapLayerSource, MapLayerSources, MultiIModelSelectionTool, RenderSystem,
   SnapMode, TileAdmin, Tool, ToolAdmin,
   ViewManager,
 } from "@itwin/core-frontend";
@@ -444,6 +444,20 @@ export class DisplayTestApp {
 
     // After MapLayersFormats.initialize so access clients can target the extension formats too.
     configureMapLayerAuth(configuration);
+
+    // Keep this opt-in test asset in display-test-app instead of the shared map source catalog.
+    if (configuration.cesiumIonKey) {
+      const cesiumIonTestSource = MapLayerSource.fromJSON({
+        name: "Cesium ion imagery test (asset 3954)",
+        url: "$CesiumIonAsset=3954:",
+        formatId: "CesiumIonImagery",
+        baseMap: true,
+      });
+      if (cesiumIonTestSource) {
+        await MapLayerSources.create();
+        await MapLayerSources.addSourceToMapLayerSources(cesiumIonTestSource);
+      }
+    }
 
     EditTools.registerProjectLocationTools();
   }

@@ -5,6 +5,8 @@ publish: false
 
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
+  - [Frontend](#frontend)
+    - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -13,6 +15,16 @@ publish: false
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
+
+## Frontend
+
+### Cesium ion imagery map layers
+
+You can now attach Cesium ion-hosted TMS raster imagery (such as Sentinel-2, asset `3954`) as a map layer using `formatId: "CesiumIonImagery"` and `url: "$CesiumIonAsset=<assetId>:"`.
+
+- Authentication is resolved at load time from [TileAdmin.Props.cesiumAccess]($frontend) or [TileAdmin.Props.cesiumIonKey]($frontend).
+- Only Cesium ion-hosted `IMAGERY` assets using Web Mercator (`mercator`) or Geodetic (`geodetic`) tiling profiles are supported; third-party services proxied through Cesium ion and custom projections (`profile="none"`) are not supported.
+- [CesiumAssetEndpoint]($frontend) adds `@alpha` optional metadata fields (`type` and `attributions`) and [ImageryMapLayerFormatId]($common) includes `"CesiumIonImagery"`.
 
 ## Backend
 
