@@ -321,4 +321,8 @@ The committed `29e98537ed5` passed all 1,759 frontend tests, API extraction and 
 
 ## 28. Remove disabled shader logging
 
-Remove console dumps guarded by hard-coded `false` values and their duplicate varying-slot calculation. Keep the tested `computeNumVaryingVectors` packing check, debug shader capture, translated-source handling, shader diagnostics and the optional debug-color component. All four exhaustive inventory and compilation-order hashes still match. Both debug-capture configurations, build, package lint and 17 focused tests passed. Net reduction: 132 production lines.
+Remove console dumps guarded by hard-coded `false` values and their duplicate varying-slot calculation. Keep the tested `computeNumVaryingVectors` packing check, debug shader capture, translated-source handling, shader diagnostics and the optional debug-color component. All four exhaustive inventory and compilation-order hashes still match. Both debug-capture configurations, build, package lint and 17 focused tests passed. Net reduction: 132 production lines. The full suite at `32030760467` passed all 1,759 tests. All 68 images, tile IDs and 6,947 pick records matched. Rechecking the 3dLinestyle signal in two launch orders in a shared browser gave pooled pan median / p95 of 1.338 / 2.200 → 1.300 / 2.025 ms. The separate-launch slowdown did not repeat in that control.
+
+## 29. Resolve dynamic techniques by assigned ID
+
+A registry review identified a pre-existing duplicate offset in `getDynamicTechniqueId`: the second named effect received ID 39 but looked up ID 40. The focused test reproduced the mismatch. Store the actual ID assigned by the list in a name-to-ID map. This avoids rescanning names and preserves registration order, including duplicates. The three-name regression test and four screen-space effect tests passed. No public signature changed.

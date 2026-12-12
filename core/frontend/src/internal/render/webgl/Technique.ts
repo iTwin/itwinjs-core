@@ -744,7 +744,7 @@ const numTechniquesByPriority = techniquesByPriority.length;
  */
 export class Techniques implements WebGLDisposable {
   private readonly _list = new Array<Technique>(); // indexed by TechniqueId, which may exceed TechniqueId.NumBuiltIn for dynamic techniques.
-  private readonly _dynamicTechniqueIds = new Array<string>(); // technique ID = (index in this array) + TechniqueId.NumBuiltIn
+  private readonly _dynamicTechniqueIds = new Map<string, TechniqueId>();
   private _techniqueByPriorityIndex = 0;
   private _shaderIndex = 0;
 
@@ -768,14 +768,13 @@ export class Techniques implements WebGLDisposable {
     if (undefined !== id)
       return id;
 
-    this._dynamicTechniqueIds.push(name);
-    this._list.push(technique);
-    return TechniqueId.NumBuiltIn + this._dynamicTechniqueIds.length - 1;
+    const assigned = this._list.push(technique) - 1;
+    this._dynamicTechniqueIds.set(name, assigned);
+    return assigned;
   }
 
   public getDynamicTechniqueId(name: string): TechniqueId | undefined {
-    const index = this._dynamicTechniqueIds.indexOf(name);
-    return -1 !== index ? index + TechniqueId.NumBuiltIn + index : undefined;
+    return this._dynamicTechniqueIds.get(name);
   }
 
   /** Execute each command in the list */

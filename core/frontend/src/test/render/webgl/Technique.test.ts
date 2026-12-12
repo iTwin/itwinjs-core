@@ -70,6 +70,19 @@ describe("Techniques", () => {
     expect(techId).toEqual(TechniqueId.NumBuiltIn);
   });
 
+  it("retains each dynamic technique's assigned ID across name lookups and duplicate registrations", () => {
+    const gl = System.instance.context;
+    using techniques = Techniques.create(gl);
+    for (const name of ["first", "second", "third"]) {
+      const technique = new SingularTechnique(createPurpleQuadBuilder().buildProgram(gl));
+      const id = techniques.addDynamicTechnique(technique, name);
+      expect(techniques.getDynamicTechniqueId(name)).toBe(id);
+      expect(techniques.getTechnique(id)).toBe(technique);
+      expect(techniques.addDynamicTechnique(technique, name)).toBe(id);
+    }
+    expect(techniques.numTechniques).toBe(TechniqueId.NumBuiltIn + 3);
+  });
+
   it("should render a purple quad", () => {
     const target = createTarget();
     expect(target).toBeDefined();
