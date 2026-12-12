@@ -8,7 +8,7 @@
 
 import { Id64, Id64String, JsonUtils } from "@itwin/core-bentley";
 import {
-  BisCodeSpec, Code, CodeScopeProps, CodeSpec, DefinitionElementProps, ElementProps, NormalMapProps, RenderMaterialAssetMapsProps, RenderMaterialProps, RgbFactorProps, TextureMapProps,
+  BisCodeSpec, Code, CodeScopeProps, CodeSpec, DefinitionElementProps, ElementProps, EntityReferenceSet, NormalMapProps, RelatedElement, RenderMaterialAssetMapsProps, RenderMaterialProps, RgbFactorProps, TextureMapProps,
 } from "@itwin/core-common";
 import { DefinitionElement } from "./Element";
 import { EditTxn } from "./EditTxn";
@@ -48,6 +48,17 @@ export abstract class PhysicalMaterial extends DefinitionElement {
       code: this.createCode(iModelDb, definitionModelId, name),
     };
     return iModelDb.elements.createElement(elementProps);
+  }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    // RenderMaterial is a navigation property with no typed member on this class.
+    const renderMaterial = this.asAny.renderMaterial;
+    if (renderMaterial) {
+      const renderMaterialId = RelatedElement.idFromJson(renderMaterial);
+      if (Id64.isValidId64(renderMaterialId))
+        referenceIds.addElement(renderMaterialId);
+    }
   }
 }
 

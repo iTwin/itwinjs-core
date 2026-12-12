@@ -815,6 +815,10 @@ export abstract class Callout extends DetailingSymbol {
     constructor(props: CalloutProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
+    // @beta
+    drawingModel?: RelatedElement;
 }
 
 // @beta
@@ -3600,6 +3604,8 @@ export class ExternalSourceAttachment extends InformationReferenceElement {
     attaches?: ExternalSourceAttachmentAttachesSource;
     // @internal (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static createCode(iModelDb: IModelDb, scopeElementId: Id64String, codeValue: string): Code;
     static ensureCodeSpec(txn: EditTxn): Id64String;
     // @deprecated (undocumented)
@@ -5852,6 +5858,8 @@ export abstract class PhysicalElement extends SpatialElement {
     protected constructor(props: PhysicalElementProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     physicalMaterial?: RelatedElement;
     // (undocumented)
     toJSON(): PhysicalElementProps;
@@ -5888,6 +5896,8 @@ export class PhysicalElementIsOfType extends GeometricElement3dHasTypeDefinition
 export abstract class PhysicalMaterial extends DefinitionElement {
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static create<T extends PhysicalMaterial>(iModelDb: IModelDb, definitionModelId: CodeScopeProps, name: string): T;
     static createCode(iModel: IModelDb, definitionModelId: CodeScopeProps, name: string): Code;
 }
@@ -5920,6 +5930,8 @@ export abstract class PhysicalType extends TypeDefinitionElement {
     protected constructor(props: PhysicalTypeProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static createCode(iModel: IModelDb, scopeModelId: CodeScopeProps, codeValue: string): Code;
     physicalMaterial?: RelatedElement;
     // (undocumented)
@@ -6654,6 +6666,8 @@ export class SectionDrawing extends Drawing {
     protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     displaySpatialView: boolean;
     drawingBoundaryClip?: ClipVector;
     // (undocumented)
@@ -6671,6 +6685,8 @@ export class SectionDrawingLocation extends SpatialLocationElement {
     constructor(props: SectionDrawingLocationProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     sectionView: RelatedElement;
     // (undocumented)
     toJSON(): SectionDrawingLocationProps;
@@ -8302,6 +8318,10 @@ export class ViewAttachmentLabel extends DetailingSymbol {
     constructor(props: ViewAttachmentLabelProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
+    // @beta
+    viewAttachment?: RelatedElement;
 }
 
 // @public @preview
