@@ -12,6 +12,7 @@ import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactor
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
 import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority } from "../tile/internal";
+import { openBlankViewport } from "./openBlankViewport";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
 
@@ -160,6 +161,44 @@ describe("BriefcaseConnection", () => {
         rootTile: { contentId: "", range, maximumSize: 512, isLeaf: true },
       }, { edges: false, type: BatchType.Primary });
     }
+
+    it("retains an independent spatial scene but refreshes a user of the tree or a custom provider", () => {
+      using tree = createTree("0x10");
+      using vp = openBlankViewport();
+      const admin = IModelApp.tileAdmin;
+      vp.renderFrame();
+      expect(vp.sceneValid).toBe(true);
+      admin.onTileLoad.raiseEvent(tree.staticBranch);
+      admin.onTileChildrenLoad.raiseEvent(tree.staticBranch);
+      expect(vp.sceneValid).toBe(true);
+
+      admin.markTileUsed(tree.rootTile.usageMarker, vp);
+      admin.onTileLoad.raiseEvent(tree.staticBranch);
+      expect(vp.sceneValid).toBe(false);
+      vp.addTiledGraphicsProvider({ forEachTileTreeRef: () => {} });
+      vp.renderFrame();
+      expect(vp.sceneValid).toBe(true);
+      admin.onTileChildrenLoad.raiseEvent(tree.staticBranch);
+      expect(vp.sceneValid).toBe(false);
+    });
+
+    it("invalidates a linked model even before its tree has been marked used", async () => {
+      using tree = createTree("0x10");
+      using vp = openBlankViewport();
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      vp.renderFrame();
+      using load = vi.spyOn(connection.models, "load");
+      load.mockResolvedValue(undefined);
+      const linked = refs.link({ iModel: connection, viewedModels: [tree.modelId] });
+      await vi.waitFor(() => expect(linked.isLoadingComplete).toBe(true));
+      vp.setValidScene();
+      IModelApp.tileAdmin.onTileLoad.raiseEvent(tree.staticBranch);
+      expect(vp.sceneValid).toBe(false);
+      refs.unlink(linked);
+    });
 
     it("extends dynamic bounds for interior moves and shrinks them when extremes move or disappear", async () => {
       const scope = await connection.enterEditingScope();

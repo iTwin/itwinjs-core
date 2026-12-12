@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Keep unrelated spatial views valid when primary model tiles load.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

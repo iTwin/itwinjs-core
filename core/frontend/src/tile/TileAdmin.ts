@@ -10,7 +10,7 @@ import {
 } from "@itwin/core-bentley";
 import { CesiumAccessClient } from "../CesiumAccessClient";
 import {
-  BackendError, defaultTileOptions, EdgeOptions, ElementGraphicsRequestProps, getMaximumMajorTileFormatVersion, IModelError, IModelTileRpcInterface,
+  BackendError, BatchType, defaultTileOptions, EdgeOptions, ElementGraphicsRequestProps, getMaximumMajorTileFormatVersion, IModelError, IModelTileRpcInterface,
   IModelTileTreeProps, RenderSchedule, RpcOperation, RpcResponseCacheControl, ServerTimeoutError, TileContentSource, TileVersionInfo,
 } from "@itwin/core-common";
 import { IModelApp } from "../IModelApp";
@@ -320,8 +320,8 @@ export class TileAdmin {
     this.contextPreloadParentSkip = Math.max(0, Math.min((options.contextPreloadParentSkip === undefined ? 1 : options.contextPreloadParentSkip), 5));
 
     const removals = [
-      this.onTileLoad.addListener(() => this.invalidateAllScenes()),
-      this.onTileChildrenLoad.addListener(() => this.invalidateAllScenes()),
+      this.onTileLoad.addListener((tile) => this.invalidateTileScenes(tile)),
+      this.onTileChildrenLoad.addListener((tile) => this.invalidateTileScenes(tile)),
       this.onTileTreeLoad.addListener(() => {
         // A reality model tile tree's range may extend outside of the project extents - we'll want to recompute the extents
         // of any spatial view's that may be displaying the reality model.
@@ -648,6 +648,33 @@ export class TileAdmin {
    */
   public get tileUsers(): Iterable<TileUser> {
     return this._users;
+  }
+
+  private invalidateTileScenes(tile: Tile): void {
+    const tree = tile.tree;
+    // During construction a tile may become ready before its tree has a root.
+    if (!(tree instanceof IModelTileTree) || !tree.rootTile || tree.batchType !== BatchType.Primary)
+      return this.invalidateAllScenes();
+
+    for (const user of this.tileUsers)
+      if (user instanceof Viewport && !this.isIndependentScene(user, tree))
+        user.invalidateScene();
+  }
+
+  private isIndependentScene(vp: Viewport, tree: IModelTileTree): boolean {
+    if (!vp.sceneValid || this._requestsPerUser.get(vp)?.size !== 0 || this._tileUsagePerUser.get(vp)?.has(tree.rootTile.usageMarker))
+      return false;
+
+    // Sheets, custom providers and auxiliary trees can depend on models outside the view's selectors.
+    const refs = vp.iModelRefs;
+    if (!refs.isSpatial || !vp.tiledGraphicsProviders[Symbol.iterator]().next().done)
+      return false;
+
+    for (const ref of refs)
+      if (ref.iModel === tree.iModel && ref.viewedModels.has(tree.modelId))
+        return false;
+
+    return true;
   }
 
   /** @internal */

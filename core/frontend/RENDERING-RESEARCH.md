@@ -16,8 +16,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Dynamic groups and static root rejection implemented | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
 | 8 | Combine compatible geometry submissions | Two prototypes rejected | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
-| 9 | Reuse unchanged scene subtrees | Next | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
-| 10 | Overlap shader compilation and loading | Deferred | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
+| 9 | Reuse unchanged scene work | Independent scenes implemented; pan reuse open | Preserve linked and custom providers, selection, requests, usage and eviction. |
+| 10 | Overlap shader compilation and loading | Next | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
 
 ### Implementation results
 
@@ -40,6 +40,8 @@ For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-
 - Read views: protected-tile lookup, WebGL resource and edge storage changes, shader variant reduction and lazy startup. See [the read benchmarks](./RENDERING-LEDGER.md#current-measurements).
 - Editing: dynamic request refill (`47e90a225bb`), event-local indexing (`224355030ea`), incremental ranges and group culling (`577647d622d`), localhost binary delivery (`1affb86886e`), small Electron responses (`72964946f00`) and ID-only scene invalidation (`8244d3a8245`).
 - Shared renderer: deferred override textures (`33bdd640f78`) and single-primitive pass writes plus indexed batch removal (`1e0d014f2ca`). These reduce setup and resource churn, not the number of draws.
+
+9. [Independent viewport reuse](./RENDERING-LEDGER.md#41-keep-independent-spatial-scenes-valid) avoids rebuilding an unrelated scene when primary tiles load. This does not reuse selected subtrees after a pan.
 
 ## Research baseline
 
@@ -98,5 +100,5 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 
 - **6 follow-up.** Measure remote storage latency and mixed large and small tiles. Reconsider RPC and cache-miss refill only with a shared decode budget and evidence of lower latency at unchanged peak memory.
 - **7 follow-up.** Consider a cross-model hierarchy only if traversal still dominates after early root rejection. The iterator also supplies fit/depth calculations. Do not filter it globally. Preserve tree loading, layer initialization, current display and linked transforms, animation, selection timestamps and usage tracking. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
-- **9.** Trace `TileAdmin` invalidations across independent and linked views. Retain only subtrees whose selection, LOD and bounds are provably unchanged. Preserve fit and depth calculations.
+- **9 follow-up.** For fixed-scale pans, retain only subtrees whose selection, LOD and bounds are provably unchanged. Preserve fit, depth, fallback graphics and usage tracking.
 - **10.** Separate network, cache, worker parse, GPU upload and shader waits. Test predicted first-view variants during tile waits, not compiling every shader. Measure cold readiness and warm regressions separately.
