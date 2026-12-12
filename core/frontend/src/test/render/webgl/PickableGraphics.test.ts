@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Point3d, Vector3d } from "@itwin/core-geometry";
 import { ColorDef, EmptyLocalization, Feature, GeometryClass, RenderMode } from "@itwin/core-common";
 import { IModelConnection } from "../../../IModelConnection";
@@ -13,7 +13,8 @@ import { SpatialViewState } from "../../../SpatialViewState";
 import { createBlankConnection } from "../../createBlankConnection";
 import { BoxDecorator, TestDecorator } from "../../TestDecorators";
 import { expectColors } from "../../ExpectColors";
-import { GraphicType } from "../../../core-frontend";
+import { GraphicType, Pixel, ViewRect } from "../../../core-frontend";
+import { OnScreenTarget } from "../../../internal/render/webgl/Target";
 
 describe("Pickable graphic", () => {
   let imodel: IModelConnection;
@@ -70,6 +71,40 @@ describe("Pickable graphic", () => {
     expectColors(viewport, [dec.color, viewport.view.displayStyle.backgroundColor]);
     expect(dec.pickable).toBeDefined();
     expectIds([dec.pickable!.id]);
+  });
+
+  it("restricts small picks to device pixels and restores the scissor even on a draw failure", () => {
+    const target = viewport.target as OnScreenTarget;
+    target.devicePixelRatioOverride = 2;
+    const dec = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x123" } });
+    viewport.renderFrame();
+    const gl = target.renderSystem.context;
+    const previous = gl.getParameter(gl.SCISSOR_BOX) as Int32Array;
+    const bottom = viewport.viewRect.height;
+    const rect = new ViewRect(2, bottom - 8, 8, bottom - 1);
+    const device = (v: number) => viewport.cssPixelsToDevicePixels(v);
+    const pick = () => viewport.readPixels(rect, Pixel.Selector.All, (buffer) => {
+      expect(buffer?.getPixel(device(5), device(bottom - 5)).elementId).toBe(dec.pickable?.id);
+    });
+    using scissor = vi.spyOn(gl, "scissor");
+    pick();
+    expect(scissor).toHaveBeenCalledWith(device(rect.left), target.viewRect.height - device(rect.bottom), device(rect.right) - device(rect.left), device(rect.bottom) - device(rect.top));
+    expect(gl.isEnabled(gl.SCISSOR_TEST)).toBe(false);
+    expect(gl.getParameter(gl.SCISSOR_BOX)).toEqual(previous);
+
+    scissor.mockClear();
+    viewport.readPixels(viewport.viewRect, Pixel.Selector.All, (buffer) => expect(buffer).toBeDefined());
+    using effects = vi.spyOn(target.renderSystem.screenSpaceEffects, "shouldApply");
+    effects.mockReturnValueOnce(true);
+    pick();
+    expect(scissor).not.toHaveBeenCalled();
+    using draw = vi.spyOn(target.compositor, "drawForReadPixels");
+    draw.mockImplementationOnce(() => { throw new Error("pick draw failed"); });
+    expect(pick).toThrow("pick draw failed");
+    expect(gl.isEnabled(gl.SCISSOR_TEST)).toBe(false);
+    expect(gl.getParameter(gl.SCISSOR_BOX)).toEqual(previous);
+    expect(target.isReadPixelsInProgress).toBe(false);
+    pick();
   });
 
   it("optionally draws only for pick", () => {

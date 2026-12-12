@@ -6,7 +6,7 @@
  * @module WebGL
  */
 
-import { assert, dispose, expectDefined, expectNotNull, Id64, Id64String } from "@itwin/core-bentley";
+import { assert, dispose, expectDefined, expectNotNull, Id64, Id64String, ProcessDetector } from "@itwin/core-bentley";
 import { Point2d, Point3d, Range3d, Transform, XAndY, XYZ } from "@itwin/core-geometry";
 import {
   AmbientOcclusion, AnalysisStyle, ContourDisplay, Frustum, ImageBuffer, ImageBufferFormat, Npc, RenderMode, RenderTexture, ThematicDisplayMode, ViewFlags,
@@ -1003,15 +1003,34 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
     this.beginReadPixels(selector, rectFrust);
 
-    // Draw the scene
-    this.compositor.drawForReadPixels(this._renderCommands, this.graphics.overlays, this.graphics.decorations?.worldOverlay, this.graphics.decorations?.viewOverlay);
+    // Keep viewport coordinates intact, but don't clear and shade the entire target for a small pick.
+    const gl = this.renderSystem.context;
+    // Native apps retain the full path: small editing picks regressed in Electron.
+    const canScissor = rectFrust && !rect.isNull && rect.area <= this.viewRect.area / 4 && !ProcessDetector.isNativeAppFrontend
+      && !this.activeVolumeClassifierProps && !this._planarClassifiers?.size && !this._textureDrapes?.size;
+    const scissor = canScissor && !gl.isEnabled(gl.SCISSOR_TEST) ? gl.getParameter(gl.SCISSOR_BOX) as Int32Array | null : undefined;
+    try {
+      if (scissor) {
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(rect.left, this.viewRect.height - rect.bottom, rect.width, rect.height);
+      }
+
+      this.compositor.drawForReadPixels(this._renderCommands, this.graphics.overlays, this.graphics.decorations?.worldOverlay, this.graphics.decorations?.viewOverlay);
+    } catch (error) {
+      this.endReadPixels();
+      throw error;
+    } finally {
+      if (scissor) {
+        gl.disable(gl.SCISSOR_TEST);
+        gl.scissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+      }
+    }
 
     if (this.performanceMetrics && !this.performanceMetrics.gatherCurPerformanceMetrics) { // Only collect readPixels data if in disp-perf-test-app
       this.performanceMetrics.endOperation(); // End the 'CPU Total Time' operation
       if (this.performanceMetrics.gatherGlFinish && !this.renderSystem.isGLTimerSupported) {
         // Ensure all previously queued webgl commands are finished by reading back one pixel since gl.Finish didn't work
         this.performanceMetrics.beginOperation("Finish GPU Queue");
-        const gl = this.renderSystem.context;
         const bytes = new Uint8Array(4);
         this.renderSystem.frameBufferStack.execute(expectDefined(this._fbo), true, false, () => {
           gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, bytes);

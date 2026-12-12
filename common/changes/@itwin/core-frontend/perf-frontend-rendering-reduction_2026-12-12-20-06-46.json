@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Restrict small browser pick draws to the requested device rectangle.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}
