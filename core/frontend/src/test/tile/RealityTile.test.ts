@@ -15,7 +15,7 @@ import { RealityDataSource } from "../../RealityDataSource";
 import { RenderMemory } from "../../render/RenderMemory";
 import {
   B3dmReader, BatchedTileIdMap, GltfGraphicsReader, RealityTile, RealityTileGeometry, RealityTileLoader, RealityTileTree, RealityTreeReference,
-  Tile, TileDrawArgs, TileLoadPriority, TileRequest, TileRequestChannel, TileTreeLoadStatus,
+  Tile, TileDrawArgs, TileLoadPriority, TileRequest, TileRequestChannel, TileTreeLoadStatus, TraversalSelectionContext,
 } from "../../tile/internal";
 import { createBlankConnection } from "../createBlankConnection";
 import { testBlankViewportAsync } from "../openBlankViewport";
@@ -283,6 +283,29 @@ describe("Reality tree tooltip", () => {
 });
 
 describe("RealityTile", () => {
+  it("protects selected tiles by identity and preloads missing siblings in traversal order", () => {
+    using tree = new TestRealityTree(0, imodel, reader, false);
+    const args = { markUsed: vi.fn() } as unknown as TileDrawArgs;
+    const selected = Array.from({ length: 128 }, () => new TestRealityTile(tree, 0));
+    const first = new TestRealityTile(tree, 1);
+    const second = new TestRealityTile(tree, 2);
+    const branch = new TestRealityTile(tree, 0);
+    vi.spyOn(branch, "realityChildren", "get").mockReturnValue([first, selected[127], second]);
+    vi.spyOn(tree.rootTile, "realityChildren", "get").mockReturnValue([...selected.slice(0, -1), branch]);
+
+    const context = new TraversalSelectionContext([...selected, selected[0]], []);
+    expect(tree.rootTile.preloadProtectedTiles(args, context)).toBe(true);
+    expect([...context.preloaded]).toEqual([first, second]);
+    expect(context.missing).toEqual([first, second]);
+    expect(context.selected).toEqual([...selected, selected[0]]);
+    expect(new TestRealityTile(tree, 0).preloadProtectedTiles(args, context)).toBe(false);
+
+    const empty = new TraversalSelectionContext([], []);
+    expect(tree.rootTile.preloadProtectedTiles(args, empty)).toBe(true);
+    expect([...empty.preloaded]).toEqual([tree.rootTile]);
+    expect(empty.missing).toEqual([]);
+  });
+
   it("should apply reprojection transform to geometry in loadGeometryFromStream", async () => {
     // Create a test tree with reprojectGeometry = true
     const tree = new TestRealityTree(0, imodel, reader, true, reprojectionTransform);

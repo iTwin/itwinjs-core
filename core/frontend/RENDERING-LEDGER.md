@@ -13,3 +13,26 @@ Compare with `b659791f1f8` on `perf/frontend-rendering-reduction`. The goals are
 The internal `common/gltf/GltfParser.ts` labels itself incomplete and unused. Repository-wide path and symbol searches found no callers, barrel exports, API report entries or tests. Only this parser imported `GltfModel.ts`. Delete both; keep `GltfSchema.ts`, `GltfReader.ts` and the live rendering path. Unsupported direct imports of the deleted modules would stop working.
 
 Removed 558 lines, leaving 139,496. This reduces source size, not measured runtime or bundle size. `rushx clean`, `rushx build`, 53 glTF reader and instance tests, `rushx lint` and `rushx extract-api` passed in `core/frontend`. No API report changed.
+
+## 2. Index repeated protected-tile lookups
+
+`RealityTile.preloadProtectedTiles` scanned the ordered selection for each candidate. Selection finishes before protected preload; the map override of `selectSecondaryTiles` adds missing imagery, not selected tiles. Keep the ordered array, duplicates and descendant associations. Build a membership set only after 32 probes of a selection larger than 64. It lives for one traversal. The thresholds avoid allocating an index when there are few selections or few probes. The set adds temporary memory proportional to the number of distinct selections.
+
+Compared the TypeScript methods from the baseline and working tree in the same Playwright Chromium 156 process. The synthetic four-way tree had `max(16, 2 × selected)` loaded leaves, every other leaf selected up to the requested count. Each measurement includes a new selection context and index construction, not tree construction or drawing. Alternate versions, discard five warm-ups and take the median of 15 samples; repeat small cases within each sample. Times in microseconds per traversal:
+
+| Selected | Baseline | Indexed |
+| ---: | ---: | ---: |
+| 0 | 0.240 | 0.227 |
+| 4 | 0.203 | 0.190 |
+| 16 | 0.514 | 0.514 |
+| 32 | 1.333 | 1.267 |
+| 64 | 4.2 | 4.0 |
+| 128 | 14.8 | 6.4 |
+| 256 | 59 | 13 |
+| 1,024 | 883 | 58 |
+| 4,096 | 12,700 | 300 |
+| 16,384 | 236,800 | 1,400 |
+
+The largest stress case improved 169×, not the renderer as a whole. Tiny differences can be timer noise. Always building a set slowed the 4-selection case from 0.203 to 0.290 µs, so we rejected it. The package build, lint and 22 reality-tile tests passed, including ordered missing siblings, repeated selections, distinct tiles with equal content IDs and an empty selection. Net cost: 10 production lines.
+
+Rejected a separate change to store all WebGL target batches in a set: faster mass eviction came with slower registration at 4 and 32 batches. A hybrid trial added complexity without clearing the small-workload check.

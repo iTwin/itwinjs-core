@@ -256,21 +256,21 @@ export class RealityTile extends Tile {
   /** @internal */
   public preloadProtectedTiles(args: TileDrawArgs, context: TraversalSelectionContext): boolean {
     const children = this.realityChildren;
-    let hasProtectedChildren = false;
-
     if (children && !this.additiveRefinement) {
+      let hasProtectedChildren = false;
       for (const child of children) {
-        hasProtectedChildren = child.preloadProtectedTiles(args, context) || hasProtectedChildren;
-      }
-    }
-
-    if (children && hasProtectedChildren) {
-      for (const child of children) {
-        if (child.isDisplayable && !child.isLoaded)
-          context.preload(child, args);
+        if (child.preloadProtectedTiles(args, context))
+          hasProtectedChildren = true;
       }
 
-      return true; // Parents of protected tiles are protected
+      if (hasProtectedChildren) {
+        for (const child of children) {
+          if (child.isDisplayable && !child.isLoaded)
+            context.preload(child, args);
+        }
+
+        return true; // Parents of protected tiles are protected
+      }
     }
 
     // Special case of the root tile
@@ -279,7 +279,7 @@ export class RealityTile extends Tile {
       return true;
     }
 
-    return context.selected.find((tile) => tile === this) !== undefined;
+    return context.isSelected(this);
   }
 
   /** @internal */

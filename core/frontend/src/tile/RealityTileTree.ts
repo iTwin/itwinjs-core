@@ -68,10 +68,20 @@ export class TraversalChildrenDetails {
 
 /** @internal */
 export class TraversalSelectionContext {
+  private _selectedSet?: Set<Tile>;
+  private _probes = 0;
   public preloaded = new Set<RealityTile>();
   public missing = new Array<RealityTile>();
   public get selectionCountExceeded() { return this._maxSelectionCount === undefined ? false : (this.missing.length + this.selected.length) > this._maxSelectionCount; }   // Avoid selecting excessive number of tiles.
   constructor(public selected: Tile[], public displayedDescendants: Tile[][], public preloadDebugBuilder?: GraphicBuilder, private _maxSelectionCount?: number) { }
+
+  // Protected preload runs after selection. Avoid building an index for small selections or short traversals.
+  public isSelected(tile: RealityTile): boolean {
+    if (this.selected.length <= 64 || ++this._probes <= 32)
+      return this.selected.some((selected) => selected === tile);
+
+    return (this._selectedSet ??= new Set(this.selected)).has(tile);
+  }
 
   public selectOrQueue(tile: RealityTile, args: TileDrawArgs, traversalDetails: TraversalDetails) {
     tile.selectSecondaryTiles(args, this);
