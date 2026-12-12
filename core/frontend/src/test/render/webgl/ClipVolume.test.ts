@@ -3,7 +3,7 @@
  * See LICENSE.md in the project root for license terms and full copyright notice.
  *--------------------------------------------------------------------------------------------*/
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ClipPrimitive, ClipShape, ClipVector, Point3d, Transform, UnionOfConvexClipPlaneSets } from "@itwin/core-geometry";
+import { ClipPlane, ClipPrimitive, ClipShape, ClipVector, ConvexClipPlaneSet, Point3d, Transform, UnionOfConvexClipPlaneSets, Vector3d } from "@itwin/core-geometry";
 import { ClipVolume } from "../../../internal/render/webgl/ClipVolume";
 import { IModelApp } from "../../../IModelApp";
 import { EmptyLocalization } from "@itwin/core-common";
@@ -50,6 +50,23 @@ describe("ClipVolume", async () => {
     expect(data.length).toEqual(expectedData.length);
     for (let i = 0; i < data.length; i++)
       expect(data[i]).toEqual(expectedData[i]);
+  });
+
+  it("updates planes in place and inserts boundaries only between nonempty sets", () => {
+    const union = UnionOfConvexClipPlaneSets.createConvexSets([
+      ConvexClipPlaneSet.createEmpty(),
+      ConvexClipPlaneSet.createPlanes([ClipPlane.createNormalAndDistance(Vector3d.unitX(), 2)!]),
+      ConvexClipPlaneSet.createEmpty(),
+      ConvexClipPlaneSet.createPlanes([ClipPlane.createNormalAndDistance(Vector3d.unitY(), 3)!]),
+    ]);
+    const volume = ClipVolume.create(ClipVector.createCapture([ClipPrimitive.createCapture(union)]))!;
+    expect(volume.numRows).toBe(4);
+    expect(volume.byteLength).toBe(64);
+    const bytes = volume.getData(Transform.createIdentity());
+    const rows = new Float32Array(bytes.buffer);
+    expect([...rows]).toEqual([1, 0, 0, -2, 0, 0, 0, 0, 0, 1, 0, -3, 2, 2, 2, 0]);
+    expect(volume.getData(Transform.createTranslationXYZ(10, 20, 30))).toBe(bytes);
+    expect([...rows]).toEqual([1, 0, 0, -12, 0, 0, 0, 0, 0, 1, 0, -23, 2, 2, 2, 0]);
   });
 
   it("should support compound ClipVectors", () => {

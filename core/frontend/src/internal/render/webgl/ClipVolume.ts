@@ -7,37 +7,55 @@
  */
 
 import { assert } from "@itwin/core-bentley";
-import {
-  ClipVector, Point3d, Transform, UnionOfConvexClipPlaneSets, Vector3d,
-} from "@itwin/core-geometry";
+import { ClipVector, Point3d, Transform, UnionOfConvexClipPlaneSets, Vector3d } from "@itwin/core-geometry";
 import { RenderClipVolume } from "../../../render/RenderClipVolume";
 
-const scratch = {
-  normal: new Vector3d(),
-  dir: new Vector3d(),
-  pos: new Point3d(),
-  v0: new Vector3d(),
-};
+const direction = new Vector3d();
+const scaledNormal = new Vector3d();
+const position = new Point3d();
+const bytesPerRow = 4 * Float32Array.BYTES_PER_ELEMENT;
 
-/** Maintains an ArrayBuffer to serve as texture data for a ClipVector.
- * The clip planes are in view coordinates, so the data must be updated whenever the view
- * matrix changes.
+/** A ClipVector encoded for transmission to the GPU as a texture.
+ * @internal
  */
-class ClipPlanesBuffer {
-  /** Most recently-applied view matrix. */
+export class ClipVolume extends RenderClipVolume {
   private readonly _viewMatrix = Transform.createZero();
-  /** For writing to the ArrayBuffer. */
-  private readonly _view: DataView;
-  /** For inspecting the data in the ArrayBuffer. */
   private readonly _data: Uint8Array;
-  /** The current write position. */
-  private _curPos = 0;
-  private readonly _clips: UnionOfConvexClipPlaneSets[];
-  private readonly _append: (value: number) => void;
-  /** The number of rows of data. Each row corresponds to a clipping plane, or to mark a boundary between two ClipPlaneSets or UnionOfConvexClipPlaneSets.
-   * The final row is *always* a union boundary, to enable multiple clips to be concatenated - this is how nested clip volumes work.
-   */
-  public readonly numRows: number;
+  private readonly _view: DataView;
+
+  private constructor(clip: ClipVector, private readonly _unions: UnionOfConvexClipPlaneSets[], numRows: number) {
+    super(clip);
+    this._data = new Uint8Array(numRows * bytesPerRow);
+    this._view = new DataView(this._data.buffer);
+  }
+
+  public get numRows(): number { return this.byteLength / bytesPerRow; }
+  public get byteLength(): number { return this._data.byteLength; }
+
+  public static create(clip: ClipVector): ClipVolume | undefined {
+    if (!clip.isValid)
+      return undefined;
+
+    const unions = [];
+    let numRows = 0;
+    for (const primitive of clip.clips) {
+      const union = primitive.fetchClipPlanesRef();
+      if (!union)
+        continue;
+
+      const start = numRows;
+      for (const set of union.convexSets) {
+        // Each nonempty set needs one boundary row. The last one terminates the union.
+        if (set.planes.length > 0)
+          numRows += set.planes.length + 1;
+      }
+
+      if (numRows > start)
+        unions.push(union);
+    }
+
+    return numRows > 0 ? new ClipVolume(clip, unions, numRows) : undefined;
+  }
 
   public getData(viewMatrix: Transform): Uint8Array {
     if (!viewMatrix.isAlmostEqual(this._viewMatrix))
@@ -46,173 +64,39 @@ class ClipPlanesBuffer {
     return this._data;
   }
 
-  public get byteLength(): number {
-    return this._view.buffer.byteLength;
-  }
-
-  public static create(clips: UnionOfConvexClipPlaneSets[], numRows: number): ClipPlanesBuffer {
-    assert(numRows > 1); // at least one plane, plus a union boundary.
-    return new ClipPlanesBuffer(clips, numRows);
-  }
-
-  private constructor(clips: UnionOfConvexClipPlaneSets[], numRows: number) {
-    this._data = new Uint8Array(numRows * 4 * 4);
-    this._view = new DataView(this._data.buffer);
-    this._clips = clips;
-    this.numRows = numRows;
-
-    this._append = (value: number) => this.appendFloat(value);
-  }
-
-  private appendFloat(value: number): void {
-    this._view.setFloat32(this._curPos, value, true);
-    this.advance(4);
-  }
-
-  private appendUint8(value: number): void {
-    this._view.setUint8(this._curPos, value);
-    this.advance(1);
-  }
-
-  private appendValues(a: number, b: number, c: number, d: number): void {
-    this._append(a);
-    this._append(b);
-    this._append(c);
-    this._append(d);
-  }
-
-  private appendPlane(normal: Vector3d, distance: number): void {
-    this.appendValues(normal.x, normal.y, normal.z, distance);
-  }
-
-  private appendSetBoundary(): void {
-    this.appendValues(0, 0, 0, 0);
-  }
-
-  private appendUnionBoundary(): void {
-    this.appendValues(2, 2, 2, 0);
-  }
-
-  private appendEncodedFloat(value: number) {
-    const sign = value < 0 ? 1 : 0;
-    value = Math.abs(value);
-    const exponent = Math.floor(Math.log10(value)) + 1;
-    value = value / Math.pow(10, exponent);
-
-    const bias = 38;
-    let temp = value * 256;
-    const b0 = Math.floor(temp);
-    temp = (temp - b0) * 256;
-    const b1 = Math.floor(temp);
-    temp = (temp - b1) * 256;
-    const b2 = Math.floor(temp);
-    const b3 = (exponent + bias) * 2 + sign;
-
-    this.appendUint8(b0);
-    this.appendUint8(b1);
-    this.appendUint8(b2);
-    this.appendUint8(b3);
-  }
-
-  private advance(numBytes: number): void {
-    this._curPos += numBytes;
-  }
-
-  private reset(): void {
-    this._curPos = 0;
+  private writeRow(offset: number, x: number, y: number, z: number, distance: number): number {
+    this._view.setFloat32(offset, x, true);
+    this._view.setFloat32(offset + 4, y, true);
+    this._view.setFloat32(offset + 8, z, true);
+    this._view.setFloat32(offset + 12, distance, true);
+    return offset + bytesPerRow;
   }
 
   private updateData(transform: Transform): void {
-    this.reset();
     transform.clone(this._viewMatrix);
-
-    const { normal, dir, pos, v0 } = { ...scratch };
-    for (const clip of this._clips) {
-      for (let j = 0; j < clip.convexSets.length; j++) {
-        const set = clip.convexSets[j];
-        if (0 === set.planes.length)
+    let offset = 0;
+    for (const union of this._unions) {
+      const start = offset;
+      for (const set of union.convexSets) {
+        if (!set.planes.length)
           continue;
 
-        if (j > 0)
-          this.appendSetBoundary();
+        if (offset !== start)
+          offset = this.writeRow(offset, 0, 0, 0, 0);
 
         for (const plane of set.planes) {
-          plane.inwardNormalRef.clone(normal);
-          let distance = plane.distance;
-
-          const norm = normal;
-          transform.matrix.multiplyVector(norm, dir);
-          dir.normalizeInPlace();
-
-          transform.multiplyPoint3d(norm.scale(distance, v0), pos);
-          v0.setFromPoint3d(pos);
-
-          normal.set(dir.x, dir.y, dir.z);
-          distance = -v0.dotProduct(dir);
-          this.appendPlane(normal, distance);
+          const normal = plane.inwardNormalRef;
+          transform.matrix.multiplyVector(normal, direction);
+          direction.normalizeInPlace();
+          transform.multiplyPoint3d(normal.scale(plane.distance, scaledNormal), position);
+          offset = this.writeRow(offset, direction.x, direction.y, direction.z, -direction.dotProduct(position));
         }
       }
 
-      this.appendUnionBoundary();
-    }
-  }
-}
-
-/** A ClipVector encoded for transmission to the GPU as a texture.
- * @internal
- */
-export class ClipVolume extends RenderClipVolume {
-  private readonly _buffer: ClipPlanesBuffer;
-
-  public get numRows(): number {
-    return this._buffer.numRows;
-  }
-
-  public get byteLength(): number {
-    return this._buffer.byteLength;
-  }
-
-  public getData(viewMatrix: Transform): Uint8Array {
-    return this._buffer.getData(viewMatrix);
-  }
-
-  public static create(clip: ClipVector): ClipVolume | undefined {
-    if (!clip.isValid)
-      return undefined;
-
-    // Compute how many rows of data we need.
-    const unions = [];
-    let numRows = 0;
-    for (const primitive of clip.clips) {
-      const union = primitive.fetchClipPlanesRef();
-      if (!union)
-        continue;
-
-      let numSets = 0;
-      for (const set of union.convexSets) {
-        const setLength = set.planes.length;
-        if (setLength > 0) {
-          ++numSets;
-          numRows += setLength;
-        }
-      }
-
-      if (numSets > 0) {
-        unions.push(union);
-        numRows += numSets - 1; // Additional boundary rows between sets.
-      }
+      // Always terminate the final union too, so nested clip volumes can be concatenated.
+      offset = this.writeRow(offset, 2, 2, 2, 0);
     }
 
-    if (unions.length === 0)
-      return undefined;
-
-    numRows += unions.length; // Additional boundary row after each union - *including* the last union.
-    const buffer = ClipPlanesBuffer.create(unions, numRows);
-    return new ClipVolume(clip, buffer);
-  }
-
-  private constructor(clip: ClipVector, buffer: ClipPlanesBuffer) {
-    super(clip);
-    this._buffer = buffer;
+    assert(offset === this.byteLength);
   }
 }

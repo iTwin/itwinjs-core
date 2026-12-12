@@ -129,3 +129,9 @@ A test-app-only prototype reused the first active axis graphic and applied subse
 ## 11. Simplify compositor resource lifetimes
 
 Use explicitly typed groups of owned textures, multisample buffers and geometry for cleanup and memory accounting. Preserve classifier cleanup guards and separate traversal orders for disposal and statistics. Do not reflect over other properties or change borrowed framebuffer lifetimes. The Astra worker compared the access order of 17 texture/buffer and 11 geometry slots and checked the changed files with TypeScript and ESLint. All 24 tests across `RenderDisposable`, `RenderMemory` and `PlanarClassifier` passed, including seven single-sample attachments before disposal and none afterward. Net reduction: 51 production lines.
+
+## 12. Write clip-plane texture rows directly
+
+`ClipPlanesBuffer` had one caller and always chose 32-bit floats. Fold its storage into `ClipVolume`. Remove the unused byte encoder, per-value callback, redundant normal copies and spread of scratch vectors. Retain explicit little-endian writes, transform caching, in-place buffer updates, set separators and a terminator after every union. Count and write only nonempty sets. Previously a leading empty set could cause an extra separator and a write beyond the allocated buffer. The new translation test covers that case.
+
+Build, package lint and 24 clip, branch-uniform and disposal tests passed. A Node comparison against `b659791f1f8` matched every byte for 32 rotated and translated matrices at each of 2, 21, 99 and 771 rows. Median update times in µs were 0.159 → 0.123, 2.118 → 1.469, 10.836 → 7.446 and 86.297 → 59.521, respectively (15 alternating samples after five warm-ups). These are clip updates, not frames. Net reduction: 116 production lines.
