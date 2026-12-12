@@ -567,3 +567,20 @@ The draw reduction is real, but none of these designs satisfies all acceptance c
 Two 512 × 512 viewports displayed disjoint sets of 32 physical models on the same connection. Discard and reload one viewport's 32 selected tiles. Over two opposite-order pairs, 20 reloads per file and version, the other viewport went from 64 invalidations and three rebuilds (0.8 ms of scene CPU) per reload to zero in both runtimes. The loading viewport still rebuilt four times. Median time waiting for both views was 116.55 → 114.75 ms on Chromium `planprojection.bim` and 71.0 → 68.55 ms on Electron `test_ec_4003.bim`. Image hashes and all expected picked IDs matched.
 
 The independent-scene test failed before the change. A second test covers a linked model before its first usage mark. Frontend build, lint, API extraction and all 1,783 tests passed. Eight full-stack suites passed 84 tests in each runtime with two existing skips.
+
+## 42. Submit both shader stages before waiting
+
+[Research item 10](./RENDERING-RESEARCH.md#scope-and-progress). Submit vertex and fragment compilation and program linking before querying the driver. A successful link implies both stages compiled. Query individual status for debug captures and link failures. Preserve shader and linker diagnostics, uniform checks, synchronous first use and the existing lazy inventory. No extension is required.
+
+Compared with `a9f1931b2b6`, three alternating Chrome launch pairs instrumented new program compilation and draw CPU time in the display performance app. Medians in ms per view, in the order shown within each launch. Later views can reuse programs compiled earlier. 'Loaded' measures target creation to the benchmark's loaded-view hook, including tile waits. These are not GPU timer queries.
+
+| BIM | Sum of new program compile times | Longest cold draw | Loaded |
+| --- | ---: | ---: | ---: |
+| JoesHouse | 95.0 → 72.8 | 62.2 → 48.5 | 699.4 → 668.2 |
+| test_ec_4003 | 33.6 → 22.5 | 19.3 → 14.3 | 615.9 → 592.9 |
+| sim-master | 118.2 → 88.2 | 124.9 → 93.7 | 896.8 → 871.8 |
+| 3dLinestyle | 8.5 → 6.5 | 9.2 → 7.4 | 549.9 → 555.4 |
+
+A second trial used `KHR_parallel_shader_compile` to pre-submit two common screen programs on creation of the first on-screen target. In four pairs against stage overlap alone, JoesHouse's first draw fell from 38.35 to 36.25 ms, but loaded time rose from 672.4 to 679.5 ms. The other three loaded medians changed by under 2 ms. Reject speculative prelinking. Both trials matched image hashes, picked features, tile IDs and selected tile bytes.
+
+The WebGL call-order spy placed immediately after the full shader inventory test caused a timeout in the following syntax-error test. The same code passed without the spy; running the isolated spy before the inventory kept the original diagnostics order and timeouts. All 1,784 frontend tests passed, including real compile-all, syntax-error and missing-uniform checks. Two separate debug capture checks passed with and without the translation extension. Build, lint, API extraction and docs passed. Eight suites passed 84 tests per runtime with two existing skips.

@@ -179,6 +179,22 @@ describe("Techniques", () => {
     expect(System.instance.techniques.compileShaders()).toBe(true);
   }
 
+  it("submits both shaders and links before checking status on a successful draw", () => {
+    const gl = System.instance.context;
+    using program = createPurpleQuadBuilder().buildProgram(gl);
+    using compile = vi.spyOn(gl, "compileShader");
+    using link = vi.spyOn(gl, "linkProgram");
+    using status = vi.spyOn(gl, "getProgramParameter");
+    using shaderStatus = vi.spyOn(gl, "getShaderParameter");
+    using log = vi.spyOn(gl, "getProgramInfoLog");
+    expect(program.compile(true)).toBe(CompileStatus.Success);
+    expect(compile).toHaveBeenCalledTimes(2);
+    expect(compile.mock.invocationCallOrder[1]).toBeLessThan(link.mock.invocationCallOrder[0]);
+    expect(link.mock.invocationCallOrder[0]).toBeLessThan(status.mock.invocationCallOrder[0]);
+    expect(shaderStatus).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
   // NB: compiling all shaders can potentially take a long time, especially on our mac build machines.
   // A timeout of zero means no timeout.
   it("should compile all shader programs", { timeout: 0 }, async () => {

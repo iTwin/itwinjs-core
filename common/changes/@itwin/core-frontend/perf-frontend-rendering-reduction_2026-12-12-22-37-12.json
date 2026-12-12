@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Submit both shader stages before checking link status on first use.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

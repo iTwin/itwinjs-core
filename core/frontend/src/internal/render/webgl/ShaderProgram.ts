@@ -178,6 +178,11 @@ export class ShaderProgram implements WebGLDisposable {
     const src = GL.ShaderType.Vertex === type ? this.vertSource : this.fragSource;
     gl.shaderSource(shader, src);
     gl.compileShader(shader);
+    return shader;
+  }
+
+  private checkShader(type: GL.ShaderType, shader: WebGLShader): void {
+    const gl = System.instance.context;
     const succeeded = gl.getShaderParameter(shader, GL.ShaderParameter.CompileStatus) as boolean;
     if (!succeeded) {
       const compileLog = `${GL.ShaderType.Vertex === type ? "Vertex" : "Fragment"} shader failed to compile. Errors: ${gl.getShaderInfoLog(shader)} Program description: ${this.description}`;
@@ -187,10 +192,8 @@ export class ShaderProgram implements WebGLDisposable {
     if (System.instance.options.debugShaders) {
       const isVS = GL.ShaderType.Vertex === type;
       const desc = isVS ? this.description : this._fragDescription;
-      this.saveShaderCode(isVS, desc, src, shader);
+      this.saveShaderCode(isVS, desc, isVS ? this.vertSource : this.fragSource, shader);
     }
-
-    return shader;
   }
 
   private linkProgram(vert: WebGLShader, frag: WebGLShader): boolean {
@@ -211,11 +214,16 @@ export class ShaderProgram implements WebGLDisposable {
 
     gl.linkProgram(this._glProgram);
 
-    const linkLog = gl.getProgramInfoLog(this._glProgram);
-    gl.validateProgram(this._glProgram);
-
+    // Submit both stages and the link before asking the driver for any results.
     const succeeded = gl.getProgramParameter(this._glProgram, GL.ProgramParameter.LinkStatus) as boolean;
+    if (!succeeded || System.instance.options.debugShaders) {
+      this.checkShader(GL.ShaderType.Vertex, vert);
+      this.checkShader(GL.ShaderType.Fragment, frag);
+    }
+
     if (!succeeded) {
+      const linkLog = gl.getProgramInfoLog(this._glProgram);
+      gl.validateProgram(this._glProgram);
       const validateLog = gl.getProgramInfoLog(this._glProgram);
       const msg = `Shader program failed to link. Link errors: ${linkLog} Validation errors: ${validateLog} Program description: ${this.description}`;
       throw new Error(msg);
