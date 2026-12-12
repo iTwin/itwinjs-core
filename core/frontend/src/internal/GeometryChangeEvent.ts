@@ -20,6 +20,10 @@ export class GeometryChangeEvent implements Iterable<ModelGeometryChanges> {
     return ModelGeometryChanges.iterator(this.#props);
   }
 
+  public get modelIds(): Id64String[] {
+    return this.#props.map((model) => model.id);
+  }
+
   public findElementChanges(modelId: Id64String): Iterable<ElementGeometryChange> | undefined {
     if (this.#props.length <= 1) {
       const props = this.#props[0];

@@ -110,6 +110,15 @@ describe("BriefcaseConnection", () => {
 
     afterEach(async () => connection.close());
 
+    it("does not decode model ranges again for scene invalidation", async () => {
+      const scope = await connection.enterEditingScope();
+      const model = { id: "0x10", guid: Guid.createValue(), range, inserted: inserted("0x1") };
+      using decode = vi.spyOn(Range3d, "fromJSON");
+      scope.notifyGeometryChanged([model]);
+      expect(decode).toHaveBeenCalledTimes(2); // One model and one element.
+      await scope.exit();
+    });
+
     it("updates accumulated model metadata once per nonempty change and yields fresh notification ranges", async () => {
       const scope = await connection.enterEditingScope();
       const model = { id: "0x10", guid: Guid.createValue(), range };

@@ -442,3 +442,11 @@ On `planprojection.bim`, instrumenting a 256-element move counted 256 object mes
 | `test_ec_4003.bim` | 256 | 17.95 → 15.7 | 42.4 → 37.95 | 47.6 → 46.3 |
 
 All edits retained one request per element, pixel picks, pan and restoration, deletion and scope exit. The new loopback test failed on the baseline and checks inline delivery, large backing buffers, multiple chunks and empty results. Electron build, lint, API extraction and 17 package tests passed. Three full-stack Electron suites passed 41 tests with one existing skip.
+
+### Read model IDs directly when invalidating scenes
+
+The `BriefcaseConnection` listener needs only the changed model IDs. Use the notification's wire records instead of decoding every model range again. Preserve order, duplicate IDs, the ordinary iterable fallback and fresh ranges for public listeners. The new test counted three range decodes on `72964946f00` and two afterward for one model and one element.
+
+An isolated Chromium run used the same mocked connection and real tree listeners as the earlier notification benchmark. Median times over 19 groups with one changed element per model were 2.53 → 2.23 µs for one tree/one changed model, 330 → 295 µs for 128/128, 1.33 → 1.20 ms for 512/512, 2.76 → 2.44 ms for 1,024/1,024 and 1.37 → 1.13 ms for 1,024 models with no trees. These numbers exclude database saves and drawing.
+
+In nine real Electron moves of 256 elements in one model, the synchronous `notifyGeometryChanged` call including listeners took a median 1.1 ms on `planprojection.bim` and 1.0 ms on `test_ec_4003.bim`. Both save calls took 16.3 ms. The measurements overlap: do not attribute the remainder to native code without profiling. Native save work is deferred. Both files passed the 16- and 256-element pick, pan, restore, deletion and exit checks. Frontend build, lint, API extraction and 48 focused tests passed.
