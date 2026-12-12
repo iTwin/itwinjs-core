@@ -9,7 +9,7 @@
 import { assert } from "@itwin/core-bentley";
 import { ImdlEdgeVisibility } from "./ImdlSchema";
 import { ImdlModel } from "./ImdlModel";
-import { calculateEdgeTableParams } from "../internal/render/EdgeParams";
+import { allocateIndexedEdges, setIndexedEdge } from "../internal/render/EdgeParams";
 import { VertexIndices } from "../internal/render/VertexIndices";
 
 /** Parameters supplied to [[indexedEdgeParamsFromCompactEdges]].
@@ -72,12 +72,6 @@ export function * compactEdgeIterator(visibilityFlags: Uint8Array, normalPairs: 
   }
 }
 
-function setUint24(edgeTable: Uint8Array, byteIndex: number, value: number): void {
-  edgeTable[byteIndex + 0] = value & 0x0000ff;
-  edgeTable[byteIndex + 1] = (value & 0x00ff00) >>> 8;
-  edgeTable[byteIndex + 2] = (value & 0xff0000) >>> 16;
-}
-
 /** Convert an [[ImdlCompactEdges]] to an [[IndexedEdgeParams]].
  * @internal
  */
@@ -87,43 +81,14 @@ export function indexedEdgeParamsFromCompactEdges(compact: CompactEdgeParams): I
   if (numTotalEdges <= 0)
     return undefined;
 
-  // Each edge is a quad consisting of six vertices. Each vertex is an identical 24-bit index into the lookup table.
-  const indices = new VertexIndices(new Uint8Array(numTotalEdges * 6 * 3));
-  for (let i = 0; i < numTotalEdges; i++)
-    for (let j = 0; j < 6; j++)
-      indices.setNthIndex(i * 6 + j, i);
-
-  const {width, height, silhouettePadding, silhouetteStartByteIndex} = calculateEdgeTableParams(compact.numVisibleEdges, numSilhouettes, compact.maxEdgeTableDimension);
-  const edgeTable = new Uint8Array(width * height * 4);
+  const { indices, edges } = allocateIndexedEdges(compact.numVisibleEdges, numSilhouettes, compact.maxEdgeTableDimension);
 
   let curVisibleIndex = 0;
   let curSilhouetteIndex = 0;
   for (const edge of compactEdgeIterator(compact.visibility, compact.normalPairs, compact.vertexIndices.length, (vertIdx) => compact.vertexIndices.decodeIndex(vertIdx))) {
-    if (undefined === edge.normals) {
-      const index = curVisibleIndex++;
-      const byteIndex = index * 6;
-      setUint24(edgeTable, byteIndex, edge.index0);
-      setUint24(edgeTable, byteIndex + 3, edge.index1);
-    } else {
-      const index = curSilhouetteIndex++;
-      const byteIndex = silhouetteStartByteIndex + silhouettePadding + index * 10;
-      setUint24(edgeTable, byteIndex, edge.index0);
-      setUint24(edgeTable, byteIndex + 3, edge.index1);
-      edgeTable[byteIndex + 6] = edge.normals & 0xff;
-      edgeTable[byteIndex + 7] = (edge.normals & 0xff00) >>> 8;
-      edgeTable[byteIndex + 8] = (edge.normals & 0xff0000) >>> 16;
-      edgeTable[byteIndex + 9] = (edge.normals & 0xff000000) >>> 24;
-    }
+    const index = undefined === edge.normals ? curVisibleIndex++ : curSilhouetteIndex++;
+    setIndexedEdge(edges, index, edge.index0, edge.index1, edge.normals);
   }
 
-  return {
-    indices: indices.data,
-    edges: {
-      data: edgeTable,
-      width,
-      height,
-      numSegments: compact.numVisibleEdges,
-      silhouettePadding,
-    },
-  };
+  return { indices: indices.data, edges };
 }

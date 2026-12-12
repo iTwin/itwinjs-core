@@ -214,3 +214,13 @@ Instrumenting the 3dLinestyle draw transforms in a separate build found **zero o
 The glTF reader and WebGL implementation independently transformed the same eight corners. Share the calculation without importing WebGL into the reader. Keep the translation-first floating-point order, the optional output and its aliasing semantics. Calculating extrema from coefficients alone would not reproduce the case where each new corner extends its own source range. Return the already-owned range instead of cloning it again.
 
 Build, package lint and 59 focused tests passed. Differential checks included rotations, reflections, shear, empty and null ranges, large coordinates, multiple instances and an aliased destination. A separate Node run matched 1,000 deterministic cases and measured 30.615 → 24.621 µs per group of 284 general transforms. One-instance and 10,000-instance cases improved as well. Net reduction: 18 production lines.
+
+## 19. Share indexed edge storage and packing
+
+Use the same table allocator for ordinary meshes, compact iMdl edges and split vertex tables. Preserve the six identical 24-bit indices per quad, segment-before-silhouette layout, padding, zero normal pairs and little-endian encoding. Both mesh and compact inputs now use the same endpoint and normal writer. The splitter no longer needs placeholder casts. A regression test decodes mixed edges with high 24-bit indices and zero and nonzero normals.
+
+The first shared helper regressed compact packing by 2–4%. Write the repeating bytes directly, calculating the middle and high bytes once per edge. Reject an unrolled assignment chain as harder to read. Byte-for-byte Node comparisons with the baseline matched 3, 300, 30,000 and 300,000 mixed edges. The resulting medians were 0.204 → 0.193, 10.929 → 9.830, 1,041 → 913 and 10,437 → 9,157 µs, respectively. Lint and 46 focused tests passed. Net reduction: 57 production lines.
+
+### GPU edge experiment
+
+The two triangles for an indexed edge share two corners. A temporary WebGL probe used an additional element buffer to reuse them. All eight pan poses of 3dLinestyle matched; median pan time went from 1.000 to 0.881 ms, but it needed 3,726,000 extra GPU bytes. Reject that implementation. Any replacement must account for memory, vertex attribute requirements, primitive restart, feature addressing and instancing, not just draw time.
