@@ -3,13 +3,14 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { assert as bAssert } from "@itwin/core-bentley";
 import { EmptyLocalization, ImageBuffer, ImageBufferFormat, ImageSource, ImageSourceFormat, RenderTexture } from "@itwin/core-common";
 import { extractImageSourceDimensions, imageBufferToPngDataUrl, imageElementFromImageSource, imageElementFromUrl } from "../../../common/ImageUtil";
 import { IModelApp } from "../../../IModelApp";
 import { GL } from "../../../internal/render/webgl/GL";
-import { TextureHandle } from "../../../internal/render/webgl/Texture";
+import { ExternalTextureLoader, TextureHandle } from "../../../internal/render/webgl/Texture";
+import { createBlankConnection } from "../../createBlankConnection";
 
 // This is an encoded png containing a 3x3 square with white in top left pixel, blue in middle pixel, and green in
 // bottom right pixel.  The rest of the square is red.
@@ -26,6 +27,48 @@ const bitmapData = new Uint8Array([
 describe("Texture tests", () => {
   beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
   afterAll(async () => IModelApp.shutdown());
+
+  it("deduplicates active and queued textures by connection and permits retries", async () => {
+    const a = createBlankConnection("a");
+    const b = createBlankConnection("b");
+    using _openA = vi.spyOn(a, "isClosed", "get").mockReturnValue(false);
+    using _openB = vi.spyOn(b, "isClosed", "get").mockReturnValue(false);
+    const loader = ExternalTextureLoader.instance;
+    using handle = TextureHandle.createForData(1, 1, new Uint8Array(4))!;
+    const calls: string[] = [];
+    using fetchA = vi.spyOn(a, "queryTextureData").mockImplementation(async ({ name }) => {
+      calls.push(`a:${name}`);
+      if (name === "0x5")
+        throw new Error("texture unavailable");
+
+      return undefined;
+    });
+    using fetchB = vi.spyOn(b, "queryTextureData").mockImplementation(async ({ name }) => {
+      calls.push(`b:${name}`);
+      return undefined;
+    });
+    try {
+      const load = (connection: typeof a, name: string) => loader.loadTexture(handle, name, connection, RenderTexture.Type.Normal, ImageSourceFormat.Png);
+      for (const id of ["0x1", "0x2", "0x3", "0x4", "0x5", "0x3", "0x1", "0x5"])
+        load(a, id);
+
+      load(b, "0x5");
+      load(b, "0x5");
+      expect(loader.numActiveRequests).toBe(2);
+      expect(loader.numPendingRequests).toBe(4);
+      await IModelApp.renderSystem.waitForAllExternalTextures();
+      expect(calls).toEqual(["a:0x1", "a:0x2", "a:0x3", "a:0x4", "a:0x5", "b:0x5"]);
+      load(a, "0x5");
+      load(b, "0x5");
+      await IModelApp.renderSystem.waitForAllExternalTextures();
+      expect(fetchA).toHaveBeenCalledTimes(6);
+      expect(fetchB).toHaveBeenCalledTimes(2);
+      expect(IModelApp.renderSystem.hasExternalTextureRequests).toBe(false);
+    } finally {
+      a.closeSync();
+      b.closeSync();
+    }
+  });
 
   it("should produce an attachment texture (rgb, unsigned byte)", () => {
     if (!IModelApp.hasRenderSystem) {

@@ -603,7 +603,8 @@ export class ExternalTextureLoader { /* currently exported for tests only */
   public readonly onTexturesLoaded = new BeEvent<() => void>();
   private readonly _maxActiveRequests: number;
   private _activeRequests: Array<ExternalTextureRequest> = [];
-  private _pendingRequests: Array<ExternalTextureRequest> = [];
+  private readonly _pendingRequests: ExternalTextureRequest[] = [];
+  private _pendingNames?: WeakMap<IModelConnection, Set<Id64String>>;
   private _convertRequests: Array<TextureConvertRequest> = [];
   private _convertPending = false;
 
@@ -621,6 +622,7 @@ export class ExternalTextureLoader { /* currently exported for tests only */
       // length is verified to be > 0, so shift will not return undefined
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       const req = this._pendingRequests.shift()!;
+      this._pendingNames?.get(req.imodel)?.delete(req.name);
       await this._activateRequest(req);
     }
     if (this._activeRequests.length < 1 && this._pendingRequests.length < 1)
@@ -681,27 +683,37 @@ export class ExternalTextureLoader { /* currently exported for tests only */
     this._convertPending = false;
   }
 
-  private _requestExists(reqToCheck: ExternalTextureRequest) {
-    for (const r of this._activeRequests)
-      if (reqToCheck.name === r.name && reqToCheck.imodel === r.imodel)
-        return true;
-
-    for (const r of this._pendingRequests)
-      if (reqToCheck.name === r.name && reqToCheck.imodel === r.imodel)
-        return true;
-
-    return false;
-  }
-
   public loadTexture(handle: Texture2DHandle, name: Id64String, imodel: IModelConnection, type: RenderTexture.Type, format: ImageSourceFormat, onLoaded?: ExternalTextureLoadCallback) {
-    const req = { handle, name, imodel, type, format, onLoaded };
-    if (this._requestExists(req))
+    for (const active of this._activeRequests)
+      if (active.name === name && active.imodel === imodel)
+        return;
+
+    // Scan one wave of pending requests before allocating an index. FIFO keeps unindexed entries in that prefix.
+    const prefix = this._maxActiveRequests;
+    for (let i = 0; i < prefix && i < this._pendingRequests.length; i++) {
+      const pending = this._pendingRequests[i];
+      if (pending.name === name && pending.imodel === imodel)
+        return;
+    }
+
+    let names = this._pendingNames?.get(imodel);
+    if (names?.has(name))
       return;
 
-    if (this._activeRequests.length + 1 > this._maxActiveRequests) {
-      this._pendingRequests.push(req);
-    } else
-      this._activateRequest(req); // eslint-disable-line @typescript-eslint/no-floating-promises
+    const req = { handle, name, imodel, type, format, onLoaded };
+    if (this._activeRequests.length < this._maxActiveRequests) {
+      void this._activateRequest(req);
+      return;
+    }
+
+    if (this._pendingRequests.length >= prefix) {
+      if (!names)
+        (this._pendingNames ??= new WeakMap()).set(imodel, names = new Set());
+
+      names.add(name);
+    }
+
+    this._pendingRequests.push(req);
   }
 }
 
