@@ -185,14 +185,12 @@ const adjustContrast = `
 
 /** @internal */
 export function addEdgeContrast(vert: VertexShaderBuilder): void {
-  vert.addUniform("u_bgIntensity", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_bgIntensity", (uniform, params) => {
-      let bgi = -1;
-      if (params.geometry.isEdge && params.target.currentEdgeSettings.wantContrastingColor(params.target.currentViewFlags.renderMode))
-        bgi = params.target.uniforms.style.backgroundIntensity;
+  vert.addGraphicUniform("u_bgIntensity", VariableType.Float, (uniform, params) => {
+    let bgi = -1;
+    if (params.geometry.isEdge && params.target.currentEdgeSettings.wantContrastingColor(params.target.currentViewFlags.renderMode))
+      bgi = params.target.uniforms.style.backgroundIntensity;
 
-      uniform.setUniform1f(bgi);
-    });
+    uniform.setUniform1f(bgi);
   });
 
   vert.set(VertexShaderComponent.AdjustContrast, adjustContrast);
@@ -223,32 +221,26 @@ function createBase(type: EdgeBuilderType, instanced: IsInstanced, isAnimated: I
     vert.addGlobal("g_normals", VariableType.Vec4);
 
     const initLut = addLookupTable(vert, "edge", "1.0");
-    vert.addUniform("u_edgeLUT", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("u_edgeLUT", (uniform, params) => {
-        const edge = params.geometry.asIndexedEdge;
-        assert(undefined !== edge);
-        edge.edgeLut.texture.bindSampler(uniform, TextureUnit.EdgeLUT);
-      });
+    vert.addGraphicUniform("u_edgeLUT", VariableType.Sampler2D, (uniform, params) => {
+      const edge = params.geometry.asIndexedEdge;
+      assert(undefined !== edge);
+      edge.edgeLut.texture.bindSampler(uniform, TextureUnit.EdgeLUT);
     });
 
-    vert.addUniform("u_explicitEdgeIndices", VariableType.Boolean, (prog) => {
-      prog.addGraphicUniform("u_explicitEdgeIndices", (uniform, params) => {
-        const edge = params.geometry.asIndexedEdge;
-        assert(undefined !== edge);
-        uniform.setUniform1i(edge.hasExplicitIndices ? 1 : 0);
-      });
+    vert.addGraphicUniform("u_explicitEdgeIndices", VariableType.Boolean, (uniform, params) => {
+      const edge = params.geometry.asIndexedEdge;
+      assert(undefined !== edge);
+      uniform.setUniform1i(edge.hasExplicitIndices ? 1 : 0);
     });
 
-    vert.addUniform("u_edgeParams", VariableType.Vec4, (prog) => {
-      prog.addGraphicUniform("u_edgeParams", (uniform, params) => {
-        const edge = params.geometry.asIndexedEdge;
-        assert(undefined !== edge);
-        edgeLutParams[0] = edge.edgeLut.texture.width;
-        edgeLutParams[1] = edge.edgeLut.texture.height;
-        edgeLutParams[2] = edge.edgeLut.numSegments;
-        edgeLutParams[3] = edge.edgeLut.silhouettePadding;
-        uniform.setUniform4fv(edgeLutParams);
-      });
+    vert.addGraphicUniform("u_edgeParams", VariableType.Vec4, (uniform, params) => {
+      const edge = params.geometry.asIndexedEdge;
+      assert(undefined !== edge);
+      edgeLutParams[0] = edge.edgeLut.texture.width;
+      edgeLutParams[1] = edge.edgeLut.texture.height;
+      edgeLutParams[2] = edge.edgeLut.numSegments;
+      edgeLutParams[3] = edge.edgeLut.silhouettePadding;
+      uniform.setUniform4fv(edgeLutParams);
     });
 
     vert.set(VertexShaderComponent.ComputeQuantizedPosition, `${initLut}\n\n${computeIndexedQuantizedPosition}`);

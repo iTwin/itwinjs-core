@@ -101,107 +101,87 @@ function modulateColor(colorIn: Float32Array, t: number, colorOut: Float32Array)
 
 /** @internal */
 function addGradientUniforms(builder: ProgramBuilder): void {
-  builder.vert.addUniform("u_skyParams", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_skyParams", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      uniform.setUniform3fv(geom.typeAndExponents);
-    });
+  builder.vert.addGraphicUniform("u_skyParams", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    uniform.setUniform3fv(geom.typeAndExponents);
   });
-  builder.vert.addUniform("u_zOffset", VariableType.Float, (shader) => {
-    shader.addGraphicUniform("u_zOffset", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      uniform.setUniform1f(geom.zOffset);
-    });
+  builder.vert.addGraphicUniform("u_zOffset", VariableType.Float, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    uniform.setUniform1f(geom.zOffset);
   });
 
-  builder.frag.addUniform("u_skyParams", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_skyParams", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      uniform.setUniform3fv(geom.typeAndExponents);
-    });
+  builder.frag.addGraphicUniform("u_skyParams", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    uniform.setUniform3fv(geom.typeAndExponents);
   });
-  builder.frag.addUniform("u_zenithColor", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_zenithColor", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      const plan = params.target.plan;
-      if (plan.backgroundMapOn && plan.isGlobeMode3D) {
-        modulateColor(geom.zenithColor, plan.globalViewTransition, scratch3Floats);
+  builder.frag.addGraphicUniform("u_zenithColor", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    const plan = params.target.plan;
+    if (plan.backgroundMapOn && plan.isGlobeMode3D) {
+      modulateColor(geom.zenithColor, plan.globalViewTransition, scratch3Floats);
+      uniform.setUniform3fv(scratch3Floats);
+    } else
+      uniform.setUniform3fv(geom.zenithColor);
+  });
+  builder.frag.addGraphicUniform("u_skyColor", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    const plan = params.target.plan;
+    if (plan.backgroundMapOn && plan.isGlobeMode3D) {
+      modulateColor(geom.skyColor, plan.globalViewTransition, scratch3Floats);
+      uniform.setUniform3fv(scratch3Floats);
+    } else
+      uniform.setUniform3fv(geom.skyColor);
+  });
+  builder.frag.addGraphicUniform("u_groundColor", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    const plan = params.target.plan;
+    if (plan.backgroundMapOn) {
+      let clr = geom.skyColor;
+      if (-1 === geom.typeAndExponents[0]) // 2-color gradient
+        clr = geom.zenithColor;
+      if (plan.isGlobeMode3D) {
+        modulateColor(clr, plan.globalViewTransition, scratch3Floats);
         uniform.setUniform3fv(scratch3Floats);
       } else
-        uniform.setUniform3fv(geom.zenithColor);
-    });
+        uniform.setUniform3fv(clr);
+    } else {
+      uniform.setUniform3fv(geom.groundColor);
+    }
   });
-  builder.frag.addUniform("u_skyColor", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_skyColor", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      const plan = params.target.plan;
-      if (plan.backgroundMapOn && plan.isGlobeMode3D) {
-        modulateColor(geom.skyColor, plan.globalViewTransition, scratch3Floats);
+  builder.frag.addGraphicUniform("u_nadirColor", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    const plan = params.target.plan;
+    if (plan.backgroundMapOn) {
+      let clr = geom.skyColor;
+      if (-1 === geom.typeAndExponents[0]) // 2-color gradient
+        clr = geom.nadirColor;
+      if (plan.isGlobeMode3D) {
+        modulateColor(clr, plan.globalViewTransition, scratch3Floats);
         uniform.setUniform3fv(scratch3Floats);
       } else
-        uniform.setUniform3fv(geom.skyColor);
-    });
-  });
-  builder.frag.addUniform("u_groundColor", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_groundColor", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      const plan = params.target.plan;
-      if (plan.backgroundMapOn) {
-        let clr = geom.skyColor;
-        if (-1 === geom.typeAndExponents[0]) // 2-color gradient
-          clr = geom.zenithColor;
-        if (plan.isGlobeMode3D) {
-          modulateColor(clr, plan.globalViewTransition, scratch3Floats);
-          uniform.setUniform3fv(scratch3Floats);
-        } else
-          uniform.setUniform3fv(clr);
-      } else {
-        uniform.setUniform3fv(geom.groundColor);
-      }
-    });
-  });
-  builder.frag.addUniform("u_nadirColor", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_nadirColor", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      const plan = params.target.plan;
-      if (plan.backgroundMapOn) {
-        let clr = geom.skyColor;
-        if (-1 === geom.typeAndExponents[0]) // 2-color gradient
-          clr = geom.nadirColor;
-        if (plan.isGlobeMode3D) {
-          modulateColor(clr, plan.globalViewTransition, scratch3Floats);
-          uniform.setUniform3fv(scratch3Floats);
-        } else
-          uniform.setUniform3fv(clr);
-      } else {
-        uniform.setUniform3fv(geom.nadirColor);
-      }
-    });
+        uniform.setUniform3fv(clr);
+    } else {
+      uniform.setUniform3fv(geom.nadirColor);
+    }
   });
 }
 
 /** @internal */
 function addTextureUniforms(builder: ProgramBuilder): void {
-  builder.frag.addUniform("s_skyTxtr", VariableType.Sampler2D, (shader) => {
-    shader.addGraphicUniform("s_skyTxtr", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      if (undefined !== geom.skyTexture)
-        (geom.skyTexture as Texture).texture.bindSampler(uniform, TextureUnit.Zero);
-      else
-        System.instance.ensureSamplerBound(uniform, TextureUnit.FeatureSymbology);
-    });
+  builder.frag.addGraphicUniform("s_skyTxtr", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    if (undefined !== geom.skyTexture)
+      (geom.skyTexture as Texture).texture.bindSampler(uniform, TextureUnit.Zero);
+    else
+      System.instance.ensureSamplerBound(uniform, TextureUnit.FeatureSymbology);
   });
-  builder.frag.addUniform("u_zOffset", VariableType.Float, (shader) => {
-    shader.addGraphicUniform("u_zOffset", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      uniform.setUniform1f(geom.zOffset);
-    });
+  builder.frag.addGraphicUniform("u_zOffset", VariableType.Float, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    uniform.setUniform1f(geom.zOffset);
   });
-  builder.frag.addUniform("u_rotation", VariableType.Float, (shader) => {
-    shader.addGraphicUniform("u_rotation", (uniform, params) => {
-      const geom = params.geometry as SkySphereViewportQuadGeometry;
-      uniform.setUniform1f(geom.rotation);
-    });
+  builder.frag.addGraphicUniform("u_rotation", VariableType.Float, (uniform, params) => {
+    const geom = params.geometry as SkySphereViewportQuadGeometry;
+    uniform.setUniform1f(geom.rotation);
   });
 }
 
@@ -215,15 +195,11 @@ export function createSkySphereBuilder(isGradient: boolean, flags: TechniqueFlag
   vert.addFunction(computeEyeSpace);
   builder.addInlineComputedVarying("v_eyeSpace", VariableType.Vec3, "v_eyeSpace = computeEyeSpace(rawPosition);");
 
-  vert.addUniform("u_frustumPlanes", VariableType.Vec4, (prg) => {
-    prg.addGraphicUniform("u_frustumPlanes", (uniform, params) => {
-      uniform.setUniform4fv(params.target.uniforms.frustum.planes); // { top, bottom, left, right }
-    });
+  vert.addGraphicUniform("u_frustumPlanes", VariableType.Vec4, (uniform, params) => {
+    uniform.setUniform4fv(params.target.uniforms.frustum.planes); // { top, bottom, left, right }
   });
-  vert.addUniform("u_frustum", VariableType.Vec3, (prg) => {
-    prg.addGraphicUniform("u_frustum", (uniform, params) => {
-      uniform.setUniform3fv(params.target.uniforms.frustum.frustum); // { near, far, type }
-    });
+  vert.addGraphicUniform("u_frustum", VariableType.Vec3, (uniform, params) => {
+    uniform.setUniform3fv(params.target.uniforms.frustum.frustum); // { near, far, type }
   });
 
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
@@ -234,35 +210,33 @@ export function createSkySphereBuilder(isGradient: boolean, flags: TechniqueFlag
     return builder;
   }
 
-  builder.vert.addUniform("u_worldEye", VariableType.Vec3, (shader) => {
-    shader.addGraphicUniform("u_worldEye", (uniform, params) => {
-      const frustum = params.target.planFrustum;
-      if (FrustumUniformType.Perspective === params.target.uniforms.frustum.type) {
-        // compute eye point from frustum.
-        const farLowerLeft = frustum.getCorner(Npc.LeftBottomRear);
-        const nearLowerLeft = frustum.getCorner(Npc.LeftBottomFront);
-        const scale = 1.0 / (1.0 - params.target.planFraction);
-        const zVec = Vector3d.createStartEnd(farLowerLeft, nearLowerLeft, scratchVec3);
-        const cameraPosition = fromSumOf(farLowerLeft, zVec, scale, scratchPoint3);
-        scratch3Floats[0] = cameraPosition.x;
-        scratch3Floats[1] = cameraPosition.y;
-        scratch3Floats[2] = cameraPosition.z;
-        uniform.setUniform3fv(scratch3Floats);
-      } else {
-        const delta = Vector3d.createStartEnd(frustum.getCorner(Npc.LeftBottomRear), frustum.getCorner(Npc.LeftBottomFront), scratchVec3);
-        const pseudoCameraHalfAngle = 22.5;
-        const diagonal = frustum.getCorner(Npc.LeftBottomRear).distance(frustum.getCorner(Npc.RightTopRear));
-        const focalLength = diagonal / (2 * Math.atan(pseudoCameraHalfAngle * Angle.radiansPerDegree));
-        let zScale = focalLength / delta.magnitude();
-        if (zScale < 1.000001)
-          zScale = 1.000001; // prevent worldEye front being on or inside the frustum front plane
-        const worldEye = Point3d.createAdd3Scaled(frustum.getCorner(Npc.LeftBottomRear), .5, frustum.getCorner(Npc.RightTopRear), .5, delta, zScale, scratchPoint3);
-        scratch3Floats[0] = worldEye.x;
-        scratch3Floats[1] = worldEye.y;
-        scratch3Floats[2] = worldEye.z;
-        uniform.setUniform3fv(scratch3Floats);
-      }
-    });
+  builder.vert.addGraphicUniform("u_worldEye", VariableType.Vec3, (uniform, params) => {
+    const frustum = params.target.planFrustum;
+    if (FrustumUniformType.Perspective === params.target.uniforms.frustum.type) {
+      // compute eye point from frustum.
+      const farLowerLeft = frustum.getCorner(Npc.LeftBottomRear);
+      const nearLowerLeft = frustum.getCorner(Npc.LeftBottomFront);
+      const scale = 1.0 / (1.0 - params.target.planFraction);
+      const zVec = Vector3d.createStartEnd(farLowerLeft, nearLowerLeft, scratchVec3);
+      const cameraPosition = fromSumOf(farLowerLeft, zVec, scale, scratchPoint3);
+      scratch3Floats[0] = cameraPosition.x;
+      scratch3Floats[1] = cameraPosition.y;
+      scratch3Floats[2] = cameraPosition.z;
+      uniform.setUniform3fv(scratch3Floats);
+    } else {
+      const delta = Vector3d.createStartEnd(frustum.getCorner(Npc.LeftBottomRear), frustum.getCorner(Npc.LeftBottomFront), scratchVec3);
+      const pseudoCameraHalfAngle = 22.5;
+      const diagonal = frustum.getCorner(Npc.LeftBottomRear).distance(frustum.getCorner(Npc.RightTopRear));
+      const focalLength = diagonal / (2 * Math.atan(pseudoCameraHalfAngle * Angle.radiansPerDegree));
+      let zScale = focalLength / delta.magnitude();
+      if (zScale < 1.000001)
+        zScale = 1.000001; // prevent worldEye front being on or inside the frustum front plane
+      const worldEye = Point3d.createAdd3Scaled(frustum.getCorner(Npc.LeftBottomRear), .5, frustum.getCorner(Npc.RightTopRear), .5, delta, zScale, scratchPoint3);
+      scratch3Floats[0] = worldEye.x;
+      scratch3Floats[1] = worldEye.y;
+      scratch3Floats[2] = worldEye.z;
+      uniform.setUniform3fv(scratch3Floats);
+    }
   });
 
   if (isGradient) {

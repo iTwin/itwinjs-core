@@ -296,3 +296,13 @@ Frontend build, lint, API extraction, 58 focused tests and three standalone brow
 Keep the point and UV decoding rules specific to each input representation but use one loop for normals, one for indices and one validation path for all triangles. Reuse scratch points, normals and UVs only where the polyface copies coordinates. Retain the original UV precision for decoded Draco data. The new GLB test exercises transforms, every combination of the two optional attributes and rejection of an invalid middle triangle.
 
 Frontend build, lint and 68 glTF and reality-tile tests passed. Differential Node checks matched polyfaces for typed, quantized and floating-point inputs with 12 and 30,000 vertices and all four normal/UV combinations. With all attributes at 30,000 vertices, median conversion times were 5.047 → 3.065, 4.653 → 3.316 and 3.690 → 2.864 ms respectively. These tests use decoded inputs, not the Draco decoder. Net reduction: 54 production lines.
+
+## 26. Declare each shader uniform and its binding together
+
+In 38 shader modules, 196 declarations repeated the uniform name in a second registration callback. Use typed graphic and program binding methods on the existing builders. The methods retain the shader-stage or precision argument and defer registration until the program is built. The migration covers 156 graphic and 40 program uniforms with identical literal names. Leave dynamic names, shared callback references and special cases such as the `u_lightSettings[16]` declaration bound at `u_lightSettings[0]` alone.
+
+The worker checked callback syntax, names, comments and ordering against `a0dbd824eb`. Independent browser checks matched all 1,884 programs in each of four logarithmic-depth / early-Z configurations: exact GLSL strings, descriptions, attribute maps, pick output flags, uniform names and order, basic and clipped slots. All 910 idle compilation requests and the full compilation traversal matched. A separate real compile-all test ran in Chromium. Build, lint and 24 focused tests passed. Median creation time for the registry was essentially flat at 92.1 → 91.6 ms; 100,000 warm lookups took 2.4 ms on each. Net reduction: 378 production lines.
+
+### Next performance question
+
+Constructing all 1,884 programs generated about 72 MB of UTF-8 shader text and binding metadata in the measurement fixture. That is serialized length, not heap usage. Test whether building variants only when requested reduces initialization time without moving the cost onto the first draw. Require exact exhaustive shader and compile-order comparisons, stable warm lookups, disposal, explicit debug enumeration and paired iModel timings.

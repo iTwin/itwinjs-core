@@ -55,12 +55,10 @@ function addPatternTransforms(vert: VertexShaderBuilder): void {
     prog.addGraphicUniform("u_patSymbolToLocal", (uniform, params) =>
       setMatrix(uniform, params.geometry.asInstanced?.patternTransforms?.symbolToLocal)));
 
-  vert.addUniform("u_patternOrigin", VariableType.Vec2, (prog) => {
-    prog.addGraphicUniform("u_patternOrigin", (uniform, params) => {
-      const origin = params.geometry.asInstanced?.patternTransforms?.origin;
-      if (origin)
-        uniform.setUniform2fv(origin);
-    });
+  vert.addGraphicUniform("u_patternOrigin", VariableType.Vec2, (uniform, params) => {
+    const origin = params.geometry.asInstanced?.patternTransforms?.origin;
+    if (origin)
+      uniform.setUniform2fv(origin);
   });
 }
 
@@ -68,13 +66,11 @@ function addPatternTransforms(vert: VertexShaderBuilder): void {
 export function addInstancedModelMatrixRTC(vert: VertexShaderBuilder) {
   assert(vert.usesInstancedGeometry);
 
-  vert.addUniform("u_patternParams", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_patternParams", (uniform, params) => {
-      const inst = params.geometry.asInstanced;
-      assert(undefined !== inst);
-      if (inst)
-        uniform.setUniform4fv(inst.patternParams);
-    });
+  vert.addGraphicUniform("u_patternParams", VariableType.Vec4, (uniform, params) => {
+    const inst = params.geometry.asInstanced;
+    assert(undefined !== inst);
+    if (inst)
+      uniform.setUniform4fv(inst.patternParams);
   });
 
   addPatternTransforms(vert);
@@ -101,13 +97,11 @@ export function addInstanceOverrides(vert: VertexShaderBuilder): void {
 export function addInstanceColor(vert: VertexShaderBuilder): void {
   addInstanceOverrides(vert);
 
-  vert.addUniform("u_applyInstanceColor", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_applyInstanceColor", (uniform, params) => {
-      let val = 1.0;
-      if (params.geometry.isEdge && undefined !== params.target.currentEdgeSettings.getColor(params.target.currentViewFlags))
-        val = 0.0;
+  vert.addGraphicUniform("u_applyInstanceColor", VariableType.Float, (uniform, params) => {
+    let val = 1.0;
+    if (params.geometry.isEdge && undefined !== params.target.currentEdgeSettings.getColor(params.target.currentViewFlags))
+      val = 0.0;
 
-      uniform.setUniform1f(val);
-    });
+    uniform.setUniform1f(val);
   });
 }

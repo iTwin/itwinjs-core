@@ -203,17 +203,15 @@ const scratchMatrix = new Matrix4();
 
 function addPlanarClassifierCommon(builder: ProgramBuilder) {
   const vert = builder.vert;
-  vert.addUniform("u_pClassProj", VariableType.Mat4, (prog) => {
-    prog.addGraphicUniform("u_pClassProj", (uniform, params) => {
-      const source = params.target.currentPlanarClassifierOrDrape;
-      assert(undefined !== source || undefined !== params.target.activeVolumeClassifierTexture);
-      if (undefined !== source) {
-        source.projectionMatrix.multiplyMatrixMatrix(Matrix4d.createTransform(params.target.currentTransform, scratchModel), scratchModelProjection);
-        scratchMatrix.initFromMatrix4d(scratchModelProjection);
-      } else
-        scratchMatrix.initIdentity(); // needs to be identity for volume classifiers
-      uniform.setMatrix4(scratchMatrix);
-    });
+  vert.addGraphicUniform("u_pClassProj", VariableType.Mat4, (uniform, params) => {
+    const source = params.target.currentPlanarClassifierOrDrape;
+    assert(undefined !== source || undefined !== params.target.activeVolumeClassifierTexture);
+    if (undefined !== source) {
+      source.projectionMatrix.multiplyMatrixMatrix(Matrix4d.createTransform(params.target.currentTransform, scratchModel), scratchModelProjection);
+      scratchMatrix.initFromMatrix4d(scratchModelProjection);
+    } else
+      scratchMatrix.initIdentity(); // needs to be identity for volume classifiers
+    uniform.setMatrix4(scratchMatrix);
   });
 
   if (vert.usesInstancedGeometry)
@@ -242,43 +240,37 @@ function addPlanarClassifierConstants(builder: ShaderBuilder) {
 export function addColorPlanarClassifier(builder: ProgramBuilder, translucent: boolean, isThematic: IsThematic) {
   addPlanarClassifierCommon(builder);
   const frag = builder.frag;
-  frag.addUniform("s_pClassSampler", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("s_pClassSampler", (uniform, params) => {
-      const source = params.target.currentPlanarClassifierOrDrape;
-      const volClass = params.target.activeVolumeClassifierTexture;
-      assert(undefined !== source || undefined !== volClass);
-      if (source) {
-        assert(undefined !== source.texture);
-        source.texture.texture.bindSampler(uniform, TextureUnit.PlanarClassification);
-      } else
-        Texture2DHandle.bindSampler(uniform, expectDefined(volClass), TextureUnit.PlanarClassification);
-    });
+  frag.addGraphicUniform("s_pClassSampler", VariableType.Sampler2D, (uniform, params) => {
+    const source = params.target.currentPlanarClassifierOrDrape;
+    const volClass = params.target.activeVolumeClassifierTexture;
+    assert(undefined !== source || undefined !== volClass);
+    if (source) {
+      assert(undefined !== source.texture);
+      source.texture.texture.bindSampler(uniform, TextureUnit.PlanarClassification);
+    } else
+      Texture2DHandle.bindSampler(uniform, expectDefined(volClass), TextureUnit.PlanarClassification);
   });
 
-  frag.addUniform("u_pClassColorParams", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_pClassColorParams", (uniform, params) => {
-      const source = params.target.currentPlanarClassifierOrDrape;
-      const volClass = params.target.activeVolumeClassifierTexture;
-      assert(undefined !== source || undefined !== volClass);
-      if (undefined !== source) {
-        source.getParams(scratchColorParams);
-      } else {
-        scratchColorParams[0] = 6.0;      // Volume classifier, by element color.
-        scratchColorParams[1] = 0.5;      // used for alpha value
-        scratchColorParams[2] = 0.0;      // Not used for volume.
-        scratchColorParams[3] = 0.0;      // Not used for volume.
-      }
-      uniform.setUniform4fv(scratchColorParams);
-    });
+  frag.addGraphicUniform("u_pClassColorParams", VariableType.Vec4, (uniform, params) => {
+    const source = params.target.currentPlanarClassifierOrDrape;
+    const volClass = params.target.activeVolumeClassifierTexture;
+    assert(undefined !== source || undefined !== volClass);
+    if (undefined !== source) {
+      source.getParams(scratchColorParams);
+    } else {
+      scratchColorParams[0] = 6.0;      // Volume classifier, by element color.
+      scratchColorParams[1] = 0.5;      // used for alpha value
+      scratchColorParams[2] = 0.0;      // Not used for volume.
+      scratchColorParams[3] = 0.0;      // Not used for volume.
+    }
+    uniform.setUniform4fv(scratchColorParams);
   });
 
   if (isThematic === IsThematic.No) {
-    frag.addUniform("u_pClassPointCloud", VariableType.Boolean, (prog) => {
-      prog.addGraphicUniform("u_pClassPointCloud", (uniform, params) => {
-        const classifier = params.target.currentPlanarClassifier;
-        const isPointCloud = undefined !== classifier && classifier.isClassifyingPointCloud;
-        uniform.setUniform1i(isPointCloud ? 1 : 0);
-      });
+    frag.addGraphicUniform("u_pClassPointCloud", VariableType.Boolean, (uniform, params) => {
+      const classifier = params.target.currentPlanarClassifier;
+      const isPointCloud = undefined !== classifier && classifier.isClassifyingPointCloud;
+      uniform.setUniform1i(isPointCloud ? 1 : 0);
     });
   }
 
@@ -301,18 +293,16 @@ export function addColorPlanarClassifier(builder: ProgramBuilder, translucent: b
 /** @internal */
 export function addFeaturePlanarClassifier(builder: ProgramBuilder) {
   const frag = builder.frag;
-  frag.addUniform("u_batchBase", VariableType.Vec4, (prog) => {     // TBD.  Instancing.
-    prog.addGraphicUniform("u_batchBase", (uniform, params) => {
-      const classifier = params.target.currentPlanarClassifier;
-      if (classifier !== undefined) {
-        scratchBatchBaseId[0] = classifier.baseBatchId;
-        scratchBatchBaseComponents[0] = scratchBytes[0];
-        scratchBatchBaseComponents[1] = scratchBytes[1];
-        scratchBatchBaseComponents[2] = scratchBytes[2];
-        scratchBatchBaseComponents[3] = scratchBytes[3];
-      }
-      uniform.setUniform4fv(scratchBatchBaseComponents);
-    });
+  frag.addGraphicUniform("u_batchBase", VariableType.Vec4, (uniform, params) => { // TBD.  Instancing.
+    const classifier = params.target.currentPlanarClassifier;
+    if (classifier !== undefined) {
+      scratchBatchBaseId[0] = classifier.baseBatchId;
+      scratchBatchBaseComponents[0] = scratchBytes[0];
+      scratchBatchBaseComponents[1] = scratchBytes[1];
+      scratchBatchBaseComponents[2] = scratchBytes[2];
+      scratchBatchBaseComponents[3] = scratchBytes[3];
+    }
+    uniform.setUniform4fv(scratchBatchBaseComponents);
   });
   frag.set(FragmentShaderComponent.OverrideFeatureId, overrideFeatureId);
   frag.addFunction(addUInt32s);
@@ -322,12 +312,10 @@ export function addFeaturePlanarClassifier(builder: ProgramBuilder) {
 export function addHilitePlanarClassifier(builder: ProgramBuilder, supportTextures = true) {
   addPlanarClassifierCommon(builder);
   const frag = builder.frag;
-  frag.addUniform("s_pClassHiliteSampler", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("s_pClassHiliteSampler", (uniform, params) => {
-      const classifier = expectDefined(params.target.currentPlanarClassifier);
-      assert(undefined !== classifier && undefined !== classifier.hiliteTexture);
-      classifier.hiliteTexture.texture.bindSampler(uniform, TextureUnit.PlanarClassificationHilite);
-    });
+  frag.addGraphicUniform("s_pClassHiliteSampler", VariableType.Sampler2D, (uniform, params) => {
+    const classifier = expectDefined(params.target.currentPlanarClassifier);
+    assert(undefined !== classifier && undefined !== classifier.hiliteTexture);
+    classifier.hiliteTexture.texture.bindSampler(uniform, TextureUnit.PlanarClassificationHilite);
   });
 
   frag.set(FragmentShaderComponent.ComputeBaseColor, supportTextures ? computeClassifiedSurfaceHiliteColor : computeClassifiedHiliteColor);
@@ -406,12 +394,10 @@ const overrideClassifierForClipForThematic = overrideClassifierColorPreludeForTh
  */
 export function addOverrideClassifierColor(builder: ProgramBuilder, isThematic: IsThematic): void {
   addPlanarClassifierConstants(builder.frag);
-  builder.frag.addUniform("u_planarClassifierInsideMode", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_planarClassifierInsideMode", (uniform, params) => {
-      const classifier = params.target.currentlyDrawingClassifier;
-      const override = undefined !== classifier ? classifier.insideDisplay : 0;
-      uniform.setUniform1f(override);
-    });
+  builder.frag.addGraphicUniform("u_planarClassifierInsideMode", VariableType.Float, (uniform, params) => {
+    const classifier = params.target.currentlyDrawingClassifier;
+    const override = undefined !== classifier ? classifier.insideDisplay : 0;
+    uniform.setUniform1f(override);
   });
 
   const haveOverrides = undefined !== builder.frag.find("v_feature_emphasis");

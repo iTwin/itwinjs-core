@@ -62,13 +62,11 @@ const computeLUTFeatureIndex = `g_featureAndMaterialIndex.xyz`;
 const computeInstanceFeatureIndex = `g_isAreaPattern ? u_patternFeatureId : a_featureId`;
 function computeFeatureIndex(vertex: VertexShaderBuilder): string {
   if (vertex.usesInstancedGeometry) {
-    vertex.addUniform("u_patternFeatureId", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_patternFeatureId", (uniform, params) => {
-        const id = params.geometry.asInstanced?.patternFeatureId;
-        assert(undefined !== id);
-        if (id)
-          uniform.setUniform3fv(id);
-      });
+    vertex.addGraphicUniform("u_patternFeatureId", VariableType.Vec3, (uniform, params) => {
+      const id = params.geometry.asInstanced?.patternFeatureId;
+      assert(undefined !== id);
+      if (id)
+        uniform.setUniform3fv(id);
     });
 
     return `g_featureIndex = ${computeInstanceFeatureIndex};`;
@@ -174,23 +172,21 @@ function addTransparencyDiscardFlags(vert: VertexShaderBuilder) {
   // 1: discard translucent during opaque.
   // 2: discard opaque during translucent.
   // 4: discard view-independent translucent during opaque.
-  vert.addUniform("u_transparencyDiscardFlags", VariableType.Int, (prog) => {
-    prog.addGraphicUniform("u_transparencyDiscardFlags", (uniform, params) => {
-      let flags = 0;
+  vert.addGraphicUniform("u_transparencyDiscardFlags", VariableType.Int, (uniform, params) => {
+    let flags = 0;
 
-      // Textured surfaces may render in both passes. If so, it's up to fragment shader to handle discard.
-      const pass = params.geometry.getPass(params.target);
-      if (!Pass.rendersOpaqueAndTranslucent(pass)) {
-        // During readPixels() we force transparency off. Make sure to ignore a Branch that turns it back on.
-        if (!params.target.isReadPixelsInProgress)
-          flags = params.target.currentViewFlags.transparency ? 1 : 4;
+    // Textured surfaces may render in both passes. If so, it's up to fragment shader to handle discard.
+    const pass = params.geometry.getPass(params.target);
+    if (!Pass.rendersOpaqueAndTranslucent(pass)) {
+      // During readPixels() we force transparency off. Make sure to ignore a Branch that turns it back on.
+      if (!params.target.isReadPixelsInProgress)
+        flags = params.target.currentViewFlags.transparency ? 1 : 4;
 
-        if (!params.geometry.alwaysRenderTranslucent)
-          flags += 2;
-      }
+      if (!params.geometry.alwaysRenderTranslucent)
+        flags += 2;
+    }
 
-      uniform.setUniform1i(flags);
-    });
+    uniform.setUniform1i(flags);
   });
 }
 
@@ -236,19 +232,17 @@ function addCommon(builder: ProgramBuilder, mode: FeatureMode, opts: FeatureSymb
     vert.addFunction(nthFeatureBitSet);
     vert.addFunction(extractNthFeatureBit);
 
-    vert.addUniform("u_globalOvrFlags", bitmapType, (prog) => {
-      prog.addGraphicUniform("u_globalOvrFlags", (uniform, params) => {
-        let flags = 0.0;
-        if (params.geometry.isEdge) {
-          const settings = params.target.currentEdgeSettings;
-          flags = settings.computeOvrFlags(params.renderPass, params.target.currentViewFlags);
-        }
+    vert.addGraphicUniform("u_globalOvrFlags", bitmapType, (uniform, params) => {
+      let flags = 0.0;
+      if (params.geometry.isEdge) {
+        const settings = params.target.currentEdgeSettings;
+        flags = settings.computeOvrFlags(params.renderPass, params.target.currentViewFlags);
+      }
 
-        if (!params.geometry.allowColorOverride)
-          flags |= OvrFlags.Rgba;
+      if (!params.geometry.allowColorOverride)
+        flags |= OvrFlags.Rgba;
 
-        uniform.setUniformBitflags(flags);
-      });
+      uniform.setUniformBitflags(flags);
     });
   }
 
@@ -257,15 +251,11 @@ function addCommon(builder: ProgramBuilder, mode: FeatureMode, opts: FeatureSymb
   vert.addFunction(computeFeatureTextureCoords);
   vert.addFunction(getFirstFeatureRgba);
 
-  vert.addUniform("u_featureLUT", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_featureLUT", (uniform, params) => {
-      params.target.uniforms.batch.bindLUT(uniform);
-    });
+  vert.addGraphicUniform("u_featureLUT", VariableType.Sampler2D, (uniform, params) => {
+    params.target.uniforms.batch.bindLUT(uniform);
   });
-  vert.addUniform("u_featureParams", VariableType.Vec2, (prog) => {
-    prog.addGraphicUniform("u_featureParams", (uniform, params) => {
-      params.target.uniforms.batch.bindLUTParams(uniform);
-    });
+  vert.addGraphicUniform("u_featureParams", VariableType.Vec2, (uniform, params) => {
+    params.target.uniforms.batch.bindLUTParams(uniform);
   });
 
   if (wantColor) {
@@ -303,17 +293,13 @@ function addEmphasisFlags(builder: ShaderBuilder): void {
 }
 
 function addHiliteSettings(frag: FragmentShaderBuilder, wantFlashMode: boolean): void {
-  frag.addUniform("u_hilite_settings", VariableType.Mat3, (prog) => {
-    prog.addProgramUniform("u_hilite_settings", (uniform, params) => {
-      params.target.uniforms.hilite.bindFeatureSettings(uniform);
-    });
+  frag.addProgramUniform("u_hilite_settings", VariableType.Mat3, (uniform, params) => {
+    params.target.uniforms.hilite.bindFeatureSettings(uniform);
   });
 
   if (wantFlashMode) {
-    frag.addUniform("u_flash_mode", VariableType.Float, (prog) => {
-      prog.addGraphicUniform("u_flash_mode", (uniform, params) => {
-        uniform.setUniform1f(params.geometry.getFlashMode(params));
-      });
+    frag.addGraphicUniform("u_flash_mode", VariableType.Float, (uniform, params) => {
+      uniform.setUniform1f(params.geometry.getFlashMode(params));
     });
   }
 }
@@ -377,17 +363,13 @@ export function addHiliter(builder: ProgramBuilder, wantWeight: boolean = false)
 
 function addSamplers(frag: FragmentShaderBuilder, testFeatureId: boolean) {
   if (testFeatureId) {
-    frag.addUniform("u_pickFeatureId", VariableType.Sampler2D, (prog) => {
-      prog.addProgramUniform("u_pickFeatureId", (uniform, params) => {
-        params.target.compositor.featureIds.bindSampler(uniform, TextureUnit.PickFeatureId);
-      });
+    frag.addProgramUniform("u_pickFeatureId", VariableType.Sampler2D, (uniform, params) => {
+      params.target.compositor.featureIds.bindSampler(uniform, TextureUnit.PickFeatureId);
     }, VariablePrecision.High);
   }
 
-  frag.addUniform("u_pickDepthAndOrder", VariableType.Sampler2D, (prog) => {
-    prog.addProgramUniform("u_pickDepthAndOrder", (uniform, params) => {
-      params.target.compositor.depthAndOrder.bindSampler(uniform, TextureUnit.PickDepthAndOrder);
-    });
+  frag.addProgramUniform("u_pickDepthAndOrder", VariableType.Sampler2D, (uniform, params) => {
+    params.target.compositor.depthAndOrder.bindSampler(uniform, TextureUnit.PickDepthAndOrder);
   }, VariablePrecision.High);
 }
 
@@ -487,27 +469,21 @@ export function addRenderOrderConstants(builder: ShaderBuilder) {
 
 /** @internal */
 export function addRenderOrder(builder: ShaderBuilder) {
-  builder.addUniform("u_renderOrder", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_renderOrder", (uniform, params) => {
-      const order = params.target.drawingBackgroundForReadPixels ? RenderOrder.Background : params.geometry.renderOrder;
-      uniform.setUniform1f(order);
-    });
+  builder.addGraphicUniform("u_renderOrder", VariableType.Float, (uniform, params) => {
+    const order = params.target.drawingBackgroundForReadPixels ? RenderOrder.Background : params.geometry.renderOrder;
+    uniform.setUniform1f(order);
   });
 }
 
 export function addPixelWidthFactor(builder: ShaderBuilder) {
-  builder.addUniform("u_pixelWidthFactor", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_pixelWidthFactor", (uniform, params) => {
-      params.target.uniforms.bindPixelWidthFactor(uniform);
-    });
+  builder.addGraphicUniform("u_pixelWidthFactor", VariableType.Float, (uniform, params) => {
+    params.target.uniforms.bindPixelWidthFactor(uniform);
   });
 }
 
 function addBatchId(builder: ShaderBuilder) {
-  builder.addUniform("u_batch_id", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_batch_id", (uniform, params) => {
-      params.target.uniforms.batch.bindBatchId(uniform);
-    });
+  builder.addGraphicUniform("u_batch_id", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.batch.bindBatchId(uniform);
   }, VariablePrecision.High);
 }
 
@@ -555,10 +531,8 @@ export function addSurfaceDiscard(builder: ProgramBuilder, flags: TechniqueFlags
   const vert = builder.vert;
 
   vert.set(VertexShaderComponent.CheckForLateDiscard, isBelowTransparencyThreshold);
-  vert.addUniform("u_transparencyThreshold", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_transparencyThreshold", (uniform, params) => {
-      uniform.setUniform1f(params.target.currentTransparencyThreshold);
-    });
+  vert.addGraphicUniform("u_transparencyThreshold", VariableType.Float, (uniform, params) => {
+    uniform.setUniform1f(params.target.currentTransparencyThreshold);
   });
 
   if (isEdgeTestNeeded) {
@@ -574,10 +548,8 @@ export function addSurfaceDiscard(builder: ProgramBuilder, flags: TechniqueFlags
       frag.addFunction(readDepthAndOrder);
       frag.set(FragmentShaderComponent.CheckForEarlyDiscard, checkForEarlySurfaceDiscard);
     } else {
-      frag.addUniform("u_checkInterElementDiscard", VariableType.Boolean, (prog) => {
-        prog.addGraphicUniform("u_checkInterElementDiscard", (uniform, params) => {
-          uniform.setUniform1i(params.target.uniforms.branch.top.is3d ? 1 : 0);
-        });
+      frag.addGraphicUniform("u_checkInterElementDiscard", VariableType.Boolean, (uniform, params) => {
+        uniform.setUniform1i(params.target.uniforms.branch.top.is3d ? 1 : 0);
       });
 
       addFeatureIndex(vert);
@@ -723,10 +695,8 @@ export function addClassifierFlash(frag: FragmentShaderBuilder): void {
 }
 
 function addFlashIntensity(frag: FragmentShaderBuilder): void {
-  frag.addUniform("u_flash_intensity", VariableType.Float, (prog) => {
-    prog.addProgramUniform("u_flash_intensity", (uniform, params) => {
-      uniform.setUniform1f(params.target.flashIntensity);
-    });
+  frag.addProgramUniform("u_flash_intensity", VariableType.Float, (uniform, params) => {
+    uniform.setUniform1f(params.target.flashIntensity);
   });
 }
 
@@ -770,10 +740,8 @@ export function addFeatureSymbology(builder: ProgramBuilder, feat: FeatureMode, 
  * @internal
  */
 export function addUniformHiliter(builder: ProgramBuilder): void {
-  builder.frag.addUniform("v_feature_hilited", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("v_feature_hilited", (uniform, params) => {
-      params.target.uniforms.batch.bindUniformSymbologyFlags(uniform);
-    });
+  builder.frag.addGraphicUniform("v_feature_hilited", VariableType.Float, (uniform, params) => {
+    params.target.uniforms.batch.bindUniformSymbologyFlags(uniform);
   });
 
   addEmphasisFlags(builder.frag);
@@ -794,23 +762,17 @@ export function addUniformHiliter(builder: ProgramBuilder): void {
 export function addUniformFeatureSymbology(builder: ProgramBuilder, addFeatureColor: boolean): void {
   builder.vert.addGlobal("g_featureIndex", VariableType.Vec3, "vec3(0.0)", true);
 
-  builder.frag.addUniform("v_feature_emphasis", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("v_feature_emphasis", (uniform, params) => {
-      params.target.uniforms.batch.bindUniformSymbologyFlags(uniform);
-    });
+  builder.frag.addGraphicUniform("v_feature_emphasis", VariableType.Float, (uniform, params) => {
+    params.target.uniforms.batch.bindUniformSymbologyFlags(uniform);
   });
 
   if (addFeatureColor) {
-    builder.vert.addUniform("feature_rgb", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("feature_rgb", (uniform, params) => {
-        params.target.uniforms.batch.bindUniformColorOverride(uniform);
-      });
+    builder.vert.addGraphicUniform("feature_rgb", VariableType.Vec3, (uniform, params) => {
+      params.target.uniforms.batch.bindUniformColorOverride(uniform);
     });
 
-    builder.vert.addUniform("feature_alpha", VariableType.Float, (prog) => {
-      prog.addGraphicUniform("feature_alpha", (uniform, params) => {
-        params.target.uniforms.batch.bindUniformTransparencyOverride(uniform);
-      });
+    builder.vert.addGraphicUniform("feature_alpha", VariableType.Float, (uniform, params) => {
+      params.target.uniforms.batch.bindUniformTransparencyOverride(uniform);
     });
 
     builder.vert.set(VertexShaderComponent.ApplyFeatureColor, applyFeatureColor);
@@ -824,10 +786,8 @@ export function addUniformFeatureSymbology(builder: ProgramBuilder, addFeatureCo
   }
 
   // Non-Locatable...  Discard if picking
-  builder.vert.addUniform("feature_invisible", VariableType.Boolean, (prog) => {
-    prog.addGraphicUniform("feature_invisible", (uniform, params) => {
-      params.target.uniforms.batch.bindUniformNonLocatable(uniform, params.target.drawNonLocatable);
-    });
+  builder.vert.addGraphicUniform("feature_invisible", VariableType.Boolean, (uniform, params) => {
+    params.target.uniforms.batch.bindUniformNonLocatable(uniform, params.target.drawNonLocatable);
   });
 
   builder.vert.addGlobal("feature_viewIndependentTransparency", VariableType.Boolean, "false");

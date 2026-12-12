@@ -118,24 +118,18 @@ float computeWorldHeight(vec4 rawPosition) {
   if (builder.vert.usesInstancedGeometry)
     addInstancedRtcMatrix(builder.vert);
 
-  builder.vert.addUniform("u_contourLUT", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_contourLUT", (uniform, params) => {
-      // set this uniform here so that it won't cause problems (e.g.: loopback) if it does not end up being set by bindContourLUT call
-      uniform.setUniform1i(TextureUnit.Contours - TextureUnit.Zero);
-      params.target.uniforms.batch.bindContourLUT(uniform);
-    });
+  builder.vert.addGraphicUniform("u_contourLUT", VariableType.Sampler2D, (uniform, params) => {
+    // set this uniform here so that it won't cause problems (e.g.: loopback) if it does not end up being set by bindContourLUT call
+    uniform.setUniform1i(TextureUnit.Contours - TextureUnit.Zero);
+    params.target.uniforms.batch.bindContourLUT(uniform);
   });
 
-  builder.vert.addUniform("u_contourLUTWidth", VariableType.Uint, (prog) => {
-    prog.addGraphicUniform("u_contourLUTWidth", (uniform, params) => {
-      params.target.uniforms.batch.bindContourLUTWidth(uniform);
-    });
+  builder.vert.addGraphicUniform("u_contourLUTWidth", VariableType.Uint, (uniform, params) => {
+    params.target.uniforms.batch.bindContourLUTWidth(uniform);
   });
 
-  builder.vert.addUniform("u_modelToWorldC", VariableType.Mat4, (prog) => {
-    prog.addGraphicUniform("u_modelToWorldC", (uniform, params) => {
-      params.target.uniforms.branch.bindModelToWorldTransform(uniform, params.geometry, false);
-    });
+  builder.vert.addGraphicUniform("u_modelToWorldC", VariableType.Mat4, (uniform, params) => {
+    params.target.uniforms.branch.bindModelToWorldTransform(uniform, params.geometry, false);
   });
 
   const contourDefsSize = 8;

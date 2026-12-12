@@ -50,19 +50,15 @@ const scratchMatrix = new Matrix4();
 function addTextures(builder: ProgramBuilder, maxTexturesPerMesh: number) {
   builder.vert.addFunction(unquantize2d);
   builder.addFunctionComputedVarying("v_texCoord", VariableType.Vec2, "computeTexCoord", computeTexCoord);
-  builder.vert.addUniform("u_qTexCoordParams", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_qTexCoordParams", (uniform, params) => {
-      const realityMesh = expectDefined(params.geometry.asRealityMesh);
-      if (undefined !== realityMesh.uvQParams) {
-        uniform.setUniform4fv(realityMesh.uvQParams);
-      }
-    });
+  builder.vert.addGraphicUniform("u_qTexCoordParams", VariableType.Vec4, (uniform, params) => {
+    const realityMesh = expectDefined(params.geometry.asRealityMesh);
+    if (undefined !== realityMesh.uvQParams) {
+      uniform.setUniform4fv(realityMesh.uvQParams);
+    }
   });
 
-  builder.frag.addUniform("u_texturesPresent", VariableType.Boolean, (program) => {
-    program.addGraphicUniform("u_texturesPresent", (uniform, params) => {
-      uniform.setUniform1i(expectDefined(params.geometry.asRealityMesh).hasTextures ? 1 : 0);
-    });
+  builder.frag.addGraphicUniform("u_texturesPresent", VariableType.Boolean, (uniform, params) => {
+    uniform.setUniform1i(expectDefined(params.geometry.asRealityMesh).hasTextures ? 1 : 0);
   });
 
   for (let i = 0; i < maxTexturesPerMesh; i++) {
@@ -150,24 +146,18 @@ function addThematicToRealityMesh(builder: ProgramBuilder, gradientTextureUnit: 
   builder.frag.set(FragmentShaderComponent.FinalizeNormal, finalizeNormal);
   addThematicDisplay(builder, false, true);
   builder.addInlineComputedVarying("v_thematicIndex", VariableType.Float, getComputeThematicIndex(builder.vert.usesInstancedGeometry, false, false));
-  builder.vert.addUniform("u_worldToViewN", VariableType.Mat3, (prog) => {
-    prog.addGraphicUniform("u_worldToViewN", (uniform, params) => {
-      params.target.uniforms.branch.bindWorldToViewNTransform(uniform, params.geometry, false);
-    });
+  builder.vert.addGraphicUniform("u_worldToViewN", VariableType.Mat3, (uniform, params) => {
+    params.target.uniforms.branch.bindWorldToViewNTransform(uniform, params.geometry, false);
   });
-  builder.frag.addUniform("s_texture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("s_texture", (uniform, params) => {
-      params.target.uniforms.thematic.bindTexture(uniform, gradientTextureUnit >= 0 ? gradientTextureUnit : (params.target.drawForReadPixels ? TextureUnit.ShadowMap : TextureUnit.PickDepthAndOrder));
-    });
+  builder.frag.addGraphicUniform("s_texture", VariableType.Sampler2D, (uniform, params) => {
+    params.target.uniforms.thematic.bindTexture(uniform, gradientTextureUnit >= 0 ? gradientTextureUnit : (params.target.drawForReadPixels ? TextureUnit.ShadowMap : TextureUnit.PickDepthAndOrder));
   });
 }
 
 /** @internal */
 export function addColorOverrideMix(frag: ShaderBuilder) {
-  frag.addUniform("u_overrideColorMix", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_overrideColorMix", (uniform, params) => {
-      params.target.uniforms.realityModel.bindOverrideColorMix(uniform);
-    });
+  frag.addGraphicUniform("u_overrideColorMix", VariableType.Float, (uniform, params) => {
+    params.target.uniforms.realityModel.bindOverrideColorMix(uniform);
   });
 }
 
@@ -236,12 +226,10 @@ export function createRealityMeshBuilder(flags: TechniqueFlags): ProgramBuilder 
   addEyeSpace(builder);
   frag.addFunction(applyTexture(true));
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeFragmentBaseColor);
-  builder.frag.addUniform("u_baseColor", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_baseColor", (uniform, params) => {
-      const realityMesh = expectDefined(params.geometry.asRealityMesh);
-      const baseColor = (realityMesh.baseColor ? realityMesh.baseColor : ColorDef.create(0xff000000)).colors;
-      uniform.setUniform4fv([baseColor.r / 255, baseColor.g / 255, baseColor.b / 255, 1 - baseColor.t / 255]);
-    });
+  builder.frag.addGraphicUniform("u_baseColor", VariableType.Vec4, (uniform, params) => {
+    const realityMesh = expectDefined(params.geometry.asRealityMesh);
+    const baseColor = (realityMesh.baseColor ? realityMesh.baseColor : ColorDef.create(0xff000000)).colors;
+    uniform.setUniform4fv([baseColor.r / 255, baseColor.g / 255, baseColor.b / 255, 1 - baseColor.t / 255]);
   });
   builder.frag.set(FragmentShaderComponent.ComputeBaseColor, computeFragmentBaseColor);
   if (!flags.isTranslucent) {

@@ -11,7 +11,7 @@ import { AttributeDetails } from "./AttributeMap";
 import { addInstancedModelMatrixRTC } from "./glsl/Instancing";
 import { volClassOpaqueColor } from "./glsl/PlanarClassification";
 import { addPosition, earlyVertexDiscard, lateVertexDiscard, vertexDiscard } from "./glsl/Vertex";
-import { ShaderProgram } from "./ShaderProgram";
+import { BindGraphicUniform, BindProgramUniform, ShaderProgram } from "./ShaderProgram";
 import { PositionType } from "./TechniqueFlags";
 
 /* eslint-disable no-restricted-syntax */
@@ -215,6 +215,14 @@ export class ShaderVariables {
 
   public addUniform(name: string, type: VariableType, binding: AddVariableBinding, precision: VariablePrecision = VariablePrecision.Default) {
     this.addVariable(ShaderVariable.create(name, type, VariableScope.Uniform, binding, precision));
+  }
+
+  public addGraphicUniform(name: string, type: VariableType, binding: BindGraphicUniform, precision?: VariablePrecision) {
+    this.addUniform(name, type, (prog) => prog.addGraphicUniform(name, binding), precision);
+  }
+
+  public addProgramUniform(name: string, type: VariableType, binding: BindProgramUniform, precision?: VariablePrecision) {
+    this.addUniform(name, type, (prog) => prog.addProgramUniform(name, binding), precision);
   }
 
   public addUniformArray(name: string, type: VariableType, length: number, binding: AddVariableBinding) {
@@ -1193,6 +1201,12 @@ export class ProgramBuilder {
 
   public addUniform(name: string, type: VariableType, binding: AddVariableBinding, which: ShaderType = ShaderType.Both) {
     this.addVariable(ShaderVariable.create(name, type, VariableScope.Uniform, binding), which);
+  }
+  public addGraphicUniform(name: string, type: VariableType, binding: BindGraphicUniform, which?: ShaderType) {
+    this.addUniform(name, type, (prog) => prog.addGraphicUniform(name, binding), which);
+  }
+  public addProgramUniform(name: string, type: VariableType, binding: BindProgramUniform, which?: ShaderType) {
+    this.addUniform(name, type, (prog) => prog.addProgramUniform(name, binding), which);
   }
   public addUniformArray(name: string, type: VariableType, length: number, binding: AddVariableBinding, which: ShaderType = ShaderType.Both) {
     this.addVariable(ShaderVariable.createArray(name, type, length, VariableScope.Uniform, binding), which);

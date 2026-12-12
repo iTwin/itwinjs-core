@@ -3,11 +3,11 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { IModelApp } from "../../../IModelApp";
 import { ShaderProgram } from "../../../internal/render/webgl/ShaderProgram";
 import {
-  ShaderVariable, ShaderVariables, VariablePrecision, VariableScope, VariableType,
+  ProgramBuilder, ShaderType, ShaderVariable, ShaderVariables, VariablePrecision, VariableScope, VariableType,
 } from "../../../internal/render/webgl/ShaderBuilder";
 import { EmptyLocalization } from "@itwin/core-common";
 
@@ -48,6 +48,37 @@ describe("ShaderBuilder", () => {
     ].join("\n");
 
     expect(vars.buildDeclarations(true)).toEqual(expectedDecls);
+  });
+
+  it("should preserve uniform declarations and register each binding once on a cloned program", () => {
+    const builder = new ProgramBuilder();
+    const graphic = vi.fn();
+    const program = vi.fn();
+    builder.addGraphicUniform("shared", VariableType.Float, graphic);
+    builder.addProgramUniform("fragment", VariableType.Float, program, ShaderType.Fragment);
+    builder.frag.addGraphicUniform("precise", VariableType.Float, graphic, VariablePrecision.High);
+    builder.frag.addProgramUniform("local", VariableType.Float, program);
+
+    const { vert, frag } = builder.clone();
+    expect(frag.find("shared")).toBeDefined();
+    expect(vert.find("fragment")).toBeUndefined();
+    expect(frag.find("precise")?.buildDeclaration(false)).toEqual("uniform highp float precise;");
+
+    const registrations = vi.fn();
+    const prog = {
+      addGraphicUniform(name, bind) { registrations("graphic", name, bind); },
+      addProgramUniform(name, bind) { registrations("program", name, bind); },
+    } as ShaderProgram;
+    vert.find("shared")?.addBinding(prog);
+    frag.addBindings(prog, vert);
+    expect(registrations.mock.calls).toEqual([
+      ["graphic", "shared", graphic],
+      ["program", "fragment", program],
+      ["graphic", "precise", graphic],
+      ["program", "local", program],
+    ]);
+    expect(graphic).not.toHaveBeenCalled();
+    expect(program).not.toHaveBeenCalled();
   });
 
   it("should not allow 2 variables with same name", () => {

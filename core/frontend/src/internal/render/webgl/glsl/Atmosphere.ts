@@ -395,69 +395,55 @@ const applyAtmosphericScattering = `
 `;
 
 const addMainShaderUniforms = (shader: FragmentShaderBuilder | VertexShaderBuilder) => {
-  shader.addUniform(
+  shader.addProgramUniform(
     "u_atmosphereData",
     VariableType.Mat4,
-    (prog) => {
-      prog.addProgramUniform("u_atmosphereData", (uniform, params) => {
-        uniform.setMatrix4(params.target.uniforms.atmosphere.atmosphereData);
-      });
+    (uniform, params) => {
+      uniform.setMatrix4(params.target.uniforms.atmosphere.atmosphereData);
     },
   );
-  shader.addUniform(
+  shader.addProgramUniform(
     "u_sunDir",
     VariableType.Vec3,
-    (prog) => {
-      prog.addProgramUniform("u_sunDir", (uniform, params) => {
-        params.target.uniforms.bindSunDirection(uniform);
-      });
+    (uniform, params) => {
+      params.target.uniforms.bindSunDirection(uniform);
     },
     VariablePrecision.High,
   );
-  shader.addUniform(
+  shader.addProgramUniform(
     "u_atmosphereScaleMatrix",
     VariableType.Mat3,
-    (prog) => {
-      prog.addProgramUniform("u_atmosphereScaleMatrix", (uniform, params) => {
-        params.target.uniforms.atmosphere.bindAtmosphereScaleMatrix(uniform);
-      });
+    (uniform, params) => {
+      params.target.uniforms.atmosphere.bindAtmosphereScaleMatrix(uniform);
     },
     VariablePrecision.High,
   );
-  shader.addUniform(
+  shader.addProgramUniform(
     "u_inverseAtmosphereScaleInverseRotationMatrix",
     VariableType.Mat3,
-    (prog) => {
-      prog.addProgramUniform("u_inverseAtmosphereScaleInverseRotationMatrix", (uniform, params) => {
-        params.target.uniforms.atmosphere.bindInverseRotationInverseAtmosphereScaleMatrix(uniform);
-      });
+    (uniform, params) => {
+      params.target.uniforms.atmosphere.bindInverseRotationInverseAtmosphereScaleMatrix(uniform);
     },
     VariablePrecision.High,
   );
-  shader.addUniform(
+  shader.addProgramUniform(
     "u_inverseEarthScaleInverseRotationMatrix",
     VariableType.Mat3,
-    (prog) => {
-      prog.addProgramUniform("u_inverseEarthScaleInverseRotationMatrix", (uniform, params) => {
-        params.target.uniforms.atmosphere.bindInverseRotationInverseEarthScaleMatrix(uniform);
-      });
+    (uniform, params) => {
+      params.target.uniforms.atmosphere.bindInverseRotationInverseEarthScaleMatrix(uniform);
     },
     VariablePrecision.High,
   );
-  shader.addUniform(
+  shader.addProgramUniform(
     "u_earthScaleMatrix",
     VariableType.Mat3,
-    (prog) => {
-      prog.addProgramUniform("u_earthScaleMatrix", (uniform, params) => {
-        params.target.uniforms.atmosphere.bindEarthScaleMatrix(uniform);
-      });
+    (uniform, params) => {
+      params.target.uniforms.atmosphere.bindEarthScaleMatrix(uniform);
     },
     VariablePrecision.High,
   );
-  shader.addUniform("u_frustum", VariableType.Vec3, (prg) => {
-    prg.addGraphicUniform("u_frustum", (uniform, params) => {
-      uniform.setUniform3fv(params.target.uniforms.frustum.frustum); // { near, far, type }
-    });
+  shader.addGraphicUniform("u_frustum", VariableType.Vec3, (uniform, params) => {
+    uniform.setUniform3fv(params.target.uniforms.frustum.frustum); // { near, far, type }
   });
 };
 
@@ -509,13 +495,11 @@ export function addAtmosphericScatteringEffect(
     builder.frag.addFunction(computeAtmosphericScatteringFragmentFromVaryings);
   }
 
-  builder.frag.addUniform(
+  builder.frag.addProgramUniform(
     "u_exposure",
     VariableType.Float,
-    (prog) => {
-      prog.addProgramUniform("u_exposure", (uniform, params) => {
-        params.target.uniforms.atmosphere.bindExposure(uniform);
-      });
+    (uniform, params) => {
+      params.target.uniforms.atmosphere.bindExposure(uniform);
     },
     VariablePrecision.High,
   );

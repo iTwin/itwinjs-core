@@ -69,20 +69,16 @@ function createBuilder(): ProgramBuilder {
   builder.frag.set(FragmentShaderComponent.CheckForEarlyDiscard, roundPointDiscard);
 
   // Uniforms based on the PointCloudDisplaySettings.
-  builder.addUniform("u_pointCloudSettings", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_pointCloudSettings", (uniform, params) => {
-      params.target.uniforms.realityModel.pointCloud.bind(uniform);
-    });
+  builder.addGraphicUniform("u_pointCloudSettings", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.realityModel.pointCloud.bind(uniform);
   });
 
   // Uniforms based on the PointCloudGeometry.
-  builder.vert.addUniform("u_pointCloud", VariableType.Vec2, (prog) => {
-    prog.addGraphicUniform("u_pointCloud", (uniform, params) => {
-      assert(params.geometry.asPointCloud !== undefined);
-      scratchPointCloud[0] = params.geometry.asPointCloud.voxelSize;
-      scratchPointCloud[1] = params.geometry.asPointCloud.colorIsBgr ? 1 : 0;
-      uniform.setUniform2fv(scratchPointCloud);
-    });
+  builder.vert.addGraphicUniform("u_pointCloud", VariableType.Vec2, (uniform, params) => {
+    assert(params.geometry.asPointCloud !== undefined);
+    scratchPointCloud[0] = params.geometry.asPointCloud.voxelSize;
+    scratchPointCloud[1] = params.geometry.asPointCloud.colorIsBgr ? 1 : 0;
+    uniform.setUniform2fv(scratchPointCloud);
   });
 
   return builder;

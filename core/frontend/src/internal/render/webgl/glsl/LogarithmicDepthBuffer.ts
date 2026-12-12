@@ -23,10 +23,8 @@ export function addLogDepth(builder: ProgramBuilder): void {
   addEyeSpace(builder);
 
   const frag = builder.frag;
-  frag.addUniform("u_logZ", VariableType.Vec2, (prog) => {
-    prog.addProgramUniform("u_logZ", (uniform, params) => {
-      uniform.setUniform2fv(params.target.uniforms.frustum.logZ);
-    });
+  frag.addProgramUniform("u_logZ", VariableType.Vec2, (uniform, params) => {
+    uniform.setUniform2fv(params.target.uniforms.frustum.logZ);
   });
 
   frag.set(FragmentShaderComponent.FinalizeDepth, finalizeDepth);

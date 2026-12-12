@@ -29,16 +29,12 @@ export function createCombineTexturesProgram(context: WebGL2RenderingContext): S
 
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeBaseColor);
 
-  frag.addUniform("u_texture0", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_texture0", (uniform, params) => {
-      Texture2DHandle.bindSampler(uniform, (params.geometry as CombineTexturesGeometry).texture0, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_texture0", VariableType.Sampler2D, (uniform, params) => {
+    Texture2DHandle.bindSampler(uniform, (params.geometry as CombineTexturesGeometry).texture0, TextureUnit.Zero);
   }, VariablePrecision.High);
 
-  frag.addUniform("u_texture1", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_texture1", (uniform, params) => {
-      Texture2DHandle.bindSampler(uniform, (params.geometry as CombineTexturesGeometry).texture1, TextureUnit.One);
-    });
+  frag.addGraphicUniform("u_texture1", VariableType.Sampler2D, (uniform, params) => {
+    Texture2DHandle.bindSampler(uniform, (params.geometry as CombineTexturesGeometry).texture1, TextureUnit.One);
   }, VariablePrecision.High);
 
   frag.set(FragmentShaderComponent.AssignFragData, assignFragData);

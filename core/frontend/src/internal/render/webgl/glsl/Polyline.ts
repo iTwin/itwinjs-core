@@ -85,25 +85,23 @@ vec2 computeLineCodeTextureCoords(vec2 windowDir, vec4 projPos, float adjust, fl
 
 function addPixelsPerWorldUniform(prog: ProgramBuilder): void {
   const addUniform = (shader: VertexShaderBuilder | FragmentShaderBuilder) => {
-    shader.addUniform("u_pixelsPerWorld", VariableType.Float, (prg) => {
-      prg.addProgramUniform("u_pixelsPerWorld", (uniform, params) => {
-        // Calculate pixels per world unit from viewport
-        // For orthographic views this is constant and provides stable pattern scaling
-        const vp = params.target.viewRect;
+    shader.addProgramUniform("u_pixelsPerWorld", VariableType.Float, (uniform, params) => {
+      // Calculate pixels per world unit from viewport
+      // For orthographic views this is constant and provides stable pattern scaling
+      const vp = params.target.viewRect;
 
-        // Default to 1.0 if we can't calculate (will use world units directly)
-        let pixelsPerWorld = 1.0;
+      // Default to 1.0 if we can't calculate (will use world units directly)
+      let pixelsPerWorld = 1.0;
 
-        // Get frustum planes: { top, bottom, left, right }
-        const planes = params.target.uniforms.frustum.planes;
-        const worldWidth = planes[3] - planes[2]; // right - left
-        if (worldWidth > 0) {
-          // worldWidth is the view width in world units
-          pixelsPerWorld = vp.width / worldWidth;
-        }
+      // Get frustum planes: { top, bottom, left, right }
+      const planes = params.target.uniforms.frustum.planes;
+      const worldWidth = planes[3] - planes[2]; // right - left
+      if (worldWidth > 0) {
+        // worldWidth is the view width in world units
+        pixelsPerWorld = vp.width / worldWidth;
+      }
 
-        uniform.setUniform1f(pixelsPerWorld);
-      });
+      uniform.setUniform1f(pixelsPerWorld);
     });
   };
 
@@ -112,19 +110,15 @@ function addPixelsPerWorldUniform(prog: ProgramBuilder): void {
 }
 
 function addUseCumulativeDistanceUniform(prog: ProgramBuilder): void {
-  prog.vert.addUniform("u_useCumDist", VariableType.Float, (prg) => {
-    prg.addGraphicUniform("u_useCumDist", (uniform, params) => {
-      uniform.setUniform1f(params.geometry.hasCumulativeDistances ? 1.0 : 0.0);
-    });
+  prog.vert.addGraphicUniform("u_useCumDist", VariableType.Float, (uniform, params) => {
+    uniform.setUniform1f(params.geometry.hasCumulativeDistances ? 1.0 : 0.0);
   });
 }
 
 function addNumLineCodesUniform(prog: ProgramBuilder): void {
-  prog.vert.addUniform("u_numLineCodes", VariableType.Float, (prg) => {
-    prg.addProgramUniform("u_numLineCodes", (uniform, _params) => {
-      // Pass the current LineCode capacity to the shader
-      uniform.setUniform1f(LineCode.capacity());
-    });
+  prog.vert.addProgramUniform("u_numLineCodes", VariableType.Float, (uniform, _params) => {
+    // Pass the current LineCode capacity to the shader
+    uniform.setUniform1f(LineCode.capacity());
   });
 }
 
@@ -187,24 +181,20 @@ void adjustWidth(inout float width, vec2 d2, vec2 org) {
 
 /** @internal */
 export function addAdjustWidth(vert: VertexShaderBuilder) {
-  vert.addUniform("u_aaSamples", VariableType.Int, (prog) => {
-    prog.addGraphicUniform("u_aaSamples", (attr, params) => {
-      const numSamples = System.instance.frameBufferStack.currentFbMultisampled ? params.target.compositor.antialiasSamples : 1;
-      attr.setUniform1i(numSamples);
-    });
+  vert.addGraphicUniform("u_aaSamples", VariableType.Int, (attr, params) => {
+    const numSamples = System.instance.frameBufferStack.currentFbMultisampled ? params.target.compositor.antialiasSamples : 1;
+    attr.setUniform1i(numSamples);
   });
   vert.addFunction(adjustWidth);
 }
 
 /** @internal */
 export function addLineCodeTexture(frag: FragmentShaderBuilder) {
-  frag.addUniform("u_lineCodeTexture", VariableType.Sampler2D, (prog) => {
-    prog.addProgramUniform("u_lineCodeTexture", (uniform) => {
-      const lct = System.instance.lineCodeTexture;
-      assert(undefined !== lct);
-      if (undefined !== lct)
-        lct.bindSampler(uniform, TextureUnit.LineCode);
-    });
+  frag.addProgramUniform("u_lineCodeTexture", VariableType.Sampler2D, (uniform) => {
+    const lct = System.instance.lineCodeTexture;
+    assert(undefined !== lct);
+    if (undefined !== lct)
+      lct.bindSampler(uniform, TextureUnit.LineCode);
   });
 }
 

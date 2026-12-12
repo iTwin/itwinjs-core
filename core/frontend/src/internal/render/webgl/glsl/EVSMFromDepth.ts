@@ -57,18 +57,14 @@ export function createEVSMProgram(context: WebGL2RenderingContext): ShaderProgra
   vert.set(VertexShaderComponent.ComputePosition, computePosition);
   builder.addInlineComputedVarying("v_texCoord", VariableType.Vec2, computeTexCoord);
 
-  frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as EVSMGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_depthTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EVSMGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.Zero);
   });
 
-  frag.addUniform("u_stepSize", VariableType.Vec2, (prog) => {
-    prog.addGraphicUniform("u_stepSize", (uniform, params) => {
-      const geom = params.geometry as EVSMGeometry;
-      uniform.setUniform2fv(geom.stepSize);
-    });
+  frag.addGraphicUniform("u_stepSize", VariableType.Vec2, (uniform, params) => {
+    const geom = params.geometry as EVSMGeometry;
+    uniform.setUniform2fv(geom.stepSize);
   }, VariablePrecision.High);
 
   addEvsmExponent(frag);

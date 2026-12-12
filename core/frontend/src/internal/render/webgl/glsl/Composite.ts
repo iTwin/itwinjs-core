@@ -16,16 +16,12 @@ import { addWindowToTexCoords, assignFragColor } from "./Fragment";
 import { createViewportQuadBuilder } from "./ViewportQuad";
 
 function addHiliteSettings(frag: FragmentShaderBuilder): void {
-  frag.addUniform("u_hilite_settings", VariableType.Mat3, (prog) => {
-    prog.addProgramUniform("u_hilite_settings", (uniform, params) => {
-      params.target.uniforms.hilite.bindCompositeSettings(uniform);
-    });
+  frag.addProgramUniform("u_hilite_settings", VariableType.Mat3, (uniform, params) => {
+    params.target.uniforms.hilite.bindCompositeSettings(uniform);
   });
 
-  frag.addUniform("u_hilite_width", VariableType.Vec2, (prog) => {
-    prog.addProgramUniform("u_hilite_width", (uniform, params) => {
-      params.target.uniforms.hilite.bindCompositeWidths(uniform);
-    });
+  frag.addProgramUniform("u_hilite_width", VariableType.Vec2, (uniform, params) => {
+    params.target.uniforms.hilite.bindCompositeWidths(uniform);
   });
 }
 
@@ -133,10 +129,8 @@ export function createCompositeProgram(flags: CompositeFlags, context: WebGL2Ren
   frag.addFunction(computeOpaqueColor);
 
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
-  frag.addUniform("u_opaque", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_opaque", (uniform, params) => {
-      Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).opaque, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_opaque", VariableType.Sampler2D, (uniform, params) => {
+    Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).opaque, TextureUnit.Zero);
   });
 
   if (wantHilite) {
@@ -145,10 +139,8 @@ export function createCompositeProgram(flags: CompositeFlags, context: WebGL2Ren
     frag.addFunction(readEdgePixel);
     frag.addFunction(computeNearbyHilites);
 
-    frag.addUniform("u_hilite", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("u_hilite", (uniform, params) => {
-        Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).hilite, TextureUnit.Three);
-      });
+    frag.addGraphicUniform("u_hilite", VariableType.Sampler2D, (uniform, params) => {
+      Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).hilite, TextureUnit.Three);
     });
 
     frag.set(FragmentShaderComponent.ComputeBaseColor, computeHiliteBaseColor);
@@ -158,22 +150,16 @@ export function createCompositeProgram(flags: CompositeFlags, context: WebGL2Ren
   }
 
   if (wantTranslucent) {
-    frag.addUniform("u_accumulation", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("u_accumulation", (uniform, params) => {
-        Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).accum, TextureUnit.One);
-      });
+    frag.addGraphicUniform("u_accumulation", VariableType.Sampler2D, (uniform, params) => {
+      Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).accum, TextureUnit.One);
     });
 
-    frag.addUniform("u_revealage", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("u_revealage", (uniform, params) => {
-        Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).reveal, TextureUnit.Two);
-      });
+    frag.addGraphicUniform("u_revealage", VariableType.Sampler2D, (uniform, params) => {
+      Texture2DHandle.bindSampler(uniform, (params.geometry as CompositeGeometry).reveal, TextureUnit.Two);
     });
 
-    builder.frag.addUniform("u_clipIntersection", VariableType.Vec4, (program) => {
-      program.addGraphicUniform("u_clipIntersection", (uniform, params) => {
-        params.target.uniforms.branch.clipStack.intersectionStyle.bind(uniform);
-      });
+    builder.frag.addGraphicUniform("u_clipIntersection", VariableType.Vec4, (uniform, params) => {
+      params.target.uniforms.branch.clipStack.intersectionStyle.bind(uniform);
     });
 
     frag.addFunction(computeTranslucentColor);
@@ -183,10 +169,8 @@ export function createCompositeProgram(flags: CompositeFlags, context: WebGL2Ren
   }
 
   if (wantOcclusion) {
-    frag.addUniform("u_occlusion", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("u_occlusion", (uniform, params) => {
-        Texture2DHandle.bindSampler(uniform, expectDefined((params.geometry as CompositeGeometry).occlusion), TextureUnit.Four);
-      });
+    frag.addGraphicUniform("u_occlusion", VariableType.Sampler2D, (uniform, params) => {
+      Texture2DHandle.bindSampler(uniform, expectDefined((params.geometry as CompositeGeometry).occlusion), TextureUnit.Four);
     });
 
     if (!wantHilite && !wantTranslucent)

@@ -227,29 +227,21 @@ export function addThematicDisplay(builder: ProgramBuilder, isForPointClouds = f
 
   vert.addFunction("float findFractionalPositionOnLine(vec3 a, vec3 b, vec3 c)", findFractionalPositionOnLine);
 
-  vert.addUniform("u_modelToWorld", VariableType.Mat4, (prog) => {
-    prog.addGraphicUniform("u_modelToWorld", (uniform, params) => {
-      params.target.uniforms.branch.bindModelToWorldTransform(uniform, params.geometry, false);
-    });
+  vert.addGraphicUniform("u_modelToWorld", VariableType.Mat4, (uniform, params) => {
+    params.target.uniforms.branch.bindModelToWorldTransform(uniform, params.geometry, false);
   });
 
-  builder.addUniform("u_thematicRange", VariableType.Vec2, (prog) => {
-    prog.addGraphicUniform("u_thematicRange", (uniform, params) => {
-      params.target.uniforms.thematic.bindRange(uniform);
-    });
+  builder.addGraphicUniform("u_thematicRange", VariableType.Vec2, (uniform, params) => {
+    params.target.uniforms.thematic.bindRange(uniform);
   });
 
-  builder.addUniform("u_thematicAxis", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_thematicAxis", (uniform, params) => {
-      params.target.uniforms.thematic.bindAxis(uniform);
-    });
+  builder.addGraphicUniform("u_thematicAxis", VariableType.Vec3, (uniform, params) => {
+    params.target.uniforms.thematic.bindAxis(uniform);
   });
 
   if (!isForPointClouds) {
-    builder.addUniform("u_thematicSunDirection", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_thematicSunDirection", (uniform, params) => {
-        params.target.uniforms.thematic.bindSunDirection(uniform);
-      });
+    builder.addGraphicUniform("u_thematicSunDirection", VariableType.Vec3, (uniform, params) => {
+      params.target.uniforms.thematic.bindSunDirection(uniform);
     });
   }
 
@@ -258,71 +250,55 @@ export function addThematicDisplay(builder: ProgramBuilder, isForPointClouds = f
   addThematicDisplayModeConstants(builder.frag);
   addThematicDisplayModeConstants(builder.vert);
 
-  builder.addUniform("u_thematicDisplayMode", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_thematicDisplayMode", (uniform, params) => {
-      params.target.uniforms.thematic.bindDisplayMode(uniform);
-    });
+  builder.addGraphicUniform("u_thematicDisplayMode", VariableType.Float, (uniform, params) => {
+    params.target.uniforms.thematic.bindDisplayMode(uniform);
   });
 
-  frag.addUniform("u_marginColor", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_marginColor", (uniform, params) => {
-      params.target.uniforms.thematic.bindMarginColor(uniform);
-    });
+  frag.addGraphicUniform("u_marginColor", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.thematic.bindMarginColor(uniform);
   });
 
   // gradientMode, distanceCutoff, stepCount
-  builder.addUniform("u_thematicSettings", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_thematicSettings", (uniform, params) => {
-      params.target.uniforms.thematic.bindFragSettings(uniform);
-    });
+  builder.addGraphicUniform("u_thematicSettings", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.thematic.bindFragSettings(uniform);
   });
 
   if (isForPointClouds || isForTerrainMesh) {
-    builder.frag.addUniform("u_thematicColorMix", VariableType.Float, (prog) => {
-      prog.addGraphicUniform("u_thematicColorMix", (uniform, params) => {
-        uniform.setUniform1f(params.target.uniforms.thematic.thematicDisplay?.gradientSettings.colorMix || 0.0);
-      });
+    builder.frag.addGraphicUniform("u_thematicColorMix", VariableType.Float, (uniform, params) => {
+      uniform.setUniform1f(params.target.uniforms.thematic.thematicDisplay?.gradientSettings.colorMix || 0.0);
     });
   } else {
-    builder.frag.addUniform("u_thematicColorMix", VariableType.Float, (prog) => {
-      prog.addGraphicUniform("u_thematicColorMix", (uniform, _params) => {
-        uniform.setUniform1f(0.0);
-      });
+    builder.frag.addGraphicUniform("u_thematicColorMix", VariableType.Float, (uniform, _params) => {
+      uniform.setUniform1f(0.0);
     });
   }
 
-  frag.addUniform("u_numSensors", VariableType.Int, (prog) => {
-    prog.addGraphicUniform("u_numSensors", (uniform, params) => {
-      if (params.target.wantThematicSensors) {
-        if (params.target.uniforms.thematic.wantGlobalSensorTexture)
-          params.target.uniforms.thematic.bindNumSensors(uniform);
-        else // we are batching separate sensor textures per-tile; use the number of sensors from the batch
-          params.target.uniforms.batch.bindNumThematicSensors(uniform);
-      } else {
-        uniform.setUniform1i(0);
-      }
-    });
+  frag.addGraphicUniform("u_numSensors", VariableType.Int, (uniform, params) => {
+    if (params.target.wantThematicSensors) {
+      if (params.target.uniforms.thematic.wantGlobalSensorTexture)
+        params.target.uniforms.thematic.bindNumSensors(uniform);
+      else // we are batching separate sensor textures per-tile; use the number of sensors from the batch
+        params.target.uniforms.batch.bindNumThematicSensors(uniform);
+    } else {
+      uniform.setUniform1i(0);
+    }
   });
 
-  frag.addUniform("s_sensorSampler", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("s_sensorSampler", (uniform, params) => {
-      if (params.target.wantThematicSensors) {
-        if (params.target.uniforms.thematic.wantGlobalSensorTexture) {
-          params.target.uniforms.thematic.bindSensors(uniform);
-        } else { // we are batching separate sensor textures per-tile; bind the batch's sensor texture
-          params.target.uniforms.batch.bindThematicSensors(uniform);
-        }
-      } else {
-        System.instance.ensureSamplerBound(uniform, TextureUnit.ThematicSensors);
+  frag.addGraphicUniform("s_sensorSampler", VariableType.Sampler2D, (uniform, params) => {
+    if (params.target.wantThematicSensors) {
+      if (params.target.uniforms.thematic.wantGlobalSensorTexture) {
+        params.target.uniforms.thematic.bindSensors(uniform);
+      } else { // we are batching separate sensor textures per-tile; bind the batch's sensor texture
+        params.target.uniforms.batch.bindThematicSensors(uniform);
       }
-    });
+    } else {
+      System.instance.ensureSamplerBound(uniform, TextureUnit.ThematicSensors);
+    }
   });
 
   if (!isForPointClouds) { // allows us to know when to discard between isolines to make them pickable
-    builder.frag.addUniform("u_discardBetweenIsolines", VariableType.Boolean, (prog) => {
-      prog.addProgramUniform("u_discardBetweenIsolines", (uniform, params) => {
-        uniform.setUniform1i(params.target.isReadPixelsInProgress ? 1 : 0);
-      });
+    builder.frag.addProgramUniform("u_discardBetweenIsolines", VariableType.Boolean, (uniform, params) => {
+      uniform.setUniform1i(params.target.isReadPixelsInProgress ? 1 : 0);
     });
   }
 

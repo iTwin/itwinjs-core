@@ -43,11 +43,9 @@ export function createScreenSpaceEffectProgramBuilder(params: ScreenSpaceEffectB
     builder.frag.addFunction("vec4 sampleSourcePixel()", params.source.sampleSourcePixel);
 
   builder.frag.addFunction(params.source.fragment);
-  builder.addUniform("u_diffuse", VariableType.Sampler2D, (prog) => {
-    prog.addProgramUniform("u_diffuse", (uniform, progParams) => {
-      const texture = progParams.target.compositor.screenSpaceEffectFbo.getColor(0);
-      texture.bindSampler(uniform, TextureUnit.Zero);
-    });
+  builder.addProgramUniform("u_diffuse", VariableType.Sampler2D, (uniform, progParams) => {
+    const texture = progParams.target.compositor.screenSpaceEffectFbo.getColor(0);
+    texture.bindSampler(uniform, TextureUnit.Zero);
   });
 
   builder.frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
@@ -56,10 +54,8 @@ export function createScreenSpaceEffectProgramBuilder(params: ScreenSpaceEffectB
     builder.frag.set(FragmentShaderComponent.ComputeBaseColor, computeBaseColor);
   } else {
     builder.frag.set(FragmentShaderComponent.ComputeBaseColor, computeBaseColorWithShift);
-    builder.frag.addUniform("u_readingPixels", VariableType.Boolean, (prog) => {
-      prog.addProgramUniform("u_readingPixels", (uniform, progParams) => {
-        uniform.setUniform1i(progParams.target.isReadPixelsInProgress ? 1 : 0);
-      });
+    builder.frag.addProgramUniform("u_readingPixels", VariableType.Boolean, (uniform, progParams) => {
+      uniform.setUniform1i(progParams.target.isReadPixelsInProgress ? 1 : 0);
     });
   }
 

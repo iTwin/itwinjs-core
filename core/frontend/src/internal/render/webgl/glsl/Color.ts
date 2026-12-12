@@ -49,14 +49,12 @@ const computeBaseColor = "return v_color;";
 
 /** @internal */
 export function addColor(builder: ProgramBuilder) {
-  builder.vert.addUniform("u_color", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_color", (uniform, params) => {
-      const lutGeom = expectDefined(params.geometry.asLUT);
-      const color = lutGeom.getColor(params.target);
-      if (color.isUniform) {
-        color.uniform.bind(uniform);
-      }
-    });
+  builder.vert.addGraphicUniform("u_color", VariableType.Vec4, (uniform, params) => {
+    const lutGeom = expectDefined(params.geometry.asLUT);
+    const color = lutGeom.getColor(params.target);
+    if (color.isUniform) {
+      color.uniform.bind(uniform);
+    }
   });
   addVaryingColor(builder, getComputeColor(builder.vert));
 }

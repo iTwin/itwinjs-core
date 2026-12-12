@@ -67,16 +67,14 @@ export function createVolClassColorUsingStencilProgram(context: WebGL2RenderingC
   const frag = builder.frag;
   frag.set(FragmentShaderComponent.ComputeBaseColor, computehiliteColor);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
-  frag.addUniform("u_hilite_color", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_hilite_color", (uniform, params) => {
-      const useLighting = params.geometry.getFlashMode(params);
-      if (useLighting) {
-        const hiliteColor = params.target.uniforms.hilite.hiliteColor;
-        scratchColor.set(hiliteColor.red, hiliteColor.green, hiliteColor.blue, 1.0);
-      } else
-        scratchColor.set(1.0, 1.0, 1.0, 0.0);
-      scratchColor.bind(uniform);
-    });
+  frag.addGraphicUniform("u_hilite_color", VariableType.Vec4, (uniform, params) => {
+    const useLighting = params.geometry.getFlashMode(params);
+    if (useLighting) {
+      const hiliteColor = params.target.uniforms.hilite.hiliteColor;
+      scratchColor.set(hiliteColor.red, hiliteColor.green, hiliteColor.blue, 1.0);
+    } else
+      scratchColor.set(1.0, 1.0, 1.0, 0.0);
+    scratchColor.bind(uniform);
   });
 
   builder.vert.headerComment = "//!V! VolClassColorUsingStencil";
@@ -95,18 +93,14 @@ export function createVolClassCopyZProgram(context: WebGL2RenderingContext): Sha
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeSetBlendColor);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_blend_color", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_blend_color", (uniform, _params) => {
-      scratchColor.set(0.0, 0.0, 0.0, 0.0);
-      scratchColor.bind(uniform);
-    });
+  frag.addGraphicUniform("u_blend_color", VariableType.Vec4, (uniform, _params) => {
+    scratchColor.set(0.0, 0.0, 0.0, 0.0);
+    scratchColor.bind(uniform);
   });
 
-  frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as SingleTexturedViewportQuadGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_depthTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as SingleTexturedViewportQuadGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
   });
 
   frag.set(FragmentShaderComponent.FinalizeDepth, depthFromTexture);
@@ -129,39 +123,33 @@ export function createVolClassSetBlendProgram(context: WebGL2RenderingContext): 
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeSetBlendColor);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_boundaryType", VariableType.Int, (prog) => {
-    prog.addGraphicUniform("u_boundaryType", (uniform, params) => {
-      const geom = params.geometry as VolumeClassifierGeometry;
-      uniform.setUniform1i(geom.boundaryType);
-    });
+  frag.addGraphicUniform("u_boundaryType", VariableType.Int, (uniform, params) => {
+    const geom = params.geometry as VolumeClassifierGeometry;
+    uniform.setUniform1i(geom.boundaryType);
   });
 
-  frag.addUniform("u_blend_color", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_blend_color", (uniform, params) => {
-      const geom = params.geometry as VolumeClassifierGeometry;
-      const hiliteColor = params.target.uniforms.hilite.hiliteColor;
-      const hiliteAlpha = params.target.uniforms.hilite.hiliteSettings.visibleRatio;
-      switch (geom.boundaryType) {
-        case BoundaryType.Outside:
-          setScratchColor(expectDefined(params.target.activeVolumeClassifierProps).flags.outside, hiliteColor, hiliteAlpha);
-          break;
-        case BoundaryType.Inside:
-          setScratchColor(expectDefined(params.target.activeVolumeClassifierProps).flags.inside, hiliteColor, hiliteAlpha);
-          break;
-        case BoundaryType.Selected:
-          // setScratchColor(params.target.activeVolumeClassifierProps!.flags.selected, hiliteColor, hiliteAlpha);
-          setScratchColor(SpatialClassifierInsideDisplay.Hilite, hiliteColor, hiliteAlpha); // option for how to display selected classifiers has been removed, always just hilite
-          break;
-      }
-      scratchColor.bind(uniform);
-    });
+  frag.addGraphicUniform("u_blend_color", VariableType.Vec4, (uniform, params) => {
+    const geom = params.geometry as VolumeClassifierGeometry;
+    const hiliteColor = params.target.uniforms.hilite.hiliteColor;
+    const hiliteAlpha = params.target.uniforms.hilite.hiliteSettings.visibleRatio;
+    switch (geom.boundaryType) {
+      case BoundaryType.Outside:
+        setScratchColor(expectDefined(params.target.activeVolumeClassifierProps).flags.outside, hiliteColor, hiliteAlpha);
+        break;
+      case BoundaryType.Inside:
+        setScratchColor(expectDefined(params.target.activeVolumeClassifierProps).flags.inside, hiliteColor, hiliteAlpha);
+        break;
+      case BoundaryType.Selected:
+        // setScratchColor(params.target.activeVolumeClassifierProps!.flags.selected, hiliteColor, hiliteAlpha);
+        setScratchColor(SpatialClassifierInsideDisplay.Hilite, hiliteColor, hiliteAlpha); // option for how to display selected classifiers has been removed, always just hilite
+        break;
+    }
+    scratchColor.bind(uniform);
   });
 
-  frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as VolumeClassifierGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_depthTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as VolumeClassifierGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
   });
 
   builder.vert.headerComment = "//!V! VolClassSetBlend";
@@ -180,11 +168,9 @@ export function createVolClassBlendProgram(context: WebGL2RenderingContext): Sha
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeBlendTextureColor);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_blendTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_blendTexture", (uniform, params) => {
-      const geom = params.geometry as SingleTexturedViewportQuadGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_blendTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as SingleTexturedViewportQuadGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
   });
 
   builder.vert.headerComment = "//!V! VolClassBlend";

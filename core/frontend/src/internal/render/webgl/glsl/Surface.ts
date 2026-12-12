@@ -203,32 +203,26 @@ function addMaterial(builder: ProgramBuilder, instanced: boolean): void {
 
   // Uniform material
   vert.addFunction(decodeMaterialColor);
-  vert.addUniform("u_materialColor", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_materialColor", (uniform, params) => {
-      const info = wantMaterials(params.target.currentViewFlags) ? params.geometry.materialInfo : undefined;
-      const mat = undefined !== info && !info.isAtlas ? info : Material.default;
-      uniform.setUniform4fv(mat.rgba);
-    });
+  vert.addGraphicUniform("u_materialColor", VariableType.Vec4, (uniform, params) => {
+    const info = wantMaterials(params.target.currentViewFlags) ? params.geometry.materialInfo : undefined;
+    const mat = undefined !== info && !info.isAtlas ? info : Material.default;
+    uniform.setUniform4fv(mat.rgba);
   });
 
-  vert.addUniform("u_materialParams", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_materialParams", (uniform, params) => {
-      const info = wantMaterials(params.target.currentViewFlags) ? params.geometry.materialInfo : undefined;
-      const mat = undefined !== info && !info.isAtlas ? info : Material.default;
-      uniform.setUniform4fv(mat.fragUniforms);
-    });
+  vert.addGraphicUniform("u_materialParams", VariableType.Vec4, (uniform, params) => {
+    const info = wantMaterials(params.target.currentViewFlags) ? params.geometry.materialInfo : undefined;
+    const mat = undefined !== info && !info.isAtlas ? info : Material.default;
+    uniform.setUniform4fv(mat.fragUniforms);
   });
 
   if (!instanced) {
     // Material atlas
     vert.addFunction(unpackFloat);
     vert.addFunction(readMaterialAtlas);
-    vert.addUniform("u_numColors", VariableType.Float, (prog) => {
-      prog.addGraphicUniform("u_numColors", (uniform, params) => {
-        const info = params.geometry.materialInfo;
-        const numColors = undefined !== info && info.isAtlas ? info.vertexTableOffset : 0;
-        uniform.setUniform1f(numColors);
-      });
+    vert.addGraphicUniform("u_numColors", VariableType.Float, (uniform, params) => {
+      const info = params.geometry.materialInfo;
+      const numColors = undefined !== info && info.isAtlas ? info.vertexTableOffset : 0;
+      uniform.setUniform1f(numColors);
     });
   }
   vert.addGlobal("g_materialParams", VariableType.Vec4);
@@ -538,19 +532,17 @@ function addNormal(builder: ProgramBuilder, animated: IsAnimated) {
 
   finalizeNormal += finalizeNormalNormalMap;
   builder.frag.addFunction(constantLodTextureLookup);
-  builder.frag.addUniform("u_normalMapScale", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_normalMapScale", (uniform, params) => {
-      if (undefined !== params.geometry.materialInfo && !params.geometry.materialInfo.isAtlas) {
-        const normalMapParams = params.geometry.materialInfo.textureMapping?.normalMapParams;
-        if (undefined !== normalMapParams) {
-          let normalMapScale = 1.0;
-          normalMapScale = normalMapParams.scale ?? 1.0;
-          if (normalMapParams.greenUp)
-            normalMapScale = -normalMapScale;
-          uniform.setUniform1f(normalMapScale);
-        }
+  builder.frag.addGraphicUniform("u_normalMapScale", VariableType.Float, (uniform, params) => {
+    if (undefined !== params.geometry.materialInfo && !params.geometry.materialInfo.isAtlas) {
+      const normalMapParams = params.geometry.materialInfo.textureMapping?.normalMapParams;
+      if (undefined !== normalMapParams) {
+        let normalMapScale = 1.0;
+        normalMapScale = normalMapParams.scale ?? 1.0;
+        if (normalMapParams.greenUp)
+          normalMapScale = -normalMapScale;
+        uniform.setUniform1f(normalMapScale);
       }
-    });
+    }
   });
 
   finalizeNormal += finalizeNormalPostlude;
@@ -580,54 +572,46 @@ export function addTexture(builder: ProgramBuilder, animated: IsAnimated, isThem
     addChooseVec2WithBitFlagsFunction(builder.vert);
     const quantized = "quantized" === builder.vert.positionType;
     builder.addFunctionComputedVarying("v_texCoord", VariableType.Vec2, "computeTexCoord", animated ? getComputeAnimatedTexCoord(quantized) : getComputeTexCoord(quantized));
-    builder.vert.addUniform("u_qTexCoordParams", VariableType.Vec4, (prog) => {
-      prog.addGraphicUniform("u_qTexCoordParams", (uniform, params) => {
-        const surfGeom = params.geometry.asSurface;
-        if (surfGeom?.useTexture(params.programParams) || (surfGeom?.useNormalMap(params.programParams) && !isPointCloud)) {
-          const uvQParams = surfGeom.lut.uvQParams;
-          if (undefined !== uvQParams) {
-            uniform.setUniform4fv(uvQParams);
-          }
+    builder.vert.addGraphicUniform("u_qTexCoordParams", VariableType.Vec4, (uniform, params) => {
+      const surfGeom = params.geometry.asSurface;
+      if (surfGeom?.useTexture(params.programParams) || (surfGeom?.useNormalMap(params.programParams) && !isPointCloud)) {
+        const uvQParams = surfGeom.lut.uvQParams;
+        if (undefined !== uvQParams) {
+          uniform.setUniform4fv(uvQParams);
         }
-      });
+      }
     });
   }
 
-  builder.frag.addUniform("s_texture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("s_texture", (uniform, params) => {
-      const surfGeom = params.geometry.asSurface;
-      if (params.geometry.supportsThematicDisplay && params.target.wantThematicDisplay) { // NB: if thematic display is enabled, bind the thematic texture and ignore any applied surface textures
-        params.target.uniforms.thematic.bindTexture(uniform, TextureUnit.SurfaceTexture);
-      } else if (surfGeom?.useTexture(params.programParams)) {
-        const texture = (params.geometry.hasAnimation && params.target.analysisTexture) ? (params.target.analysisTexture as Texture) : surfGeom.texture;
-        assert(undefined !== texture);
-        texture.texture.bindSampler(uniform, TextureUnit.SurfaceTexture);
-      } else {
-        System.instance.ensureSamplerBound(uniform, TextureUnit.SurfaceTexture);
-      }
-    });
+  builder.frag.addGraphicUniform("s_texture", VariableType.Sampler2D, (uniform, params) => {
+    const surfGeom = params.geometry.asSurface;
+    if (params.geometry.supportsThematicDisplay && params.target.wantThematicDisplay) { // NB: if thematic display is enabled, bind the thematic texture and ignore any applied surface textures
+      params.target.uniforms.thematic.bindTexture(uniform, TextureUnit.SurfaceTexture);
+    } else if (surfGeom?.useTexture(params.programParams)) {
+      const texture = (params.geometry.hasAnimation && params.target.analysisTexture) ? (params.target.analysisTexture as Texture) : surfGeom.texture;
+      assert(undefined !== texture);
+      texture.texture.bindSampler(uniform, TextureUnit.SurfaceTexture);
+    } else {
+      System.instance.ensureSamplerBound(uniform, TextureUnit.SurfaceTexture);
+    }
   });
 
   if (!isHilite && !isPointCloud) {
-    builder.frag.addUniform("s_normalMap", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("s_normalMap", (uniform, params) => {
-        const surfGeom = params.geometry.asSurface;
-        if (surfGeom?.useNormalMap(params.programParams)) {
-          const normalMap = surfGeom.normalMap;
-          assert(undefined !== normalMap);
-          normalMap.texture.bindSampler(uniform, TextureUnit.NormalMap);
-        } else {
-          System.instance.ensureSamplerBound(uniform, TextureUnit.NormalMap);
-        }
-      });
+    builder.frag.addGraphicUniform("s_normalMap", VariableType.Sampler2D, (uniform, params) => {
+      const surfGeom = params.geometry.asSurface;
+      if (surfGeom?.useNormalMap(params.programParams)) {
+        const normalMap = surfGeom.normalMap;
+        assert(undefined !== normalMap);
+        normalMap.texture.bindSampler(uniform, TextureUnit.NormalMap);
+      } else {
+        System.instance.ensureSamplerBound(uniform, TextureUnit.NormalMap);
+      }
     });
   }
 
   if (isMaplayer) {
-    builder.frag.addUniform("u_texturesPresent", VariableType.Boolean, (program) => {
-      program.addGraphicUniform("u_texturesPresent", (uniform, params) => {
-        uniform.setUniform1i(params.geometry.asSurface?.hasTextures ? 1 : 0);
-      });
+    builder.frag.addGraphicUniform("u_texturesPresent", VariableType.Boolean, (uniform, params) => {
+      uniform.setUniform1i(params.geometry.asSurface?.hasTextures ? 1 : 0);
     });
 
     const textureUnits = [
@@ -706,16 +690,14 @@ const discardByAlphaCutoff = `
 
 function addTransparencyDiscard(frag: FragmentShaderBuilder): void {
   addRenderPass(frag);
-  frag.addUniform("u_alphaCutoff", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_alphaCutoff", (uniform, params) => {
-      // This cutoff is used to discard pixels based on the alpha value sampled from the surface texture.
-      // During readPixels, or when transparency is disabled, only discard 100% opaque pixels.
-      // Otherwise, if the geometry draws in both opaque and translucent passes, use DisplayParams.minTransparency to filter pixels into appropriate pass to produce appropriate blending.
-      // Negative cutoff applies only during opaque pass; positive cutoff applies during opaque and translucent passes.
-      const pass = params.geometry.getPass(params.target);
-      const cutoff = (!Pass.rendersOpaqueAndTranslucent(pass) || params.target.isReadPixelsInProgress || !params.target.currentViewFlags.transparency) ? -1 / 255 : 241 / 255;
-      uniform.setUniform1f(cutoff);
-    });
+  frag.addGraphicUniform("u_alphaCutoff", VariableType.Float, (uniform, params) => {
+    // This cutoff is used to discard pixels based on the alpha value sampled from the surface texture.
+    // During readPixels, or when transparency is disabled, only discard 100% opaque pixels.
+    // Otherwise, if the geometry draws in both opaque and translucent passes, use DisplayParams.minTransparency to filter pixels into appropriate pass to produce appropriate blending.
+    // Negative cutoff applies only during opaque pass; positive cutoff applies during opaque and translucent passes.
+    const pass = params.geometry.getPass(params.target);
+    const cutoff = (!Pass.rendersOpaqueAndTranslucent(pass) || params.target.isReadPixelsInProgress || !params.target.currentViewFlags.transparency) ? -1 / 255 : 241 / 255;
+    uniform.setUniform1f(cutoff);
   });
 
   frag.set(FragmentShaderComponent.DiscardByAlpha, discardByAlphaCutoff);
@@ -736,11 +718,9 @@ export function createSurfaceBuilder(flags: TechniqueFlags): ProgramBuilder {
   if (flags.isThematic) {
     addThematicDisplay(builder);
   } else {
-    builder.vert.addUniform("u_modelToWorld", VariableType.Mat4, (prog) => {
-      prog.addGraphicUniform("u_modelToWorld", (uniform, params) => {
-        if (undefined !== params.geometry.asSurface?.mesh.constantLodVParams)
-          params.target.uniforms.branch.bindModelToWorldTransform(uniform, params.geometry, false);
-      });
+    builder.vert.addGraphicUniform("u_modelToWorld", VariableType.Mat4, (uniform, params) => {
+      if (undefined !== params.geometry.asSurface?.mesh.constantLodVParams)
+        params.target.uniforms.branch.bindModelToWorldTransform(uniform, params.geometry, false);
     });
   }
 
@@ -751,19 +731,15 @@ export function createSurfaceBuilder(flags: TechniqueFlags): ProgramBuilder {
 
   // In HiddenLine mode, we must compute the base color (plus feature overrides etc) in order to get the alpha, then replace with background color (preserving alpha for the transparency threshold test).
   builder.frag.set(FragmentShaderComponent.FinalizeBaseColor, applyBackgroundColor);
-  builder.frag.addUniform("u_bgColor", VariableType.Vec3, (prog) => {
-    prog.addProgramUniform("u_bgColor", (uniform, params) => {
-      params.target.uniforms.style.bindBackgroundRgb(uniform);
-    });
+  builder.frag.addProgramUniform("u_bgColor", VariableType.Vec3, (uniform, params) => {
+    params.target.uniforms.style.bindBackgroundRgb(uniform);
   });
 
   addTexture(builder, flags.isAnimated, flags.isThematic, false, false, true);
 
-  builder.frag.addUniform("u_applyGlyphTex", VariableType.Boolean, (prog) => {
-    prog.addGraphicUniform("u_applyGlyphTex", (uniform, params) => {
-      const surfGeom = params.geometry.asSurface;
-      uniform.setUniform1i(surfGeom?.useTexture(params.programParams) && surfGeom.isGlyph ? 1 : 0);
-    });
+  builder.frag.addGraphicUniform("u_applyGlyphTex", VariableType.Boolean, (uniform, params) => {
+    const surfGeom = params.geometry.asSurface;
+    uniform.setUniform1i(surfGeom?.useTexture(params.programParams) && surfGeom.isGlyph ? 1 : 0);
   });
 
   // Fragment and Vertex
@@ -797,22 +773,18 @@ export function createSurfaceBuilder(flags: TechniqueFlags): ProgramBuilder {
 
   builder.addVarying("v_uvCustom", VariableType.Vec3);
 
-  builder.vert.addUniform("u_constantLodVParams", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_constantLodVParams", (uniform, params) => {
-      const vParams = params.geometry.asSurface?.mesh.constantLodVParams;
-      if (undefined !== vParams) {
-        vParams[2] = params.target.planFrustum.points[Npc.LeftTopRear].distance(params.target.planFrustum.points[Npc.RightTopRear]);
-        uniform.setUniform3fv(vParams);
-      }
-    });
+  builder.vert.addGraphicUniform("u_constantLodVParams", VariableType.Vec3, (uniform, params) => {
+    const vParams = params.geometry.asSurface?.mesh.constantLodVParams;
+    if (undefined !== vParams) {
+      vParams[2] = params.target.planFrustum.points[Npc.LeftTopRear].distance(params.target.planFrustum.points[Npc.RightTopRear]);
+      uniform.setUniform3fv(vParams);
+    }
   });
 
-  builder.frag.addUniform("u_constantLodFParams", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_constantLodFParams", (uniform, params) => {
-      const fParams = params.geometry.asSurface?.mesh.constantLodFParams;
-      if (undefined !== fParams)
-        uniform.setUniform3fv(fParams);
-    });
+  builder.frag.addGraphicUniform("u_constantLodFParams", VariableType.Vec3, (uniform, params) => {
+    const fParams = params.geometry.asSurface?.mesh.constantLodFParams;
+    if (undefined !== fParams)
+      uniform.setUniform3fv(fParams);
   });
   builder.frag.addFunction(constantLodTextureLookup);
   builder.frag.addFunction(sampleSurfaceTexture);
@@ -843,10 +815,8 @@ export function addClassificationTranslucencyDiscard(builder: ProgramBuilder) {
   addRenderPass(builder.frag);
 
   // Do not discard transparent classified geometry if we're trying to do a pick...
-  builder.frag.addUniform("u_no_classifier_discard", VariableType.Boolean, (prog) => {
-    prog.addProgramUniform("u_no_classifier_discard", (uniform, params) => {
-      uniform.setUniform1i(params.target.isReadPixelsInProgress ? 1 : 0);
-    });
+  builder.frag.addProgramUniform("u_no_classifier_discard", VariableType.Boolean, (uniform, params) => {
+    uniform.setUniform1i(params.target.isReadPixelsInProgress ? 1 : 0);
   });
 
   builder.frag.set(FragmentShaderComponent.DiscardByAlpha, discardClassifiedByAlpha);

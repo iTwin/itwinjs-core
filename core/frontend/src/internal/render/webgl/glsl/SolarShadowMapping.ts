@@ -82,10 +82,8 @@ const applySolarShadowMapTerrain = `
 
 /** @internal */
 export function addEvsmExponent(frag: FragmentShaderBuilder): void {
-  frag.addUniform("u_evsmExponent", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_evsmExponent", (uniform) => {
-      uniform.setUniform1f((RenderType.TextureFloat === System.instance.maxRenderType) ? evsm32Exp : evsm16Exp);
-    });
+  frag.addGraphicUniform("u_evsmExponent", VariableType.Float, (uniform) => {
+    uniform.setUniform1f((RenderType.TextureFloat === System.instance.maxRenderType) ? evsm32Exp : evsm16Exp);
   });
 }
 
@@ -94,32 +92,24 @@ export function addSolarShadowMap(builder: ProgramBuilder, toTerrain = false) {
   const frag = builder.frag;
   const vert = builder.vert;
 
-  frag.addUniform("s_shadowSampler", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("s_shadowSampler", (uniform, params) => {
-      const shadowMap = params.target.solarShadowMap;
-      assert(undefined !== shadowMap.shadowMapTexture);
-      shadowMap.shadowMapTexture.texture.bindSampler(uniform, TextureUnit.ShadowMap);
-    });
+  frag.addGraphicUniform("s_shadowSampler", VariableType.Sampler2D, (uniform, params) => {
+    const shadowMap = params.target.solarShadowMap;
+    assert(undefined !== shadowMap.shadowMapTexture);
+    shadowMap.shadowMapTexture.texture.bindSampler(uniform, TextureUnit.ShadowMap);
   });
 
-  frag.addUniform("u_shadowParams", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_shadowParams", (uniform, params) => {
-      params.target.uniforms.shadow.bindColorAndBias(uniform);
-    });
+  frag.addGraphicUniform("u_shadowParams", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.shadow.bindColorAndBias(uniform);
   });
 
   if (!toTerrain) {
-    frag.addUniform("u_sunDir", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_sunDir", (uniform, params) => {
-        params.target.uniforms.bindSunDirection(uniform);
-      });
+    frag.addGraphicUniform("u_sunDir", VariableType.Vec3, (uniform, params) => {
+      params.target.uniforms.bindSunDirection(uniform);
     });
   }
 
-  vert.addUniform("u_shadowProj", VariableType.Mat4, (prog) => {
-    prog.addGraphicUniform("u_shadowProj", (uniform, params) => {
-      params.target.uniforms.shadow.bindProjectionMatrix(uniform);
-    });
+  vert.addGraphicUniform("u_shadowProj", VariableType.Mat4, (uniform, params) => {
+    params.target.uniforms.shadow.bindProjectionMatrix(uniform);
   });
 
   addEvsmExponent(frag);

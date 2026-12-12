@@ -27,10 +27,8 @@ const applySurfaceMonochromeColor = `
 `;
 
 function addMonoRgb(frag: FragmentShaderBuilder): void {
-  frag.addUniform("u_monoRgb", VariableType.Vec3, (prog) => {
-    prog.addProgramUniform("u_monoRgb", (uniform, params) => {
-      params.target.uniforms.style.bindMonochromeRgb(uniform);
-    });
+  frag.addProgramUniform("u_monoRgb", VariableType.Vec3, (uniform, params) => {
+    params.target.uniforms.style.bindMonochromeRgb(uniform);
   });
 }
 
@@ -43,10 +41,8 @@ export function addUnlitMonochrome(frag: FragmentShaderBuilder): void {
 /** @internal */
 export function addSurfaceMonochrome(frag: FragmentShaderBuilder): void {
   addMonoRgb(frag);
-  frag.addUniform("u_mixMonoColor", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_mixMonoColor", (uniform, params) => {
-      uniform.setUniform1f(MonochromeMode.Scaled === params.target.plan.monochromeMode && params.geometry.wantMixMonochromeColor(params.target) ? 1.0 : 0.0);
-    });
+  frag.addGraphicUniform("u_mixMonoColor", VariableType.Float, (uniform, params) => {
+    uniform.setUniform1f(MonochromeMode.Scaled === params.target.plan.monochromeMode && params.geometry.wantMixMonochromeColor(params.target) ? 1.0 : 0.0);
   });
 
   frag.set(FragmentShaderComponent.ApplyMonochrome, applySurfaceMonochromeColor);

@@ -227,10 +227,8 @@ export function createAmbientOcclusionProgram(context: WebGL2RenderingContext): 
   addRenderOrderConstants(frag);
 
   if (shouldUseDB)
-    frag.addUniform("u_logZ", VariableType.Vec2, (prog) => {
-      prog.addProgramUniform("u_logZ", (uniform, params) => {
-        uniform.setUniform2fv(params.target.uniforms.frustum.logZ);
-      });
+    frag.addProgramUniform("u_logZ", VariableType.Vec2, (uniform, params) => {
+      uniform.setUniform2fv(params.target.uniforms.frustum.logZ);
     });
 
   frag.set(FragmentShaderComponent.ComputeBaseColor, shouldUseDB ?
@@ -238,60 +236,46 @@ export function createAmbientOcclusionProgram(context: WebGL2RenderingContext): 
     computeAmbientOcclusionPrefixPB + computeAmbientOcclusion);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_pickDepthAndOrder", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_pickDepthAndOrder", (uniform, params) => {
-      const geom = params.geometry as AmbientOcclusionGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.depthAndOrder, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_pickDepthAndOrder", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as AmbientOcclusionGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.depthAndOrder, TextureUnit.Zero);
   });
 
   if (shouldUseDB)
-    frag.addUniform("u_depthBuffer", VariableType.Sampler2D, (prog) => {
-      prog.addGraphicUniform("u_depthBuffer", (uniform, params) => {
-        const geom = params.geometry as AmbientOcclusionGeometry;
-        Texture2DHandle.bindSampler(uniform, geom.depth, TextureUnit.Two);
-      });
+    frag.addGraphicUniform("u_depthBuffer", VariableType.Sampler2D, (uniform, params) => {
+      const geom = params.geometry as AmbientOcclusionGeometry;
+      Texture2DHandle.bindSampler(uniform, geom.depth, TextureUnit.Two);
     });
 
-  frag.addUniform("u_noise", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_noise", (uniform, params) => {
-      const geom = params.geometry as AmbientOcclusionGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.noise, TextureUnit.One);
-    });
+  frag.addGraphicUniform("u_noise", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as AmbientOcclusionGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.noise, TextureUnit.One);
   });
 
   addFrustum(builder);
   addViewport(frag);
 
-  frag.addUniform("u_invProj", VariableType.Mat4, (prog) => {
-    prog.addProgramUniform("u_invProj", (uniform, params) => {
-      const invProj = params.projectionMatrix.clone();
-      invProj.invert();
-      uniform.setMatrix4(invProj);
-    });
+  frag.addProgramUniform("u_invProj", VariableType.Mat4, (uniform, params) => {
+    const invProj = params.projectionMatrix.clone();
+    invProj.invert();
+    uniform.setMatrix4(invProj);
   });
 
-  frag.addUniform("u_frustumPlanes", VariableType.Vec4, (prog) => {
-    prog.addProgramUniform("u_frustumPlanes", (uniform, params) => {
-      uniform.setUniform4fv(params.target.uniforms.frustum.planes);
-    });
+  frag.addProgramUniform("u_frustumPlanes", VariableType.Vec4, (uniform, params) => {
+    uniform.setUniform4fv(params.target.uniforms.frustum.planes);
   });
 
-  frag.addUniform("u_hbaoSettings", VariableType.Vec4, (prog) => {
-    prog.addProgramUniform("u_hbaoSettings", (uniform, params) => {
-      const hbaoSettings = new Float32Array([
-        params.target.ambientOcclusionSettings.bias,
-        params.target.ambientOcclusionSettings.zLengthCap,
-        params.target.ambientOcclusionSettings.intensity,
-        params.target.ambientOcclusionSettings.texelStepSize]);
-      uniform.setUniform4fv(hbaoSettings);
-    });
+  frag.addProgramUniform("u_hbaoSettings", VariableType.Vec4, (uniform, params) => {
+    const hbaoSettings = new Float32Array([
+      params.target.ambientOcclusionSettings.bias,
+      params.target.ambientOcclusionSettings.zLengthCap,
+      params.target.ambientOcclusionSettings.intensity,
+      params.target.ambientOcclusionSettings.texelStepSize]);
+    uniform.setUniform4fv(hbaoSettings);
   }, VariablePrecision.High);
 
-  frag.addUniform("u_maxDistance", VariableType.Float, (prog) => {
-    prog.addProgramUniform("u_maxDistance", (uniform, params) => {
-      uniform.setUniform1f(params.target.ambientOcclusionSettings.maxDistance);
-    });
+  frag.addProgramUniform("u_maxDistance", VariableType.Float, (uniform, params) => {
+    uniform.setUniform1f(params.target.ambientOcclusionSettings.maxDistance);
   }, VariablePrecision.High);
 
   builder.vert.headerComment = "//!V! AmbientOcclusion";

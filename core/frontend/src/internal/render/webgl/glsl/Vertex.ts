@@ -100,20 +100,16 @@ export function addModelViewProjectionMatrix(vert: VertexShaderBuilder): void {
     vert.addGlobal("g_mvp", VariableType.Mat4);
     vert.addInitializer("g_mvp = u_proj * g_mv;");
   } else {
-    vert.addUniform("u_mvp", VariableType.Mat4, (prog) => {
-      prog.addGraphicUniform("u_mvp", (uniform, params) => {
-        params.target.uniforms.branch.bindModelViewProjectionMatrix(uniform, params.geometry, params.isViewCoords);
-      });
+    vert.addGraphicUniform("u_mvp", VariableType.Mat4, (uniform, params) => {
+      params.target.uniforms.branch.bindModelViewProjectionMatrix(uniform, params.geometry, params.isViewCoords);
     });
   }
 }
 
 /** @internal */
 export function addProjectionMatrix(vert: VertexShaderBuilder): void {
-  vert.addUniform("u_proj", VariableType.Mat4, (prog) => {
-    prog.addProgramUniform("u_proj", (uniform, params) => {
-      params.bindProjectionMatrix(uniform);
-    });
+  vert.addProgramUniform("u_proj", VariableType.Mat4, (uniform, params) => {
+    params.bindProjectionMatrix(uniform);
   });
 }
 
@@ -128,11 +124,9 @@ export function addInstancedRtcMatrix(vert: VertexShaderBuilder): void {
     return;
 
   assert(undefined !== vert.find("g_modelMatrixRTC")); // set up in VertexShaderBuilder constructor...
-  vert.addUniform("u_instanced_rtc", VariableType.Mat4, (prog) => {
-    prog.addGraphicUniform("u_instanced_rtc", (uniform, params) => {
-      const modelt = expectDefined(params.geometry.asInstanced).getRtcOnlyTransform();
-      uniform.setMatrix4(Matrix4.fromTransform(modelt, scratchRtcMatrix));
-    });
+  vert.addGraphicUniform("u_instanced_rtc", VariableType.Mat4, (uniform, params) => {
+    const modelt = expectDefined(params.geometry.asInstanced).getRtcOnlyTransform();
+    uniform.setMatrix4(Matrix4.fromTransform(modelt, scratchRtcMatrix));
   });
 
   vert.addGlobal("g_instancedRtcMatrix", VariableType.Mat4);
@@ -169,11 +163,9 @@ const computeNormalMatrix = `
 /** @internal */
 export function addNormalMatrix(vert: VertexShaderBuilder) {
   vert.addGlobal("g_nmx", VariableType.Mat3);
-  vert.addUniform("u_frustumScale", VariableType.Vec2, (prog) => {
-    prog.addGraphicUniform("u_frustumScale", (uniform, params) => {
-      const scale = params.target.uniforms.branch.top.frustumScale;
-      uniform.setUniform2fv([scale.x, scale.y]);
-    });
+  vert.addGraphicUniform("u_frustumScale", VariableType.Vec2, (uniform, params) => {
+    const scale = params.target.uniforms.branch.top.frustumScale;
+    uniform.setUniform2fv([scale.x, scale.y]);
   });
 
   vert.addInitializer(computeNormalMatrix);
@@ -227,23 +219,19 @@ function addPositionFromLUT(vert: VertexShaderBuilder) {
 
   vert.addFunction(unquantized ? computeUnquantizedPosition : computeVertexPositionFromLUT);
 
-  vert.addUniform("u_vertLUT", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_vertLUT", (uniform, params) => {
-      expectDefined(params.geometry.asLUT).lut.texture.bindSampler(uniform, TextureUnit.VertexLUT);
-    });
+  vert.addGraphicUniform("u_vertLUT", VariableType.Sampler2D, (uniform, params) => {
+    expectDefined(params.geometry.asLUT).lut.texture.bindSampler(uniform, TextureUnit.VertexLUT);
   });
 
-  vert.addUniform("u_vertParams", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_vertParams", (uniform, params) => {
-      assert(undefined !== params.geometry.asLUT);
-      const lut = params.geometry.asLUT.lut;
-      const lutParams = scratchLutParams;
-      lutParams[0] = lut.texture.width;
-      lutParams[1] = lut.texture.height;
-      lutParams[2] = lut.numRgbaPerVertex;
-      lutParams[3] = lut.numVertices;
-      uniform.setUniform4fv(lutParams);
-    });
+  vert.addGraphicUniform("u_vertParams", VariableType.Vec4, (uniform, params) => {
+    assert(undefined !== params.geometry.asLUT);
+    const lut = params.geometry.asLUT.lut;
+    const lutParams = scratchLutParams;
+    lutParams[0] = lut.texture.width;
+    lutParams[1] = lut.texture.height;
+    lutParams[2] = lut.numRgbaPerVertex;
+    lutParams[3] = lut.numVertices;
+    uniform.setUniform4fv(lutParams);
   });
 
   addLookupTable(vert, "vert", "u_vertParams.z");
@@ -259,17 +247,13 @@ function addPositionFromLUT(vert: VertexShaderBuilder) {
 export function addPosition(vert: VertexShaderBuilder, fromLUT: boolean) {
   if (!fromLUT || "quantized" === vert.positionType) {
     vert.addFunction(unquantizePosition);
-    vert.addUniform("u_qScale", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_qScale", (uniform, params) => {
-        assert(params.geometry.usesQuantizedPositions);
-        uniform.setUniform3fv(params.geometry.qScale);
-      });
+    vert.addGraphicUniform("u_qScale", VariableType.Vec3, (uniform, params) => {
+      assert(params.geometry.usesQuantizedPositions);
+      uniform.setUniform3fv(params.geometry.qScale);
     });
-    vert.addUniform("u_qOrigin", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_qOrigin", (uniform, params) => {
-        assert(params.geometry.usesQuantizedPositions);
-        uniform.setUniform3fv(params.geometry.qOrigin);
-      });
+    vert.addGraphicUniform("u_qOrigin", VariableType.Vec3, (uniform, params) => {
+      assert(params.geometry.usesQuantizedPositions);
+      uniform.setUniform3fv(params.geometry.qOrigin);
     });
   }
 
@@ -282,19 +266,15 @@ export function addPosition(vert: VertexShaderBuilder, fromLUT: boolean) {
 
 /** @internal */
 export function addAlpha(vert: VertexShaderBuilder): void {
-  vert.addUniform("u_hasAlpha", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_hasAlpha", (uniform, params) => {
-      uniform.setUniform1f(Pass.rendersTranslucent(params.geometry.getPass(params.target)) ? 1 : 0);
-    });
+  vert.addGraphicUniform("u_hasAlpha", VariableType.Float, (uniform, params) => {
+    uniform.setUniform1f(Pass.rendersTranslucent(params.geometry.getPass(params.target)) ? 1 : 0);
   });
 }
 
 /** @internal */
 export function addLineWeight(vert: VertexShaderBuilder): void {
-  vert.addUniform("u_lineWeight", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_lineWeight", (attr, params) => {
-      attr.setUniform1f(params.geometry.getLineWeight(params.programParams));
-    });
+  vert.addGraphicUniform("u_lineWeight", VariableType.Float, (attr, params) => {
+    attr.setUniform1f(params.geometry.getLineWeight(params.programParams));
   });
 
   vert.addGlobal("g_lineWeight", VariableType.Float);
@@ -315,10 +295,8 @@ export function replaceLineWeight(vert: VertexShaderBuilder, func: string): void
 
 /** @internal */
 export function addLineCode(vert: VertexShaderBuilder): void {
-  vert.addUniform("u_lineCode", VariableType.Float, (prog) => {
-    prog.addGraphicUniform("u_lineCode", (attr, params) => {
-      attr.setUniform1f(params.geometry.getLineCode(params.programParams));
-    });
+  vert.addGraphicUniform("u_lineCode", VariableType.Float, (attr, params) => {
+    attr.setUniform1f(params.geometry.getLineCode(params.programParams));
   });
 
   vert.addGlobal("g_lineCode", VariableType.Float);

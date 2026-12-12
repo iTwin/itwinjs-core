@@ -33,18 +33,14 @@ export function createCopyColorProgram(context: WebGL2RenderingContext, copyAlph
 
   frag.set(FragmentShaderComponent.ComputeBaseColor, copyAlpha ? computeColor : computeColorNoAlpha);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
-  frag.addUniform("u_color", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_color", (uniform, params) => {
-      const geom = params.geometry as SingleTexturedViewportQuadGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_color", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as SingleTexturedViewportQuadGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.texture, TextureUnit.Zero);
   });
 
   if (!copyAlpha) {
-    frag.addUniform("u_bgColor", VariableType.Vec4, (prog) => {
-      prog.addProgramUniform("u_bgColor", (uniform, params) => {
-        params.target.uniforms.style.bindBackgroundRgba(uniform);
-      });
+    frag.addProgramUniform("u_bgColor", VariableType.Vec4, (uniform, params) => {
+      params.target.uniforms.style.bindBackgroundRgba(uniform);
     });
   }
 

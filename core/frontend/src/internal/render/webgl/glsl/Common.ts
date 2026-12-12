@@ -113,10 +113,8 @@ export function addShaderFlags(builder: ProgramBuilder) {
 
 /** @internal */
 export function addFrustum(builder: ProgramBuilder) {
-  builder.addUniform("u_frustum", VariableType.Vec3, (prog) => {
-    prog.addProgramUniform("u_frustum", (uniform, params) => {
-      uniform.setUniform3fv(params.target.uniforms.frustum.frustum);
-    });
+  builder.addProgramUniform("u_frustum", VariableType.Vec3, (uniform, params) => {
+    uniform.setUniform3fv(params.target.uniforms.frustum.frustum);
   });
 
   builder.addGlobal("kFrustumType_Ortho2d", VariableType.Float, ShaderType.Both, "0.0", true);

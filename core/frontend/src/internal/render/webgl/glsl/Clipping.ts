@@ -139,16 +139,12 @@ export function addClipping(prog: ProgramBuilder) {
 
   addEyeSpace(prog);
 
-  prog.addUniform("u_outsideRgba", VariableType.Vec4, (program) => {
-    program.addGraphicUniform("u_outsideRgba", (uniform, params) => {
-      params.target.uniforms.branch.clipStack.outsideColor.bind(uniform);
-    });
+  prog.addGraphicUniform("u_outsideRgba", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.branch.clipStack.outsideColor.bind(uniform);
   });
 
-  prog.addUniform("u_insideRgba", VariableType.Vec4, (program) => {
-    program.addGraphicUniform("u_insideRgba", (uniform, params) => {
-      params.target.uniforms.branch.clipStack.insideColor.bind(uniform);
-    });
+  prog.addGraphicUniform("u_insideRgba", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.branch.clipStack.insideColor.bind(uniform);
   });
 
   addFrustum(prog);
@@ -176,28 +172,22 @@ export function addClipping(prog: ProgramBuilder) {
     });
   });
 
-  prog.frag.addUniform("u_colorizeIntersection", VariableType.Boolean, (program) => {
-    program.addProgramUniform("u_colorizeIntersection", (uniform, params) => {
-      uniform.setUniform1i(params.target.uniforms.branch.clipStack.colorizeIntersection ? 1 : 0);
-    });
+  prog.frag.addProgramUniform("u_colorizeIntersection", VariableType.Boolean, (uniform, params) => {
+    uniform.setUniform1i(params.target.uniforms.branch.clipStack.colorizeIntersection ? 1 : 0);
   });
 
-  prog.frag.addUniform("u_clipIntersection", VariableType.Vec4, (program) => {
-    program.addGraphicUniform("u_clipIntersection", (uniform, params) => {
-      params.target.uniforms.branch.clipStack.intersectionStyle.bind(uniform);
-    });
+  prog.frag.addGraphicUniform("u_clipIntersection", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.branch.clipStack.intersectionStyle.bind(uniform);
   });
 
   frag.addFunction(getClipPlaneFloat);
 
   frag.addFunction(calcClipPlaneDist);
-  frag.addUniform("s_clipSampler", VariableType.Sampler2D, (program) => {
-    program.addGraphicUniform("s_clipSampler", (uniform, params) => {
-      const texture = params.target.uniforms.branch.clipStack.texture;
-      assert(texture !== undefined);
-      if (texture !== undefined)
-        texture.bindSampler(uniform, TextureUnit.ClipVolume);
-    });
+  frag.addGraphicUniform("s_clipSampler", VariableType.Sampler2D, (uniform, params) => {
+    const texture = params.target.uniforms.branch.clipStack.texture;
+    assert(texture !== undefined);
+    if (texture !== undefined)
+      texture.bindSampler(uniform, TextureUnit.ClipVolume);
   }, VariablePrecision.High);
 
   frag.set(FragmentShaderComponent.ApplyClipping, applyClipPlanes);

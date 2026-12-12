@@ -58,32 +58,24 @@ function createEDLCalcProgram(context: WebGL2RenderingContext, mode: "Basic" | "
   frag.set(FragmentShaderComponent.ComputeBaseColor, calcEDL(mode === "Full"));
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_texInfo", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_texInfo", (uniform, params) => {
-      const geom = params.geometry as EDLCalcGeometry;
-      uniform.setUniform3fv(geom.texInfo);
-    });
+  frag.addGraphicUniform("u_texInfo", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as EDLCalcGeometry;
+    uniform.setUniform3fv(geom.texInfo);
   });
 
-  frag.addUniform("u_colorTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_colorTexture", (uniform, params) => {
-      const geom = params.geometry as EDLCalcGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.colorTexture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_colorTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLCalcGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.colorTexture, TextureUnit.Zero);
   });
 
-  frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as EDLCalcGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.One);
-    });
+  frag.addGraphicUniform("u_depthTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLCalcGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.One);
   });
 
   // Uniforms based on the PointCloudDisplaySettings.
-  frag.addUniform("u_pointCloudEDL1", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_pointCloudEDL1", (uniform, params) => {
-      params.target.uniforms.realityModel.pointCloud.bindEDL1(uniform);
-    });
+  frag.addGraphicUniform("u_pointCloudEDL1", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.realityModel.pointCloud.bindEDL1(uniform);
   });
 
   builder.setDebugDescription(`EDLCalc${mode}`);
@@ -147,25 +139,19 @@ export function createEDLFilterProgram(context: WebGL2RenderingContext): ShaderP
   frag.set(FragmentShaderComponent.ComputeBaseColor, filterEDL);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_texInfo", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_texInfo", (uniform, params) => {
-      const geom = params.geometry as EDLFilterGeometry;
-      uniform.setUniform3fv(geom.texInfo);
-    });
+  frag.addGraphicUniform("u_texInfo", VariableType.Vec3, (uniform, params) => {
+    const geom = params.geometry as EDLFilterGeometry;
+    uniform.setUniform3fv(geom.texInfo);
   });
 
-  frag.addUniform("u_colorTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_colorTexture", (uniform, params) => {
-      const geom = params.geometry as EDLFilterGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.colorTexture, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_colorTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLFilterGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.colorTexture, TextureUnit.Zero);
   });
 
-  frag.addUniform("u_depthTexture", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_depthTexture", (uniform, params) => {
-      const geom = params.geometry as EDLFilterGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.One);
-    });
+  frag.addGraphicUniform("u_depthTexture", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLFilterGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.depthTexture, TextureUnit.One);
   });
 
   builder.vert.headerComment = "//!V! EDLFilter";
@@ -194,32 +180,24 @@ export function createEDLMixProgram(context: WebGL2RenderingContext): ShaderProg
   frag.set(FragmentShaderComponent.ComputeBaseColor, mixEDL);
   frag.set(FragmentShaderComponent.AssignFragData, assignFragColor);
 
-  frag.addUniform("u_colorTexture1", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_colorTexture1", (uniform, params) => {
-      const geom = params.geometry as EDLMixGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.colorTexture1, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_colorTexture1", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLMixGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.colorTexture1, TextureUnit.Zero);
   });
 
-  frag.addUniform("u_colorTexture2", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_colorTexture2", (uniform, params) => {
-      const geom = params.geometry as EDLMixGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.colorTexture2, TextureUnit.One);
-    });
+  frag.addGraphicUniform("u_colorTexture2", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLMixGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.colorTexture2, TextureUnit.One);
   });
 
-  frag.addUniform("u_colorTexture4", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_colorTexture4", (uniform, params) => {
-      const geom = params.geometry as EDLMixGeometry;
-      Texture2DHandle.bindSampler(uniform, geom.colorTexture4, TextureUnit.Two);
-    });
+  frag.addGraphicUniform("u_colorTexture4", VariableType.Sampler2D, (uniform, params) => {
+    const geom = params.geometry as EDLMixGeometry;
+    Texture2DHandle.bindSampler(uniform, geom.colorTexture4, TextureUnit.Two);
   });
 
   // Uniforms based on the PointCloudDisplaySettings.
-  frag.addUniform("u_weights", VariableType.Vec4, (prog) => {
-    prog.addGraphicUniform("u_weights", (uniform, params) => {
-      params.target.uniforms.realityModel.pointCloud.bindEDL2(uniform);
-    });
+  frag.addGraphicUniform("u_weights", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.realityModel.pointCloud.bindEDL2(uniform);
   });
 
   builder.vert.headerComment = "//!V! EDLMix";

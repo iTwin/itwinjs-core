@@ -22,10 +22,8 @@ const assignFragData = `
 export function createClearPickAndColorProgram(context: WebGL2RenderingContext): ShaderProgram {
   const builder = createViewportQuadBuilder(false);
   const frag = builder.frag;
-  frag.addUniform("u_bgColor", VariableType.Vec4, (prog) => {
-    prog.addProgramUniform("u_bgColor", (uniform, params) => {
-      params.target.uniforms.style.bindBackgroundRgba(uniform);
-    });
+  frag.addProgramUniform("u_bgColor", VariableType.Vec4, (uniform, params) => {
+    params.target.uniforms.style.bindBackgroundRgba(uniform);
   });
 
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeBaseColor);

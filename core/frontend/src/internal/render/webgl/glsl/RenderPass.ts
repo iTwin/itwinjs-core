@@ -31,21 +31,19 @@ const renderPasses = [
  * @internal
  */
 export function addRenderPass(builder: ShaderBuilder) {
-  builder.addUniform("u_renderPass", VariableType.Float, (prog) => {
-    prog.addProgramUniform("u_renderPass", (uniform, params) => {
-      let renderPass = params.renderPass;
-      switch (renderPass) {
-        case RenderPass.HiddenEdge:
-          renderPass = RenderPass.OpaqueGeneral; // no distinction from shader POV...
-          break;
-        case RenderPass.OverlayLayers:
-        case RenderPass.TranslucentLayers:
-          renderPass = RenderPass.OpaqueLayers; // no distinction from shader POV...
-          break;
-      }
+  builder.addProgramUniform("u_renderPass", VariableType.Float, (uniform, params) => {
+    let renderPass = params.renderPass;
+    switch (renderPass) {
+      case RenderPass.HiddenEdge:
+        renderPass = RenderPass.OpaqueGeneral; // no distinction from shader POV...
+        break;
+      case RenderPass.OverlayLayers:
+      case RenderPass.TranslucentLayers:
+        renderPass = RenderPass.OpaqueLayers; // no distinction from shader POV...
+        break;
+    }
 
-      uniform.setUniform1f(renderPass);
-    });
+    uniform.setUniform1f(renderPass);
   });
 
   for (const renderPass of renderPasses)

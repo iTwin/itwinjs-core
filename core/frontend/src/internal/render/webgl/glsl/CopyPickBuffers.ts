@@ -27,16 +27,12 @@ export function createCopyPickBuffersProgram(context: WebGL2RenderingContext): S
 
   frag.set(FragmentShaderComponent.ComputeBaseColor, computeBaseColor);
 
-  frag.addUniform("u_pickFeatureId", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_pickFeatureId", (uniform, params) => {
-      Texture2DHandle.bindSampler(uniform, (params.geometry as CopyPickBufferGeometry).featureId, TextureUnit.Zero);
-    });
+  frag.addGraphicUniform("u_pickFeatureId", VariableType.Sampler2D, (uniform, params) => {
+    Texture2DHandle.bindSampler(uniform, (params.geometry as CopyPickBufferGeometry).featureId, TextureUnit.Zero);
   }, VariablePrecision.High);
 
-  frag.addUniform("u_pickDepthAndOrder", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_pickDepthAndOrder", (uniform, params) => {
-      Texture2DHandle.bindSampler(uniform, (params.geometry as CopyPickBufferGeometry).depthAndOrder, TextureUnit.One);
-    });
+  frag.addGraphicUniform("u_pickDepthAndOrder", VariableType.Sampler2D, (uniform, params) => {
+    Texture2DHandle.bindSampler(uniform, (params.geometry as CopyPickBufferGeometry).depthAndOrder, TextureUnit.One);
   }, VariablePrecision.High);
 
   frag.addDrawBuffersExtension(2);

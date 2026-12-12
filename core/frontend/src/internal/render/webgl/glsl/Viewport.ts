@@ -12,19 +12,15 @@ import { addModelViewMatrix, addProjectionMatrix } from "./Vertex";
 
 /** @internal */
 export function addViewport(shader: ShaderBuilder) {
-  shader.addUniform("u_viewport", VariableType.Vec2, (prog) => {
-    prog.addProgramUniform("u_viewport", (uniform, params) => {
-      params.target.uniforms.viewRect.bindDimensions(uniform);
-    });
+  shader.addProgramUniform("u_viewport", VariableType.Vec2, (uniform, params) => {
+    params.target.uniforms.viewRect.bindDimensions(uniform);
   });
 }
 
 /** @internal */
 export function addViewportTransformation(shader: ShaderBuilder) {
-  shader.addUniform("u_viewportTransformation", VariableType.Mat4, (prog) => {
-    prog.addProgramUniform("u_viewportTransformation", (uniform, params) => {
-      params.target.uniforms.viewRect.bindViewportMatrix(uniform);
-    });
+  shader.addProgramUniform("u_viewportTransformation", VariableType.Mat4, (uniform, params) => {
+    params.target.uniforms.viewRect.bindViewportMatrix(uniform);
   });
 }
 

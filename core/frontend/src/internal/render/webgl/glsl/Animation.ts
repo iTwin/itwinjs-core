@@ -191,25 +191,21 @@ export function addAnimation(vert: VertexShaderBuilder, isSurface: boolean): voi
   vert.addInitializer(initialize);
   vert.addFunction(unquantizePosition);
 
-  vert.addUniform("u_animLUT", VariableType.Sampler2D, (prog) => {
-    prog.addGraphicUniform("u_animLUT", (uniform, params) => {
-      const channels = expectDefined(params.geometry.asLUT?.lut.auxChannels);
-      assert(undefined !== channels);
-      channels.texture.bindSampler(uniform, TextureUnit.AuxChannelLUT);
-    });
+  vert.addGraphicUniform("u_animLUT", VariableType.Sampler2D, (uniform, params) => {
+    const channels = expectDefined(params.geometry.asLUT?.lut.auxChannels);
+    assert(undefined !== channels);
+    channels.texture.bindSampler(uniform, TextureUnit.AuxChannelLUT);
   });
 
-  vert.addUniform("u_animLUTParams", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_animLUTParams", (uniform, params) => {
-      const geom = expectDefined(params.geometry.asLUT);
-      assert(undefined !== geom && undefined !== geom.lut.auxChannels);
-      const tex = geom.lut.auxChannels.texture;
-      const array = getAnimParams(3);
-      array[0] = tex.width;
-      array[1] = tex.height;
-      array[2] = geom.lut.auxChannels.numBytesPerVertex / 2;
-      uniform.setUniform3fv(array);
-    });
+  vert.addGraphicUniform("u_animLUTParams", VariableType.Vec3, (uniform, params) => {
+    const geom = expectDefined(params.geometry.asLUT);
+    assert(undefined !== geom && undefined !== geom.lut.auxChannels);
+    const tex = geom.lut.auxChannels.texture;
+    const array = getAnimParams(3);
+    array[0] = tex.width;
+    array[1] = tex.height;
+    array[2] = geom.lut.auxChannels.numBytesPerVertex / 2;
+    uniform.setUniform3fv(array);
   });
 
   vert.addFunction(computeAnimLUTCoords);
@@ -220,37 +216,31 @@ export function addAnimation(vert: VertexShaderBuilder, isSurface: boolean): voi
   vert.addFunction(computeAnimationDisplacement);
   vert.set(VertexShaderComponent.AdjustRawPosition, adjustRawPosition);
 
-  vert.addUniform("u_animDispParams", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_animDispParams", (uniform, params) => {
-      const animParams = getAnimParams(3, 0.0);
-      const disp = getDisplacementChannel(params);
-      if (undefined !== disp)
-        computeAnimParams(animParams, disp.channel, params.target.analysisFraction);
+  vert.addGraphicUniform("u_animDispParams", VariableType.Vec3, (uniform, params) => {
+    const animParams = getAnimParams(3, 0.0);
+    const disp = getDisplacementChannel(params);
+    if (undefined !== disp)
+      computeAnimParams(animParams, disp.channel, params.target.analysisFraction);
 
-      uniform.setUniform3fv(animParams);
-    });
+    uniform.setUniform3fv(animParams);
   });
-  vert.addUniform("u_qAnimDispScale", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_qAnimDispScale", (uniform, params) => {
-      const animParams = getAnimParams(3, 0.0);
-      const disp = getDisplacementChannel(params);
-      if (undefined !== disp)
-        for (let i = 0; i < 3; i++)
-          animParams[i] = disp.channel.qScale[i] * disp.displacement.scale;
+  vert.addGraphicUniform("u_qAnimDispScale", VariableType.Vec3, (uniform, params) => {
+    const animParams = getAnimParams(3, 0.0);
+    const disp = getDisplacementChannel(params);
+    if (undefined !== disp)
+      for (let i = 0; i < 3; i++)
+        animParams[i] = disp.channel.qScale[i] * disp.displacement.scale;
 
-      uniform.setUniform3fv(animParams);
-    });
+    uniform.setUniform3fv(animParams);
   });
-  vert.addUniform("u_qAnimDispOrigin", VariableType.Vec3, (prog) => {
-    prog.addGraphicUniform("u_qAnimDispOrigin", (uniform, params) => {
-      const animParams = getAnimParams(3, 0.0);
-      const disp = getDisplacementChannel(params);
-      if (undefined !== disp)
-        for (let i = 0; i < 3; i++)
-          animParams[i] = disp.channel.qOrigin[i] * disp.displacement.scale;
+  vert.addGraphicUniform("u_qAnimDispOrigin", VariableType.Vec3, (uniform, params) => {
+    const animParams = getAnimParams(3, 0.0);
+    const disp = getDisplacementChannel(params);
+    if (undefined !== disp)
+      for (let i = 0; i < 3; i++)
+        animParams[i] = disp.channel.qOrigin[i] * disp.displacement.scale;
 
-      uniform.setUniform3fv(animParams);
-    });
+    uniform.setUniform3fv(animParams);
   });
 
   // Normal and param
@@ -262,44 +252,38 @@ export function addAnimation(vert: VertexShaderBuilder, isSurface: boolean): voi
     vert.addFunction(computeAnimationFrameParam);
     vert.addFunction(computeAnimationParam);
 
-    vert.addUniform("u_animNormalParams", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_animNormalParams", (uniform, params) => {
-        const animParams = getAnimParams(3, -1.0);
-        const channel = getNormalChannel(params);
-        if (undefined !== channel)
-          computeAnimParams(animParams, channel, params.target.analysisFraction);
+    vert.addGraphicUniform("u_animNormalParams", VariableType.Vec3, (uniform, params) => {
+      const animParams = getAnimParams(3, -1.0);
+      const channel = getNormalChannel(params);
+      if (undefined !== channel)
+        computeAnimParams(animParams, channel, params.target.analysisFraction);
 
-        uniform.setUniform3fv(animParams);
-      });
+      uniform.setUniform3fv(animParams);
     });
 
-    vert.addUniform("u_animScalarParams", VariableType.Vec3, (prog) => {
-      prog.addGraphicUniform("u_animScalarParams", (uniform, params) => {
-        const scalars = getScalarChannel(params);
-        const animParams = getAnimParams(3, -1.0);
-        if (scalars)
-          computeAnimParams(animParams, scalars.channel, params.target.analysisFraction);
+    vert.addGraphicUniform("u_animScalarParams", VariableType.Vec3, (uniform, params) => {
+      const scalars = getScalarChannel(params);
+      const animParams = getAnimParams(3, -1.0);
+      if (scalars)
+        computeAnimParams(animParams, scalars.channel, params.target.analysisFraction);
 
-        uniform.setUniform3fv(animParams);
-      });
+      uniform.setUniform3fv(animParams);
     });
 
-    vert.addUniform("u_animScalarQParams", VariableType.Vec2, (prog) => {
-      prog.addGraphicUniform("u_animScalarQParams", (uniform, params) => {
-        const scalars = getScalarChannel(params);
-        const animParams = getAnimParams(2, 1.0);
-        if (scalars) {
-          const range = scalars.scalar.range;
-          let rangeScale = range.high - range.low;
-          if (rangeScale === 0)
-            rangeScale = 1;
+    vert.addGraphicUniform("u_animScalarQParams", VariableType.Vec2, (uniform, params) => {
+      const scalars = getScalarChannel(params);
+      const animParams = getAnimParams(2, 1.0);
+      if (scalars) {
+        const range = scalars.scalar.range;
+        let rangeScale = range.high - range.low;
+        if (rangeScale === 0)
+          rangeScale = 1;
 
-          animParams[0] = ThematicGradientSettings.margin + (scalars.channel.qOrigin - range.low) / rangeScale;
-          animParams[1] = ThematicGradientSettings.contentRange * scalars.channel.qScale / rangeScale;
-        }
+        animParams[0] = ThematicGradientSettings.margin + (scalars.channel.qOrigin - range.low) / rangeScale;
+        animParams[1] = ThematicGradientSettings.contentRange * scalars.channel.qScale / rangeScale;
+      }
 
-        uniform.setUniform2fv(animParams);
-      });
+      uniform.setUniform2fv(animParams);
     });
   }
 }

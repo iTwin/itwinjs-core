@@ -14,21 +14,17 @@ import { addRenderPass } from "./RenderPass";
 export function addWindowToTexCoords(frag: FragmentShaderBuilder) {
   const windowCoordsToTexCoords = `\nvec2 windowCoordsToTexCoords(vec2 wc) { return wc * u_invScreenSize; }\n`;
   frag.addFunction(windowCoordsToTexCoords);
-  frag.addUniform("u_invScreenSize", VariableType.Vec2, (prog) => {
-    prog.addProgramUniform("u_invScreenSize", (uniform, params) => {
-      params.target.uniforms.viewRect.bindInverseDimensions(uniform);
-    });
+  frag.addProgramUniform("u_invScreenSize", VariableType.Vec2, (uniform, params) => {
+    params.target.uniforms.viewRect.bindInverseDimensions(uniform);
   });
 }
 
 /** @internal */
 export function addWhiteOnWhiteReversal(frag: FragmentShaderBuilder) {
-  frag.addUniform("u_reverseWhiteOnWhite", VariableType.Boolean, (prog) => {
-    prog.addGraphicUniform("u_reverseWhiteOnWhite", (uniform, params) => {
-      const wantWoW = params.target.uniforms.style.wantWoWReversal;
-      const doReversal = (wantWoW && params.geometry.wantWoWReversal(params.programParams)) ? 1 : 0;
-      uniform.setUniform1i(doReversal);
-    });
+  frag.addGraphicUniform("u_reverseWhiteOnWhite", VariableType.Boolean, (uniform, params) => {
+    const wantWoW = params.target.uniforms.style.wantWoWReversal;
+    const doReversal = (wantWoW && params.geometry.wantWoWReversal(params.programParams)) ? 1 : 0;
+    uniform.setUniform1i(doReversal);
   });
   frag.set(FragmentShaderComponent.ReverseWhiteOnWhite, reverseWhiteOnWhite);
 }
