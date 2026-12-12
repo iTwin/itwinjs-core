@@ -7,7 +7,7 @@ import { Cartesian3 } from "@cesium/core";
 import { Material, Polyline, PolylineCollection } from "@cesium/engine";
 import { IModelConnection } from "@itwin/core-frontend";
 import { Path, Point3d, StrokeOptions } from "@itwin/core-geometry";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { type DepthOptions, PrimitiveConverter, type RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import type { DecorationPrimitiveEntry, PathEntry } from "./DecorationTypes.js";
 
@@ -15,7 +15,7 @@ import type { DecorationPrimitiveEntry, PathEntry } from "./DecorationTypes.js";
 export class PathPrimitiveConverter extends PrimitiveConverter {
   protected readonly primitiveType = "path" as const;
 
-  protected override getCollection(scene: CesiumScene): PolylineCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PolylineCollection {
     return scene.polylineCollection;
   }
 
