@@ -385,3 +385,22 @@ Smaller edits varied by run. On `planprojection.bim`, the 128-element median ros
 Each 256-element move issued 256 requests and all 257 IDs were picked. A separate zoom check matched exhaustive selection in order: 256 edited elements visible, 110 or 76 partially visible respectively, zero offscreen, and 256 restored. Pixel picks matched those counts. Deletion and scope exit left only the seed. Excluded two files that failed on both versions: `3dLinestyle.bim` produced no geometry notification and `sim-master.bim` reported `Wrong IModel`.
 
 Frontend build, lint, API extraction and all 1,767 frontend tests passed. The Chromium `GraphicalEditingScope` suite passed 16 tests with its existing accumulation test skipped. No API reports changed.
+
+### Receive localhost editing graphics as array buffers
+
+`LocalhostIpcApp` used the browser's default WebSocket binary type. Each graphics response therefore needed a `Blob.arrayBuffer()` read before the shared IPC transport could reconstruct its typed array and release messages in order. Request `arraybuffer` directly, as the mobile RPC socket already does. This changes neither the wire format nor the shared receiver. It affects the localhost editing test application and the display test app in localhost mode, **not Electron, HTTP or mobile RPC**.
+
+With 256 real graphics requests at concurrency 14, replaying the same element IDs with fresh request IDs and no drawing took a median 83.0 → 34.45 ms in an alternating transport trial. Raising concurrency to 32 with blobs still took 81.25 ms. Keep the request limit unchanged.
+
+Compared with `577647d622d`, two opposite-order Chromium pairs per file gave the following times in ms. Each version timed 18 moves per size for `planprojection.bim` and 12 for `test_ec_4003.bim`. Delivery measures first dispatch to last receipt; the remaining columns start at save.
+
+| File | Elements | Delivery median | First frame with edits | All ready median | All ready p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `planprojection.bim` | 128 | 39.3 → 13.3 | 33.8 → 35.7 | 59.2 → 36.0 | 71.4 → 50.5 |
+| `planprojection.bim` | 256 | 81.5 → 45.05 | 40.95 → 40.85 | 110.55 → 72.55 | 129.4 → 79.2 |
+| `test_ec_4003.bim` | 128 | 39.7 → 25.1 | 28.4 → 27.45 | 58.6 → 43.35 | 74.1 → 58.4 |
+| `test_ec_4003.bim` | 256 | 82.05 → 43.5 | 35.2 → 37.75 | 106.1 → 69.45 | 126.3 → 81.8 |
+
+Small edits remained frame-sensitive. Follow-up pairs with 64 moves per size and version measured one and 16 edits at 22.4 → 22.35 and 30.1 → 31.0 ms on `planprojection.bim`, 24.2 → 25.7 and 23.55 → 22.8 ms on `test_ec_4003.bim`. Each move issued one request per element and picked every expected ID. Pan, restoration, deletion and scope exit passed. A separate five-move Electron reference on `planprojection.bim` measured 43.1 ms at 256; it does not use this socket and is not a before/after result.
+
+Frontend build, lint and 62 focused tests passed. The Chromium `GraphicalEditingScope`, `ElementGraphics` and `TileRequest` suites passed 41 tests with one existing skip.
