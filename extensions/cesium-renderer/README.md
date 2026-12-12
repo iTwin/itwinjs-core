@@ -36,7 +36,7 @@ initializeFrontendTiles({
 - `computeSpatialTilesetBaseUrl` is required; the mesh export service is not yet queried for tilesets in this format. Query parameters on the base URL are kept when requesting the tileset and its tiles.
 - The tileset is part of the viewport's scene: it appears in every spatial view of the iModel, and Fit View uses its bounds.
 - The whole tileset is always drawn, regardless of the models and categories the view displays.
-- Elements in the tileset cannot yet be selected, located or snapped to.
+- Elements in the tileset can be located and selected, and supply tooltips. Only the element nearest the cursor is found, elements that are not locatable are not skipped, and nothing is highlighted yet.
 - An iModel that is not geolocated is placed with the center of its project extents at 0 latitude, 0 longitude, where tilesets published from such iModels are located.
 
 In display-test-app, set `IMJS_USE_CESIUM=1` and point `IMJS_FRONTEND_TILES_URL_TEMPLATE` at such a tileset.
