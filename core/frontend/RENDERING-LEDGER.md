@@ -425,3 +425,20 @@ The renderer change alone did not consistently improve save-to-frame time. The i
 Repeated the entire Chromium `planprojection.bim` follow-up because one pair stalled in both versions during saves and response delivery. The original 50-move medians were 77.25 → 75.0 ms with p95 460.9 → 338.2 ms. The stalls remain unexplained. The 100× end-to-end goal remains unmet.
 
 The new test failed on the baseline (12 WebGL bytes instead of zero) and now checks allocation on first highlight and reuse after clearing. Frontend build, lint, API extraction and all 1,768 tests passed. Seven full-stack suites passed 68 tests with two existing skips in each of Chromium and Electron. No API reports changed.
+
+### Coalesce each small Electron response into one IPC message
+
+Compared with `33bdd640f78`, send a small binary result alongside its serialized metadata. The existing Electron receiver already consumes inline data when no chunks are pending. Limit this to one buffer with its entire backing store plus the UTF-16 object string at most 64 KiB. Keep the old path for larger, multipart or already chunked results and for requests. This works for small binary RPC responses generally. It changes no RPC signature and does not batch different elements together: each retains its own request ID, priority, error and completion time. Waiting for a group of native loaders would delay fast results behind slow ones.
+
+On `planprojection.bim`, instrumenting a 256-element move counted 256 object messages plus 256 binary messages before and 256 object messages carrying the data afterward. The four image hashes (ordinary, one highlighted, all highlighted, cleared) matched. Two opposite-order Electron pairs without counters timed 30 translations per size and version. Delivery is first dispatch to last receipt. All times are ms.
+
+| File | Elements | Delivery median | Save-to-frame median | Save-to-frame p95 |
+| --- | ---: | ---: | ---: | ---: |
+| `planprojection.bim` | 16 | 2.4 → 2.3 | 14.6 → 15.0 | 18.8 → 19.8 |
+| `planprojection.bim` | 128 | 10.0 → 9.2 | 29.05 → 26.1 | 32.1 → 33.0 |
+| `planprojection.bim` | 256 | 19.45 → 17.85 | 44.1 → 41.45 | 48.4 → 48.0 |
+| `test_ec_4003.bim` | 16 | 2.4 → 2.3 | 14.95 → 14.3 | 17.1 → 18.4 |
+| `test_ec_4003.bim` | 128 | 9.5 → 8.05 | 27.6 → 24.75 | 32.9 → 32.7 |
+| `test_ec_4003.bim` | 256 | 17.95 → 15.7 | 42.4 → 37.95 | 47.6 → 46.3 |
+
+All edits retained one request per element, pixel picks, pan and restoration, deletion and scope exit. The new loopback test failed on the baseline and checks inline delivery, large backing buffers, multiple chunks and empty results. Electron build, lint, API extraction and 17 package tests passed. Three full-stack Electron suites passed 41 tests with one existing skip.

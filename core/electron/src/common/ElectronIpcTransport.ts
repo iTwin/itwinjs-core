@@ -105,6 +105,10 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
 
   private _send(message: IpcTransportMessage, value: RpcSerializedValue, evt?: any) {
     const chunks = value.data;
+    // Receivers already accept inline data when no chunks are pending. Bound the entire backing store, not just the view.
+    if (message.result && !value.chunks && chunks.length === 1 && chunks[0].buffer.byteLength + 2 * value.objects.length <= 64 * 1024)
+      return this.performSend(OBJECTS_CHANNEL, message, evt);
+
     if (chunks.length) {
       value.chunks = chunks.length;
       value.data = [];

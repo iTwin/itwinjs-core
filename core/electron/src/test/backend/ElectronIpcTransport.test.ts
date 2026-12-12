@@ -7,7 +7,7 @@ import { deepStrictEqual } from "node:assert/strict";
 import { BeDuration } from "@itwin/core-bentley";
 import { IpcListener, IpcSocket } from "@itwin/core-common";
 import { ElectronRpcProtocol } from "../../common/ElectronRpcProtocol";
-import { FrontendIpcTransport } from "../../common/ElectronIpcTransport";
+import { ElectronIpcTransport, FrontendIpcTransport } from "../../common/ElectronIpcTransport";
 import type { TestSuite } from "./ElectronBackendTests";
 
 const OBJECTS_CHANNEL = "itwin.rpc.objects";
@@ -19,8 +19,53 @@ export const electronIpcTransportTestSuite: TestSuite = {
       title: "Should ignore a response after its request was removed during shutdown.",
       func: testLateResponseAfterShutdown,
     },
+    {
+      title: "Deliver a small binary response in one message, keeping large and multipart responses split.",
+      func: testBinaryResponses,
+    },
   ],
 };
+
+async function testBinaryResponses() {
+  const listeners = new Map<string, IpcListener>();
+  const channels: string[] = [];
+  const socket: IpcSocket = {
+    addListener: (channel, listener) => {
+      listeners.set(channel, listener);
+      return () => listeners.delete(channel);
+    },
+    removeListener: (channel) => listeners.delete(channel),
+    send: (channel, message) => {
+      channels.push(channel);
+      listeners.get(channel)!(new Event("ipc"), structuredClone(message));
+    },
+  };
+
+  const received: Uint8Array[][] = [];
+  class Loopback extends ElectronIpcTransport {
+    protected handleComplete(id: string) {
+      received.push(this.loadMessage(id).result!.data);
+    }
+  }
+
+  const protocol: Pick<ElectronRpcProtocol, "ipcSocket"> = { ipcSocket: socket };
+  const transport = new Loopback(protocol as ElectronRpcProtocol);
+  const data = new Uint8Array([1, 2, 3]);
+  const large = new Uint8Array(64 * 1024 + 1);
+  const check = (chunks: Uint8Array[], extraMessages: number) => {
+    channels.length = 0;
+    transport.sendResponse({ id: "response", result: { objects: "", data: chunks } }, undefined);
+    deepStrictEqual(received.shift(), chunks);
+    deepStrictEqual(channels, [OBJECTS_CHANNEL, ...Array(extraMessages).fill("itwin.rpc.data")]);
+  };
+
+  check([], 0);
+  check([data], 0);
+  check([large], 1);
+  check([large.subarray(0, 1)], 1);
+  check([data, data], 2);
+  transport.cleanup();
+}
 
 async function testLateResponseAfterShutdown() {
   const listeners = new Map<string, IpcListener>();
