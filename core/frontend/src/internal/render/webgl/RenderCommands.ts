@@ -127,19 +127,6 @@ export class RenderCommands implements Iterable<DrawCommands> {
     this._forcedRenderPass = RenderPass.None;
   }
 
-  /** Add backgroundMap graphics to their own render pass. */
-  public addBackgroundMapGraphics(backgroundMapGraphics: GraphicList): void {
-    this._forcedRenderPass = RenderPass.BackgroundMap;
-    backgroundMapGraphics.forEach((entry: RenderGraphic) => (entry as Graphic).addCommands(this));
-    this._forcedRenderPass = RenderPass.None;
-  }
-  /** Add overlay graphics to the world overlay pass */
-  public addOverlayGraphics(overlayGraphics: GraphicList): void {
-    this._forcedRenderPass = RenderPass.WorldOverlay;
-    overlayGraphics.forEach((entry: RenderGraphic) => (entry as Graphic).addCommands(this));
-    this._forcedRenderPass = RenderPass.None;
-  }
-
   public addDecorations(dec: GraphicList, forcedPass: RenderPass = RenderPass.None): void {
     this._forcedRenderPass = forcedPass;
     for (const entry of dec) {
@@ -178,25 +165,13 @@ export class RenderCommands implements Iterable<DrawCommands> {
     }
   }
 
-  public addBackground(gf?: Graphic): void {
+  private addBackground(gf: RenderGraphic | undefined, pass: RenderPass.Background | RenderPass.SkyBox): void {
     if (undefined === gf)
       return;
 
     assert(RenderPass.None === this._forcedRenderPass);
-
-    this._forcedRenderPass = RenderPass.Background;
-    this.pushAndPopState(this.target.decorationsState, () => gf.addCommands(this));
-    this._forcedRenderPass = RenderPass.None;
-  }
-
-  public addSkyBox(gf?: Graphic): void {
-    if (undefined === gf)
-      return;
-
-    assert(RenderPass.None === this._forcedRenderPass);
-
-    this._forcedRenderPass = RenderPass.SkyBox;
-    this.pushAndPopState(this.target.decorationsState, () => gf.addCommands(this));
+    this._forcedRenderPass = pass;
+    this.pushAndPopState(this.target.decorationsState, () => (gf as Graphic).addCommands(this));
     this._forcedRenderPass = RenderPass.None;
   }
 
@@ -531,7 +506,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
       this.addPickableDecorations(gfx.decorations);
 
     // Also background map is pickable
-    this.addBackgroundMapGraphics(gfx.background);
+    this.addGraphics(gfx.background, RenderPass.BackgroundMap);
 
     this._addTranslucentAsOpaque = false;
 
@@ -543,17 +518,16 @@ export class RenderCommands implements Iterable<DrawCommands> {
     this.clear();
 
     this.addGraphics(gfx.foreground);
-    this.addBackgroundMapGraphics(gfx.background);
-    this.addOverlayGraphics(gfx.overlays);
+    this.addGraphics(gfx.background, RenderPass.BackgroundMap);
+    this.addGraphics(gfx.overlays, RenderPass.WorldOverlay);
 
     this.addGraphics(gfx.foregroundDynamics);
-    this.addOverlayGraphics(gfx.overlayDynamics);
+    this.addGraphics(gfx.overlayDynamics, RenderPass.WorldOverlay);
 
     const dec = gfx.decorations;
     if (undefined !== dec) {
-      this.addBackground(dec.viewBackground as Graphic);
-
-      this.addSkyBox(dec.skyBox as Graphic);
+      this.addBackground(dec.viewBackground, RenderPass.Background);
+      this.addBackground(dec.skyBox, RenderPass.SkyBox);
 
       if (undefined !== dec.normal && 0 < dec.normal.length)
         this.addGraphics(dec.normal);

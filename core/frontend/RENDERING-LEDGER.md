@@ -168,3 +168,11 @@ Two balanced orbit pairs matched rotated RGBA hashes, tiles and picks. Rotation 
 The compiler reference scan and an independent worker audit found no external consumers of the internal `Matrix4` camera, perspective, product and transpose helpers or their indexed accessors. Preserve live projection, inversion, conversion, clone, rotation and shader paths. Write the 16 entries directly in WebGL column order. Reuse a scratch matrix for the instanced RTC uniform because `UniformHandle` copies the values and WebGL consumes the upload synchronously.
 
 All 38 targeted tests and the frontend build passed. In Node, 64 nontrivial transforms, orthographic projections, `Matrix4d` conversions and inverses matched the baseline. For 100,000 transform conversions, medians were 13.013 → 5.536 ms reusing an output on both versions, and 15.121 → 5.536 ms replacing a per-call allocation. Net reduction: 150 production lines.
+
+### Longer warm-up at `1f5096f26b`
+
+Build, lint, API extraction, 1,739 tests in 160 files and all 68 iModel image comparisons passed. In four balanced pairs, JoesHouse redraw p95 after 16 warm-up groups was 0.525 → 0.513 ms. Across the 64 initial groups, median was 0.500 → 0.600 ms and p95 1.300 → 1.387 ms. Startup and sustained draws are not interchangeable. Warm pan medians improved by 16.4% on JoesHouse, 48.0% on test_ec_4003 and 26.9% on sim-master. On 3dLinestyle the median fell 3.9% but p95 rose from 1.575 to 2.100 ms. Investigate this control separately before concluding there is no regression.
+
+## 16. Keep background passes and framebuffer cleanup consistent
+
+Route map and overlay graphics through the existing forced-pass loop. Share the framebuffer execution for background, skybox and background map without merging the passes or moving their performance events. Use one ordered list of 23 owned framebuffer slots for disposal and the disposed check. The old code released the hidden-edge framebuffer but assigned the result to the wrong slot, leaving a stale reference. A new ambient-occlusion test reproduced `compositor.isDisposed === false` after viewport disposal before the fix. The same test now passes, along with the other 29 focused tests and the package build. Net reduction: 86 production lines.

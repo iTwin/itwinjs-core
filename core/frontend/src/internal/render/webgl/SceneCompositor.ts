@@ -202,6 +202,13 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
   }
 }
 
+const frameBufferSlots = [
+  "opaqueColor", "opaqueAndCompositeColor", "depthAndOrder", "hilite", "hiliteUsingStencil", "occlusion", "occlusionBlur",
+  "stencilSet", "altZOnly", "volClassCreateBlend", "volClassCreateBlendAltZ", "opaqueAll", "opaqueAndCompositeAll",
+  "opaqueAndCompositeAllHidden", "pingPong", "pingPongMS", "translucent", "clearTranslucent", "idsAndZ", "idsAndAltZ",
+  "idsAndZComposite", "idsAndAltZComposite", "edlDrawCol",
+] as const;
+
 // Maintains the framebuffers used by a SceneCompositor. The color attachments are supplied by a Textures object.
 class FrameBuffers implements WebGLDisposable {
   public opaqueColor?: FrameBuffer;
@@ -428,41 +435,12 @@ class FrameBuffers implements WebGLDisposable {
   }
 
   public get isDisposed(): boolean {
-    return undefined === this.opaqueColor && undefined === this.opaqueAndCompositeColor && undefined === this.depthAndOrder
-      && undefined === this.hilite && undefined === this.hiliteUsingStencil && undefined === this.occlusion
-      && undefined === this.occlusionBlur && undefined === this.stencilSet && undefined === this.altZOnly
-      && undefined === this.volClassCreateBlend && undefined === this.volClassCreateBlendAltZ && undefined === this.opaqueAll
-      && undefined === this.opaqueAndCompositeAll && undefined === this.opaqueAndCompositeAllHidden && undefined === this.pingPong
-      && undefined === this.pingPongMS && undefined === this.translucent && undefined === this.clearTranslucent
-      && undefined === this.idsAndZ && undefined === this.idsAndAltZ && undefined === this.idsAndZComposite
-      && undefined === this.idsAndAltZComposite && undefined === this.edlDrawCol;
+    return frameBufferSlots.every((slot) => undefined === this[slot]);
   }
 
   public [Symbol.dispose]() {
-    this.opaqueColor = dispose(this.opaqueColor);
-    this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    this.depthAndOrder = dispose(this.depthAndOrder);
-    this.hilite = dispose(this.hilite);
-    this.hiliteUsingStencil = dispose(this.hiliteUsingStencil);
-    this.occlusion = dispose(this.occlusion);
-    this.occlusionBlur = dispose(this.occlusionBlur);
-    this.stencilSet = dispose(this.stencilSet);
-    this.altZOnly = dispose(this.altZOnly);
-    this.volClassCreateBlend = dispose(this.volClassCreateBlend);
-    this.volClassCreateBlendAltZ = dispose(this.volClassCreateBlendAltZ);
-
-    this.opaqueAll = dispose(this.opaqueAll);
-    this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAllHidden);
-    this.pingPong = dispose(this.pingPong);
-    this.pingPongMS = dispose(this.pingPongMS);
-    this.translucent = dispose(this.translucent);
-    this.clearTranslucent = dispose(this.clearTranslucent);
-    this.idsAndZ = dispose(this.idsAndZ);
-    this.idsAndAltZ = dispose(this.idsAndAltZ);
-    this.idsAndZComposite = dispose(this.idsAndZComposite);
-    this.idsAndAltZComposite = dispose(this.idsAndAltZComposite);
-    this.edlDrawCol = dispose(this.edlDrawCol);
+    for (const slot of frameBufferSlots)
+      this[slot] = dispose(this[slot]);
   }
 }
 
@@ -1355,20 +1333,9 @@ class Compositor extends SceneCompositor {
 
     this.target.frameStatsCollector.beginTime("backgroundTime"); // includes skybox
 
-    // Render the background
-    this.target.beginPerfMetricRecord("Render Background");
-    this.renderBackground(commands, needComposite);
-    this.target.endPerfMetricRecord();
-
-    // Render the sky box
-    this.target.beginPerfMetricRecord("Render Skybox");
-    this.renderSkyBox(commands, needComposite);
-    this.target.endPerfMetricRecord();
-
-    // Render the background map graphics
-    this.target.beginPerfMetricRecord("Render Background Map");
-    this.renderBackgroundMap(commands, needComposite);
-    this.target.endPerfMetricRecord();
+    this.renderBackground(commands, needComposite, RenderPass.Background, "Render Background");
+    this.renderBackground(commands, needComposite, RenderPass.SkyBox, "Render Skybox");
+    this.renderBackground(commands, needComposite, RenderPass.BackgroundMap, "Render Background Map");
 
     this.target.frameStatsCollector.endTime("backgroundTime");
 
@@ -1659,45 +1626,18 @@ class Compositor extends SceneCompositor {
     return this._textures.disableMultiSampling();
   }
 
-  private renderBackgroundMap(commands: RenderCommands, needComposite: boolean) {
-    const cmds = commands.getCommands(RenderPass.BackgroundMap);
-    if (0 === cmds.length) {
-      return;
+  private renderBackground(commands: RenderCommands, needComposite: boolean, pass: RenderPass.Background | RenderPass.SkyBox | RenderPass.BackgroundMap, metric: string) {
+    this.target.beginPerfMetricRecord(metric);
+    const cmds = commands.getCommands(pass);
+    if (cmds.length > 0) {
+      const system = System.instance;
+      system.frameBufferStack.execute(this.getBackgroundFbo(needComposite), true, this.useMsBuffers, () => {
+        system.applyRenderState(this.getRenderState(pass));
+        this.target.techniques.execute(this.target, cmds, pass);
+      });
     }
 
-    const fbStack = System.instance.frameBufferStack;
-    const fbo = this.getBackgroundFbo(needComposite);
-    fbStack.execute(fbo, true, this.useMsBuffers, () => {
-      System.instance.applyRenderState(this.getRenderState(RenderPass.BackgroundMap));
-      this.target.techniques.execute(this.target, cmds, RenderPass.BackgroundMap);
-    });
-  }
-
-  private renderSkyBox(commands: RenderCommands, needComposite: boolean) {
-    const cmds = commands.getCommands(RenderPass.SkyBox);
-    if (0 === cmds.length) {
-      return;
-    }
-
-    const fbStack = System.instance.frameBufferStack;
-    const fbo = this.getBackgroundFbo(needComposite);
-    fbStack.execute(fbo, true, this.useMsBuffers, () => {
-      System.instance.applyRenderState(this.getRenderState(RenderPass.SkyBox));
-      this.target.techniques.execute(this.target, cmds, RenderPass.SkyBox);
-    });
-  }
-
-  private renderBackground(commands: RenderCommands, needComposite: boolean) {
-    const cmds = commands.getCommands(RenderPass.Background);
-    if (0 === cmds.length)
-      return;
-
-    const fbStack = System.instance.frameBufferStack;
-    const fbo = this.getBackgroundFbo(needComposite);
-    fbStack.execute(fbo, true, this.useMsBuffers, () => {
-      System.instance.applyRenderState(this.getRenderState(RenderPass.Background));
-      this.target.techniques.execute(this.target, cmds, RenderPass.Background);
-    });
+    this.target.endPerfMetricRecord();
   }
 
   private createVolumeClassifierStates() {

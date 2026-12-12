@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, assert, beforeAll, describe, expect, it } from "vitest";
 import { ByteStream, Id64, Id64String } from "@itwin/core-bentley";
-import { ColorByName, ColorDef, ColorIndex, FeatureIndex, FillFlags, ImageBuffer, ImageBufferFormat, ModelProps, QParams3d, QPoint3dList, RelatedElementProps } from "@itwin/core-common";
+import { ColorByName, ColorDef, ColorIndex, FeatureIndex, FillFlags, ImageBuffer, ImageBufferFormat, ModelProps, QParams3d, QPoint3dList, RelatedElementProps, RenderMode } from "@itwin/core-common";
 import { Arc3d, Point3d, Range3d } from "@itwin/core-geometry";
 import { BlankConnection, IModelConnection } from "../../../IModelConnection";
 import { OnScreenTarget, Target } from "../../../internal/render/webgl/Target";
@@ -270,6 +270,23 @@ describe("Disposal of WebGL Resources", () => {
 
     // Post-disposal of tileGraphic
     assert.isTrue(isDisposed(tileGraphic));
+  });
+
+  it("releases the hidden-edge framebuffer when disposing a viewport with ambient occlusion", async () => {
+    await testBlankViewportAsync({
+      iModel: imodel1,
+      test: async (vp: ScreenViewport) => {
+        vp.antialiasSamples = 1;
+        vp.viewFlags = vp.viewFlags.withRenderMode(RenderMode.SmoothShade).with("ambientOcclusion", true);
+        vp.renderFrame();
+        const target = vp.target as Target;
+        expect(target.wantAmbientOcclusion).to.be.true;
+        const compositor = target.compositor;
+        expect(compositor.isDisposed).to.be.false;
+        vp[Symbol.dispose]();
+        expect(compositor.isDisposed).to.be.true;
+      },
+    });
   });
 
   it("disposes of Target's framebuffer and attachments", async () => {
