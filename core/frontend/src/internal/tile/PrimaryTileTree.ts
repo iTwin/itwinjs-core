@@ -7,15 +7,15 @@
  */
 
 import {
-  assert, comparePossiblyUndefined, compareStrings, Id64String,
+  assert, BeTimePoint, comparePossiblyUndefined, compareStrings, Id64String,
   OrderedId64Iterable,
 } from "@itwin/core-bentley";
 import {
   BaseLayerSettings,
-  BatchType, compareIModelTileTreeIds, FeatureAppearance, FeatureAppearanceProvider, HiddenLine, iModelTileTreeIdToString, MapLayerSettings, ModelMapLayerDrapeTarget, ModelMapLayerSettings,
+  BatchType, compareIModelTileTreeIds, FeatureAppearance, FeatureAppearanceProvider, Frustum, HiddenLine, iModelTileTreeIdToString, MapLayerSettings, ModelMapLayerDrapeTarget, ModelMapLayerSettings,
   PrimaryTileTreeId, RenderMode, RenderSchedule, SpatialClassifier, ViewFlagOverrides, ViewFlagsProperties,
 } from "@itwin/core-common";
-import { Range3d, StringifiedClipVector, Transform } from "@itwin/core-geometry";
+import { Point3d, Range3d, StringifiedClipVector, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../IModelApp";
 import { IModelConnection } from "../../IModelConnection";
 import { GeometricModel3dState, GeometricModelState } from "../../ModelState";
@@ -40,6 +40,36 @@ interface PrimaryTreeId {
   is3d: boolean;
   isPlanProjection: boolean;
   timeline?: RenderSchedule.ModelTimeline;
+}
+
+const scratchFrustum = new Frustum();
+const scratchCenter = new Point3d();
+
+class PrimaryTileTree extends IModelTileTree {
+  // Only ordinary static references use the unmodified tree location and have no auxiliary graphics.
+  public skipOutsideView(context: SceneContext): boolean {
+    if (this.tileState !== "static" || this.layerHandler.layerClassifiers.size || this.staticBranch.range.isNull)
+      return false;
+
+    // Avoid repeating the full box test for on-screen models.
+    const center = this.staticBranch.contentRange.fractionToPoint(0.5, 0.5, 0.5, scratchCenter);
+    if (context.frustumPlanes.containsPoint(this.iModelTransform.multiplyPoint3d(center, center)))
+      return false;
+
+    const box = Frustum.fromRange(this.staticBranch.range, scratchFrustum);
+    box.multiply(this.iModelTransform);
+    if (context.frustumPlanes.intersectsFrustum(box) || !context.frustum.equals(context.viewingSpace.getFrustum(undefined, true, scratchFrustum)))
+      return false;
+
+    // Preserve the bookkeeping performed by selectTiles for an empty selection.
+    this._lastSelected = BeTimePoint.now();
+    this.rootTile.usageMarker.mark(context.viewport, this._lastSelected);
+    const admin = IModelApp.tileAdmin;
+    if (!admin.getTilesForUser(context.viewport))
+      admin.addTilesForUser(context.viewport, [], new Set(), new Set());
+
+    return true;
+  }
 }
 
 class PlanProjectionTileTree extends IModelTileTree {
@@ -79,7 +109,7 @@ class PrimaryTreeSupplier implements TileTreeSupplier {
 
     const params = iModelTileTreeParamsFromJSON(props, iModel, id.modelId, options);
     if (!id.isPlanProjection)
-      return new IModelTileTree(params, id.treeId);
+      return id.is3d && !isAnimated && !treeId.sectionCut ? new PrimaryTileTree(params, id.treeId) : new IModelTileTree(params, id.treeId);
 
     let elevation = 0;
     try {
@@ -334,9 +364,14 @@ class PrimaryTreeReference extends TileTreeReference {
   }
 
   public override addToScene(context: SceneContext): void {
-    const tree = this.treeOwner.load() as IModelTileTree;
-    if (undefined === tree || !this._layerRefHandler.initializeLayers(context))
-      return;     // Not loaded yet.
+    // initializeLayers resolves the current tree owner too. Only pre-load before attaching listeners.
+    if ((!this._owner.tileTree && !this.treeOwner.load()) || !this._layerRefHandler.initializeLayers(context))
+      return;
+
+    const tree = this._owner.tileTree;
+    if (tree instanceof PrimaryTileTree && this.constructor === PrimaryTreeReference && this.iModelRef === context.viewport.primaryIModelRef
+      && this.iModelRef.isSpatial() && this.iModelRef.viewedModels.size >= 16 && !this.iModelRef.modelDisplayTransformProvider && tree.skipOutsideView(context))
+      return;
 
     super.addToScene(context);
   }

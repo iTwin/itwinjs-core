@@ -8,7 +8,7 @@ import { BeDuration, compareStrings, DbOpcode, Guid, Id64String, OpenMode, Proce
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { BatchType, ChangedEntities, ElementGeometryChange, IModelError, RenderSchedule } from "@itwin/core-common";
 import {
-  BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, MultiIModelElementAgenda, OnScreenTarget, StandardViewId, TileLoadPriority,
+  BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, MultiIModelElementAgenda, OnScreenTarget, SceneContext, StandardViewId, TileLoadPriority,
   ViewCreator3d
 } from "@itwin/core-frontend";
 import { DynamicIModelTile } from "@itwin/core-frontend/lib/cjs/internal/tile/DynamicIModelTile";
@@ -252,6 +252,48 @@ describe("GraphicalEditingScope", () => {
         await tool.clear();
       }
       expect(db.txns.onCommit.numberOfListeners).toBe(listeners);
+    });
+
+    it("skips offscreen static model draws but keeps selection bookkeeping and editing active", async () => {
+      const db = imodel = await openWritable();
+      const category = await coreFullStackTestCommandIpc.createAndInsertSpatialCategory(db.key, await db.models.getDictionaryModel(), Guid.createValue(), { color: 0 });
+      const models: string[] = [];
+      const ids: string[] = [];
+      const { low, high } = db.projectExtents;
+      for (let i = 0; i < 16; i++) {
+        const model = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(db.key, await makeModelCode(db, db.models.repositoryModelId, Guid.createValue()));
+        models.push(model);
+        const y = low.y + (0.1 + i * 0.05) * (high.y - low.y);
+        ids.push(await insertLineElement(db, model, category, makeLineSegment(new Point3d(low.x + 5, y, 0), new Point3d(high.x - 5, y, 0))));
+      }
+      await saveBriefcaseChanges(db);
+      const view = await new ViewCreator3d(db).createDefaultView({ cameraOn: false, standardViewId: StandardViewId.Top, useSeedView: false }, models);
+      view.categorySelector.categories.add(category);
+      await testOnScreenViewport(view, db, 512, 512, async (vp) => {
+        await vp.waitForAllTilesToRender();
+        expect(new Set(readUniqueElements(vp))).toEqual(new Set(ids));
+        const initial = vp.view.clone();
+        const [ref] = vp.getTileTreeRefs();
+        const tree = ref.treeOwner.tileTree as IModelTileTree;
+        vp.zoom(low.interpolate(0.97, high), 0.04, { noSaveInUndo: true, animateFrustumChange: false });
+        await vp.waitForAllTilesToRender();
+        expect(readUniqueElements(vp)).toEqual([]);
+        const previous = tree.lastSelectedTime;
+        using draws = vi.spyOn(ref, "createDrawArgs");
+        ref.addToScene(new SceneContext(vp));
+        expect(draws).not.toHaveBeenCalled();
+        expect(tree.lastSelectedTime).not.toBe(previous);
+        const scope = await db.enterEditingScope();
+        try {
+          ref.addToScene(new SceneContext(vp));
+          expect(draws).toHaveBeenCalledOnce();
+        } finally {
+          await scope.exit();
+        }
+        vp.changeView(initial, { noSaveInUndo: true, animateFrustumChange: false });
+        await vp.waitForAllTilesToRender();
+        expect(new Set(readUniqueElements(vp))).toEqual(new Set(ids));
+      });
     });
 
     it("throws if enter is called repeatedly", async () => {

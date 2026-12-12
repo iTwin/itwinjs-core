@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Avoid setting up draws for offscreen static models in large spatial views.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

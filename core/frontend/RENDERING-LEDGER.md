@@ -534,3 +534,18 @@ Rejected consecutive-ID groups: interleaving positions across IDs slowed narrow 
 All five views (full, partial, narrow, offscreen and restored) matched exhaustive selection in order. Pixel picks, deletion and exit passed. Fully visible selection varied by about 3% or less. This is not a save optimization: the Chromium interleaved save-to-frame median rose from 72.55 to 78.3 ms in 18 moves per version, then 72.4 to 73.6 ms in a 50-move follow-up. The test for interleaved IDs, translated bounds and moves, inserts and deletes verifies that the renderer skips individual tests. Build, lint, API extraction, 106 focused tests and 44 full-stack tests per runtime passed, with one existing skip in each runtime.
 
 Static model references need a separate approach. `PrimaryTreeReference.addToScene` loads trees and initializes layers, while `TileTree.selectTiles` updates selection time and usage. Skipping either before establishing those invariants could change loading or eviction.
+
+## 39. Reject offscreen static models before draw setup
+
+[Research item 7b](./RENDERING-RESEARCH.md#scope-and-progress). Compared with `413d974b5fb`, use existing tree bounds rather than maintaining a second, potentially stale spatial index. Still visit every model, load the tree and initialize layers. For ordinary static 3D primary models in views of at least 16 models, bypass draw-argument construction only when the entire transformed root box is outside the scene frustum and that frustum matches the viewing space. Refresh the selection timestamp, mark the root used and preserve the empty-selection entry. Keep the normal path for editing, linked references, display transforms, animation, section cuts, projections, layer classifiers and unknown ranges. Do not change fit or depth calculations.
+
+A pilot sharing mutable frustum planes saved 10% for sparse views but risked coupling unrelated draw arguments. Reusing only scratch storage was slower. Repeating the full root check for visible models cost about 10% in a dense view. Use the content center to cheaply fall back to normal selection for visible models; never use it to reject a model.
+
+Two opposite-order pairs on local writable copies created one line per physical model. Median scene construction time in µs over 21 groups per run, not full frame time:
+
+| 64 models | All visible | Narrow view | All outside | Restored |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium, `planprojection.bim` | 238.0 → 243.7 | 150.7 → 95.8 | 144.4 → 77.5 | 238.7 → 245.1 |
+| Electron, `test_ec_4003.bim` | 240.9 → 250.7 | 145.1 → 88.7 | 140.9 → 78.9 | 239.4 → 252.1 |
+
+Narrow views built 5 and 3 draw arguments instead of 64 for 4 and 2 visible lines respectively. Dense views cost an additional 6–13 µs. Eight-model controls varied by under 2.1%. Image hashes, visible ID counts, foreground graphics counts and selection timestamp updates matched. Frontend and full-stack builds and lint passed (existing full-stack warnings), as did API extraction, 136 focused tests and 63 full-stack tests per runtime with two existing skips.
