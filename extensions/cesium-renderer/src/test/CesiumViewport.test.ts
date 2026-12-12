@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Logger } from "@itwin/core-bentley";
-import { BackgroundMapProps, Cartographic } from "@itwin/core-common";
+import { BackgroundMapProps, Cartographic, ColorDef } from "@itwin/core-common";
 import { BlankConnection, CoordSystem, IModelApp, IModelConnection, ScreenViewport, SpatialViewState, StandardViewId } from "@itwin/core-frontend";
 import { Angle, AxisIndex, Geometry, Matrix3d, Point3d, Range3d, Vector3d } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3 } from "@cesium/core";
@@ -243,6 +243,33 @@ describe("The globe", () => {
     return getCesiumSceneForCanvas(vp.canvas)!.cesiumScene.globe;
   }
 
+  it("leaves the view's background color wherever nothing is drawn", () => {
+    openViewport({});
+    const scene = getCesiumSceneForCanvas(vp.canvas)!.cesiumScene;
+    vp.displayStyle.backgroundColor = ColorDef.from(10, 20, 30);
+    vp.renderFrame();
+    expect(scene.backgroundColor.toBytes()).toEqual([10, 20, 30, 255]);
+
+    vp.displayStyle.backgroundColor = ColorDef.from(200, 100, 50);
+    vp.renderFrame();
+    expect(scene.backgroundColor.toBytes()).toEqual([200, 100, 50, 255]);
+  });
+
+  it("is drawn only while the view's background map is turned on", () => {
+    const globe = openViewport({});
+    expect(vp.viewFlags.backgroundMap).toBe(false);
+    vp.renderFrame();
+    expect(globe.show).toBe(false);
+
+    vp.viewFlags = vp.viewFlags.with("backgroundMap", true);
+    vp.renderFrame();
+    expect(globe.show).toBe(true);
+
+    vp.viewFlags = vp.viewFlags.with("backgroundMap", false);
+    vp.renderFrame();
+    expect(globe.show).toBe(false);
+  });
+
   it("is smooth, at the map's ground bias, and never hides the model when the view's terrain is off", () => {
     const createWorldTerrain = vi.spyOn(terrainSource, "createWorldTerrain").mockResolvedValue(worldTerrain);
     const globe = openViewport({ groundBias: -27.5 });
@@ -293,7 +320,7 @@ describe("The globe", () => {
     const globe = openViewport({ applyTerrain: true });
     const before = globe.terrainProvider;
     vp.renderFrame();
-    await vi.waitFor(() => expect(logError).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(logError).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Failed to load terrain")));
     expect(globe.terrainProvider).toBe(before);
   });
 });
