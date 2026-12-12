@@ -21,7 +21,7 @@ async function runMicroTasks(): Promise<void> {
 
 class TestTile extends Tile {
   public priority;
-  public requestChannel: LoggingChannel;
+  public requestChannel: TileRequestChannel;
   public requestContentCalled = false;
   public readContentCalled = false;
   private _resolveRequest?: (response: TileRequest.Response) => void;
@@ -32,7 +32,7 @@ class TestTile extends Tile {
   public displayable?: boolean;
   public retriesWhenOnline = false;
 
-  public constructor(tree: TestTree, channel: LoggingChannel, priority = 0) {
+  public constructor(tree: TestTree, channel: TileRequestChannel, priority = 0) {
     super({
       contentId: priority.toString(),
       range: new Range3d(0, 0, 0, 1, 1, 1),
@@ -56,6 +56,9 @@ class TestTile extends Tile {
   }
 
   public get isActive() {
+    if (!(this.channel instanceof LoggingChannel))
+      throw new Error("Only logging channels expose active tiles");
+
     return this.channel.isActive(this);
   }
 
@@ -149,7 +152,7 @@ class TestTile extends Tile {
 class TestTree extends TileTree {
   private readonly _rootTile: TestTile;
 
-  public constructor(iModel: IModelConnection, channel: LoggingChannel, priority = TileLoadPriority.Primary) {
+  public constructor(iModel: IModelConnection, channel: TileRequestChannel, priority = TileLoadPriority.Primary) {
     super({
       iModel,
       id: "test",
@@ -346,6 +349,73 @@ describe("TileRequestChannel", () => {
     channel.expect(["swapPending", "process", "processCancellations", "recordCompletion"]);
     channel.expectRequests(0, 0);
     tree.rootTile.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("refills dynamic element requests on response without waiting for the next frame or decode", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const [first, second, third] = [0, 1, 2].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [third, first, second]);
+    await processOnce();
+    expect(first.awaitingRequest).toBe(true);
+    expect(channel.numPending).toBe(2);
+
+    first.resolveRequest();
+    await runMicroTasks();
+    expect(first.awaitingRead).toBe(true);
+    expect(second.awaitingRequest).toBe(true);
+    expect(third.requestContentCalled).toBe(false);
+    expect(channel.numActive).toBe(1);
+    first.resolveRead();
+    second.rejectRequest();
+    await runMicroTasks();
+    expect(third.awaitingRequest).toBe(true);
+    await third.resolveBoth();
+    expect(channel.numActive).toBe(0);
+    expect(channel.numPending).toBe(0);
+  });
+
+  it("skips superseded and abandoned elements when a request slot opens", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const [first, canceled, abandoned, last] = [0, 1, 2, 3].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [first, canceled, abandoned, last]);
+    await processOnce();
+    canceled.request!.cancel();
+    abandoned[Symbol.dispose]();
+    await first.resolveBoth();
+    expect(canceled.requestContentCalled).toBe(false);
+    expect(abandoned.requestContentCalled).toBe(false);
+    expect(last.awaitingRequest).toBe(true);
+    await last.resolveBoth();
+    expect(channel.numActive).toBe(0);
+    expect(channel.numPending).toBe(0);
+  });
+
+  it("leaves ordinary element requests on the frame scheduler and respects a reduced concurrency limit", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 2;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const first = new TestTile(tree, channel, 0);
+    const second = new TestTile(tree, channel, 1);
+    const next = new TestTile(tree, channel, 2);
+    const other = new TestTile(new TestTree(imodel, channel), channel);
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [first, second, next, other]);
+    await processOnce();
+    channel.concurrency = 1;
+    await first.resolveBoth();
+    expect(next.requestContentCalled).toBe(false);
+    await second.resolveBoth();
+    expect(next.awaitingRequest).toBe(true);
+    await next.resolveBoth();
+    expect(other.requestContentCalled).toBe(false);
+    requestTiles(vp, [other]);
+    await processOnce();
+    await other.resolveBoth();
+    expect(channel.numActive).toBe(0);
   });
 
   it("observes limits on max active requests", async () => {

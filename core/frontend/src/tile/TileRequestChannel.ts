@@ -7,8 +7,9 @@
  */
 
 import { assert, NonFunctionPropertiesOf, PriorityQueue } from "@itwin/core-bentley";
+import { IModelApp } from "../IModelApp";
 import { IModelConnection } from "../IModelConnection";
-import { Tile, TileContent, TileRequest } from "./internal";
+import { Tile, TileContent, TileLoadPriority, TileRequest } from "./internal";
 
 class TileRequestQueue extends PriorityQueue<TileRequest> {
   public constructor() {
@@ -255,11 +256,28 @@ export class TileRequestChannel {
     // Batch-cancel running requests.
     this.processCancellations();
 
-    // Dispatch requests from the queue up to our maximum.
+    this.dispatchPending();
+  }
+
+  private dispatchPending(dynamicOnly = false): void {
     while (this._active.size < this._concurrency) {
+      if (dynamicOnly && this._pending.front?.tree.loadPriority !== TileLoadPriority.Dynamic)
+        return;
+
       const request = this._pending.pop();
       if (!request)
-        break;
+        return;
+
+      if (dynamicOnly) {
+        // An edit, scope exit or disconnect can supersede a queued tile between frames.
+        if (!request.isQueued || request.tile.request !== request)
+          continue;
+
+        if (!request.tile.isQueued || request.isCanceled) {
+          this.cancel(request);
+          continue;
+        }
+      }
 
       this.dispatch(request);
     }
@@ -332,6 +350,8 @@ export class TileRequestChannel {
    */
   protected dropActiveRequest(request: TileRequest): void {
     assert(this._active.has(request) || request.isCanceled);
-    this._active.delete(request);
+    // Dynamic graphics have one request per element. Don't leave slots idle until the next frame.
+    if (this._active.delete(request) && !this._pending.isEmpty && this === IModelApp.tileAdmin.channels.elementGraphicsRpc)
+      this.dispatchPending(true);
   }
 }

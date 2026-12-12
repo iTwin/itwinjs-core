@@ -332,3 +332,29 @@ A registry review identified a pre-existing duplicate offset in `getDynamicTechn
 ## 30. Keep the 28 startup programs
 
 An isolated follow-up deferred even the singular programs and canonical slot descriptions until the first technique lookup. All four inventories and all view comparisons matched, and the initial registry creation measurement fell below timer resolution. But the JoesHouse first render had to create 13 programs instead of eight. In four paired launches it took 66.30 rather than 62.15 ms; test_ec_4003 increased 22.65 → 23.15 ms and sim-master 2.50 → 2.90 ms. The app's two startups plus first viewport and loaded scene fell only 727.25 → 722.55 ms. Reject the extra deferral. A near-zero registry microbenchmark is not worth a longer first draw. The branch retains the measured 28-program startup and lazy individual variants.
+
+## 31. Dynamic tiles for authoring
+
+Use `6784df4267a` as the authoring baseline, distinct from the earlier rendering baseline. The primary metric is the time from invoking save to the frame with all newly authored graphics ready, with first partial frame, request count, saved models and actual pixel picks checked separately. Do not count a faster internal notification as a faster end-to-end edit.
+
+### Where the work happens
+
+- `GraphicalEditingScope.notifyGeometryChanged` accumulates element changes. Each live `IModelTileTree` listens for deltas. A changed model keeps its static branch, hides edited/deleted elements in it and draws temporary graphics for inserted/modified elements. The editing scope's exit restores static rendering. A new save invalidates affected elements' old levels of detail, not every model's tiles.
+- `DynamicIModelTile.ts` selects one graphics tile per visible changed element at the requested tolerance. It can show an existing level of detail while the desired one loads. `TileAdmin.requestElementGraphics` requests an individual element; the backend `IModelTileRpcImpl` and `ElementGraphics.ts` forward to native. Keep the precision threshold, transform, clipping, edge flags and independent delivery of each result.
+- In `imodel-native` at `bc175d0861`, `iModelJsNodeAddon/IModelJsNative.cpp` obtains a per-database request manager. In `imodel-native-internal` at `4e6b2735`, `iModelCore/Visualization/src/Visualization.cpp` queues one loader per request ID; `TileGraphics.cpp` resolves the element and produces its graphics. No multi-element generation API was found on this path. Both repositories were inspected read-only. The internal checkout is behind its tracking branch. `core/backend` pins 5.17.31 but the locally installed wrapper and binary report 5.17.11. Compare both versions of the frontend against that same binary; don't attribute measured times to either native checkout.
+
+### Refill available graphics slots between frames
+
+The original scheduler dispatched only during the tile-admin processing pass. With 14 slots, 256 edits took 19 frame waves even when each response arrived early. Let an element graphics response immediately refill free slots from the last prioritized queue, only while the next tree has dynamic priority. Never exceed the current concurrency limit. Skip canceled or replaced requests and cancel abandoned tiles rather than fetching them. Ordinary tile scheduling stays frame-based. Do not change native cancellation as part of this change: the current IPC channel sends tile content IDs, while dynamic graphics use separate request IDs.
+
+The benchmark uses a writable temporary copy of `core/backend/src/test/assets/planprojection.bim`, a seeded physical model, an on-screen 512 × 512 top view, real edits, real graphics requests and the native renderer data path. Time nine alternating translations per size after insertion. Wait on geometry notifications and rendered frames, not a fixed 150 ms sleep. Verify every expected element with a pick and check deletion and exit. Keep all test lines within the project extents: the initial wider fixture correctly clipped some of them, so it was excluded.
+
+| Moved elements | Baseline median (ms) | Refill median (ms) | Baseline p95 (ms) | Refill p95 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20.7 | 21.3 | 27.4 | 25.4 |
+| 16 | 48.0 | 32.2 | 49.9 | 34.2 |
+| 64 | 93.9 | 29.4 | 96.6 | 47.8 |
+| 128 | 187.8 | 64.0 | 192.3 | 70.8 |
+| 256 | 344.2 | 112.2 | 359.8 | 128.2 |
+
+For 256 elements, the first partial frame stayed at 39.1 ms, the last dispatch moved from 325.5 to 102.2 ms and all 257 IDs including the seed were visible. Request count remained 256. The desired 100× result would be 3.44 ms, less than the measured 16.8 ms for the save call alone. The two new scheduling tests failed on the baseline; 24 channel tests, build, lint and API extraction passed after the change. These are local workload results, not a guarantee for arbitrary geometry or machines.
