@@ -8,8 +8,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 | # | Work | Status | Acceptance check |
 | ---: | --- | --- | --- |
-| 1 | Index model clipping membership | Next | Preserve the first matching group in primary and linked views, including exemptions and catch-alls. |
-| 2 | Read transform properties progressively in batches | Pending | Reduce property calls without delaying the first preview or losing partial results. |
+| 1 | Index model clipping membership | Implemented | Preserve the first matching group in primary and linked views, including exemptions and catch-alls. |
+| 2 | Read transform properties progressively in batches | Next | Reduce property calls without delaying the first preview or losing partial results. |
 | 3 | Retain valid transform previews | Pending | Replace one member without requesting unchanged graphics. Reject obsolete completions. |
 | 4 | Skip obsolete dynamic graphics | Pending | Avoid stale decode and installation without canceling temporarily unselected tiles. |
 | 5 | Restrict small GPU picks to the requested rectangle | Pending | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
@@ -18,6 +18,10 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 8 | Combine compatible geometry submissions | Deferred | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
 | 9 | Reuse unchanged scene subtrees | Deferred | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Deferred | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
+
+### Implementation results
+
+1. `createModelClipLookup` now serves primary and linked views. It scans up to 32 memberships and indexes larger lists on assignment. The viewport test verifies first-match semantics and replacement. See [clip validation](./RENDERING-LEDGER.md#32-index-model-clip-membership).
 
 ### Already done
 

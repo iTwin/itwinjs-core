@@ -467,3 +467,9 @@ Compared with `8244d3a8245`, two opposite-order pairs per runtime and BIM measur
 Save-to-frame columns are separate runs without command or WebGL counters, 40 translations per size, file, version and runtime. The end-to-end medians were mixed (−0.75 to +1.8 ms at 256 and −0.2 to +1.45 ms at 16). Do not count the isolated improvements as faster saves. All requests and picks, pan, restoration, deletion and scope exit passed.
 
 An isolated Chromium target registry test registered existing batches and removed them in forward or reverse order, excluding graphics allocation and disposal. Medians over 13 groups were 19.35 → 6.45 µs for 256 in either order, 0.5 → 0.1 ms forward and 1.0 → 0.1 ms reverse at 4,096, and 7.3 → 0.9 ms forward and 13.5 → 0.8 ms reverse at 16,384. The new renderer test checks untouched passes, balanced opaque, translucent and highlight commands, and the next unbatched draw. Frontend build, lint, API extraction and all 1,770 tests passed. Eight full-stack suites passed 80 tests with two existing skips in each of Chromium and Electron.
+
+## 32. Index model clip membership
+
+[Research item 1](./RENDERING-RESEARCH.md#1-clip-membership). Build the model-to-group index alongside the view's render clip volumes, not on the public mutable collection. Preserve the first match, including explicit exemptions, and stop indexing at the first catch-all. Use the original scan for up to 32 memberships. Replacing groups rebuilds the lookup independently for primary and linked views.
+
+A Chromium sweep with the implemented helper, mocked volume creation and groups of 100 IDs measured 0.035 → 0.0024 ms at 256 IDs and 0.485 → 0.011 ms at 1,024. The 10,000-ID scan varied substantially (481 ms in this run vs 40–45 ms in the earlier prototype); indexed lookup took 0.16 ms. These are isolated measurements, not real frame timings. Build, lint and 127 viewport and spatial-view tests passed.

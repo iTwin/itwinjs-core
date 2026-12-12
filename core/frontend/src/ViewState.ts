@@ -15,7 +15,7 @@ import {
 import {
   AnalysisStyle, AxisAlignedBox3d, Camera, Cartographic, ColorDef, FeatureAppearance, Frustum, GlobeMode, GridOrientationType,
   HydrateViewStateRequestProps, HydrateViewStateResponseProps, IModelReadRpcInterface,
-  ModelClipGroups, Npc, NpcCenter, RenderSchedule, resolveNavPropId, SubCategoryOverride,
+  Npc, NpcCenter, RenderSchedule, resolveNavPropId, SubCategoryOverride,
   ViewDefinition2dProps, ViewDefinition3dProps, ViewDefinitionProps, ViewDetails, ViewDetails3d, ViewFlags, ViewStateProps,
 } from "@itwin/core-common";
 import { AuxCoordSystem2dState, AuxCoordSystem3dState, AuxCoordSystemState } from "./AuxCoordSys";
@@ -29,6 +29,7 @@ import { IModelConnection } from "./IModelConnection";
 import { GeometricModel2dState, GeometricModelState } from "./ModelState";
 import { NotifyMessageDetails, OutputMessagePriority } from "./NotificationManager";
 import { RenderClipVolume } from "./render/RenderClipVolume";
+import { createModelClipLookup } from "./internal/ModelClipLookup";
 import { RenderMemory } from "./render/RenderMemory";
 import { SheetViewState } from "./SheetViewState";
 import { SpatialViewState } from "./SpatialViewState";
@@ -1526,7 +1527,7 @@ export abstract class ViewState extends ElementState {
  */
 export abstract class ViewState3d extends ViewState {
   private readonly _details: ViewDetails3d;
-  private readonly _modelClips: Array<RenderClipVolume | undefined> = [];
+  private _modelClips: (id: Id64String) => RenderClipVolume | undefined;
   private _environmentDecorations?: EnvironmentDecorations;
   public static override get className() { return "ViewDefinition3d"; }
   /** True if the camera is valid. */
@@ -1569,24 +1570,15 @@ export abstract class ViewState3d extends ViewState {
       this.centerEyePoint();
 
     this._details = new ViewDetails3d(this.jsonProperties);
-    this._details.onModelClipGroupsChanged.addListener((newGroups) => this.updateModelClips(newGroups));
-    this.updateModelClips(this._details.modelClipGroups);
+    this._details.onModelClipGroupsChanged.addListener((groups) => { this._modelClips = createModelClipLookup(groups); });
+    this._modelClips = createModelClipLookup(this._details.modelClipGroups);
 
     this._updateMaxGlobalScopeFactor();
   }
 
-  private updateModelClips(groups: ModelClipGroups): void {
-    this._modelClips.length = 0;
-    for (const group of groups.groups) {
-      const clip = group.clip ? IModelApp.renderSystem.createClipVolume(group.clip) : undefined;
-      this._modelClips.push(clip);
-    }
-  }
-
   /** @internal */
   public getModelClip(modelId: Id64String): RenderClipVolume | undefined {
-    const index = this.details.modelClipGroups.findGroupIndex(modelId);
-    return -1 !== index ? this._modelClips[index] : undefined;
+    return this._modelClips(modelId);
   }
 
   /** Capture a copy of the viewed volume and camera parameters. */

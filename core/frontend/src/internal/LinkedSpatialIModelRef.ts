@@ -21,7 +21,7 @@ import { PlanarClipMaskState } from "../PlanarClipMaskState";
 import { SpatialTileTreeReferences, TileTreeReference } from "../tile/internal";
 import { Transform } from "@itwin/core-geometry";
 import { FeatureSymbology } from "../render/FeatureSymbology";
-import { IModelApp } from "../IModelApp";
+import { createModelClipLookup } from "./ModelClipLookup";
 import type { DisplayStyleState } from "../DisplayStyleState";
 import { addAndLoadViewedModels, changeCategoryDisplay, changeSubCategoryDisplay, getSubCategoryAppearance, isLoadingComplete, isSubCategoryVisible, listenForSubCategoryChanges, scheduleViewedCategoriesLoad, scheduleViewedModelsLoad } from "./IModelDisplayReferenceImpl";
 
@@ -29,7 +29,7 @@ class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
   public readonly [_implementationProhibited] = undefined;
 
   readonly #disposalFunctions: Array<() => void> = [];
-  readonly #modelClips: Array<RenderClipVolume | undefined> = [];
+  #modelClips: (id: Id64String) => RenderClipVolume | undefined;
 
   #alwaysDrawnExclusive = false;
   #resolvedViewFlags: ViewFlags;
@@ -164,7 +164,7 @@ class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
     // Initialize the state read by tile-tree reference collections before creating them - creation can be synchronous,
     // e.g., when a batched tileset spec for this iModel is already cached.
     this.#modelClipGroups = args.modelClipGroups ?? new ModelClipGroups();
-    this.#updateModelClips();
+    this.#modelClips = createModelClipLookup(this.#modelClipGroups);
     this.viewedModels.addAll(args.viewedModels ?? []);
 
     this[_treeRefs] = SpatialTileTreeReferences.create(this);
@@ -356,23 +356,12 @@ class LinkedSpatialIModelRef implements SpatialIModelDisplayReference {
 
   public set modelClipGroups(groups: ModelClipGroups) {
     this.#modelClipGroups = groups;
-    // Rebuild the cached clip volumes before notifying listeners - _getModelClip indexes into #modelClips using the new groups.
-    // Replaced RenderClipVolumes hold no unmanaged resources and are simply released, as in ViewState3d.updateModelClips.
-    this.#updateModelClips();
+    this.#modelClips = createModelClipLookup(groups);
     this.onModelClipGroupsChanged.raiseEvent();
   }
 
-  #updateModelClips(): void {
-    this.#modelClips.length = 0;
-    for (const group of this.modelClipGroups.groups) {
-      const clip = group.clip ? IModelApp.renderSystem.createClipVolume(group.clip) : undefined;
-      this.#modelClips.push(clip);
-    }
-  }
-
   public [_getModelClip](modelId: Id64String) {
-    const index = this.modelClipGroups.findGroupIndex(modelId);
-    return -1 !== index ? this.#modelClips[index] : undefined;
+    return this.#modelClips(modelId);
   }
 
   public [_getPlanarClipMaskState](modelId: Id64String): PlanarClipMaskState | undefined {

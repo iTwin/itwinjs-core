@@ -1408,6 +1408,41 @@ describe("Viewport", () => {
       return clip;
     }
 
+    it("indexes large primary and linked clip groups in first-match order", async () => {
+      const linked = createBlankConnection();
+      try {
+        using vp = openBlankViewport();
+        const refs = vp.iModelRefs;
+        const view = vp.view;
+        if (!refs.isSpatial || !view.is3d())
+          throw new Error("Expected a spatial viewport");
+
+        const ref = refs.link({ iModel: linked });
+        const first = createClip(0);
+        const other = createClip(10);
+        const ids = Array.from({ length: 64 }, (_, i) => `0x${(i + 1).toString(16)}`);
+        const groups = new ModelClipGroups([
+          ModelClipGroup.create(undefined, [ids[0]]), ModelClipGroup.create(first, ids),
+          ModelClipGroup.create(other, [ids[1]]), ModelClipGroup.create(other), ModelClipGroup.create(first, ["0xff"]),
+        ]);
+        view.details.modelClipGroups = groups;
+        ref.modelClipGroups = groups;
+        using scan = vi.spyOn(groups, "findGroupIndex");
+        for (const id of [...ids, "0xff"]) {
+          const clip = id === ids[0] ? undefined : id === "0xff" ? other : first;
+          expect(view.getModelClip(id)?.clipVector).toBe(clip);
+          expect(ref[_getModelClip](id)?.clipVector).toBe(clip);
+        }
+        expect(scan).not.toHaveBeenCalled();
+        view.details.modelClipGroups = new ModelClipGroups();
+        expect(view.getModelClip(ids[1])).toBeUndefined();
+        expect(ref[_getModelClip](ids[1])?.clipVector).toBe(first);
+        refs.unlink(ref);
+      } finally {
+        await linked.close();
+      }
+    });
+
     it("rebuilds cached clip volumes when model clip groups are assigned, reordered, or cleared", async () => {
       const linkedIModel = createBlankConnection();
       try {
