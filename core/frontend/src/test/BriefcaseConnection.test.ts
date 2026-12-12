@@ -3,11 +3,15 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from "vitest";
-import { type ChangesetIndexAndId, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type RemoveFunction } from "@itwin/core-common";
+import { CompressedId64Set, Guid } from "@itwin/core-bentley";
+import {
+  BatchType, type ChangesetIndexAndId, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type ModelGeometryChanges, type RemoveFunction,
+} from "@itwin/core-common";
+import { Range3d, Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { Guid } from "@itwin/core-bentley";
+import { IModelTileTree, TileLoadPriority } from "../tile/internal";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
 
@@ -90,6 +94,95 @@ describe("BriefcaseConnection", () => {
 
     expect(lockServiceFactory).toHaveBeenCalledExactlyOnceWith(connection);
     expect(connection.locks).toBe(mockLockService);
+  });
+
+  describe("graphical editing notifications", () => {
+    let connection: BriefcaseConnection;
+    const range = Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1).toJSON();
+    const inserted = (...ids: string[]) => ({ ids: CompressedId64Set.compressIds(ids), ranges: ids.map(() => range) });
+
+    beforeEach(async () => {
+      connection = await openTestBriefcase({
+        toggleGraphicalEditingScope: async (_key: string, enter: boolean) => enter,
+        closeIModel: vi.fn(),
+      });
+    });
+
+    afterEach(async () => connection.close());
+
+    it("updates accumulated model metadata once per nonempty change and yields fresh notification ranges", async () => {
+      const scope = await connection.enterEditingScope();
+      const model = { id: "0x10", guid: Guid.createValue(), range };
+      scope.notifyGeometryChanged([{ ...model, inserted: inserted("0x1") }]);
+      const original = Array.from(scope.getGeometryChanges())[0];
+      const clone = vi.spyOn(Range3d.prototype, "clone");
+      const events: Array<Iterable<ModelGeometryChanges>> = [];
+      scope.onGeometryChanges.addListener((changes) => events.push(changes));
+      const changedRange = Range3d.createXYZXYZ(0, 0, 0, 2, 2, 2);
+      const guid = Guid.createValue();
+      scope.notifyGeometryChanged([{ id: model.id, guid, range: changedRange.toJSON(), inserted: inserted("0x2", "0x3") }]);
+      scope.notifyGeometryChanged([model, { ...model, id: "0x20" }]);
+
+      const [accumulated] = scope.getGeometryChanges();
+      expect(accumulated.range).toBe(original.range);
+      expect(accumulated.range).toEqual(changedRange);
+      expect(accumulated.geometryGuid).toBe(guid);
+      expect(clone.mock.calls.filter(([target]) => target === original.range)).toHaveLength(1);
+      expect(scope.getGeometryChangesForModel("0x20")).toBeUndefined();
+      expect(Array.from(accumulated.elements, (change) => change.id)).toEqual(["0x1", "0x2", "0x3"]);
+
+      const [first] = events[0];
+      first.range.setNull();
+      const [element] = first.elements;
+      if ("range" in element)
+        element.range.setNull();
+
+      const [again] = events[0];
+      expect(again.range).toEqual(changedRange);
+      expect(Array.from(again.elements, (change) => change.id)).toEqual(["0x2", "0x3"]);
+      expect(Array.from(first.elements)[0]).toMatchObject({ range: Range3d.fromJSON(range) });
+      expect(Array.from(events[1], (change) => change.id)).toEqual(["0x10", "0x20"]);
+    });
+
+    it("routes only the first matching delta to each tree across nested notifications", async () => {
+      const scope = await connection.enterEditingScope();
+      function createTree(modelId: string) {
+        return new IModelTileTree({
+          id: modelId, modelId, iModel: connection, location: Transform.createIdentity(), priority: TileLoadPriority.Primary, tileScreenSize: 512,
+          options: { allowInstancing: true, edges: false, batchType: BatchType.Primary, is3d: true, timeline: undefined },
+          rootTile: { contentId: "", range, maximumSize: 512, isLeaf: true },
+        }, { edges: false, type: BatchType.Primary });
+      }
+
+      const first = createTree("0x10");
+      const model = { id: first.modelId, guid: Guid.createValue(), range };
+      const decode = vi.spyOn(Range3d, "fromJSON");
+      scope.onGeometryChanges.addOnce(() => {
+        scope.notifyGeometryChanged([{ ...model, id: "0x20", inserted: inserted("0x1") }]);
+        // Only count decoding by the remaining tree listeners for the outer notification.
+        decode.mockClear();
+      });
+      const nested = createTree("0x20");
+      const last = createTree("0x30");
+      const unrelated = { ...model, id: "0x40", range: Range3d.createXYZXYZ(0, 0, 0, 5, 5, 5).toJSON() };
+      try {
+        scope.notifyGeometryChanged([unrelated, model, { ...model, inserted: inserted("0x2") }, { ...model, id: last.modelId, inserted: inserted("0x3") }]);
+        expect(decode).not.toHaveBeenCalledWith(unrelated.range);
+        expect(first.tileState).toBe("dynamic");
+        expect(first.dynamicElements).toEqual([]);
+        expect(nested.dynamicElements).toEqual(["0x1"]);
+        expect(last.dynamicElements).toEqual(["0x3"]);
+
+        scope.notifyGeometryChanged([{ ...model, inserted: inserted("0x4") }]);
+        expect(first.dynamicElements).toEqual(["0x4"]);
+        await scope.exit();
+        expect(last.tileState).toBe("static");
+        expect(scope.onGeometryChanges.numberOfListeners).toBe(0);
+      } finally {
+        for (const tree of [first, nested, last])
+          tree[Symbol.dispose]();
+      }
+    });
   });
 
   describe("pullChanges", () => {

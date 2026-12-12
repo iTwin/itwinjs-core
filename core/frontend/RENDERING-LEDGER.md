@@ -358,3 +358,9 @@ The benchmark uses a writable temporary copy of `core/backend/src/test/assets/pl
 | 256 | 344.2 | 112.2 | 359.8 | 128.2 |
 
 For 256 elements, the first partial frame stayed at 39.1 ms, the last dispatch moved from 325.5 to 102.2 ms and all 257 IDs including the seed were visible. Request count remained 256. The desired 100× result would be 3.44 ms, less than the measured 16.8 ms for the save call alone. The two new scheduling tests failed on the baseline; 24 channel tests, build, lint and API extraction passed after the change. These are local workload results, not a guarantee for arbitrary geometry or machines.
+
+### Index model changes once per notification
+
+Every open interactive tree used to iterate over the event from the beginning, repeatedly decoding unrelated model ranges. Index the wire records lazily for multi-model events. Retain the fast single-model comparison, first-match behavior, event-local deltas, fresh ranges on each public iteration, nested notifications and ordinary iterable fallback. Refresh the scope's accumulated model metadata once per nonempty model rather than once per element.
+
+An isolated Chromium benchmark used real `GraphicalEditingScope` notifications and `IModelTileTree` listeners with a mocked connection, one updated element per changed model. Median event processing time over eleven samples was 0.0034 → 0.0032 ms for one tree/one model, 0.045 → 0.010 ms for 128 trees/one model, 2.70 → 0.367 ms for 128 trees/128 models, 38.9 → 1.4 ms for 512/512 and 152.8 → 3.0 ms for 1,024/1,024 (50.9×). This deliberately excludes saving, graphics generation and drawing. Build, lint, API extraction and 45 focused tests passed; no API reports changed.

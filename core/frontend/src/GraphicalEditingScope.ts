@@ -14,6 +14,7 @@ import {
 import { BriefcaseNotificationHandler } from "./BriefcaseTxns";
 import { BriefcaseConnection } from "./BriefcaseConnection";
 import { IpcApp } from "./IpcApp";
+import { GeometryChangeEvent } from "./internal/GeometryChangeEvent";
 
 class ModelChanges extends SortedArray<ElementGeometryChange> {
   public geometryGuid: GuidString;
@@ -208,20 +209,22 @@ export class GraphicalEditingScope extends BriefcaseNotificationHandler implemen
 
   /** @internal */
   public notifyGeometryChanged(props: ModelGeometryChangesProps[]) {
-    const changes = ModelGeometryChanges.iterable(props);
-    const modelIds: Id64String[] = [];
+    const changes = new GeometryChangeEvent(props);
     let deletedIds: Id64Set | undefined;
 
     for (const modelChanges of changes) {
-      // ###TODO do we care about the model range?
-      let list = this._geometryChanges.get(modelChanges.id);
-      modelIds.push(modelChanges.id);
+      let list: ModelChanges | undefined;
       for (const elementChange of modelChanges.elements) {
+        // Update the model once, and only if it has at least one element change.
         if (!list) {
-          this._geometryChanges.set(modelChanges.id, list = new ModelChanges(modelChanges.geometryGuid, modelChanges.range));
-        } else {
-          list.geometryGuid = modelChanges.geometryGuid;
-          modelChanges.range.clone(list.range);
+          list = this._geometryChanges.get(modelChanges.id);
+          if (list) {
+            list.geometryGuid = modelChanges.geometryGuid;
+            modelChanges.range.clone(list.range);
+          } else {
+            list = new ModelChanges(modelChanges.geometryGuid, modelChanges.range);
+            this._geometryChanges.set(modelChanges.id, list);
+          }
         }
 
         list.insert(elementChange);
