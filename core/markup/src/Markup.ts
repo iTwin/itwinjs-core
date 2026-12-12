@@ -229,6 +229,7 @@ export class MarkupApp {
     if (!this.markup.svgMarkup) {
       ScreenViewport.setToParentSize(this.markup.vp.vpDiv);
       this.markup.markupDiv.remove();
+      this.markup = undefined;
       return;
     }
 
