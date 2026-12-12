@@ -364,3 +364,24 @@ For 256 elements, the first partial frame stayed at 39.1 ms, the last dispatch m
 Every open interactive tree used to iterate over the event from the beginning, repeatedly decoding unrelated model ranges. Index the wire records lazily for multi-model events. Retain the fast single-model comparison, first-match behavior, event-local deltas, fresh ranges on each public iteration, nested notifications and ordinary iterable fallback. Refresh the scope's accumulated model metadata once per nonempty model rather than once per element.
 
 An isolated Chromium benchmark used real `GraphicalEditingScope` notifications and `IModelTileTree` listeners with a mocked connection, one updated element per changed model. Median event processing time over eleven samples was 0.0034 → 0.0032 ms for one tree/one model, 0.045 → 0.010 ms for 128 trees/one model, 2.70 → 0.367 ms for 128 trees/128 models, 38.9 → 1.4 ms for 512/512 and 152.8 → 3.0 ms for 1,024/1,024 (50.9×). This deliberately excludes saving, graphics generation and drawing. Build, lint, API extraction and 45 focused tests passed; no API reports changed.
+
+### Maintain dynamic bounds and test the group before individual elements
+
+Compared with `224355030ea`, **256-element save-to-frame time remains about 105–108 ms, not 100× faster**. Two narrower operations exceeded 100×: moving one interior element in a large edit set and rejecting an entire offscreen group. Neither removes the cost of saving or delivering 256 graphics responses.
+
+Extend the dynamic range as elements arrive or move outward. Recompute it once at the end of the notification if an element was removed, an update involves a null range, or a previous extreme could have moved inward. In the isolated Chromium notification test, moving one interior element back and forth took 2.8 → 2.68 µs with one edited element, 13.3 → 2.60 µs with 1,024, 82.5 → 2.60 µs with 8,192 and 440 → 2.64 µs with 32,768 (167×). These are medians of 15 groups using a mocked connection, not database edits. The previous run used 45–1,000 notifications per group; the new run used 2,500 to resolve the shorter times.
+
+For at least 16 elements with known ranges, transform the aggregate box into world coordinates. Skip an outside group and omit individual visibility tests for a fully contained group with no clips. Keep individual tests for partial overlap, clipping and unknown extents. Do not use the root's stale bounding sphere. Tolerance, fallback graphics, request scheduling and precision settings are unchanged.
+
+Two opposite-order pairs per file used temporary writable copies, the same native 5.17.11 installation and the seeded top view above. The lines were centered in depth and fit within both the project and view. Each version timed 18 translations per size on `planprojection.bim` and 10 on `test_ec_4003.bim`. Selection medians below time only the dynamic branch with captured draw arguments from a loaded viewport (13 groups per run, 5,000 selections per offscreen group). Save-to-frame includes real saves, requests and rendering.
+
+| File, 256 edits | Visible selection (µs) | Offscreen selection (µs) | Save-to-frame median (ms) | Save-to-frame p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `planprojection.bim` | 186.2 → 103.4 | 63.63 → 0.26 | 111.85 → 107.6 | 130.0 → 127.0 |
+| `test_ec_4003.bim` | 179.3 → 103.4 | 62.89 → 0.26 | 105.55 → 104.6 | 125.9 → 124.8 |
+
+Smaller edits varied by run. On `planprojection.bim`, the 128-element median rose from 57.6 to 60.6 ms. Two more opposite-order pairs (50 translations per size and version) measured 57.35 → 59.0 ms at 128 (p95 72.9 → 72.3), 30.8 → 30.25 ms at 64 and 22.6 → 21.75 ms at one. Do not infer a consistent save-to-frame improvement. For 256 edits on that file, the candidate's median save alone took 17.3 ms and the last response arrived at 102.3 ms.
+
+Each 256-element move issued 256 requests and all 257 IDs were picked. A separate zoom check matched exhaustive selection in order: 256 edited elements visible, 110 or 76 partially visible respectively, zero offscreen, and 256 restored. Pixel picks matched those counts. Deletion and scope exit left only the seed. Excluded two files that failed on both versions: `3dLinestyle.bim` produced no geometry notification and `sim-master.bim` reported `Wrong IModel`.
+
+Frontend build, lint, API extraction and all 1,767 frontend tests passed. The Chromium `GraphicalEditingScope` suite passed 16 tests with its existing accumulation test skipped. No API reports changed.

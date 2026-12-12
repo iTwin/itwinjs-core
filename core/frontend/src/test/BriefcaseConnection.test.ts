@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from "vitest";
 import { CompressedId64Set, Guid } from "@itwin/core-bentley";
 import {
-  BatchType, type ChangesetIndexAndId, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type ModelGeometryChanges, type RemoveFunction,
+  BatchType, type ChangesetIndexAndId, Frustum, FrustumPlanes, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type ModelGeometryChanges, type RemoveFunction,
 } from "@itwin/core-common";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { ClipMaskXYZRangePlanes, ClipShape, ClipVector, Range3d, Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { IModelTileTree, TileLoadPriority } from "../tile/internal";
+import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority } from "../tile/internal";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
 
@@ -144,16 +144,77 @@ describe("BriefcaseConnection", () => {
       expect(Array.from(events[1], (change) => change.id)).toEqual(["0x10", "0x20"]);
     });
 
+    function createTree(modelId: string) {
+      return new IModelTileTree({
+        id: modelId, modelId, iModel: connection, location: Transform.createIdentity(), priority: TileLoadPriority.Primary, tileScreenSize: 512,
+        options: { allowInstancing: true, edges: false, batchType: BatchType.Primary, is3d: true, timeline: undefined },
+        rootTile: { contentId: "", range, maximumSize: 512, isLeaf: true },
+      }, { edges: false, type: BatchType.Primary });
+    }
+
+    it("extends dynamic bounds for interior moves and shrinks them when extremes move or disappear", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const box = (x: number) => Range3d.createXYZXYZ(x, x, x, x + 1, x + 1, x + 1).toJSON();
+      scope.notifyGeometryChanged([{ ...model, inserted: { ...inserted("0x1", "0x2", "0x3"), ranges: [box(-5), box(0), box(5)] } }]);
+      const bounds = tree.rootTile.children![1].range;
+      const extend = vi.spyOn(bounds, "extendRange");
+      const move = (id: string, x: number) => scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(id), ranges: [box(x)] } }]);
+      move("0x2", 2);
+      expect(extend).toHaveBeenCalledTimes(1);
+      expect(bounds).toEqual(Range3d.createXYZXYZ(-5, -5, -5, 6, 6, 6));
+      move("0x2", 9);
+      expect(bounds.high.x).toBe(10);
+      move("0x1", 4);
+      expect(bounds.low.y).toBe(4);
+      scope.notifyGeometryChanged([{ ...model, deleted: CompressedId64Set.compressIds(["0x2"]) }]);
+      expect(bounds.high.z).toBe(6);
+      expect(tree.rootTile.range.high.z).toBe(6);
+      await scope.exit();
+    });
+
+    it("culls dynamic groups in world coordinates but tests partial, clipped and unknown ranges individually", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const ids = Array.from({ length: 16 }, (_, i) => `0x${(i + 1).toString(16)}`);
+      scope.notifyGeometryChanged([{ ...model, inserted: inserted(...ids) }]);
+      const branch = tree.rootTile.children![1] as DynamicIModelTile;
+      const view = Range3d.createXYZXYZ(9, -1, -1, 12, 2, 2);
+      const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(view));
+      const test = vi.spyOn(frustumPlanes, "computeFrustumContainment");
+      const insertMissing = vi.fn();
+      const select = (x: number, intersectionClip?: ClipVector) => {
+        test.mockClear();
+        insertMissing.mockClear();
+        branch.selectTiles([], {
+          location: Transform.createTranslationXYZ(x, 0, 0), frustumPlanes, intersectionClip,
+          markUsed: vi.fn(), insertMissing, getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        return insertMissing.mock.calls.length;
+      };
+      expect(select(0)).toBe(0);
+      expect(test).toHaveBeenCalledTimes(1);
+      expect(select(10)).toBe(16);
+      expect(test).toHaveBeenCalledTimes(1);
+      const clip = ClipVector.create([ClipShape.createBlock(view, ClipMaskXYZRangePlanes.All)]);
+      expect(select(10, clip)).toBe(0);
+
+      const update = (box: Range3d) => scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(ids[0]), ranges: [box.toJSON()] } }]);
+      update(Range3d.createXYZXYZ(10, 0, 0, 11, 1, 1));
+      expect(select(0)).toBe(1);
+      update(Range3d.createNull());
+      select(0);
+      expect(test).toHaveBeenCalledTimes(16);
+      update(Range3d.fromJSON(range));
+      expect(select(0)).toBe(0);
+      expect(test).toHaveBeenCalledTimes(1);
+      await scope.exit();
+    });
+
     it("routes only the first matching delta to each tree across nested notifications", async () => {
       const scope = await connection.enterEditingScope();
-      function createTree(modelId: string) {
-        return new IModelTileTree({
-          id: modelId, modelId, iModel: connection, location: Transform.createIdentity(), priority: TileLoadPriority.Primary, tileScreenSize: 512,
-          options: { allowInstancing: true, edges: false, batchType: BatchType.Primary, is3d: true, timeline: undefined },
-          rootTile: { contentId: "", range, maximumSize: 512, isLeaf: true },
-        }, { edges: false, type: BatchType.Primary });
-      }
-
       const first = createTree("0x10");
       const model = { id: first.modelId, guid: Guid.createValue(), range };
       const decode = vi.spyOn(Range3d, "fromJSON");
