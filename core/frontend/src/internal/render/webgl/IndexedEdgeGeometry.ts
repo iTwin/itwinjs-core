@@ -62,7 +62,8 @@ export class EdgeLUT implements WebGLDisposable {
  */
 export class IndexedEdgeGeometry extends MeshGeometry {
   private readonly _buffers: BuffersContainer;
-  private readonly _indices: BufferHandle;
+  private readonly _indices?: BufferHandle;
+  public get hasExplicitIndices() { return this._indices !== undefined; }
   private readonly _colorInfo: ColorInfo;
   private readonly _width: number;
   private readonly _lineCode: number;
@@ -71,14 +72,16 @@ export class IndexedEdgeGeometry extends MeshGeometry {
   public get lutBuffers() { return this._buffers; }
   public override get asIndexedEdge() { return this; }
 
-  private constructor(mesh: MeshData, indices: BufferHandle, numIndices: number, lut: EdgeLUT, appearance: EdgeAppearanceOverrides | undefined) {
+  private constructor(mesh: MeshData, indices: BufferHandle | undefined, numIndices: number, lut: EdgeLUT, appearance: EdgeAppearanceOverrides | undefined) {
     super(mesh, numIndices);
     this.edgeLut = lut;
     this._buffers = BuffersContainer.create();
-    const attrPos = AttributeMap.findAttribute("a_pos", TechniqueId.IndexedEdge, false);
-    assert(undefined !== attrPos);
-    this._buffers.addBuffer(indices, [BufferParameters.create(attrPos.location, 3, GL.DataType.UnsignedByte, false, 0, 0, false)]);
-    this._indices = indices;
+    if (indices) {
+      const attrPos = AttributeMap.findAttribute("a_pos", TechniqueId.IndexedEdge, false);
+      assert(undefined !== attrPos);
+      this._buffers.addBuffer(indices, [BufferParameters.create(attrPos.location, 3, GL.DataType.UnsignedByte, false, 0, 0, false)]);
+      this._indices = indices;
+    }
 
     this._colorInfo = appearance?.color ? ColorInfo.createFromColorDef(appearance.color) : mesh.lut.colorInfo;
     this._width = appearance?.width ?? mesh.edgeWidth;
@@ -92,17 +95,35 @@ export class IndexedEdgeGeometry extends MeshGeometry {
   }
 
   public get isDisposed(): boolean {
-    return this._buffers.isDisposed && this._indices.isDisposed && this.edgeLut.isDisposed;
+    return this._buffers.isDisposed && (!this._indices || this._indices.isDisposed) && this.edgeLut.isDisposed;
   }
 
   public static create(mesh: MeshData, params: IndexedEdgeParams): IndexedEdgeGeometry | undefined {
-    const indexBuffer = BufferHandle.createArrayBuffer(params.indices.data);
+    // Six consecutive vertices of a quad all address the same edge. Only upload a mapping for non-sequential edges.
+    const { indices } = params;
+    let indexBuffer;
+    for (let i = 0; i < indices.length; i += 6) {
+      if (indices.decodeIndex(i) * 6 !== i) {
+        indexBuffer = BufferHandle.createArrayBuffer(indices.data);
+        if (!indexBuffer)
+          return undefined;
+
+        break;
+      }
+    }
+
     const lut = EdgeLUT.create(params.edges);
-    return indexBuffer && lut ? new IndexedEdgeGeometry(mesh, indexBuffer, params.indices.length, lut, params.appearance) : undefined;
+    if (!lut) {
+      dispose(indexBuffer);
+      return undefined;
+    }
+
+    return new IndexedEdgeGeometry(mesh, indexBuffer, indices.length, lut, params.appearance);
   }
 
   public collectStatistics(stats: RenderMemory.Statistics): void {
-    stats.addIndexedEdges(this._indices.bytesUsed);
+    if (this._indices)
+      stats.addIndexedEdges(this._indices.bytesUsed);
     stats.addEdgeTable(this.edgeLut.bytesUsed);
   }
 

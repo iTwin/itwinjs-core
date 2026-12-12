@@ -37,26 +37,16 @@ ${computeOtherPos}
 
 const animateEndPoint = `g_otherPos.xyz += computeAnimationDisplacement(g_otherIndex, u_animDispParams.x, u_animDispParams.y, u_animDispParams.z, u_qAnimDispOrigin, u_qAnimDispScale);`;
 
-// a_pos is a 24-bit index into edge lookup table.
+// Each edge is two triangles with six identical edge IDs. Sequential IDs are implicit in the draw order.
 // First six bytes of lookup table entry are the pair of 24-bit indices identifying the endpoints of the edge in the vertex table.
 // Return the 24-bit index of "this" vertex in the vertex table encoded in a vec3.
 const computeIndexedQuantizedPosition = `
-  g_vertexId = gl_VertexID % 6;
-  if (g_vertexId == 0)
-    g_quadIndex = 0.0;
-  else if (g_vertexId == 2 || g_vertexId == 3)
-    g_quadIndex = 1.0;
-  else if (g_vertexId == 1 || g_vertexId == 4)
-    g_quadIndex = 2.0;
-  else
-    g_quadIndex = 3.0;
+  const float corners[6] = float[6](0.0, 2.0, 1.0, 1.0, 2.0, 3.0);
+  g_quadIndex = corners[gl_VertexID % 6];
+  int edgeIndex = u_explicitEdgeIndices ? int(decodeUInt24(a_pos)) : gl_VertexID / 6;
+  g_isSilhouette = float(edgeIndex) >= u_edgeParams.z;
 
-  // The following formula computes the texel index, but suffers from precision issues for large edge indices, so we must compute using integers instead.
-  // float edgeBaseIndex = u_edgeParams.z * 1.5 + u_edgeParams.w * 0.25 + (edgeIndex - u_edgeParams.z) * 2.5);
-
-  float fEdgeIndex = decodeUInt24(a_pos);
-  g_isSilhouette = fEdgeIndex >= u_edgeParams.z;
-  int edgeIndex = int(fEdgeIndex);
+  // Compute texel offsets as integers to preserve precision for large edge indices.
   bool isEven = 0 == (edgeIndex & 1);
   float edgeBaseIndex;
   if (!g_isSilhouette) {
@@ -84,16 +74,11 @@ const computeIndexedQuantizedPosition = `
 
   vec3 i0 = isEven ? s0.xyz : vec3(s0.zw, s1.x);
   vec3 i1 = isEven ? vec3(s0.w, s1.xy) : s1.yzw;
-  g_otherIndexIndex = g_quadIndex < 2.0 ? i1 : i0;
+  g_otherIndex = decodeUInt24(g_quadIndex < 2.0 ? i1 : i0);
 
   g_normals = isEven ? vec4(s1.zw, s2.xy) : s2;
 
   return g_quadIndex < 2.0 ? i0 : i1;
-`;
-
-const initializeIndexed = `
-  g_otherIndex = decodeUInt24(g_otherIndexIndex);
-${computeOtherPos}
 `;
 
 // IndexedEdgeGeometry.renderOrder returns Edge or PlanarEdge. Adjust if silhouette for output to pick buffers.
@@ -234,8 +219,6 @@ function createBase(type: EdgeBuilderType, instanced: IsInstanced, isAnimated: I
   addSamplePosition(vert);
 
   if (isIndexed) {
-    vert.addGlobal("g_vertexId", VariableType.Int);
-    vert.addGlobal("g_otherIndexIndex", VariableType.Vec3);
     vert.addGlobal("g_isSilhouette", VariableType.Boolean, "false");
     vert.addGlobal("g_normals", VariableType.Vec4);
 
@@ -245,6 +228,14 @@ function createBase(type: EdgeBuilderType, instanced: IsInstanced, isAnimated: I
         const edge = params.geometry.asIndexedEdge;
         assert(undefined !== edge);
         edge.edgeLut.texture.bindSampler(uniform, TextureUnit.EdgeLUT);
+      });
+    });
+
+    vert.addUniform("u_explicitEdgeIndices", VariableType.Boolean, (prog) => {
+      prog.addGraphicUniform("u_explicitEdgeIndices", (uniform, params) => {
+        const edge = params.geometry.asIndexedEdge;
+        assert(undefined !== edge);
+        uniform.setUniform1i(edge.hasExplicitIndices ? 1 : 0);
       });
     });
 
@@ -261,7 +252,7 @@ function createBase(type: EdgeBuilderType, instanced: IsInstanced, isAnimated: I
     });
 
     vert.set(VertexShaderComponent.ComputeQuantizedPosition, `${initLut}\n\n${computeIndexedQuantizedPosition}`);
-    vert.addInitializer(initializeIndexed);
+    vert.addInitializer(computeOtherPos);
 
     addRenderOrder(vert);
     addRenderOrderConstants(vert);

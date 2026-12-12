@@ -50,7 +50,7 @@ class EdgeDecorator extends TestDecorator {
     context.addDecoration(GraphicType.ViewOverlay, this._graphic);
   }
 
-  public static register(edges: MeshArgsEdges, hline?: EdgeAppearanceOverrides): EdgeDecorator {
+  public static register(edges: MeshArgsEdges, hline?: EdgeAppearanceOverrides, repeatEdge?: number): EdgeDecorator {
     const colors = new ColorIndex();
     colors.initUniform(ColorDef.red);
 
@@ -71,6 +71,12 @@ class EdgeDecorator extends TestDecorator {
     };
 
     const params = createMeshParams(args, IModelApp.renderSystem.maxTextureSize, true);
+    if (undefined !== repeatEdge) {
+      const indices = params.edges!.indexed!.indices;
+      for (let i = 0; i < indices.length; i++)
+        indices.setNthIndex(i, repeatEdge);
+    }
+
     const graphic = IModelApp.renderSystem.createMesh(params);
     expect(graphic).instanceof(MeshGraphic);
 
@@ -134,6 +140,28 @@ describe("EdgeAppearanceOverrides", () => {
 
     return count!;
   }
+
+  it("honors repeated edge IDs when switching between implicit and explicit indices", () => {
+    const render = (edges: MeshArgsEdges, repeatEdge?: number) => {
+      const decorator = EdgeDecorator.register(edges, { color: ColorDef.green }, repeatEdge);
+      let image: string | undefined;
+      testBlankViewport((vp) => {
+        vp.renderFrame();
+        image = vp.readImageToCanvas({})?.toDataURL();
+      });
+      IModelApp.viewManager.dropDecorator(decorator);
+      expect(image).toBeDefined();
+      return image;
+    };
+
+    const all = render(makeHardEdges());
+    const repeated = render(makeHardEdges(), 1);
+    const sameEdge = makeHardEdges();
+    sameEdge.edges.edges = Array.from({ length: 3 }, () => new MeshEdge(1, 2));
+    expect(repeated).not.toBe(all);
+    expect(render(sameEdge)).toBe(repeated);
+    expect(render(makeHardEdges())).toBe(all);
+  });
 
   it("overrides nothing by default", () => {
     expectColors([ColorDef.red], makeHardEdges());
