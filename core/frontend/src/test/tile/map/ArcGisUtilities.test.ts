@@ -4,9 +4,12 @@
  *--------------------------------------------------------------------------------------------*/
 
 /* eslint-disable @typescript-eslint/no-deprecated -- unsavedQueryParams must keep working until it is removed. */
+import { EmptyLocalization, ImageMapLayerSettings } from "@itwin/core-common";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MapLayerSource, MapLayerSourceStatus } from "../../../tile/internal";
+import { IModelApp } from "../../../IModelApp";
+import { MapLayerImageryProviderStatus, MapLayerSource, MapLayerSourceStatus } from "../../../tile/internal";
 import { ArcGisGetServiceJsonArgs, ArcGisUtilities } from "../../../internal/tile/map/ArcGisUtilities";
+import { ArcGISMapLayerImageryProvider } from "../../../internal/tile/map/ImageryProviders/ArcGISMapLayerImageryProvider";
 import { ArcGISMapLayerDataset } from "./ArcGISMapLayerDataset";
 import { wsg84Lods256px, wsg84Lods512px } from "./Wgs84Lods";
 import { indexedArrayFromUrlParams } from "./MapLayerTestUtilities";
@@ -49,7 +52,11 @@ describe("ArcGisUtilities", () => {
   const tolerance = 0.1;
 
   afterEach(async () => {
+    (ArcGisUtilities as any)._serviceCache.clear();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    if (IModelApp.initialized)
+      await IModelApp.shutdown();
   });
 
   it("should compute resolution and scale for LOD range", async () => {
@@ -178,5 +185,229 @@ describe("ArcGisUtilities", () => {
 
     status = ArcGisUtilities.validateUrl(`${featureServerUrl}/`, "FeatureServer");
     expect(status).toEqual(MapLayerSourceStatus.Valid);
+  });
+
+  describe("service metadata cache isolation", () => {
+    const jsonResponse = (body: unknown, status = 200, extraHeaders?: Record<string, string>) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json", ...extraHeaders },
+      });
+
+    it("does not expose protected metadata across Alice->Bob, Bob->Alice, or signed-out transitions", async () => {
+      await IModelApp.startup({ localization: new EmptyLocalization() });
+      const protectedUrl = "https://gis.example.invalid/arcgis/rest/services/PrivateAssets/MapServer";
+      let currentToken: string | undefined = "alice-token";
+      let requestCount = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        requestCount++;
+        const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        const token = reqUrl.searchParams.get("token");
+        if (token === "alice-token") {
+          return jsonResponse({
+            capabilities: "Map",
+            serviceDescription: "ALICE_PRIVATE_LAYER_METADATA",
+            layers: [{ id: 7, name: "Alice confidential assets" }],
+          });
+        }
+        if (token === "bob-token") {
+          return jsonResponse({
+            capabilities: "Map",
+            serviceDescription: "BOB_PRIVATE_LAYER_METADATA",
+            layers: [{ id: 9, name: "Bob confidential assets" }],
+          });
+        }
+        return jsonResponse({ error: { code: 499, message: "Token Required" } });
+      }));
+
+      IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", {
+        getAccessToken: async () => currentToken ? { token: currentToken } : undefined,
+      });
+
+      // 1. Alice initializes provider (anonymous 499 + token retry = 2 requests)
+      const aliceProvider = new ArcGISMapLayerImageryProvider(ImageMapLayerSettings.fromJSON({
+        formatId: "ArcGIS",
+        name: "PrivateLayer",
+        url: protectedUrl,
+      }));
+      await aliceProvider.initialize();
+      expect(requestCount).toEqual(2);
+      expect(aliceProvider.status).toEqual(MapLayerImageryProviderStatus.Valid);
+      expect(aliceProvider.serviceJson?.serviceDescription).toEqual("ALICE_PRIVATE_LAYER_METADATA");
+
+      // 2. Alice -> Bob (Bob has no token, different query params): must NOT receive Alice's cached metadata
+      currentToken = undefined;
+      const bobSettings = ImageMapLayerSettings.fromJSON({
+        formatId: "ArcGIS",
+        name: "PrivateLayer",
+        url: protectedUrl,
+      });
+      bobSettings.queryParams = { tenant: "bob" };
+      const bobNoTokenProvider = new ArcGISMapLayerImageryProvider(bobSettings);
+      await bobNoTokenProvider.initialize();
+      expect(requestCount).toEqual(4);
+      expect(bobNoTokenProvider.status).toEqual(MapLayerImageryProviderStatus.RequireAuth);
+      expect(bobNoTokenProvider.serviceJson).toBeUndefined();
+
+      // 3. Signed-out transition (no access client registered): must NOT receive cached metadata
+      IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", undefined as any);
+      const signedOutProvider = new ArcGISMapLayerImageryProvider(ImageMapLayerSettings.fromJSON({
+        formatId: "ArcGIS",
+        name: "PrivateLayer",
+        url: protectedUrl,
+      }));
+      await signedOutProvider.initialize();
+      expect(requestCount).toEqual(5);
+      expect(signedOutProvider.status).toEqual(MapLayerImageryProviderStatus.RequireAuth);
+      expect(signedOutProvider.serviceJson).toBeUndefined();
+
+      // 4. Bob authenticates with bob-token, then Bob -> Alice switches back cleanly
+      IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", {
+        getAccessToken: async () => currentToken ? { token: currentToken } : undefined,
+      });
+      currentToken = "bob-token";
+      const bobAuthProvider = new ArcGISMapLayerImageryProvider(ImageMapLayerSettings.fromJSON({
+        formatId: "ArcGIS",
+        name: "PrivateLayer",
+        url: protectedUrl,
+      }));
+      await bobAuthProvider.initialize();
+      expect(requestCount).toEqual(7);
+      expect(bobAuthProvider.serviceJson?.serviceDescription).toEqual("BOB_PRIVATE_LAYER_METADATA");
+
+      currentToken = "alice-token";
+      const aliceAgainProvider = new ArcGISMapLayerImageryProvider(ImageMapLayerSettings.fromJSON({
+        formatId: "ArcGIS",
+        name: "PrivateLayer",
+        url: protectedUrl,
+      }));
+      await aliceAgainProvider.initialize();
+      expect(requestCount).toEqual(9);
+      expect(aliceAgainProvider.serviceJson?.serviceDescription).toEqual("ALICE_PRIVATE_LAYER_METADATA");
+    });
+
+    it("bypasses cache reads and writes on requireToken, credentialed, and SSO-authenticated requests", async () => {
+      await IModelApp.startup({ localization: new EmptyLocalization() });
+      IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = false;
+      const serviceUrl = "https://gis.example.invalid/arcgis/rest/services/Mixed/MapServer";
+      let currentToken: string | undefined = "alice-token";
+      let requireNtlm = false;
+      let requestCount = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        requestCount++;
+        const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (requireNtlm) {
+          if (init?.credentials === "include")
+            return jsonResponse({ serviceDescription: "SSO_PROTECTED_METADATA" });
+          return new Response(null, { status: 401, headers: { "WWW-Authenticate": "NTLM" } });
+        }
+        const token = reqUrl.searchParams.get("token");
+        if (token === "alice-token")
+          return jsonResponse({ serviceDescription: "ALICE_REQUIRE_TOKEN_METADATA" });
+        return jsonResponse({ error: { code: 499, message: "Token Required" } });
+      }));
+
+      IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", {
+        getAccessToken: async () => currentToken ? { token: currentToken } : undefined,
+      });
+
+      // requireToken path must not populate the cache for later unauthenticated callers
+      const aliceMeta = await ArcGisUtilities.getServiceJson({ url: serviceUrl, formatId: "ArcGIS", requireToken: true });
+      expect(aliceMeta?.content?.serviceDescription).toEqual("ALICE_REQUIRE_TOKEN_METADATA");
+      expect(requestCount).toEqual(1);
+
+      currentToken = undefined;
+      const unauthAfterRequireToken = await ArcGisUtilities.getServiceJson({ url: serviceUrl, formatId: "ArcGIS" });
+      expect(unauthAfterRequireToken?.errorCode).toEqual(499);
+      expect(unauthAfterRequireToken?.content?.serviceDescription).toBeUndefined();
+      expect(requestCount).toEqual(3);
+
+      // NTLM/SSO path must not populate the cache either
+      requireNtlm = true;
+      const ssoMeta = await ArcGisUtilities.getServiceJson({ url: serviceUrl, formatId: "ArcGIS" });
+      expect(ssoMeta?.content?.serviceDescription).toEqual("SSO_PROTECTED_METADATA");
+      expect(requestCount).toEqual(5);
+
+      requireNtlm = false;
+      const afterSso = await ArcGisUtilities.getServiceJson({ url: serviceUrl, formatId: "ArcGIS" });
+      expect(afterSso?.errorCode).toEqual(499);
+      expect(requestCount).toEqual(7);
+    });
+
+    it("caches proven-public metadata partitioned by query parameters and formatId", async () => {
+      await IModelApp.startup({ localization: new EmptyLocalization() });
+      const publicUrl = "https://gis.example.invalid/arcgis/rest/services/PublicCatalog/MapServer";
+      let requestCount = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        requestCount++;
+        const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        const tenant = reqUrl.searchParams.get("tenant") ?? "default";
+        return jsonResponse({ capabilities: "Map", serviceDescription: `PUBLIC_${tenant}` });
+      }));
+
+      const firstA = await ArcGisUtilities.getServiceJson({ url: publicUrl, formatId: "ArcGIS", queryParams: { tenant: "alpha" } });
+      const secondA = await ArcGisUtilities.getServiceJson({ url: publicUrl, formatId: "ArcGIS", queryParams: { tenant: "alpha" } });
+      expect(firstA?.content?.serviceDescription).toEqual("PUBLIC_alpha");
+      expect(secondA?.content?.serviceDescription).toEqual("PUBLIC_alpha");
+      expect(requestCount).toEqual(1);
+
+      // Different query parameter on the same base URL does not collide with alpha's cached entry
+      const firstB = await ArcGisUtilities.getServiceJson({ url: publicUrl, formatId: "ArcGIS", queryParams: { tenant: "beta" } });
+      expect(firstB?.content?.serviceDescription).toEqual("PUBLIC_beta");
+      expect(requestCount).toEqual(2);
+
+      // Different formatId does not share the cached entry either
+      const featureA = await ArcGisUtilities.getServiceJson({ url: publicUrl, formatId: "ArcGISFeature", queryParams: { tenant: "alpha" } });
+      expect(featureA?.content?.serviceDescription).toEqual("PUBLIC_alpha");
+      expect(requestCount).toEqual(3);
+    });
+
+    it("does not cache same-origin requests that may carry ambient cookies and evicts stale entries on ignoreCache refresh", async () => {
+      await IModelApp.startup({ localization: new EmptyLocalization() });
+      const sameOriginServiceUrl = `${globalThis.location.origin}/arcgis/rest/services/CookieProtected/MapServer`;
+      const toggleUrl = "https://gis.example.invalid/arcgis/rest/services/ToggledVisibility/MapServer";
+      let activeCookieUser: string | undefined = "alice";
+      let toggleRequiresAuth = false;
+      let sameOriginCalls = 0;
+
+      vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+        const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (reqUrl.origin === globalThis.location.origin) {
+          sameOriginCalls++;
+          if (activeCookieUser === "alice")
+            return jsonResponse({ capabilities: "Map", serviceDescription: "ALICE_COOKIE_METADATA" });
+          return jsonResponse({ error: { code: 499, message: "Token Required" } });
+        }
+        if (toggleRequiresAuth)
+          return jsonResponse({ error: { code: 499, message: "Token Required" } });
+        return jsonResponse({ capabilities: "Map", serviceDescription: "PUBLIC_INITIAL_METADATA" });
+      }));
+
+      // Same-origin requests may carry ambient browser cookies and must never populate _serviceCache
+      const aliceCookieMeta = await ArcGisUtilities.getServiceJson({ url: sameOriginServiceUrl, formatId: "ArcGIS" });
+      expect(aliceCookieMeta?.content?.serviceDescription).toEqual("ALICE_COOKIE_METADATA");
+      expect(sameOriginCalls).toEqual(1);
+
+      activeCookieUser = undefined;
+      const afterCookieLogout = await ArcGisUtilities.getServiceJson({ url: sameOriginServiceUrl, formatId: "ArcGIS" });
+      expect(afterCookieLogout?.errorCode).toEqual(499);
+      expect(afterCookieLogout?.content?.serviceDescription).toBeUndefined();
+      expect(sameOriginCalls).toEqual(2);
+
+      // Proven-public cross-origin entry is evicted when an ignoreCache refresh discovers auth is now required
+      const initialPublic = await ArcGisUtilities.getServiceJson({ url: toggleUrl, formatId: "ArcGIS" });
+      expect(initialPublic?.content?.serviceDescription).toEqual("PUBLIC_INITIAL_METADATA");
+
+      toggleRequiresAuth = true;
+      const refreshedAuth = await ArcGisUtilities.getServiceJson({ url: toggleUrl, formatId: "ArcGIS", ignoreCache: true });
+      expect(refreshedAuth?.errorCode).toEqual(499);
+
+      const subsequentDefault = await ArcGisUtilities.getServiceJson({ url: toggleUrl, formatId: "ArcGIS" });
+      expect(subsequentDefault?.errorCode).toEqual(499);
+      expect(subsequentDefault?.content?.serviceDescription).toBeUndefined();
+    });
   });
 });
