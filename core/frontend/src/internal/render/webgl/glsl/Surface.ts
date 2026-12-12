@@ -548,13 +548,6 @@ function addNormal(builder: ProgramBuilder, animated: IsAnimated) {
   finalizeNormal += finalizeNormalPostlude;
   builder.frag.set(FragmentShaderComponent.FinalizeNormal, finalizeNormal);
 
-  // Set to true to colorize surfaces based on normals (in world space).
-  // You must also set checkMaxVarying to false in ProgramBuilder.buildProgram to avoid assertions, if using a non-optimized build.
-  const debugNormals = false;
-  if (debugNormals) {
-    builder.frag.set(FragmentShaderComponent.ApplyDebugColor, "return vec4(vec3(v_normal / 2.0 + 0.5), baseColor.a);");
-    builder.addInlineComputedVarying("v_normal", VariableType.Vec3, "v_normal = computeSurfaceNormal();");
-  }
 }
 const scratchMatrix4d1 = Matrix4d.createIdentity();
 const scratchMatrix4d2 = Matrix4d.createIdentity();

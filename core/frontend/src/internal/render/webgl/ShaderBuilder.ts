@@ -300,76 +300,6 @@ export class ShaderVariables {
     return -1;
   }
 
-  // Return string of varying types with their theoretical slot numbers
-  public checkMaxVaryingVectors(fragSource: string): string {
-    // Varyings go into a matrix of 4 columns and GL_MAX_VARYING_VECTORS rows of floats.
-    // The packing rules are defined by the standard. Specifically each row can contain one of:
-    //  vec4
-    //  vec3 (+ float)
-    //  vec2 (+ vec2)
-    //  vec2 (+ float (+ float))
-    //  float (+ float (+ float (+ float)))
-    // Varyings are packed in order of size from largest to smallest
-    const loopSize = 64;
-    const registers = Array(loopSize + 1).fill(0);
-    let outStr = "";
-    let slot = 0;
-
-    const varyings = this._list.filter((variable) => VariableScope.Varying === variable.scope);
-    // Add in any built in vars that count as varyings if they are used
-    if (fragSource.includes("gl_FragCoord")) {
-      varyings.push(ShaderVariable.create("gl_FragCoord", VariableType.Vec4, VariableScope.Varying));
-    }
-    if (fragSource.includes("gl_PointCoord")) {
-      varyings.push(ShaderVariable.create("gl_PointCoord", VariableType.Vec2, VariableScope.Varying));
-    }
-    if (fragSource.includes("gl_FrontFacing")) {
-      varyings.push(ShaderVariable.create("gl_FrontFacing", VariableType.Boolean, VariableScope.Varying));
-    }
-    // Need to process in size order (largest first)
-    varyings.sort((a, b) => b.type - a.type); // this is good enough to sort by
-
-    for (const variable of varyings) {
-      let variableSize = 0;
-      switch (variable.type) {
-        case VariableType.Boolean:
-        case VariableType.Int:
-        case VariableType.Float:
-          variableSize = 1;
-          break;
-        case VariableType.Vec2:
-        case VariableType.BVec2:
-          variableSize = 2;
-          break;
-        case VariableType.Vec3:
-          variableSize = 3;
-          break;
-        case VariableType.Vec4:
-          variableSize = 4;
-          break;
-        default:
-          assert(false, "Invalid varying variable type");
-          continue;
-      }
-      slot = this.findSlot(variableSize, loopSize, registers);
-      outStr += `// varying slot ${slot} ${Convert.typeToString(variable.type)} ${variable.name}\n`;
-    }
-    const slotsUsed = registers.indexOf(0);
-    registers.length = slotsUsed;
-    outStr += `// Slots used: ${slotsUsed}  [${registers.toString()}]\n`;
-
-    // debug output modes
-    const outputAll = true;  // false just outputs varyings that use more than 8
-    if (outputAll) {
-      return outStr;
-    } else {
-      if (slotsUsed > 8)
-        return outStr;
-      else
-        return "";
-    }
-  }
-
   // Return the number of varying vectors used by the shader.
   // Varyings go into a matrix of 4 columns and GL_MAX_VARYING_VECTORS rows of floats.
   // The packing rules are defined by the standard. Specifically each row can contain one of:
@@ -398,9 +328,6 @@ export class ShaderVariables {
     varyings.sort((a, b) => b.type - a.type); // this is good enough to sort by
 
     for (const variable of varyings) {
-      if (VariableScope.Varying !== variable.scope)
-        continue;
-
       let variableSize = 0;
       switch (variable.type) {
         case VariableType.Boolean:
@@ -426,8 +353,7 @@ export class ShaderVariables {
       this.findSlot(variableSize, loopSize, registers);
     }
 
-    const slotsUsed = registers.indexOf(0);
-    return slotsUsed;
+    return registers.indexOf(0);
   }
 }
 
@@ -1239,31 +1165,6 @@ export class ProgramBuilder {
   public buildProgram(gl: WebGL2RenderingContext): ShaderProgram {
     const vertSource = this.vert.buildSource(this._attrMap);
     const fragSource = this.frag.buildSource(); // NB: frag has no need to specify attributes, only vertex does.
-
-    // Debug output
-    const debugVaryings = false;
-    if (debugVaryings) {
-      const dbgLog = (x: string) => console.log(x); // eslint-disable-line no-console
-      const outSrc = false; // true for source out, false for just varying info
-      if (this.frag.headerComment) {
-        let tStr = "";
-        if (!outSrc) {
-          tStr = `${this.frag.headerComment}\n`;
-        }
-        const tStr2 = this.vert.checkMaxVaryingVectors(fragSource);
-        if (tStr2) {
-          if (outSrc) {
-            dbgLog("//===============================================================================================================");
-            dbgLog(vertSource);
-            dbgLog("//========= Varying Info =========");
-            dbgLog(tStr2);
-            dbgLog(fragSource);
-          } else {
-            dbgLog(tStr + tStr2);
-          }
-        }
-      }
-    }
 
     const prog = new ShaderProgram(gl, vertSource, fragSource, this._attrMap, this.vert.headerComment, this.frag.headerComment);
     this.vert.addBindings(prog);
