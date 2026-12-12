@@ -9,6 +9,7 @@
 import { assert, BeEvent, Id64, Id64Arg, Id64Array, Id64Set, Id64String } from "@itwin/core-bentley";
 import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
+import { hiliteVersions } from "./internal/HiliteChanges";
 
 /** Identifies the type of changes made to the [[SelectionSet]] to produce a [[SelectionSetEvent]].
  * @public
@@ -191,6 +192,7 @@ export class HiliteSet {
     }
     this.onModelSubCategoryModeChanged.raiseEvent(mode);
     this.#mode = mode;
+    this.#advanceVersion();
   }
 
   /** Event raised just before changing the value of [[modelSubCategoryMode]]. */
@@ -230,8 +232,13 @@ export class HiliteSet {
     }
   }
 
+  #advanceVersion() {
+    hiliteVersions.set(this, (hiliteVersions.get(this) ?? 0) + 1);
+  }
+
   #onChanged() {
     if (!this.#changing) {
+      this.#advanceVersion();
       IModelApp.viewManager.onSelectionSetChanged(this.iModel);
     }
   }

@@ -265,3 +265,11 @@ With the final change, Node heap plus array-buffer usage sampled after GC at the
 The previous multisample resolve compacted its output slots when an earlier attachment had already been read. Reading attachment zero and then resolving the rest triggered WebGL `INVALID_OPERATION` (1282). Keep `NONE` in each unused slot, bind the read and draw targets once per resolve, skip clean resolves and restore the stack in `finally`. Popping the last framebuffer no longer unbinds it twice. Remove the unreferenced internal invalidation wrapper and its only helper, not the live resolve or debug paths.
 
 The new test failed before the change and now reads the expected green pixel from attachment one with the correct stack binding and no GL error. Build, lint and 29 focused tests passed. Net reduction: 33 production lines.
+
+## 24. Verify the splitter and repair highlighting during first draw
+
+The integrated `b06a0f50172` build passed API extraction and 1,753 tests. It matched all 68 image pairs, selected tiles and 6,947 sampled picks. Across four paired launches, pan medians fell 50.5% on JoesHouse, 47.1% on test_ec_4003, 26.4% on sim-master and 19.6% on 3dLinestyle versus the original baseline. The JoesHouse pick median rose 3.1 → 3.3 ms; keep checking it separately.
+
+The Astra reviewer identified a missed synchronous change in step 17. A custom appearance provider can change the hilite set before the viewport notifies its target. Removing the test's manual target invalidation reproduced incorrect first-frame flags: 2048 instead of 2304. Track a per-set change version internally and check it across initial evaluation, so we rescan only if necessary. Check mode changes too, since a later row can change the mode applicable to earlier rows. Do not add an API or change the normal warm-update path.
+
+Frontend build, lint, API extraction, 58 focused tests and three standalone browser tests passed. Repeated Chromium cold timings for 10,000 features were 560 → 260 µs with no hilites and 900 → 440 µs with half hilited. The single-feature case remained 2 µs.

@@ -23,6 +23,7 @@ import { DisplayParams } from "../../../common/internal/render/DisplayParams";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { computeDimensions } from "../../../common/internal/render/VertexTable";
 import { IModelConnection } from "../../../IModelConnection";
+import { hiliteVersions } from "../../HiliteChanges";
 
 export function isFeatureHilited(feature: PackedFeature, hilites: Hilites, isModelHilited: boolean): boolean {
   if (hilites.isEmpty)
@@ -419,7 +420,12 @@ export class FeatureOverrides implements WebGLDisposable {
       this._hiliteSyncObserver.syncToken = this._pickExclusionsSyncObserver.syncToken = undefined;
     }
 
-    this._lut = this._initialize(provider, map, this._mostRecentSymbologyOverrides, this._pickExclusions, this._iModel.hilited, flashed);
+    const hilites = this._iModel.hilited;
+    const version = hiliteVersions.get(hilites);
+    this._lut = this._initialize(provider, map, this._mostRecentSymbologyOverrides, this._pickExclusions, hilites, flashed);
+    if (version !== hiliteVersions.get(hilites))
+      this._hiliteSyncObserver.syncToken = undefined;
+
     this.updateUniformSymbologyFlags();
   }
 

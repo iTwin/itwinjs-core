@@ -121,7 +121,6 @@ describe("FeatureOverrides", () => {
     const ovrs = batch.getOverrides(iModel, target, {
       getFeatureAppearance: () => {
         iModel.hilited.models.addId("0x123");
-        target.invalidateHilites();
         pick.mockReturnValue(new Id64.Uint32Set("0x456"));
         desync(target.pickExclusionsSyncTarget);
         return FeatureAppearance.defaults;
@@ -133,6 +132,28 @@ describe("FeatureOverrides", () => {
     desync(target.pickExclusionsSyncTarget);
     batch.getOverrides(iModel, target, target.currentBranch);
     expect(data.getOvrFlagsAtIndex(0)).toEqual(OvrFlags.Hilited);
+  });
+
+  it("refreshes earlier rows when the provider changes hilite mode without notifying the target", () => {
+    using vp = openBlankViewport();
+    const features = new FeatureTable(2, "0x123");
+    features.insertWithIndex(new Feature("0x1", "0x789"), 0);
+    features.insertWithIndex(new Feature("0x2", "0x789"), 1);
+    using batch = createBatch(features);
+    const hilites = vp.iModel.hilited;
+    hilites.models.addId("0x123");
+    let calls = 0;
+    const ovrs = batch.getOverrides(vp.iModel, vp.target as Target, {
+      getFeatureAppearance: () => {
+        if (++calls === 2)
+          hilites.modelSubCategoryMode = "intersection";
+
+        return FeatureAppearance.defaults;
+      },
+    });
+    expect(calls).toBe(2);
+    expect(ovrs.anyHilited).toBe(false);
+    expect(new Texture2DDataUpdater(ovrs.lutData!).getOvrFlagsAtIndex(0)).toBe(OvrFlags.None);
   });
 
   it("does not hilite, emphasize or flash hidden features or disabled overrides", () => {
