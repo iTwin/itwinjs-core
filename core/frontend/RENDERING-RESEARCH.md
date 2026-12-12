@@ -1,0 +1,86 @@
+# Client rendering research and work tracker
+
+Use this file to choose the next experiment. Record what shipped, what failed and the measurements in the [rendering ledger](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring). Update the status and evidence here in the same commit as the change. A prototype is not a completed optimization.
+
+## Scope and progress
+
+The client can avoid repeated work without reducing fidelity. Measure read-only navigation, interactive previews and authoritative save-to-frame separately. At `1e0d014f2ca` the original 344.2 ms Chromium benchmark for 256 edits measured 75.5 ms. The 100× goal is 3.44 ms. A separate Electron save alone took 16.3 ms. Faster previews do not change this constraint. Native generation and saving are out of scope.
+
+| # | Work | Status | Acceptance check |
+| ---: | --- | --- | --- |
+| 1 | Index model clipping membership | Next | Preserve the first matching group in primary and linked views, including exemptions and catch-alls. |
+| 2 | Read transform properties progressively in batches | Pending | Reduce property calls without delaying the first preview or losing partial results. |
+| 3 | Retain valid transform previews | Pending | Replace one member without requesting unchanged graphics. Reject obsolete completions. |
+| 4 | Skip obsolete dynamic graphics | Pending | Avoid stale decode and installation without canceling temporarily unselected tiles. |
+| 5 | Restrict small GPU picks to the requested rectangle | Pending | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
+| 6 | Refill static tile requests between frames | Deferred | Measure idle slots, first usable view and wasted fetches during camera reversals. |
+| 7 | Spatially index model references and partial dynamic groups | Deferred | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
+| 8 | Combine compatible geometry submissions | Deferred | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
+| 9 | Reuse unchanged scene subtrees | Deferred | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
+| 10 | Overlap shader compilation and loading | Deferred | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
+
+### Already done
+
+- Read views: protected-tile lookup, WebGL resource and edge storage changes, shader variant reduction and lazy startup. See [the read benchmarks](./RENDERING-LEDGER.md#current-measurements).
+- Editing: dynamic request refill (`47e90a225bb`), event-local indexing (`224355030ea`), incremental ranges and group culling (`577647d622d`), localhost binary delivery (`1affb86886e`), small Electron responses (`72964946f00`) and ID-only scene invalidation (`8244d3a8245`).
+- Shared renderer: deferred override textures (`33bdd640f78`) and single-primitive pass writes plus indexed batch removal (`1e0d014f2ca`). These reduce setup and resource churn, not the number of draws.
+
+## Research baseline
+
+The following feasibility probes used `1e0d014f2ca`. Times are local medians in milliseconds, not projected frame gains. Use the same runtime and workload on each side of a comparison. The previous read benchmarks selected just 1–6 tiles per view, so add a large federated project before generalizing results.
+
+### 1. Clip membership
+
+`ModelClipGroups.findGroupIndex` scans groups and their model arrays. `ViewState3d` and `LinkedSpatialIModelRef` already maintain corresponding render clip volumes. Index membership when the groups change, not globally on mutable group arrays.
+
+A Chromium probe queried each synthetic model ID and one unlisted ID. Groups contained up to 100 IDs, followed by an overlapping group, a catch-all and an unreachable group. All indexes matched. Eleven timed groups followed three warmups.
+
+| IDs | Current scan | Build + query | Cached query |
+| ---: | ---: | ---: | ---: |
+| 16 | 0.00024 | 0.00044 | 0.00012 |
+| 256 | 0.02923 | 0.00574 | 0.00188 |
+| 1,024 | 0.42245 | 0.02321 | 0.00785 |
+| 10,000 | 39.98 | 0.33 | 0.09667 |
+
+At 10,000 IDs the two longer runs measured 121–123× including construction and 414–421× cached. These are **lookup sweeps**, not whole frames. Keep the small-list path.
+
+### 2–3. Transform previews
+
+`editor/frontend/src/TransformElementsTool.ts` already transforms owned graphics locally during motion. After an agenda change it can discard every owner and request properties and graphics per element. `IModelConnection.elements.getProps` already accepts multiple IDs. Match returned records by ID, not position. Compare a leading individual request followed by groups with issuing everything individually. A single large request can delay the first preview.
+
+On writable copies of the two BIMs below, insert 256 lines and a seed in a 512 × 512 top view. Move the lines twice. For the same IDs, issue property requests concurrently within each variant and rotate variant order. ID, model and placement matched across three warmups and twelve timed groups. Values show first result / all results, **not** time to draw.
+
+| Runtime / BIM | 256 single calls | 8 calls of 32 | 1 call of 256 |
+| --- | ---: | ---: | ---: |
+| Chromium / planprojection | 4.80 / 19.70 | 9.60 / 12.70 | 13.90 / 13.90 |
+| Chromium / test_ec_4003 | 4.65 / 19.70 | 3.25 / 13.70 | 14.50 / 14.50 |
+| Electron / planprojection | 2.45 / 14.10 | 1.30 / 7.65 | 8.65 / 8.65 |
+| Electron / test_ec_4003 | 2.50 / 14.10 | 1.40 / 7.80 | 8.25 / 8.25 |
+
+For a one-member replacement, target one new graphics request rather than 256. Preserve owners only for matching connection, geometry, placement, tolerance and rendering options. Exercise undo, deletion, external changes, missing elements, cancellation and cleanup during in-flight reads.
+
+### 4. Rapid successive edits
+
+The ordinary benchmark waits for every edit to finish. Overlap updates and reverse response order, then delete elements and exit the scope. `TileRequest.isCanceled` intentionally lets valid loads finish. Identify permanently abandoned dynamic requests before decoding and before installation; dispose any obsolete result. Measure wasted bytes, decodes, memory and latest-edit p95. Do not change native cancellation semantics.
+
+### 5 and 8. Picking and draw submissions
+
+Compare the same seeded view during editing and after scope exit. All 257 IDs were picked in both states. Median redraw times use 15 groups of eight frames plus one synchronized image read per group, divided by eight. Pick times show ordinary → scissored 16 × 16 `Pixel.Selector.All` reads.
+
+| Runtime / BIM | Dynamic / static redraw | Dynamic pick | Static pick |
+| --- | ---: | ---: | ---: |
+| Chromium / planprojection | 5.90 / 1.48 | 1.1 → 1.0 | 0.9 → 0.5 |
+| Chromium / test_ec_4003 | 5.81 / 1.38 | 0.8 → 0.7 | 0.9 → 0.5 |
+| Electron / planprojection | 1.78 / 0.86 | 1.0 → 0.9 | 0.5 → 0.45 |
+| Electron / test_ec_4003 | 1.46 / 1.08 | 0.7 → 0.7 | 0.5 → 0.5 |
+
+`Target.readPixelsFromFbo` already culls by pick frustum. A temporary GL scissor around ordinary picks matched 2,088,960 comparisons of ID, distance fraction, geometry type and planarity. Each runtime, BIM and state used 24 alternating pairs per size at 16 × 16 and 64 × 64 across three positions. Verify high DPI, reference identity, transparency, overlays, effects, classifiers and exclusion filters before shipping. Avoid clipping unrelated offscreen passes.
+
+A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls versus one and two after exit. This is **259 vs 3 draws**, not a 257× frame gain. Chromium image hashes matched between modes; Electron hashes differed. Never substitute static output for dynamic output. Measure compatible contiguous runs first. Prototype instancing only for identical geometry, otherwise consider merged buffers with distinct feature IDs. Compare against the original dynamic image, including highlighting, clips and transparency.
+
+## Deferred experiments
+
+- **6.** Trace free-slot idle time and cache misses in `TileRequestChannel` and `IModelTileRequestChannels`. Trial bounded refill on a stable queue. Reject starvation, wasted abandoned requests and peak decode memory regressions.
+- **7.** Count visited versus visible references in `PrimaryTileTree`, `SpatialViewState` and `DynamicIModelTile`. Test conservative buckets for partial visibility. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
+- **9.** Trace `TileAdmin` invalidations across independent and linked views. Retain only subtrees whose selection, LOD and bounds are provably unchanged. Preserve fit and depth calculations.
+- **10.** Separate network, cache, worker parse, GPU upload and shader waits. Test predicted first-view variants during tile waits, not compiling every shader. Measure cold readiness and warm regressions separately.
