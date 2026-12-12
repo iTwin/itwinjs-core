@@ -18,12 +18,6 @@ export class RenderStateFlags {
   public depthMask: boolean = true;
   public colorWrite: boolean = true;
 
-  public constructor(src?: RenderStateFlags) {
-    if (src) {
-      this.copyFrom(src);
-    }
-  }
-
   public copyFrom(src: RenderStateFlags): void {
     this.cull = src.cull;
     this.depthTest = src.depthTest;
@@ -31,15 +25,6 @@ export class RenderStateFlags {
     this.stencilTest = src.stencilTest;
     this.depthMask = src.depthMask;
     this.colorWrite = src.colorWrite;
-  }
-
-  public clone(result?: RenderStateFlags): RenderStateFlags {
-    if (!result) {
-      return new RenderStateFlags(this);
-    } else {
-      result.copyFrom(this);
-      return result;
-    }
   }
 
   public equals(rhs: RenderStateFlags): boolean {
@@ -88,12 +73,6 @@ export class RenderStateBlend {
   public functionDestRgb: GL.BlendFactor = GL.BlendFactor.DefaultDst;
   public functionDestAlpha: GL.BlendFactor = GL.BlendFactor.DefaultDst;
 
-  public constructor(src?: RenderStateBlend) {
-    if (src) {
-      this.copyFrom(src);
-    }
-  }
-
   public apply(previousBlend?: RenderStateBlend): void {
     const gl = System.instance.context;
 
@@ -117,15 +96,6 @@ export class RenderStateBlend {
     this.functionSourceAlpha = src.functionSourceAlpha;
     this.functionDestRgb = src.functionDestRgb;
     this.functionDestAlpha = src.functionDestAlpha;
-  }
-
-  public clone(result?: RenderStateBlend): RenderStateBlend {
-    if (!result) {
-      return new RenderStateBlend(this);
-    } else {
-      result.copyFrom(this);
-      return result;
-    }
   }
 
   public equals(rhs: RenderStateBlend): boolean {
@@ -170,25 +140,10 @@ export class RenderStateStencilOperation {
   public zFail: GL.StencilOperation = GL.StencilOperation.Default;
   public zPass: GL.StencilOperation = GL.StencilOperation.Default;
 
-  public constructor(src?: RenderStateStencilOperation) {
-    if (src) {
-      this.copyFrom(src);
-    }
-  }
-
   public copyFrom(src: RenderStateStencilOperation): void {
     this.fail = src.fail;
     this.zFail = src.zFail;
     this.zPass = src.zPass;
-  }
-
-  public clone(result?: RenderStateStencilOperation): RenderStateStencilOperation {
-    if (!result) {
-      return new RenderStateStencilOperation(this);
-    } else {
-      result.copyFrom(this);
-      return result;
-    }
   }
 
   public equals(rhs: RenderStateStencilOperation): boolean {
@@ -204,25 +159,10 @@ export class RenderStateStencilFunction {
   public ref: number = 0;
   public mask: number = 0xFFFFFFFF;
 
-  public constructor(src?: RenderStateStencilFunction) {
-    if (src) {
-      this.copyFrom(src);
-    }
-  }
-
   public copyFrom(src: RenderStateStencilFunction): void {
     this.function = src.function;
     this.ref = src.ref;
     this.mask = src.mask;
-  }
-
-  public clone(result?: RenderStateStencilFunction): RenderStateStencilFunction {
-    if (!result) {
-      return new RenderStateStencilFunction(this);
-    } else {
-      result.copyFrom(this);
-      return result;
-    }
   }
 
   public equals(rhs: RenderStateStencilFunction): boolean {
@@ -238,12 +178,6 @@ export class RenderStateStencil {
   public backFunction: RenderStateStencilFunction = new RenderStateStencilFunction();
   public frontOperation: RenderStateStencilOperation = new RenderStateStencilOperation();
   public backOperation: RenderStateStencilOperation = new RenderStateStencilOperation();
-
-  public constructor(src?: RenderStateStencil) {
-    if (src) {
-      this.copyFrom(src);
-    }
-  }
 
   public apply(previousStencil?: RenderStateStencil): void {
     const gl = System.instance.context;
@@ -266,15 +200,6 @@ export class RenderStateStencil {
     this.backFunction.copyFrom(src.backFunction);
     this.frontOperation.copyFrom(src.frontOperation);
     this.backOperation.copyFrom(src.backOperation);
-  }
-
-  public clone(result?: RenderStateStencil): RenderStateStencil {
-    if (!result) {
-      return new RenderStateStencil(this);
-    } else {
-      result.copyFrom(this);
-      return result;
-    }
   }
 
   public equals(rhs: RenderStateStencil): boolean {
