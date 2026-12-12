@@ -864,10 +864,6 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
     }
   }
 
-  public invalidateFrameBuffer(attachments: number[]): void {
-    this.context.invalidateFramebuffer(this.context.FRAMEBUFFER, attachments);
-  }
-
   public enableDiagnostics(enable: RenderDiagnostics | undefined): void {
     enable = enable ?? RenderDiagnostics.All;
     Debug.printEnabled = RenderDiagnostics.None !== (enable & RenderDiagnostics.DebugOutput);

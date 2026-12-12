@@ -238,3 +238,26 @@ The first Astra candidate encoded both the edge ID and corner in an element buff
 The second candidate matched all 68 images, tile selections and sampled picks. Selected GPU bytes changed from 15,615 → 12,159 on JoesHouse, 254,144 → 151,760 on test_ec_4003, 1,328,145 → 1,322,529 on sim-master, and 8,256,223 → 5,450,275 on 3dLinestyle. Memory comparison intentionally checks the reduction rather than expecting the old byte count.
 
 Accept the second path. Two matched runs in reversed launch order on 3dLinestyle (480 groups per version) retained the same eight draws, hash and vertex counts. Redraw median / p95 was 1.313 / 1.763 → 1.250 / 1.788 ms. Rebuild was 1.350 / 2.138 → 1.313 / 2.088 ms. Pan was 1.319 / 1.600 → 1.275 / 1.663 ms. The small timing differences are not the justification; the selected GPU storage reductions are. Cost: 12 production lines and a per-quad check at upload. The test renders the original mesh, a repeated explicit edge and its equivalent sequential table, then switches back. Build, package lint and 57 focused tests passed. Chromium software and Metal checks do not cover every WebGL2 driver.
+
+At `12ed3a2c7be` the full build, lint, API extraction and 1,749 tests in 161 files passed, with no tracked API changes. The committed bundle reproduced the four GPU storage reductions and matched all 68 RGBA comparisons, selected tiles and 6,947 sampled pick hits. Production lines: 138,624 across the frontend (−1,430, 1.02%) and 46,164 in the render/glTF subset (−1,447, 3.04%).
+
+Four more balanced pairs on that commit with 16 warm-up groups produced these median frame times in ms. Identical pick and image comparisons are separate from the performance measurements.
+
+| Model | Redraw | Rebuild scene | Pan | Read pixels |
+| --- | ---: | ---: | ---: | ---: |
+| JoesHouse | 0.488 → 0.475 | 1.338 → 0.694 | 1.388 → 1.156 | 3.300 → 3.300 |
+| test_ec_4003 | 0.563 → 0.575 | 1.200 → 0.638 | 1.288 → 0.644 | 2.550 → 2.500 |
+| sim-master | 0.638 → 0.638 | 1.100 → 0.669 | 1.138 → 0.856 | 2.800 → 2.800 |
+| 3dLinestyle | 1.150 → 1.094 | 1.500 → 1.488 | 1.888 → 1.625 | 6.700 → 6.400 |
+
+Pan p95 improved on all four. The largest p95 increase in the other cases was +2.9% (JoesHouse pick, 3.5 → 3.6 ms). The largest measured end-to-end gain here is 2×, not 100×.
+
+## 22. Investigate animation node remapping
+
+`remapIndex` searches each output node’s vertex map for each edge or polyline reference. With the same 2,048 triangles in a Node fixture, splitting the polyline path took approximately 1.07 ms for one node and 36.2 ms for 1,024 nodes. Compare an indexed lookup with the original across narrow, wide and sparse partitions. Check output node order, material and color remapping, signed node IDs and local index zero. Avoid an unconditional dense allocation for sparse inputs.
+
+## 23. Resolve dirty framebuffer attachments in one binding
+
+The previous multisample resolve compacted its output slots when an earlier attachment had already been read. Reading attachment zero and then resolving the rest triggered WebGL `INVALID_OPERATION` (1282). Keep `NONE` in each unused slot, bind the read and draw targets once per resolve, skip clean resolves and restore the stack in `finally`. Popping the last framebuffer no longer unbinds it twice. Remove the unreferenced internal invalidation wrapper and its only helper, not the live resolve or debug paths.
+
+The new test failed before the change and now reads the expected green pixel from attachment one with the correct stack binding and no GL error. Build, lint and 29 focused tests passed. Net reduction: 33 production lines.

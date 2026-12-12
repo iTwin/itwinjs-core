@@ -201,63 +201,46 @@ export class FrameBuffer implements WebGLDisposable {
   public blitMsBuffersToTextures(blitDepth: boolean, ndx?: number) {
     if (!this._fboMs)
       return;
-    System.instance.frameBufferStack.suspend();
-    const gl2 = System.instance.context;
-    const attachments = [];
-    const max = (undefined === ndx ? this._colorMsBuffers.length : ndx + 1);
-    for (let i = 0; i < max; ++i) {
-      if (undefined !== ndx && i < ndx) {
-        attachments.push(gl2.NONE); // skip this one, but first add a NONE for it in the attachment list
-        continue;
-      }
-      if (this._colorMsBuffers[i].isDirty) {
-        gl2.bindFramebuffer(gl2.READ_FRAMEBUFFER, this._fboMs);
-        gl2.readBuffer(this._colorAttachments[i]);
-        gl2.bindFramebuffer(gl2.DRAW_FRAMEBUFFER, expectDefined(this._fbo));
-        attachments.push(this._colorAttachments[i]);
-        gl2.drawBuffers(attachments);
-        attachments.pop();
-        attachments.push(gl2.NONE);
-        gl2.blitFramebuffer(0, 0, this._colorTextures[i].width, this._colorTextures[i].height,
-          0, 0, this._colorTextures[i].width, this._colorTextures[i].height,
-          GL.BufferBit.Color, this._colorMsFilters[i]);
-        this._colorMsBuffers[i].markBufferDirty(false);
-        if (undefined !== ndx && i === ndx)
-          break;
-      }
-    }
-    if (blitDepth && undefined !== this.depthBuffer && undefined !== this.depthBufferMs && (this.depthBufferMs as RenderBufferMultiSample).isDirty) {
-      const mask = GL.BufferBit.Depth; // (this.depthBuffer instanceof RenderBuffer ? GL.BufferBit.Depth : GL.BufferBit.Depth | GL.BufferBit.Stencil);
-      gl2.bindFramebuffer(gl2.READ_FRAMEBUFFER, this._fboMs);
-      gl2.bindFramebuffer(gl2.DRAW_FRAMEBUFFER, expectDefined(this._fbo));
-      gl2.blitFramebuffer(0, 0, this.depthBuffer.width, this.depthBuffer.height,
-        0, 0, this.depthBuffer.width, this.depthBuffer.height,
-        mask, GL.MultiSampling.Filter.Nearest);
-      (this.depthBufferMs as RenderBufferMultiSample).markBufferDirty(false);
-    }
-    gl2.bindFramebuffer(gl2.READ_FRAMEBUFFER, null);
-    gl2.bindFramebuffer(gl2.DRAW_FRAMEBUFFER, null);
-    System.instance.frameBufferStack.resume();
-  }
+    const depth = this.depthBuffer;
+    const depthMs = this.depthBufferMs;
+    const resolveDepth = blitDepth && depth && depthMs instanceof RenderBufferMultiSample && depthMs.isDirty;
+    const resolveColor = ndx === undefined ? this._colorMsBuffers.some((buffer) => buffer.isDirty) : this._colorMsBuffers[ndx]?.isDirty;
+    if (!resolveColor && !resolveDepth)
+      return;
 
-  /** invDepth is true to invalidate depth buffer. invStencil is true to invalidate stencil buffer. ndx is index of single color attachment to invalidate.
-   * All color attachments are invalidated if ndx is undefined, none are invalidated if ndx is -1.
-   * Set withMultiSampling to true to invalidate the MS buffers.
-   */
-  public invalidate(invDepth: boolean, invStencil: boolean, withMultiSampling: boolean, indices?: number[]): void {
-    const gl = System.instance.context;
-    const attachments: number[] = invDepth ? (invStencil ? [gl.DEPTH_STENCIL_ATTACHMENT] : [System.instance.context.DEPTH_ATTACHMENT]) : (invDepth ? [gl.STENCIL_ATTACHMENT] : []);
-    if (undefined !== indices) {
-      if (indices.length > 0) {
-        for (const i of indices)
-          attachments.push(gl.COLOR_ATTACHMENT0 + i);
+    const { context: gl, frameBufferStack: stack } = System.instance;
+    stack.suspend();
+    try {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this._fboMs);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, expectDefined(this._fbo));
+      // WebGL requires attachment i at slot i even when a previous attachment is already clean.
+      const attachments: GLenum[] = [];
+      const end = ndx === undefined ? this._colorMsBuffers.length : ndx + 1;
+      for (let i = 0; i < end; i++) {
+        attachments.push(gl.NONE);
+        if ((ndx !== undefined && i !== ndx) || !this._colorMsBuffers[i].isDirty)
+          continue;
+
+        const { width, height } = this._colorTextures[i];
+        gl.readBuffer(this._colorAttachments[i]);
+        attachments[i] = this._colorAttachments[i];
+        gl.drawBuffers(attachments);
+        attachments[i] = gl.NONE;
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, GL.BufferBit.Color, this._colorMsFilters[i]);
+        this._colorMsBuffers[i].markBufferDirty(false);
       }
-    } else {
-      attachments.concat(this._colorAttachments);
+
+      if (resolveDepth) {
+        const { width, height } = depth;
+        gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, GL.BufferBit.Depth, GL.MultiSampling.Filter.Nearest);
+        depthMs.markBufferDirty(false);
+      }
+    } finally {
+      if (stack.isEmpty)
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      else
+        stack.resume();
     }
-    System.instance.frameBufferStack.execute(this, true, withMultiSampling, () => {
-      System.instance.invalidateFrameBuffer(attachments);
-    });
   }
 
   // Chiefly for debugging currently - assumes RGBA, unsigned byte, want all pixels.
@@ -320,14 +303,7 @@ export class FrameBufferStack {
     fbo.unbind();
     assert(!fbo.isBound);
 
-    if (this.isEmpty) {
-      System.instance.context.bindFramebuffer(GL.FrameBuffer.TARGET, null);
-    } else {
-      const top = this._top;
-      assert(top.fbo.isSuspended);
-      top.fbo.bind(top.withAttachments, top.withMultSampling);
-      assert(top.fbo.isBound);
-    }
+    this.resume();
   }
 
   public get currentColorBuffer(): TextureHandle | undefined {
@@ -363,14 +339,9 @@ export class FrameBufferStack {
   }
 
   public resume(): void {
-    if (undefined === this._top) {
-      return;
-    }
-
-    if (this.isEmpty) {
-      System.instance.context.bindFramebuffer(GL.FrameBuffer.TARGET, null);
-    } else {
-      const top = this._top;
+    const top = this._top;
+    if (top) {
+      assert(top.fbo.isSuspended);
       top.fbo.bind(top.withAttachments, top.withMultSampling);
       assert(top.fbo.isBound);
     }
