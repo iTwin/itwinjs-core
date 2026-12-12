@@ -125,3 +125,7 @@ The live and worker builders each normalized mesh coordinates. `MeshBuilderMap` 
 ## 10. Trial coordinate-axis reuse
 
 A test-app-only prototype reused the first active axis graphic and applied subsequent translations through a non-owning branch. Each of the three affected views built the axes once for 404 submissions. Saved, panned and restored images and picks matched; pan medians fell 36–49% versus one `46d4fd6d42` run. This is not yet a production change. Require validation of scale, orientation, style, target lifecycle, picking and camera transitions before accepting it.
+
+## 11. Simplify compositor resource lifetimes
+
+Use explicitly typed groups of owned textures, multisample buffers and geometry for cleanup and memory accounting. Preserve classifier cleanup guards and separate traversal orders for disposal and statistics. Do not reflect over other properties or change borrowed framebuffer lifetimes. The Astra worker compared the access order of 17 texture/buffer and 11 geometry slots and checked the changed files with TypeScript and ESLint. All 24 tests across `RenderDisposable`, `RenderMemory` and `PlanarClassifier` passed, including seven single-sample attachments before disposal and none afterward. Net reduction: 51 production lines.

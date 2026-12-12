@@ -284,7 +284,13 @@ describe("Disposal of WebGL Resources", () => {
         let blitGeom = target._blitGeom;
         expect(blitGeom).to.be.undefined;
 
+        vp.antialiasSamples = 1;
         vp.renderFrame();
+        const compositor = (vp.target as Target).compositor;
+        const stats = new RenderMemory.Statistics();
+        compositor.collectStatistics(stats);
+        expect(stats.textureAttachments.count).to.equal(7); // depth and six single-sample textures
+
         fbo = target._fbo as FrameBuffer;
         expect(fbo).not.to.be.undefined;
         expect(fbo.isDisposed).to.be.false;
@@ -300,6 +306,9 @@ describe("Disposal of WebGL Resources", () => {
         vp[Symbol.dispose]();
         expect(vp.isDisposed).to.be.true;
         expect(target.isDisposed).to.be.true;
+        stats.clear();
+        compositor.collectStatistics(stats);
+        expect(stats.textureAttachments.count).to.equal(0);
 
         expect(target._fbo).to.be.undefined;
         expect(fbo.isDisposed).to.be.true;
