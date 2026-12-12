@@ -93,6 +93,32 @@ describe("FeatureOverrides", () => {
     expect(ovrs.isDisposed).toBe(true);
   });
 
+  it("uploads the override table only when the first override appears and reuses it", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const provider = { getFeatureAppearance: () => FeatureAppearance.defaults };
+    using create = vi.spyOn(TextureHandle, "createForData");
+    const ovrs = batch.getOverrides(vp.iModel, target, provider);
+    const data = ovrs.getUniformOverrides();
+    expect(ovrs.isDisposed).toBe(false);
+    expect(ovrs.byteLength).toBe(0);
+    expect(create).not.toHaveBeenCalled();
+
+    for (const hilited of [true, false, true]) {
+      vp.iModel.hilited.elements.clear();
+      if (hilited)
+        vp.iModel.hilited.elements.addId("0x456");
+
+      target.invalidateHilites();
+      ovrs.update(batch.featureTable, provider);
+      expectUniformFlags(ovrs, hilited ? EmphasisFlags.Hilite : EmphasisFlags.None);
+      expect(ovrs.getUniformOverrides()).toBe(data);
+      expect(ovrs.byteLength).toBe(data.byteLength);
+      expect(create).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("detects a flash moving between iModels during initial appearance evaluation", () => {
     using vp = openBlankViewport();
     using other = openBlankViewport();

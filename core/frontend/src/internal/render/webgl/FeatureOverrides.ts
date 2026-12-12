@@ -47,6 +47,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private readonly _options: BatchOptions;
   private readonly _iModel: IModelConnection;
   private _lut?: Texture2DHandle;
+  private _lutData?: Uint8Array;
   private _mostRecentSymbologyOverrides?: FeatureSymbology.Overrides;
   private _lastFlashId?: Id64String;
   private readonly _hiliteSyncObserver: SyncObserver = {};
@@ -69,16 +70,16 @@ export class FeatureOverrides implements WebGLDisposable {
   public get anyHilited() { return this._anyHilited; }
 
   /** For tests. */
-  public get lutData(): Uint8Array | undefined { return this._lut?.dataBytes; }
+  public get lutData(): Uint8Array | undefined { return this._lutData; }
   public get byteLength(): number { return undefined !== this._lut ? this._lut.bytesUsed : 0; }
   public get isUniform() { return 3 === this._lutParams[0] && 1 === this._lutParams[1]; }
 
   private updateUniformSymbologyFlags(): void {
     this._uniformSymbologyFlags = EmphasisFlags.None;
-    if (!this.isUniform || !this._lut?.dataBytes)
+    if (!this.isUniform || !this._lutData)
       return;
 
-    let flags = expectDefined(this._lut.dataBytes[0]);
+    let flags = expectDefined(this._lutData[0]);
     if (0 !== (flags & OvrFlags.Flashed))
       this._uniformSymbologyFlags |= EmphasisFlags.Flashed;
 
@@ -88,7 +89,7 @@ export class FeatureOverrides implements WebGLDisposable {
     if (!this._anyHilited)
       return;
 
-    flags = expectDefined(this._lut.dataBytes[1]) << 8;
+    flags = expectDefined(this._lutData[1]) << 8;
     if (0 !== (flags & OvrFlags.Hilited))
       this._uniformSymbologyFlags |= EmphasisFlags.Hilite;
 
@@ -98,12 +99,24 @@ export class FeatureOverrides implements WebGLDisposable {
 
   public getUniformOverrides(): Uint8Array {
     assert(this.isUniform);
-    assert(undefined !== this._lut);
-    assert(undefined !== this._lut.dataBytes);
-    return this._lut.dataBytes;
+    return expectDefined(this._lutData);
   }
 
-  private _initialize(provider: FeatureAppearanceProvider, map: RenderFeatureTable, ovrs: FeatureSymbology.Overrides, pickExcludes: Id64.Uint32Set, hilite: Hilites, flashed?: FlashedElem): Texture2DHandle | undefined {
+  private updateTexture(updater: Texture2DDataUpdater): void {
+    // BatchUniforms never binds an override texture until a feature is overridden.
+    if (this._lut) {
+      this._lut.update(updater);
+    } else if (this._anyOverridden) {
+      this._lut = TextureHandle.createForData(this._lutParams[0], this._lutParams[1], updater.data, true, GL.Texture.WrapMode.ClampToEdge);
+      this._lutData = this._lut?.dataBytes; // Undefined if the context was lost.
+    } else {
+      this._lutData = updater.data;
+    }
+
+    this.updateUniformSymbologyFlags();
+  }
+
+  private _initialize(provider: FeatureAppearanceProvider, map: RenderFeatureTable, ovrs: FeatureSymbology.Overrides, pickExcludes: Id64.Uint32Set, hilite: Hilites, flashed?: FlashedElem): void {
     const nFeatures = map.numFeatures;
     const dims = computeDimensions(nFeatures, 3, 0, System.instance.maxTextureSize);
     const width = dims.width;
@@ -113,15 +126,13 @@ export class FeatureOverrides implements WebGLDisposable {
     this._lutParams[0] = width;
     this._lutParams[1] = height;
 
-    const data = new Uint8Array(width * height * 4);
-    const creator = new Texture2DDataUpdater(data);
-    this.buildLookupTable(provider, creator, map, ovrs, pickExcludes, flashed, hilite);
-
-    return TextureHandle.createForData(width, height, data, true, GL.Texture.WrapMode.ClampToEdge);
+    const updater = new Texture2DDataUpdater(new Uint8Array(width * height * 4));
+    this.buildLookupTable(provider, updater, map, ovrs, pickExcludes, flashed, hilite);
+    this.updateTexture(updater);
   }
 
-  private _update(provider: FeatureAppearanceProvider, map: RenderFeatureTable, lut: Texture2DHandle, pickExcludes: Id64.Uint32Set | undefined, flashed?: FlashedElem, hilites?: Hilites, ovrs?: FeatureSymbology.Overrides) {
-    const updater = new Texture2DDataUpdater(expectDefined(lut.dataBytes));
+  private _update(provider: FeatureAppearanceProvider, map: RenderFeatureTable, data: Uint8Array, pickExcludes: Id64.Uint32Set | undefined, flashed?: FlashedElem, hilites?: Hilites, ovrs?: FeatureSymbology.Overrides) {
+    const updater = new Texture2DDataUpdater(data);
 
     if (undefined === ovrs) {
       this.updateFlashedAndHilited(updater, map, pickExcludes, flashed, hilites);
@@ -130,8 +141,7 @@ export class FeatureOverrides implements WebGLDisposable {
       this.buildLookupTable(provider, updater, map, ovrs, pickExcludes, flashed, hilites);
     }
 
-    this.updateUniformSymbologyFlags();
-    lut.update(updater);
+    this.updateTexture(updater);
   }
 
   private setTransparency(transparency: number, viewDependentTransparency: true | undefined, data: Texture2DDataUpdater, transparencyByteIndex: number, curFlags: OvrFlags): OvrFlags {
@@ -384,10 +394,11 @@ export class FeatureOverrides implements WebGLDisposable {
     return new FeatureOverrides(iModel, target, options, cleanup);
   }
 
-  public get isDisposed(): boolean { return undefined === this._lut; }
+  public get isDisposed(): boolean { return undefined === this._lutData; }
 
   public [Symbol.dispose]() {
     this._lut = dispose(this._lut);
+    this._lutData = undefined;
     if (this._cleanup) {
       this._cleanup();
       this._cleanup = undefined;
@@ -407,6 +418,7 @@ export class FeatureOverrides implements WebGLDisposable {
   public initFromMap(map: RenderFeatureTable, provider: FeatureAppearanceProvider, forImmediateUpdate = false) {
     assert(0 < map.numFeatures);
     this._lut = dispose(this._lut);
+    this._lutData = undefined;
 
     // Snapshot before invoking the provider so the immediate update sees any changes it makes.
     const flashed = this._flashedElem;
@@ -422,11 +434,9 @@ export class FeatureOverrides implements WebGLDisposable {
 
     const hilites = this._iModel.hilited;
     const version = hiliteVersions.get(hilites);
-    this._lut = this._initialize(provider, map, this._mostRecentSymbologyOverrides, this._pickExclusions, hilites, flashed);
+    this._initialize(provider, map, this._mostRecentSymbologyOverrides, this._pickExclusions, hilites, flashed);
     if (version !== hiliteVersions.get(hilites))
       this._hiliteSyncObserver.syncToken = undefined;
-
-    this.updateUniformSymbologyFlags();
   }
 
   public update(features: RenderFeatureTable, provider: FeatureAppearanceProvider) {
@@ -437,12 +447,11 @@ export class FeatureOverrides implements WebGLDisposable {
     const pickExcludesUpdated = !sync(this.target.pickExclusionsSyncTarget, this._pickExclusionsSyncObserver);
     if (ovrsUpdated || hiliteUpdated || flashed?.id !== this._lastFlashId || pickExcludesUpdated) {
       this._mostRecentSymbologyOverrides = ovrs;
-      // _lut can be undefined if context was lost, (gl.createTexture returns null)
-      if (this._lut) {
+      if (this._lutData) {
         this._update(
           provider,
           features,
-          this._lut,
+          this._lutData,
           ovrsUpdated || pickExcludesUpdated ? this._pickExclusions : undefined,
           flashed,
           ovrsUpdated || hiliteUpdated ? this._iModel.hilited : undefined,

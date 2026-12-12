@@ -404,3 +404,24 @@ Compared with `577647d622d`, two opposite-order Chromium pairs per file gave the
 Small edits remained frame-sensitive. Follow-up pairs with 64 moves per size and version measured one and 16 edits at 22.4 → 22.35 and 30.1 → 31.0 ms on `planprojection.bim`, 24.2 → 25.7 and 23.55 → 22.8 ms on `test_ec_4003.bim`. Each move issued one request per element and picked every expected ID. Pan, restoration, deletion and scope exit passed. A separate five-move Electron reference on `planprojection.bim` measured 43.1 ms at 256; it does not use this socket and is not a before/after result.
 
 Frontend build, lint and 62 focused tests passed. The Chromium `GraphicalEditingScope`, `ElementGraphics` and `TileRequest` suites passed 41 tests with one existing skip.
+
+### Defer WebGL override textures for unmodified appearances
+
+`BatchUniforms` does not bind feature overrides when no feature is overridden. Keep the CPU lookup data for those batches but do not allocate the WebGL texture until the first override. Reuse that texture on subsequent changes. This applies to the shared renderer, not just localhost editing. It does not skip appearance evaluation, change feature IDs or combine graphics requests.
+
+Compared with `1affb86886e`, the median number of WebGL `texImage2D` calls during a 256-element move and pick fell from 513 to 257 on both Chromium and Electron. Texture deletions fell by the same amount. The 256 avoided uploads were 3 × 1 RGBA textures; the saving is mostly the number of WebGL objects, not their payload size. Highlighting the first element created one texture and highlighting the rest created 255. Across two opposite-order pairs on each BIM and runtime, all 80 paired RGBA hashes matched for ordinary, one highlighted, all highlighted and cleared frames. Pixel picks, pan, restoration, deletion and exit passed.
+
+In an isolated Chromium test of 256 single-feature tables (30 alternating samples), median initialization fell from 0.4 to 0.1 ms. **First highlighting all 256 now pays for the deferred allocation**: 0.2 → 0.35 ms. The combined median including disposal was 0.6 → 0.5 ms. These timings measure CPU submission, not GPU completion.
+
+The renderer change alone did not consistently improve save-to-frame time. The initial instrumented Chromium medians at 256 edits were 73.25 → 72.4 ms on `planprojection.bim` and 64.3 → 69.8 ms on `test_ec_4003.bim`. Follow-up pairs without WebGL instrumentation measured the following. Electron numbers include the WebGL counters.
+
+| Runtime and file | Moves per version | Save-to-frame median (ms) | p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Chromium, `planprojection.bim` | 50 | 75.25 → 74.7 | 91.9 → 89.6 |
+| Chromium, `test_ec_4003.bim` | 50 | 70.95 → 71.15 | 76.5 → 77.3 |
+| Electron, `planprojection.bim` | 24 | 46.0 → 45.9 | 48.9 → 49.4 |
+| Electron, `test_ec_4003.bim` | 24 | 43.1 → 42.7 | 47.9 → 49.1 |
+
+Repeated the entire Chromium `planprojection.bim` follow-up because one pair stalled in both versions during saves and response delivery. The original 50-move medians were 77.25 → 75.0 ms with p95 460.9 → 338.2 ms. The stalls remain unexplained. The 100× end-to-end goal remains unmet.
+
+The new test failed on the baseline (12 WebGL bytes instead of zero) and now checks allocation on first highlight and reuse after clearing. Frontend build, lint, API extraction and all 1,768 tests passed. Seven full-stack suites passed 68 tests with two existing skips in each of Chromium and Electron. No API reports changed.
