@@ -149,3 +149,22 @@ At `60490855bc`, 138,851 production lines remain across the frontend (1,203 fewe
 The Astra implementation holds at most one active orthographic axis graphic per viewport and uses a non-owning translated branch for each submission. Cache replacement and viewport disposal release the owner's graphics only after the last live submission is also released. Dynamic, perspective, inactive, custom-context and pickable paths stay uncached. Compare effective flags, target, matrix, view rotation, colors and actual geometry-range chord tolerance before reuse. The independent pickable origin remains on the original path.
 
 The first translation test produced different scales (0.11130434782608617 and 0.11130434782608745) on a horizontal pan. The cache correctly missed. Keep exact comparisons rather than introducing a tolerance that could silently change pixels. A vertical clamped pan isolates translation without changing the scale. All 15 focused tests passed, including deferred disposal, independent viewports, skew, rotation, LOD and bypasses. The change adds 65 production lines; accept that cost only if real model timings and view transitions support it.
+
+At `21344f830d`, all 68 image comparisons, tile IDs and bytes and sampled picks matched. Four alternating pairs gave the following pan and scene results, in ms/frame (median / p95):
+
+| Model | Pan before | Pan after | Invalidated scene before | Invalidated scene after |
+| --- | ---: | ---: | ---: | ---: |
+| JoesHouse | 1.363 / 1.463 | 0.750 / 0.963 | 1.138 / 1.313 | 0.638 / 0.700 |
+| test_ec_4003 | 1.225 / 1.363 | 0.650 / 0.725 | 1.200 / 1.300 | 0.638 / 0.713 |
+| sim-master | 1.100 / 1.263 | 0.863 / 0.963 | 1.069 / 1.163 | 0.675 / 0.750 |
+| 3dLinestyle | 1.619 / 1.913 | 1.538 / 1.900 | 1.263 / 1.875 | 1.288 / 1.525 |
+
+The separate JoesHouse redraw control had unchanged median (0.488 ms) but p95 rose from 0.575 to 1.150 ms. Every sample above 0.7 ms was among the first six groups on both builds. Do not discard that result. Repeat with 16 warm-up groups instead of four and retain those startup samples separately to distinguish initial variation from sustained regressions. Check rotating views too: the cache must miss when orientation changes.
+
+Two balanced orbit pairs matched rotated RGBA hashes, tiles and picks. Rotation medians changed by −0.4%, +2.1% and −1.1% for JoesHouse, test_ec_4003 and sim-master respectively. For 3dLinestyle, which does not display the triad, median improved 1.550 → 1.300 ms and p95 worsened 1.700 → 2.013 ms. This control still varies. Retain the bounded cache for its measured reduction in repeated work, not as proof of a universal win.
+
+## 15. Remove unused WebGL matrix paths
+
+The compiler reference scan and an independent worker audit found no external consumers of the internal `Matrix4` camera, perspective, product and transpose helpers or their indexed accessors. Preserve live projection, inversion, conversion, clone, rotation and shader paths. Write the 16 entries directly in WebGL column order. Reuse a scratch matrix for the instanced RTC uniform because `UniformHandle` copies the values and WebGL consumes the upload synchronously.
+
+All 38 targeted tests and the frontend build passed. In Node, 64 nontrivial transforms, orthographic projections, `Matrix4d` conversions and inverses matched the baseline. For 100,000 transform conversions, medians were 13.013 → 5.536 ms reusing an output on both versions, and 15.121 → 5.536 ms replacing a per-call allocation. Net reduction: 150 production lines.

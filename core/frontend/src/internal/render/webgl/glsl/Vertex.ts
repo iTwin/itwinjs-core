@@ -117,6 +117,7 @@ export function addProjectionMatrix(vert: VertexShaderBuilder): void {
   });
 }
 
+const scratchRtcMatrix = new Matrix4();
 const computeInstancedRtcMatrix = `
   g_instancedRtcMatrix = u_instanced_rtc * g_modelMatrixRTC;
 `;
@@ -130,7 +131,7 @@ export function addInstancedRtcMatrix(vert: VertexShaderBuilder): void {
   vert.addUniform("u_instanced_rtc", VariableType.Mat4, (prog) => {
     prog.addGraphicUniform("u_instanced_rtc", (uniform, params) => {
       const modelt = expectDefined(params.geometry.asInstanced).getRtcOnlyTransform();
-      uniform.setMatrix4(Matrix4.fromTransform(modelt));
+      uniform.setMatrix4(Matrix4.fromTransform(modelt, scratchRtcMatrix));
     });
   });
 
