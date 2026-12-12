@@ -14,7 +14,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 4 | Skip obsolete dynamic graphics | Implemented | Avoid stale decode and installation without canceling temporarily unselected tiles. |
 | 5 | Restrict small GPU picks to the requested rectangle | Implemented for browsers | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
-| 7 | Spatially index model references and partial dynamic groups | Next | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
+| 7 | Spatially index model references and partial dynamic groups | Dynamic groups implemented; model references open | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
 | 8 | Combine compatible geometry submissions | Deferred | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
 | 9 | Reuse unchanged scene subtrees | Deferred | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Deferred | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
@@ -29,7 +29,9 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 6. Refill up to one extra wave of primary cache hits after successful decode. Leave misses and direct RPCs frame-based: trials raised peak decoder load. See [static scheduling validation](./RENDERING-LEDGER.md#37-refill-primary-cache-hits-after-decoding).
 
-Continue with items 7–10 in order. Validate each against representative views and per-stage timings.
+7. Partial views of at least 128 edits now test spatial groups before individual elements, in the original element order. See [partial-selection validation](./RENDERING-LEDGER.md#38-group-partially-visible-edits-by-location).
+
+Continue with model references before items 8–10. Validate each against representative views and per-stage timings.
 
 ### Already done
 
@@ -93,6 +95,6 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 ## Remaining experiments
 
 - **6 follow-up.** Measure remote storage latency and mixed large and small tiles. Reconsider RPC and cache-miss refill only with a shared decode budget and evidence of lower latency at unchanged peak memory.
-- **7.** Count visited versus visible references in `PrimaryTileTree`, `SpatialViewState` and `DynamicIModelTile`. Test conservative buckets for partial visibility. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
+- **7, model references.** Count visited versus visible references in `PrimaryTileTree` and `SpatialViewState`. The iterator also supplies fit/depth calculations. Do not filter it globally. Preserve tree loading, layer initialization, current display and linked transforms, animation, selection timestamps and usage tracking. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
 - **9.** Trace `TileAdmin` invalidations across independent and linked views. Retain only subtrees whose selection, LOD and bounds are provably unchanged. Preserve fit and depth calculations.
 - **10.** Separate network, cache, worker parse, GPU upload and shader waits. Test predicted first-view variants during tile waits, not compiling every shader. Measure cold readiness and warm regressions separately.

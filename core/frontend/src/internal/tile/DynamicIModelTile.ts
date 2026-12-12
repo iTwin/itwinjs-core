@@ -64,6 +64,51 @@ class ElementTiles extends SortedArray<ElementTile> {
 
 const scratchFrustum = new Frustum();
 
+function classifyRange(range: Range3d, args: TileDrawArgs): FrustumPlanes.Containment {
+  const box = Frustum.fromRange(range, scratchFrustum);
+  box.multiply(args.location);
+  return args.frustumPlanes.computeFrustumContainment(box);
+}
+
+// Bucket by center along the widest spread, but traverse in element order for drawing and requests.
+class ElementBlocks {
+  private readonly _blocks: Array<{ range: Range3d, visibility: FrustumPlanes.Containment }>;
+  private readonly _membership: Uint32Array;
+
+  public constructor(children: ElementTile[]) {
+    const centers = Range3d.createNull();
+    for (const child of children)
+      centers.extendPoint(child.center);
+
+    const diagonal = centers.diagonal();
+    const axis = diagonal.indexOfMaxAbs();
+    const low = centers.low.at(axis);
+    const span = diagonal.at(axis);
+    const count = span > 0 && Number.isFinite(span) ? Math.floor(children.length / 16) : 1;
+    this._blocks = Array.from({ length: count }, () => ({ range: Range3d.createNull(), visibility: FrustumPlanes.Containment.Outside }));
+    this._membership = new Uint32Array(children.length);
+    for (let i = 0; i < children.length; ++i) {
+      const child = children[i];
+      const fraction = count > 1 ? (child.center.at(axis) - low) / span : 0;
+      const block = Math.min(count - 1, Math.floor(fraction * count));
+      this._membership[i] = block;
+      this._blocks[block].range.extendRange(child.range);
+    }
+  }
+
+  public select(children: ElementTile[], selected: Tile[], args: TileDrawArgs, unclipped: boolean): void {
+    for (const block of this._blocks)
+      if (!block.range.isNull)
+        block.visibility = classifyRange(block.range, args);
+
+    for (let i = 0; i < children.length; ++i) {
+      const visibility = this._blocks[this._membership[i]].visibility;
+      if (visibility !== FrustumPlanes.Containment.Outside)
+        children[i].selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside);
+    }
+  }
+}
+
 /** The root tile. Each of its children represent a newly-inserted or modified element. */
 class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   private readonly _hiddenElements: Id64.Uint32Set;
@@ -74,6 +119,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   public readonly absolutePositionThreshold: number;
   private readonly _elements: ElementTiles;
   private _hasUnknownRange = false;
+  private _blocks?: ElementBlocks;
 
   private get _imodelRoot() { return this.parent as RootIModelTile; }
 
@@ -149,6 +195,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
   public handleGeometryChanges(changes: Iterable<ElementGeometryChange>): void {
     assert(undefined !== this.children);
+    this._blocks = undefined;
     let rebuildRange = false;
     for (const change of changes) {
       if (change.type !== DbOpcode.Insert)
@@ -208,13 +255,17 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     let allVisible = false;
     // The aggregate box changes with edits; the root's original bounding sphere does not.
     if (children.length >= 16 && !this._hasUnknownRange) {
-      const box = Frustum.fromRange(this.range, scratchFrustum);
-      box.multiply(args.location);
-      const containment = args.frustumPlanes.computeFrustumContainment(box);
+      const containment = classifyRange(this.range, args);
       if (containment === FrustumPlanes.Containment.Outside)
         return;
 
-      allVisible = containment === FrustumPlanes.Containment.Inside && !args.clip && !args.viewClip && !args.intersectionClip;
+      const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
+      if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
+        this._blocks ??= new ElementBlocks(children);
+        return this._blocks.select(children, selected, args, unclipped);
+      }
+
+      allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
     }
 
     for (const child of children)

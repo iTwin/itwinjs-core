@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Skip per-element visibility checks for offscreen groups in large edit sets.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

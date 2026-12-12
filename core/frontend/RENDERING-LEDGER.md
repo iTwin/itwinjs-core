@@ -518,3 +518,19 @@ The probe created one physical model and line per tile in writable local BIM cop
 Idle capacity integrates unused network slots from first to last dispatch, divided by the six-slot limit. Both versions issued 64 cache requests, picked every expected ID and peaked at six simultaneous cache-hit decodes (about 10 KiB of input, not total heap or GPU memory). Injecting a 25 ms delay left peaks at 18 on Chromium and 30 on Electron in both versions. Zooming away immediately after dispatch and back again produced no extra requests during the invalidated interval; all IDs returned. Four-tile cache-hit medians varied from 10.1 → 9.6 ms and 4.0 → 5.2 ms. The 64-tile miss medians were 199.8 → 204.2 ms and 103.4 → 103.6 ms; no miss-path improvement is claimed.
 
 Frontend build, lint, API extraction and 81 focused tests passed. Three full-stack suites passed 44 tests per runtime with one existing skip. The cache-hit refill test failed on the baseline.
+
+## 38. Group partially visible edits by location
+
+[Research item 7](./RENDERING-RESEARCH.md#scope-and-progress), dynamic branch only. Compared with `6a2c7935be3`, lazily group at least 128 edited elements by center along the axis with the greatest spread when the overall range intersects the frustum boundary. Each group bounds the full element ranges, not just their centers. Classify the groups in world coordinates, then walk elements in the original order so selection and request order are unchanged. Retain individual checks for boundary groups and clips. Unknown ranges bypass grouping. Any geometry notification invalidates the index; a fully visible or offscreen branch never needs to build it.
+
+Rejected consecutive-ID groups: interleaving positions across IDs slowed narrow and partial selection by 8% and 7% in a Chromium pilot. With the spatial grouping, two opposite-order pairs per workload timed 13 groups of 200 selections per run using draw arguments captured after zoom. Times below are medians in µs for 256 edited lines; rebuild includes forcing a fresh index on every selection. The interleaved fixture assigns line `i` to row `(107 × i) mod 256`.
+
+| Runtime / BIM / order | Partial (visible) | Narrow (visible) | Narrow including rebuild |
+| --- | ---: | ---: | ---: |
+| Chromium / `planprojection.bim` / ordered | 140.25 → 108.0 (110) | 88.75 → 23.0 (10) | 89.0 → 34.25 |
+| Chromium / `planprojection.bim` / interleaved | 144.0 → 108.75 (110) | 93.5 → 23.0 (10) | 93.0 → 36.25 |
+| Electron / `test_ec_4003.bim` / interleaved | 126.5 → 74.5 (76) | 91.0 → 20.5 (8) | 91.25 → 32.0 |
+
+All five views (full, partial, narrow, offscreen and restored) matched exhaustive selection in order. Pixel picks, deletion and exit passed. Fully visible selection varied by about 3% or less. This is not a save optimization: the Chromium interleaved save-to-frame median rose from 72.55 to 78.3 ms in 18 moves per version, then 72.4 to 73.6 ms in a 50-move follow-up. The test for interleaved IDs, translated bounds and moves, inserts and deletes verifies that the renderer skips individual tests. Build, lint, API extraction, 106 focused tests and 44 full-stack tests per runtime passed, with one existing skip in each runtime.
+
+Static model references need a separate approach. `PrimaryTreeReference.addToScene` loads trees and initializes layers, while `TileTree.selectTiles` updates selection time and usage. Skipping either before establishing those invariants could change loading or eviction.

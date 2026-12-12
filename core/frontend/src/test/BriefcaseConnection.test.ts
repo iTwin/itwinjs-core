@@ -222,6 +222,40 @@ describe("BriefcaseConnection", () => {
       await scope.exit();
     });
 
+    it("skips offscreen element groups and refreshes their bounds after moves, inserts and deletes", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const ids = Array.from({ length: 256 }, (_, i) => `0x${(i + 256).toString(16)}`);
+      const box = (x: number) => Range3d.createXYZXYZ(x, 0, 0, x + 1, 1, 1).toJSON();
+      // Interleave positions so grouping adjacent IDs would fail to reject any block.
+      const position = (i: number) => (i * 107) % ids.length;
+      scope.notifyGeometryChanged([{ ...model, inserted: { ...inserted(...ids), ranges: ids.map((_, i) => box(position(i) * 2)) } }]);
+      const branch = tree.rootTile.children![1] as DynamicIModelTile;
+      const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(125, -1, -1, 132, 2, 2)));
+      using tests = vi.spyOn(frustumPlanes, "computeFrustumContainment");
+      const select = () => {
+        const requested: string[] = [];
+        branch.selectTiles([], {
+          location: Transform.createTranslationXYZ(1, 0, 0), frustumPlanes,
+          markUsed: () => {},
+          insertMissing: (tile: { parent: { contentId: string } }) => requested.push(tile.parent.contentId),
+          getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        return requested;
+      };
+      const visible = ids.filter((_, i) => position(i) >= 62 && position(i) <= 65);
+      expect(select()).toEqual(visible);
+      expect(tests.mock.calls.length).toBeLessThan(ids.length / 2);
+      scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(ids[0], visible[0]), ranges: [box(128), box(0)] } }]);
+      expect(select()).toEqual([ids[0], ...visible.slice(1)]);
+      scope.notifyGeometryChanged([{ ...model, inserted: { ...inserted("0x1000"), ranges: [box(130)] } }]);
+      expect(select()).toEqual([ids[0], "0x1000", ...visible.slice(1)]);
+      scope.notifyGeometryChanged([{ ...model, deleted: CompressedId64Set.compressIds([ids[0]]) }]);
+      expect(select()).toEqual(["0x1000", ...visible.slice(1)]);
+      await scope.exit();
+    });
+
     it("routes only the first matching delta to each tree across nested notifications", async () => {
       const scope = await connection.enterEditingScope();
       const first = createTree("0x10");
