@@ -17,7 +17,6 @@ import { UniformHandle } from "./UniformHandle";
 import { RenderPass } from "./RenderFlags";
 import { System } from "./System";
 import { Target } from "./Target";
-import { TechniqueFlags } from "./TechniqueFlags";
 
 /* eslint-disable no-restricted-syntax */
 
@@ -704,15 +703,6 @@ export class ShaderProgramExecutor {
     assert(this.isValid);
     if (undefined !== this._program) {
       this._program.draw(params);
-    }
-  }
-  public drawInterrupt(params: DrawParams) {
-    assert(params.target === this.params.target);
-
-    const tech = params.target.techniques.getTechnique(params.geometry.techniqueId);
-    const program = tech.getShader(TechniqueFlags.defaults);
-    if (this.setProgram(program)) {
-      this.draw(params);
     }
   }
 

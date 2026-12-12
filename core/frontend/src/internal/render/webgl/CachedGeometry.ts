@@ -535,14 +535,6 @@ export class TexturedViewportQuadGeometry extends ViewportQuadGeometry {
     // There is no such 'type' as WebGLTexture at run-time.
     assert(this._textures.every((tx) => !(tx instanceof TextureHandle)));
   }
-
-  public static createTexturedViewportQuadGeometry(techniqueId: TechniqueId, textures: WebGLTexture[]): TexturedViewportQuadGeometry | undefined {
-    const params = ViewportQuad.getInstance().createParams();
-    if (undefined === params)
-      return undefined;
-
-    return new this(params, techniqueId, textures);
-  }
 }
 
 /** Geometry used for rendering default gradient-style or single texture spherical skybox.

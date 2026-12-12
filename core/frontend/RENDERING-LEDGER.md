@@ -36,3 +36,9 @@ Compared the TypeScript methods from the baseline and working tree in the same P
 The largest stress case improved 169×, not the renderer as a whole. Tiny differences can be timer noise. Always building a set slowed the 4-selection case from 0.203 to 0.290 µs, so we rejected it. The package build, lint and 22 reality-tile tests passed, including ordered missing siblings, repeated selections, distinct tiles with equal content IDs and an empty selection. Net cost: 10 production lines.
 
 Rejected a separate change to store all WebGL target batches in a set: faster mass eviction came with slower registration at 4 and 32 batches. A hybrid trial added complexity without clearing the small-workload check.
+
+## 3. Remove unused WebGL paths
+
+The live vertex-array path binds attributes on the WebGL context. Nothing called the parallel `System` state tracker. Delete the two state arrays, enum and update methods. Use the buffer container's existing context for the same enable, divisor and pointer calls in the same order. Remove three unreferenced internal methods: `BatchState.getElementId`, `ShaderProgramExecutor.drawInterrupt` and `TexturedViewportQuadGeometry.createTexturedViewportQuadGeometry`. Keep feature lookup, shader selection and the concrete quad factories. Repository searches and API reports found no consumers of the removed methods.
+
+Net reduction: 101 more production lines. Build, lint, API extraction (no report diff) and all 1,731 frontend tests in 159 files passed. The same four-instance glTF check measured 3.695 ms/frame median and 3.805 ms/frame p95. Neither increased in this run; the difference is too small to claim a material rendering gain.

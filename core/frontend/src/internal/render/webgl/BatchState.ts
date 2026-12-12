@@ -6,7 +6,7 @@
  * @module WebGL
  */
 
-import { assert, Id64, Id64String, lowerBound } from "@itwin/core-bentley";
+import { assert, lowerBound } from "@itwin/core-bentley";
 import { BranchStack } from "./BranchStack";
 import { Batch } from "./Graphic";
 import { IModelDisplayFeature, IModelDisplayReference } from "../../../IModelDisplayReference";
@@ -58,19 +58,6 @@ export class BatchState {
 
     this._batches.length = 0;
     this._curBatch = undefined;
-  }
-
-  private static readonly _scratchElementIdPair = { lower: 0, upper: 0 };
-  public getElementId(featureId: number): Id64String {
-    const batch = this.find(featureId);
-    if (undefined === batch)
-      return Id64.invalid;
-
-    const featureIndex = featureId - batch.batchId;
-    assert(featureIndex >= 0);
-
-    const parts = batch.featureTable.getElementIdPair(featureIndex, BatchState._scratchElementIdPair);
-    return Id64.fromUint32Pair(parts.lower, parts.upper);
   }
 
   public getFeature(featureId: number, result: IModelDisplayFeature): IModelDisplayFeature | undefined {

@@ -265,13 +265,6 @@ export class IdMap implements WebGLDisposable {
 
 export type TextureBinding = WebGLTexture | undefined;
 
-const enum VertexAttribState {
-  Disabled = 0,
-  Enabled = 1 << 0,
-  Instanced = 1 << 2,
-  InstancedEnabled = Instanced | Enabled,
-}
-
 interface TextureCacheInfo {
   idMap: IdMap;
   key: TextureCacheKey;
@@ -295,18 +288,6 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
   public readonly glTimer: GLTimer;
   private readonly _textureBindings: TextureBinding[] = [];
   private _removeEventListener?: () => void;
-
-  // NB: Increase the size of these arrays when the maximum number of attributes used by any one shader increases.
-  private readonly _curVertexAttribStates: VertexAttribState[] = [
-    VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled,
-    VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled,
-    VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled,
-  ];
-  private readonly _nextVertexAttribStates: VertexAttribState[] = [
-    VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled,
-    VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled,
-    VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled, VertexAttribState.Disabled,
-  ];
 
   // The following are initialized immediately after the System is constructed.
   private _lineCodeTexture?: TextureHandle;
@@ -873,57 +854,6 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
         break;
       }
     }
-  }
-
-  // System keeps track of current enabled state of vertex attribute arrays.
-  // This prevents errors caused by leaving a vertex attrib array enabled after disposing of the buffer bound to it;
-  // also prevents unnecessarily 'updating' the enabled state of a vertex attrib array when it hasn't actually changed.
-  public enableVertexAttribArray(id: number, instanced: boolean): void {
-    assert(id < this._nextVertexAttribStates.length, "if you add new vertex attributes you must update array length");
-    assert(id < this._curVertexAttribStates.length, "if you add new vertex attributes you must update array length");
-
-    this._nextVertexAttribStates[id] = instanced ? VertexAttribState.InstancedEnabled : VertexAttribState.Enabled;
-  }
-
-  public updateVertexAttribArrays(): void {
-    const cur = this._curVertexAttribStates;
-    const next = this._nextVertexAttribStates;
-    const context = this.context;
-
-    for (let i = 0; i < next.length; i++) {
-      const oldState = cur[i];
-      const newState = next[i];
-      if (oldState !== newState) {
-        // Update the enabled state if it changed.
-        const wasEnabled = 0 !== (VertexAttribState.Enabled & oldState);
-        const nowEnabled = 0 !== (VertexAttribState.Enabled & newState);
-        if (wasEnabled !== nowEnabled) {
-          if (nowEnabled) {
-            context.enableVertexAttribArray(i);
-          } else {
-            context.disableVertexAttribArray(i);
-          }
-        }
-
-        // Only update the divisor if the attribute is enabled.
-        if (nowEnabled) {
-          const wasInstanced = 0 !== (VertexAttribState.Instanced & oldState);
-          const nowInstanced = 0 !== (VertexAttribState.Instanced & newState);
-          if (wasInstanced !== nowInstanced) {
-            this.vertexAttribDivisor(i, nowInstanced ? 1 : 0);
-          }
-        }
-
-        cur[i] = newState;
-      }
-
-      // Set the attribute back to disabled, but preserve the divisor.
-      next[i] &= ~VertexAttribState.Enabled;
-    }
-  }
-
-  public vertexAttribDivisor(index: number, divisor: number) {
-    this.context.vertexAttribDivisor(index, divisor);
   }
 
   public drawArrays(type: GL.PrimitiveType, first: number, count: number, numInstances: number): void {

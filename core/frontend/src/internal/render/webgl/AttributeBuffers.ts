@@ -117,11 +117,11 @@ export class BuffersContainer implements WebGLDisposable {
     this.bind();
     linkage.buffer.bind();
     for (const p of linkage.params) {
-      System.instance.context.enableVertexAttribArray(p.glAttribLoc);
-      if (p.glInstanced) {
-        System.instance.vertexAttribDivisor(p.glAttribLoc, 1);
-      }
-      System.instance.context.vertexAttribPointer(p.glAttribLoc, p.glSize, p.glType, p.glNormalized, p.glStride, p.glOffset);
+      this._context.enableVertexAttribArray(p.glAttribLoc);
+      if (p.glInstanced)
+        this._context.vertexAttribDivisor(p.glAttribLoc, 1);
+
+      this._context.vertexAttribPointer(p.glAttribLoc, p.glSize, p.glType, p.glNormalized, p.glStride, p.glOffset);
     }
     this.unbind();
   }
