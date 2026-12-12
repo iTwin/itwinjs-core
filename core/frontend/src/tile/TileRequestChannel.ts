@@ -133,6 +133,8 @@ export class TileRequestChannel {
   protected readonly _active = new Set<TileRequest>();
   private _pending = new TileRequestQueue();
   private _previouslyPending = new TileRequestQueue();
+  private _queueGeneration = 0;
+  private _decodingRefills?: Set<TileRequest>;
   protected _statistics = new TileRequestChannelStatistics();
   /** Callback invoked by recordCompletion. See IModelTileMetadataCacheChannel.
    * @internal
@@ -214,6 +216,7 @@ export class TileRequestChannel {
    * @internal
    */
   public swapPending(): void {
+    ++this._queueGeneration;
     const previouslyPending = this._pending;
     this._pending = this._previouslyPending;
     this._previouslyPending = previouslyPending;
@@ -253,22 +256,34 @@ export class TileRequestChannel {
       if (active.users.isEmpty)
         this.cancel(active);
 
+    // A view that moved away must not wait for speculative decodes it no longer needs.
+    if (this._decodingRefills)
+      for (const request of this._decodingRefills)
+        if (request.users.isEmpty)
+          this._decodingRefills.delete(request);
+
     // Batch-cancel running requests.
     this.processCancellations();
 
     this.dispatchPending();
   }
 
-  private dispatchPending(dynamicOnly = false): void {
-    while (this._active.size < this._concurrency) {
-      if (dynamicOnly && this._pending.front?.tree.loadPriority !== TileLoadPriority.Dynamic)
-        return;
+  private dispatchPending(refill?: TileLoadPriority): void {
+    while (this._active.size + (this._decodingRefills?.size ?? 0) < this._concurrency) {
+      if (undefined !== refill) {
+        const next = this._pending.front;
+        if (!next || next.tree.loadPriority !== refill)
+          return;
+
+        if (refill === TileLoadPriority.Primary && !this.isSelectionCurrent(next))
+          return;
+      }
 
       const request = this._pending.pop();
       if (!request)
         return;
 
-      if (dynamicOnly) {
+      if (undefined !== refill) {
         // An edit, scope exit or disconnect can supersede a queued tile between frames.
         if (!request.isQueued || request.tile.request !== request)
           continue;
@@ -279,14 +294,35 @@ export class TileRequestChannel {
         }
       }
 
+      if (refill === TileLoadPriority.Primary) {
+        // One replacement per completed first-wave request. Don't chain another refill.
+        this.send(request, true);
+        return;
+      }
+
       this.dispatch(request);
     }
+  }
+
+  // A new view or selection can invalidate the queue before the next processing pass.
+  private isSelectionCurrent(request: TileRequest): boolean {
+    for (const user of request.users)
+      if (!IModelApp.tileAdmin.getRequestsForUser(user)?.has(request.tile))
+        return false;
+
+    for (const vp of request.viewports)
+      if (!vp.controllerValid || !vp.renderPlanValid)
+        return false;
+
+    return true;
   }
 
   /** Cancel all active and queued requests and clear the active set and queue.
    * @internal
    */
   public cancelAndClearAll(): void {
+    ++this._queueGeneration;
+    this._decodingRefills?.clear();
     for (const active of this._active)
       active.cancel();
 
@@ -328,11 +364,31 @@ export class TileRequestChannel {
    * @internal
    */
   protected dispatch(request: TileRequest): void {
+    this.send(request, false);
+  }
+
+  private send(request: TileRequest, refill: boolean): void {
     ++this._statistics.totalDispatchedRequests;
     this._active.add(request);
-    request.dispatch(() => {
+    const generation = this._queueGeneration;
+    let done = request.dispatch(() => {
       this.dropActiveRequest(request);
-    }).catch((_) => {
+      if (refill)
+        (this._decodingRefills ??= new Set()).add(request);
+    });
+
+    if (refill) {
+      // A speculative load consumes a slot until its decoder finishes, even across frames.
+      done = done.finally(() => this._decodingRefills?.delete(request));
+    } else if (!this._pending.isEmpty && this === IModelApp.tileAdmin.channels.iModelChannels.cloudStorage && request.tree.loadPriority === TileLoadPriority.Primary) {
+      // Cache misses must not feed an extra wave into the RPC decoder.
+      done = done.then(() => {
+        if (generation === this._queueGeneration && request.state === TileRequest.State.Completed)
+          this.dispatchPending(TileLoadPriority.Primary);
+      });
+    }
+
+    done.catch((_) => {
       //
     });
   }
@@ -352,6 +408,6 @@ export class TileRequestChannel {
     assert(this._active.has(request) || request.isCanceled);
     // Dynamic graphics have one request per element. Don't leave slots idle until the next frame.
     if (this._active.delete(request) && !this._pending.isEmpty && this === IModelApp.tileAdmin.channels.elementGraphicsRpc)
-      this.dispatchPending(true);
+      this.dispatchPending(TileLoadPriority.Dynamic);
   }
 }

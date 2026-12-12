@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Refill primary tile cache requests after decoding without waiting for another frame.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

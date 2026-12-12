@@ -13,8 +13,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 3 | Retain valid transform previews | Implemented | Replace one member without requesting unchanged graphics. Reject obsolete completions. |
 | 4 | Skip obsolete dynamic graphics | Implemented | Avoid stale decode and installation without canceling temporarily unselected tiles. |
 | 5 | Restrict small GPU picks to the requested rectangle | Implemented for browsers | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
-| 6 | Refill static tile requests between frames | Deferred | Measure idle slots, first usable view and wasted fetches during camera reversals. |
-| 7 | Spatially index model references and partial dynamic groups | Deferred | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
+| 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
+| 7 | Spatially index model references and partial dynamic groups | Next | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
 | 8 | Combine compatible geometry submissions | Deferred | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
 | 9 | Reuse unchanged scene subtrees | Deferred | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Deferred | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
@@ -27,7 +27,9 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 4. Guard dynamic responses and dispose obsolete results. In the overlapping edit probe none of the 14 abandoned responses reached decode. See [request validation](./RENDERING-LEDGER.md#35-discard-superseded-dynamic-graphics).
 5. Scissor ordinary small browser picks. Keep native apps on the full path after a repeated Electron slowdown. See [pick validation](./RENDERING-LEDGER.md#36-limit-small-browser-picks-to-the-device-rectangle).
 
-Items 6–10 remain deferred. Revisit them with representative large views and per-stage timings before choosing the next experiment.
+6. Refill up to one extra wave of primary cache hits after successful decode. Leave misses and direct RPCs frame-based: trials raised peak decoder load. See [static scheduling validation](./RENDERING-LEDGER.md#37-refill-primary-cache-hits-after-decoding).
+
+Continue with items 7–10 in order. Validate each against representative views and per-stage timings.
 
 ### Already done
 
@@ -88,9 +90,9 @@ Compare the same seeded view during editing and after scope exit. All 257 IDs we
 
 A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls versus one and two after exit. This is **259 vs 3 draws**, not a 257× frame gain. Chromium image hashes matched between modes; Electron hashes differed. Never substitute static output for dynamic output. Measure compatible contiguous runs first. Prototype instancing only for identical geometry, otherwise consider merged buffers with distinct feature IDs. Compare against the original dynamic image, including highlighting, clips and transparency.
 
-## Deferred experiments
+## Remaining experiments
 
-- **6.** Trace free-slot idle time and cache misses in `TileRequestChannel` and `IModelTileRequestChannels`. Trial bounded refill on a stable queue. Reject starvation, wasted abandoned requests and peak decode memory regressions.
+- **6 follow-up.** Measure remote storage latency and mixed large and small tiles. Reconsider RPC and cache-miss refill only with a shared decode budget and evidence of lower latency at unchanged peak memory.
 - **7.** Count visited versus visible references in `PrimaryTileTree`, `SpatialViewState` and `DynamicIModelTile`. Test conservative buckets for partial visibility. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
 - **9.** Trace `TileAdmin` invalidations across independent and linked views. Retain only subtrees whose selection, LOD and bounds are provably unchanged. Preserve fit and depth calculations.
 - **10.** Separate network, cache, worker parse, GPU upload and shader waits. Test predicted first-view variants during tile waits, not compiling every shader. Measure cold readiness and warm regressions separately.

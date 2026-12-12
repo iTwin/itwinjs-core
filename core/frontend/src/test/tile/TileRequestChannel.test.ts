@@ -351,6 +351,128 @@ describe("TileRequestChannel", () => {
     tree.rootTile.expectStatus(TileLoadStatus.Ready);
   });
 
+  function mockCache() {
+    const channel = IModelApp.tileAdmin.channels.iModelChannels.cloudStorage;
+    vi.spyOn(channel, "requestContent").mockImplementation(async (tile) => (tile as TestTile).requestContent());
+    return channel;
+  }
+
+  it("refills one wave of primary cache hits after decode, not on response", async () => {
+    const channel = mockCache();
+    channel.concurrency = 2;
+    const tree = new TestTree(imodel, channel);
+    const tiles = [0, 1, 2, 3, 4].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [...tiles].reverse());
+    await processOnce();
+    tiles[0].resolveRequest();
+    tiles[1].resolveRequest();
+    await runMicroTasks();
+    expect(channel.numActive).toBe(0);
+    expect(tiles[2].requestContentCalled).toBe(false);
+    tiles[1].resolveRead();
+    await runMicroTasks();
+    expect(tiles[2].awaitingRequest).toBe(true);
+    expect(tiles[3].requestContentCalled).toBe(false);
+    tiles[0].resolveRead();
+    await runMicroTasks();
+    expect(channel.numActive).toBe(2);
+    await tiles[2].resolveBoth();
+    await tiles[3].resolveBoth();
+    expect(tiles[4].requestContentCalled).toBe(false);
+    await processOnce();
+    await tiles[4].resolveBoth();
+  });
+
+  it("leaves cache misses and lower-priority work for the next frame", async () => {
+    const cache = mockCache();
+    const { rpc } = IModelApp.tileAdmin.channels.iModelChannels;
+    cache.concurrency = 1;
+    using miss = vi.spyOn(cache, "onNoContent");
+    miss.mockImplementation((request) => {
+      (request.tile as TestTile).requestChannel = rpc;
+      return true;
+    });
+    const tree = new TestTree(imodel, cache);
+    const [first, second] = [0, 1].map((priority) => new TestTile(tree, cache, priority));
+    const context = new TestTree(imodel, cache, TileLoadPriority.Context).rootTile;
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [context, first, second]);
+    await processOnce();
+    first.resolveRequest("undefined");
+    await runMicroTasks();
+    expect(first.channel).toBe(rpc);
+    expect(second.requestContentCalled).toBe(false);
+    requestTiles(vp, [context, second]);
+    await processOnce();
+    await second.resolveBoth();
+    expect(context.requestContentCalled).toBe(false);
+    await processOnce();
+    await context.resolveBoth();
+  });
+
+  it("counts an unfinished refill against the next frame's limit", async () => {
+    const channel = mockCache();
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel);
+    const [first, refill, last] = [0, 1, 2].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [first, refill, last]);
+    await processOnce();
+    await first.resolveBoth();
+    refill.resolveRequest();
+    await runMicroTasks();
+    expect(refill.awaitingRead).toBe(true);
+    expect(channel.numActive).toBe(0);
+    await processOnce();
+    expect(last.requestContentCalled).toBe(false);
+    refill.resolveRead();
+    await runMicroTasks();
+    expect(last.requestContentCalled).toBe(false);
+    await processOnce();
+    await last.resolveBoth();
+  });
+
+  it("does not block a new selection on a speculative decode", async () => {
+    const channel = mockCache();
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel);
+    const vp = mockViewport(imodel);
+    const [first, old, next] = [0, 1, 2].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(vp, [first, old]);
+    await processOnce();
+    await first.resolveBoth();
+    old.resolveRequest();
+    await runMicroTasks();
+    requestTiles(vp, [next]);
+    await processOnce();
+    expect(next.awaitingRequest).toBe(true);
+    old.resolveRead();
+    await next.resolveBoth();
+  });
+
+  it("does not refill an obsolete selection or use a previous frame's decode", async () => {
+    const channel = mockCache();
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel);
+    const vp = mockViewport(imodel);
+    const [first, old, next, last] = [0, 1, 2, 3].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(vp, [first, old]);
+    await processOnce();
+    IModelApp.tileAdmin.requestTiles(vp, new Set([next, last]));
+    await first.resolveBoth();
+    expect(old.requestContentCalled).toBe(false);
+    await processOnce();
+    next.resolveRequest();
+    await runMicroTasks();
+    channel.concurrency = 0;
+    await processOnce();
+    channel.concurrency = 1;
+    next.resolveRead();
+    await runMicroTasks();
+    expect(last.requestContentCalled).toBe(false);
+    await processOnce();
+    await last.resolveBoth();
+  });
+
   it("refills dynamic element requests on response without waiting for the next frame or decode", async () => {
     const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
     channel.concurrency = 1;
