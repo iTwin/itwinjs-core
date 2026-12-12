@@ -15,8 +15,8 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 5 | Restrict small GPU picks to the requested rectangle | Implemented for browsers | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Dynamic groups and static root rejection implemented | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
-| 8 | Combine compatible geometry submissions | Next | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
-| 9 | Reuse unchanged scene subtrees | Deferred | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
+| 8 | Combine compatible geometry submissions | Two prototypes rejected | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
+| 9 | Reuse unchanged scene subtrees | Next | Start with fixed-scale orthographic pans. Compare selections, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Deferred | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
 
 ### Implementation results
@@ -31,7 +31,9 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 7. Partial views of at least 128 edits now test spatial groups before individual elements, in the original element order. See [partial-selection validation](./RENDERING-LEDGER.md#38-group-partially-visible-edits-by-location).
 
-For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-before-draw-setup), reuse each loaded tree's existing spatial bounds instead of maintaining a second index. This avoids draw setup but still visits the references. Continue with items 8–10 in order.
+For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-before-draw-setup), reuse each loaded tree's existing spatial bounds instead of maintaining a second index. This avoids draw setup but still visits the references.
+
+8. [Instancing and merged-buffer trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) reduced submissions but failed the precision, pick identity or memory checks. Revisit only with shared storage, a per-feature source tile mapping and a way to rebuild just changed elements.
 
 ### Already done
 
