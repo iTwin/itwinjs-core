@@ -2,6 +2,10 @@
 
 ## Current measurements
 
+See [the latest master comparison](#43-recheck-full-frame-picking-against-master) for read performance at `7a8234ce1f4`, [authoring](#31-dynamic-tiles-for-authoring) for the editing benchmarks, and [the research tracker](./RENDERING-RESEARCH.md) for remaining work.
+
+### Earlier rendering milestone
+
 At `4aed0aef986`, **neither overall target has been reached**. The original comparison point remains `b659791f1f8`. Production TypeScript in `core/frontend` fell from 140,054 to 137,758 lines (−2,296, 1.64%). The `render` and `gltf` directory subset fell from 47,611 to 45,334 (−2,277, 4.78%). The local hot-path results below do not imply a 100× frame-rate improvement.
 
 The renderer now creates 28 rather than 1,884 WebGL programs at startup. In the instrumented launch comparison in section 27, initial registry construction took 134.65 → 3.50 ms and `IModelApp.startup` took 163.0 → 30.6 ms. The app's two startup calls plus its first viewport and loaded scene took 972.85 → 731.35 ms. First use of a previously unused shader now builds its source synchronously.
@@ -584,3 +588,16 @@ Compared with `a9f1931b2b6`, three alternating Chrome launch pairs instrumented 
 A second trial used `KHR_parallel_shader_compile` to pre-submit two common screen programs on creation of the first on-screen target. In four pairs against stage overlap alone, JoesHouse's first draw fell from 38.35 to 36.25 ms, but loaded time rose from 672.4 to 679.5 ms. The other three loaded medians changed by under 2 ms. Reject speculative prelinking. Both trials matched image hashes, picked features, tile IDs and selected tile bytes.
 
 The WebGL call-order spy placed immediately after the full shader inventory test caused a timeout in the following syntax-error test. The same code passed without the spy; running the isolated spy before the inventory kept the original diagnostics order and timeouts. All 1,784 frontend tests passed, including real compile-all, syntax-error and missing-uniform checks. Two separate debug capture checks passed with and without the translation extension. Build, lint, API extraction and docs passed. Eight suites passed 84 tests per runtime with two existing skips.
+
+## 43. Recheck full-frame picking against master
+
+Compared `origin/master` (`ada2b423147`) with `7a8234ce1f4` in isolated Chrome builds using the same dependencies and local backend. Four opposite-order launch pairs, 16 warmups and 21 timed groups for redraw, scene and pan; seven full-frame picks per launch. Medians in ms, except where noted. All 68 image cases, 6,947 sampled hits and selected tile IDs matched.
+
+| BIM | Redraw | Scene rebuild | Pan | Full pick median / p95 | Selected tile GPU bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JoesHouse | 0.475 → 0.488 | 1.375 → 0.675 | 1.388 → 0.919 | 3.30 / 3.50 → 3.15 / 3.40 | −26.2% |
+| test_ec_4003 | 0.569 → 0.575 | 1.088 → 0.613 | 1.138 → 0.625 | 2.50 / 2.70 → 2.65 / 3.00 | −40.3% |
+| sim-master | 0.638 → 0.638 | 1.125 → 0.663 | 1.150 → 0.831 | 2.80 / 3.10 → 3.00 / 3.70 | −0.4% |
+| 3dLinestyle | 1.588 → 1.213 | 2.106 → 1.494 | 1.775 → 1.331 | 6.85 / 7.90 → 6.85 / 7.90 | −34.0% |
+
+The separate-launch `sim-master` pick p95 increase repeated. Check it, `test_ec_4003` and the earlier `3dLinestyle` signal in one browser, alternating groups of ten full picks across two pages, then reverse launch order. Pooled 480 samples per revision per model gave median / p95: `sim-master` 2.8 / 3.4 → 2.9 / 3.3 ms, `test_ec_4003` 2.5 / 2.9 → 2.5 / 2.9 ms, `3dLinestyle` 3.5 / 4.8 → 3.5 / 4.6 ms. For the latter, p95 rose 5.0 → 5.9 ms in one order but fell 4.6 → 4.4 ms in the other. The workload and launch order matter. No consistent tail regression was isolated, so no speculative pick change was made. These are full-frame reads, not the small scissored picks from section 36. This comparison does not retime authoring.

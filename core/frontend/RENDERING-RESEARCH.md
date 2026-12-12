@@ -45,6 +45,10 @@ For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-
 
 10. [Shader submission](./RENDERING-LEDGER.md#42-submit-both-shader-stages-before-waiting) avoids waiting between stages. Prelinking two programs during loading did not improve readiness consistently.
 
+### Latest comparison and open work
+
+[Read views and picking vs master](./RENDERING-LEDGER.md#43-recheck-full-frame-picking-against-master) at `7a8234ce1f4`: the separate-launch `sim-master` full-frame pick p95 increase did not repeat in 480 interleaved samples per revision. Keep that measurement in future comparisons. The largest open design questions are storage sharing for merged graphics (8) and reuse across camera movement (9). No 100× end-to-end gain has been demonstrated.
+
 ## Research baseline
 
 The following feasibility probes used `1e0d014f2ca`. Times are local medians in milliseconds, not projected frame gains. Use the same runtime and workload on each side of a comparison. The previous read benchmarks selected just 1–6 tiles per view, so add a large federated project before generalizing results.
