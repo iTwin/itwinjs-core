@@ -48,8 +48,8 @@ export class FeatureOverrides implements WebGLDisposable {
   private _lut?: Texture2DHandle;
   private _mostRecentSymbologyOverrides?: FeatureSymbology.Overrides;
   private _lastFlashId?: Id64String;
-  private _hiliteSyncObserver: SyncObserver = {};
-  private _pickExclusionsSyncObserver: SyncObserver = {};
+  private readonly _hiliteSyncObserver: SyncObserver = {};
+  private readonly _pickExclusionsSyncObserver: SyncObserver = {};
   private _anyOverridden = true;
   private _allHidden = true;
   private _anyTranslucent = true;
@@ -129,6 +129,7 @@ export class FeatureOverrides implements WebGLDisposable {
       this.buildLookupTable(provider, updater, map, ovrs, pickExcludes, flashed, hilites);
     }
 
+    this.updateUniformSymbologyFlags();
     lut.update(updater);
   }
 
@@ -165,7 +166,7 @@ export class FeatureOverrides implements WebGLDisposable {
     const allowHilite = true !== this._options.noHilite;
     const allowEmphasis = true !== this._options.noEmphasis;
     const allowFlash = true !== this._options.noFlash;
-    const flashedIdParts = flashedElem?.iModel === this._iModel ? flashedElem?.idPair : undefined;
+    const flashedIdParts = flashedElem?.idPair;
 
     let isModelHilited = false;
     const prevModelId = { lower: -1, upper: -1 };
@@ -286,8 +287,6 @@ export class FeatureOverrides implements WebGLDisposable {
 
     this._allHidden = (nHidden === map.numFeatures);
     this._anyOverridden = (nOverridden > 0);
-
-    this.updateUniformSymbologyFlags();
   }
 
   // NB: If hilites is undefined, it means that the hilited set has not changed.
@@ -299,9 +298,6 @@ export class FeatureOverrides implements WebGLDisposable {
 
     const allowFlash = true !== this._options.noFlash;
     const intersect = "intersection" === hilites.modelSubCategoryMode;
-    if (flashed?.iModel !== this._iModel)
-      flashed = undefined;
-
     this._anyOverridden = this._anyHilited = false;
     for (const feature of map.iterable(scratchPackedFeature)) {
       const dataIndex = feature.index * 4 * 3;
@@ -337,16 +333,11 @@ export class FeatureOverrides implements WebGLDisposable {
         this._anyHilited = this._anyHilited || isHilited || OvrFlags.None !== (newFlags & OvrFlags.Emphasized);
       }
     }
-
-    this.updateUniformSymbologyFlags();
   }
 
   private updateFlashed(data: Texture2DDataUpdater, map: RenderFeatureTable, pickExcludes: Id64.Uint32Set | undefined, flashed?: FlashedElem): void {
     if (true === this._options.noFlash && !pickExcludes)
       return;
-
-    if (flashed?.iModel !== this._iModel)
-      flashed = undefined;
 
     this._anyOverridden = false;
     const elemId = { lower: 0, upper: 0 };
@@ -379,8 +370,6 @@ export class FeatureOverrides implements WebGLDisposable {
       if (OvrFlags.None !== newFlags)
         this._anyOverridden = true;
     }
-
-    this.updateUniformSymbologyFlags();
   }
 
   private constructor(iModel: IModelConnection, target: Target, options: BatchOptions, cleanup: FeatureOverridesCleanup | undefined) {
@@ -404,52 +393,58 @@ export class FeatureOverrides implements WebGLDisposable {
     }
   }
 
-  public initFromMap(map: RenderFeatureTable, provider: FeatureAppearanceProvider) {
-    const nFeatures = map.numFeatures;
-    assert(0 < nFeatures);
+  private get _flashedElem(): FlashedElem | undefined {
+    const flashed = this.target.flashedElem;
+    return flashed?.iModel === this._iModel ? flashed : undefined;
+  }
 
+  private get _pickExclusions(): Id64.Uint32Set {
+    const ref = this.target.currentBranch.iModelRef;
+    return (ref && this.target.getPickExclusions(ref)) ?? emptyPickExclusions;
+  }
+
+  public initFromMap(map: RenderFeatureTable, provider: FeatureAppearanceProvider, forImmediateUpdate = false) {
+    assert(0 < map.numFeatures);
     this._lut = dispose(this._lut);
 
-    const ovrs: FeatureSymbology.Overrides = this.target.currentFeatureSymbologyOverrides;
-    this._mostRecentSymbologyOverrides = ovrs;
-    const hilite = this._iModel.hilited;
-    const pickExclusions = this.target.currentBranch.iModelRef ? this.target.getPickExclusions(this.target.currentBranch.iModelRef) : undefined;
-    this._lut = this._initialize(provider, map, ovrs, pickExclusions ?? emptyPickExclusions, hilite, this.target.flashedElem);
-    this._lastFlashId = undefined;
-    this._hiliteSyncObserver = {};
-    this._pickExclusionsSyncObserver = {};
+    // Snapshot before invoking the provider so the immediate update sees any changes it makes.
+    const flashed = this._flashedElem;
+    this._mostRecentSymbologyOverrides = this.target.currentFeatureSymbologyOverrides;
+    this._lastFlashId = flashed?.id;
+    if (forImmediateUpdate) {
+      sync(this.target.hiliteSyncTarget, this._hiliteSyncObserver);
+      sync(this.target.pickExclusionsSyncTarget, this._pickExclusionsSyncObserver);
+    } else {
+      // Direct callers can change hilites before the first update without invalidating the target.
+      this._hiliteSyncObserver.syncToken = this._pickExclusionsSyncObserver.syncToken = undefined;
+    }
+
+    this._lut = this._initialize(provider, map, this._mostRecentSymbologyOverrides, this._pickExclusions, this._iModel.hilited, flashed);
+    this.updateUniformSymbologyFlags();
   }
 
   public update(features: RenderFeatureTable, provider: FeatureAppearanceProvider) {
-    let ovrs: FeatureSymbology.Overrides | undefined = this.target.currentFeatureSymbologyOverrides;
+    const ovrs = this.target.currentFeatureSymbologyOverrides;
     const ovrsUpdated = ovrs !== this._mostRecentSymbologyOverrides;
-    if (ovrsUpdated)
-      this._mostRecentSymbologyOverrides = ovrs;
-    else
-      ovrs = undefined;
-
-    const flashedId = this._iModel === this.target.flashedElem?.iModel ? this.target.flashedElem.id : undefined;
-
-    const hilite = this._iModel.hilited;
+    const flashed = this._flashedElem;
     const hiliteUpdated = !sync(this.target.hiliteSyncTarget, this._hiliteSyncObserver);
     const pickExcludesUpdated = !sync(this.target.pickExclusionsSyncTarget, this._pickExclusionsSyncObserver);
-    const iModelRef = this.target.currentBranch.iModelRef;
-    const pickExclusions = iModelRef ? this.target.getPickExclusions(iModelRef) : undefined;
-
-    if (ovrsUpdated || hiliteUpdated || flashedId !== this._lastFlashId || pickExcludesUpdated) {
+    if (ovrsUpdated || hiliteUpdated || flashed?.id !== this._lastFlashId || pickExcludesUpdated) {
+      this._mostRecentSymbologyOverrides = ovrs;
       // _lut can be undefined if context was lost, (gl.createTexture returns null)
       if (this._lut) {
         this._update(
           provider,
           features,
           this._lut,
-          undefined !== ovrs || pickExcludesUpdated ? pickExclusions ?? emptyPickExclusions : undefined,
-          this.target.flashedElem,
-          undefined !== ovrs || hiliteUpdated ? hilite : undefined, ovrs,
+          ovrsUpdated || pickExcludesUpdated ? this._pickExclusions : undefined,
+          flashed,
+          ovrsUpdated || hiliteUpdated ? this._iModel.hilited : undefined,
+          ovrsUpdated ? ovrs : undefined,
         );
       }
 
-      this._lastFlashId = flashedId;
+      this._lastFlashId = flashed?.id;
     }
   }
 

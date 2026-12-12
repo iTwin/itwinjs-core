@@ -2,8 +2,8 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { BeEvent } from "@itwin/core-bentley";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { BeEvent, Id64 } from "@itwin/core-bentley";
 import { Point2d, Range3d, Transform } from "@itwin/core-geometry";
 import { ColorByName, ColorDef, EmptyLocalization, Feature, FeatureAppearance, FeatureTable, PackedFeatureTable, RenderMode, RgbColor } from "@itwin/core-common";
 import { ViewRect } from "../../../common/ViewRect";
@@ -13,7 +13,11 @@ import { GraphicBranch } from "../../../render/GraphicBranch";
 import { Target } from "../../../internal/render/webgl/Target";
 import { BranchState } from "../../../internal/render/webgl/BranchState";
 import { DrawCommands, extractHilitedVolumeClassifierCommands } from "../../../internal/render/webgl/DrawCommand";
-import { Texture2DDataUpdater } from "../../../internal/render/webgl/Texture";
+import { FeatureOverrides } from "../../../internal/render/webgl/FeatureOverrides";
+import { EmphasisFlags } from "../../../internal/render/webgl/RenderFlags";
+import { desync } from "../../../internal/render/webgl/Sync";
+import { Texture2DDataUpdater, Texture2DHandle, TextureHandle } from "../../../internal/render/webgl/Texture";
+import { UniformHandle } from "../../../internal/render/webgl/UniformHandle";
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
 import { openBlankViewport, readUniqueColors, testBlankViewport } from "../../openBlankViewport";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
@@ -55,6 +59,115 @@ describe("FeatureOverrides", () => {
     featureTable.insertWithIndex(new Feature("0x456", "0x789"), 0);
     return createBatch(featureTable);
   }
+
+  function expectUniformFlags(ovrs: FeatureOverrides, expected: EmphasisFlags) {
+    let flags: number | undefined;
+    ovrs.bindUniformSymbologyFlags({ setUniform1f: (value: number) => { flags = value; } } as UniformHandle);
+    expect(flags).toEqual(expected);
+  }
+
+  it("scans a new batch once and binds its initial uniform flags without a texture update", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const { iModel } = vp;
+    const source = makeSource();
+    target.overrideFeatureSymbology(makeOverrides(source));
+    iModel.hilited.modelSubCategoryMode = "intersection";
+    iModel.hilited.add({ models: "0x123", subcategories: "0x789" });
+    target.setFlashed({ iModel, id: "0x456" }, 1);
+    const provider = { getFeatureAppearance: () => FeatureAppearance.fromJSON({ emphasized: true, nonLocatable: true }) };
+    using scans = vi.spyOn(batch.featureTable, "iterable");
+    using updates = vi.spyOn(Texture2DHandle.prototype, "update");
+    const ovrs = batch.getOverrides(iModel, target, provider);
+    expectUniformFlags(ovrs, EmphasisFlags.Hilite | EmphasisFlags.Emphasized | EmphasisFlags.Flashed | EmphasisFlags.NonLocatable);
+    expect(batch.getOverrides(iModel, target, provider)).toBe(ovrs);
+    expect(scans).toHaveBeenCalledTimes(1);
+    expect(updates).not.toHaveBeenCalled();
+
+    iModel.hilited.subcategories.clear();
+    target.invalidateHilites();
+    batch.getOverrides(iModel, target, provider);
+    expectUniformFlags(ovrs, EmphasisFlags.Emphasized | EmphasisFlags.Flashed | EmphasisFlags.NonLocatable);
+    source.onSourceDisposed.raiseEvent();
+    expect(ovrs.isDisposed).toBe(true);
+  });
+
+  it("detects a flash moving between iModels during initial appearance evaluation", () => {
+    using vp = openBlankViewport();
+    using other = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const foreign = { iModel: other.iModel, id: "0x456" };
+    target.setFlashed(foreign, 1);
+    const ovrs = batch.getOverrides(vp.iModel, target, {
+      getFeatureAppearance: () => {
+        target.setFlashed({ iModel: vp.iModel, id: foreign.id }, 1);
+        return FeatureAppearance.defaults;
+      },
+    });
+    expectUniformFlags(ovrs, EmphasisFlags.Flashed);
+    target.setFlashed(foreign, 1);
+    batch.getOverrides(vp.iModel, target, target.currentBranch);
+    expectUniformFlags(ovrs, EmphasisFlags.None);
+  });
+
+  it("detects hilite and pick changes during initial appearance evaluation", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const { iModel } = vp;
+    using pick = vi.spyOn(target, "getPickExclusions");
+    const ovrs = batch.getOverrides(iModel, target, {
+      getFeatureAppearance: () => {
+        iModel.hilited.models.addId("0x123");
+        target.invalidateHilites();
+        pick.mockReturnValue(new Id64.Uint32Set("0x456"));
+        desync(target.pickExclusionsSyncTarget);
+        return FeatureAppearance.defaults;
+      },
+    });
+    const data = new Texture2DDataUpdater(ovrs.getUniformOverrides());
+    expect(data.getOvrFlagsAtIndex(0)).toEqual(OvrFlags.Hilited | OvrFlags.InvisibleDuringPick);
+    pick.mockReturnValue(undefined);
+    desync(target.pickExclusionsSyncTarget);
+    batch.getOverrides(iModel, target, target.currentBranch);
+    expect(data.getOvrFlagsAtIndex(0)).toEqual(OvrFlags.Hilited);
+  });
+
+  it("does not hilite, emphasize or flash hidden features or disabled overrides", () => {
+    using vp = openBlankViewport();
+    const target = vp.target as Target;
+    vp.iModel.hilited.elements.addId("0x456");
+    target.setFlashed({ iModel: vp.iModel, id: "0x456" }, 1);
+    for (const hidden of [true, false]) {
+      using batch = makeBatch();
+      batch.options.noHilite = batch.options.noEmphasis = batch.options.noFlash = !hidden;
+      const ovrs = batch.getOverrides(vp.iModel, target, { getFeatureAppearance: () => hidden ? undefined : FeatureAppearance.fromJSON({ emphasized: true }) });
+      expect(ovrs.allHidden).toBe(hidden);
+      expect(ovrs.anyHilited).toBe(false);
+      expectUniformFlags(ovrs, EmphasisFlags.None);
+    }
+  });
+
+  it("refreshes unannounced hilites on the first direct update and clears uniform flags on context loss", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const provider = { getFeatureAppearance: () => FeatureAppearance.defaults };
+    using ovrs = FeatureOverrides.createFromTarget(vp.iModel, target, {}, undefined);
+    ovrs.initFromMap(batch.featureTable, provider);
+    vp.iModel.hilited.elements.addId("0x456");
+    ovrs.update(batch.featureTable, provider);
+    expectUniformFlags(ovrs, EmphasisFlags.Hilite);
+
+    using createTexture = vi.spyOn(TextureHandle, "createForData");
+    createTexture.mockReturnValueOnce(undefined);
+    ovrs.initFromMap(batch.featureTable, provider);
+    ovrs.update(batch.featureTable, provider);
+    expect(ovrs.lutData).toBeUndefined();
+    expectUniformFlags(ovrs, EmphasisFlags.None);
+  });
 
   it("filters volume classifier hilites using each batch's iModel", () => {
     const linkedIModel = createBlankConnection();
