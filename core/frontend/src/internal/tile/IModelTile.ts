@@ -52,8 +52,8 @@ export interface IModelTileContent extends TileContent {
 }
 
 // Child arrays are replaced on pruning. Do not keep a detached subtree alive for reuse.
-const visibleLeaves = new WeakMap<Tile[], Range3d>();
-const scratchLeafBox = new Frustum();
+const siblingBounds = new WeakMap<Tile[], Range3d>();
+const scratchSiblingBox = new Frustum();
 
 /** A tile belonging to an [[IModelTileTree].
  */
@@ -137,7 +137,7 @@ export class IModelTile extends Tile {
   public override setContent(content: IModelTileContent): void {
     super.setContent(content);
     if (this.parent?.children)
-      visibleLeaves.delete(this.parent.children);
+      siblingBounds.delete(this.parent.children);
 
     this._emptySubRangeMask = content.emptySubRangeMask;
 
@@ -208,47 +208,33 @@ export class IModelTile extends Tile {
         child.pruneChildren(olderThan);
   }
 
-  // The parent has already passed this view's LOD and skip tests. Drawable leaves have no finer LOD.
-  private reuseLeaves(children: IModelTile[], selected: Tile[], args: TileDrawArgs): boolean {
-    const range = visibleLeaves.get(children);
-    if (!range)
-      return false;
-
-    const box = Frustum.fromRange(range, scratchLeafBox);
+  private siblingsInView(range: Range3d, args: TileDrawArgs): boolean {
+    // Both parallel and perspective frusta are convex. Always use the current planes and transform.
+    const box = Frustum.fromRange(range, scratchSiblingBox);
     box.multiply(args.location);
-    if (args.frustumPlanes.computeFrustumContainment(box) !== FrustumPlanes.Containment.Inside)
-      return false;
-
-    for (const child of children)
-      if (!child.isReady || !child.hasGraphics || !child.isLeaf || !child.isDisplayable)
-        return false;
-
-    for (const child of children) {
-      args.markReady(child);
-      selected.push(child);
-    }
-    return true;
+    return args.frustumPlanes.computeFrustumContainment(box) === FrustumPlanes.Containment.Inside;
   }
 
-  private rememberLeaves(children: IModelTile[]): void {
-    if (!children[0].isLeaf || visibleLeaves.has(children))
-      return;
+  private rememberSiblings(children: IModelTile[]): void {
+    for (const child of children)
+      if (!child.isDisplayable || !child.isReady || !child.hasGraphics || child.range.isNull || child.contentRange.isNull)
+        return;
 
     // One point inside each region and each content box proves neither can be wholly outside the next frustum.
     const range = Range3d.createNull();
     for (const child of children) {
-      if (!child.isLeaf || !child.isDisplayable || !child.isReady || !child.hasGraphics || child.range.isNull || child.contentRange.isNull)
-        return;
-
       range.extendPoint(child.center);
       if (child.hasContentRange)
         range.extendPoint(child.contentRange.center);
     }
-    visibleLeaves.set(children, range);
+    siblingBounds.set(children, range);
   }
 
   public selectTiles(selected: Tile[], args: TileDrawArgs, numSkipped: number): SelectParent {
-    let vis = this.computeVisibility(args);
+    return this.selectWithVisibility(selected, args, numSkipped, this.computeVisibility(args));
+  }
+
+  private selectWithVisibility(selected: Tile[], args: TileDrawArgs, numSkipped: number, vis: TileVisibility): SelectParent {
     if (TileVisibility.OutsideFrustum === vis)
       return SelectParent.No;
 
@@ -337,15 +323,27 @@ export class IModelTile extends Tile {
       const isUndisplayableRootTile = this.isUndisplayableRootTile;
       args.markUsed(this);
       const reusable = children.length >= 4 && !args.boundingRange && !args.clip && !args.viewClip && !args.intersectionClip
-        && this.iModelTree.tileState === "static" && !args.context.viewport.isCameraOn;
-      if (reusable && this.reuseLeaves(children, selected, args))
-        return SelectParent.No;
-
+        && this.iModelTree.tileState === "static";
+      const bounds = reusable ? siblingBounds.get(children) : undefined;
+      const childrenInView = undefined !== bounds && this.siblingsInView(bounds, args);
       let drawChildren = true;
       const initialSize = selected.length;
       for (const child of children) {
+        // Reuse only the visibility proof. A perspective pan can change a non-leaf's required LOD.
+        let visibility: TileVisibility;
+        if (childrenInView && child.isReady && child.hasGraphics && child.isDisplayable) {
+          if (child.isLeaf) {
+            args.markReady(child);
+            selected.push(child);
+            continue;
+          }
+          visibility = child.meetsScreenSpaceError(args) ? TileVisibility.Visible : TileVisibility.TooCoarse;
+        } else {
+          visibility = child.computeVisibility(args);
+        }
+
         // NB: We must continue iterating children so that they can be requested if missing.
-        if (SelectParent.Yes === child.selectTiles(selected, args, numSkipped)) {
+        if (SelectParent.Yes === child.selectWithVisibility(selected, args, numSkipped, visibility)) {
           if (child.loadStatus === TileLoadStatus.NotFound) {
             // At least one child we want to draw failed to load. e.g., we reached max depth of map tile tree. Draw parent instead.
             drawChildren = canSkipThisTile = false;
@@ -357,8 +355,13 @@ export class IModelTile extends Tile {
       }
 
       if (drawChildren) {
-        if (reusable && selected.length - initialSize === children.length)
-          this.rememberLeaves(children);
+        if (reusable && !childrenInView) {
+          const enoughSelected = selected.length - initialSize >= children.length;
+          if (!bounds && enoughSelected)
+            this.rememberSiblings(children);
+          else if (bounds && !enoughSelected)
+            siblingBounds.delete(children); // Don't retest a group that straddles the boundary on every frame.
+        }
         return SelectParent.No;
       }
 

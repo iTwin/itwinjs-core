@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Reuse sibling visibility during perspective navigation while preserving current detail decisions.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

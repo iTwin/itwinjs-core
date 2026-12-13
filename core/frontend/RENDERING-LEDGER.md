@@ -639,3 +639,20 @@ On a writable `test_ec_4003.bim` copy, create 128 bent lines with 9–12 points 
 | Electron | 1.13 → 0.84 | 1.68 → 1.08 | 29.15 → 28.85 |
 
 Save times are medians over 14 translations per version. Narrow views with split groups used 49 draws in both versions and showed no consistent gain. The relative-to-center `planprojection.bim` Chromium control stayed at 131 ordinary draws. Paired color and pick signatures matched in 13 states, including rotations, tilt, alpha overrides, exclusions, partial zoom and replacement. The mixed segment and line-string test failed on the baseline with 34 draws. It verifies source tile attribution with more than 255 merged vertices, a second viewport, a move and deletion. Builds, lint, API extraction, 48 focused frontend tests and 61 full-stack tests per runtime passed, with one existing skip per runtime and existing full-stack lint warnings.
+
+## 47. Reuse sibling visibility in perspective and mixed-detail views
+
+Compared with `3c5a32b71a9`, extend the earlier leaf-only path to perspective views and groups containing both leaves and refinable siblings. Cache points inside each tile region and content range as one enclosing box. Both projection types have convex frusta. Only if the transformed box is entirely inside the current frustum can the renderer skip the individual culling tests. It still evaluates screen-space error for each non-leaf, descends into children where necessary, and uses ordinary traversal for missing graphics, clips, bounded selections and editing. Content replacement invalidates the bounds. Discard an unsuccessful group hint when the selection shrinks across a boundary.
+
+Use a writable `test_ec_4003.bim` copy with 1,000 segments in a 10 × 10 × 10 grid, a 768 × 768 view and a subdivided static tree with 250 initially selected tiles. Alternate the previous and new traversal in the same loaded page. Compare six pan positions per case, 15 timed selection groups per position, then 48 groups of eight pans with one image read per group. Median times below are CPU selection in µs, CPU frame submission in ms and synchronized frame in ms. The mixed case selected from depths 1, 2 and 3.
+
+| Runtime and view | Visibility tests | Selection | Submission | Synchronized frame |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium, perspective | 289 → 193 | 203.85 → 146.15 | 0.625 → 0.562 | 5.294 → 5.319 |
+| Electron, perspective | 289 → 193 | 211.54 → 150.00 | 0.550 → 0.488 | 2.338 → 2.331 |
+| Chromium, mixed | 209 → 185 | 142.86 → 132.10 | 0.450 → 0.425 | 3.925 → 3.931 |
+| Electron, mixed | 209 → 185 | 148.78 → 135.00 | 0.400 → 0.375 | 2.081 → 2.081 |
+
+Tight boundary views stayed at 97 tests and cost about 1.7 µs more per selection. Orthographic selection was 78 → 80 µs in Chromium and 80 → 80 µs in Electron. The gain is in CPU selection, not overall frame rate. Earlier alternating trials showed inconsistent Electron p95 increases. With the final traversal and balanced execution order, perspective synchronized p95 was 5.663 → 5.525 ms in Chromium and 2.838 → 2.775 ms in Electron. Ordered selected IDs, ready IDs, missing requests, image hashes and picked sets matched in all 48 runtime/view/position checks.
+
+The test failed before implementation and now exercises a tapered frustum, mixed refinement, a detail threshold change, clipping, content replacement and eviction. Build, lint, API extraction and all 1,785 frontend tests passed. Nine full-stack suites passed 104 tests per runtime with two existing skips. A separate comparison with the stored `ada2b423147` master reference matched 68 image cases, 6,947 sampled feature hits and selected tile IDs on four read views.
