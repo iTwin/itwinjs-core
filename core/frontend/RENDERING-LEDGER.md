@@ -626,3 +626,16 @@ Create a 3D grid of line segments in a temporary writable copy of `test_ec_4003.
 Selection timings used separate runs of the original and first candidate traversal. The first paired Chromium command timed out after the baseline; the completed candidate pilot was compared with that baseline. An initial Electron synchronized median rose from 2.54 to 2.91 ms. The last two columns instead use the final implementation and original traversal alternated within one loaded page, 30 groups per version of eight pans plus one image read. At quarter scale the synchronized medians were 2.30 → 2.31 ms in Chromium and 2.48 → 2.39 ms in Electron. Chromium quarter-scale p95 rose from 2.45 to 2.59 ms. The main gain is less CPU selection work, not a proportional frame-rate gain.
 
 The new test failed on the original traversal. It checks a pan, parent LOD change, clip, camera, content replacement and eviction. Build, lint, API extraction, docs and all 1,785 frontend tests passed. Nine full-stack suites passed 104 tests per runtime with two existing skips. The final frontend also matched the stored `ada2b423147` master reference for 68 image cases, 6,947 sampled feature hits and selected tile IDs across the original four read views.
+
+## 46. Batch variable-length dynamic line strings
+
+Compared with `24323307cc7`, pack compatible absolute-position line strings with different vertex and triangle counts into the same 32-member groups as straight segments. Remap the current, previous and next vertex indices using cumulative offsets, leaving the joint parameters and position bytes intact. Use the renderer's normal texture dimensions. Cap retained vertex and tessellation data at 2 KiB per member (64 KiB per group), excluding object metadata. Keep the existing fallback for larger inputs, relative-to-center graphics, quantized vertices and unsupported styles.
+
+On a writable `test_ec_4003.bim` copy, create 128 bent lines with 9–12 points each. Two opposite-order pairs per runtime measured nine timed groups of eight requested redraws plus a synchronized image read per state and run. Ordinary WebGL submissions fell from 131 to 7, and highlighted submissions from 261 to 13. Ordinary reported GPU bytes fell from 102,400 to 101,408. This does not measure the CPU backup or transient uploads.
+
+| Runtime | Ordinary redraw (ms) | All highlighted (ms) | Save to complete frame (ms) |
+| --- | ---: | ---: | ---: |
+| Chromium | 3.00 → 1.31 | 10.75 → 5.96 | 42.75 → 40.30 |
+| Electron | 1.13 → 0.84 | 1.68 → 1.08 | 29.15 → 28.85 |
+
+Save times are medians over 14 translations per version. Narrow views with split groups used 49 draws in both versions and showed no consistent gain. The relative-to-center `planprojection.bim` Chromium control stayed at 131 ordinary draws. Paired color and pick signatures matched in 13 states, including rotations, tilt, alpha overrides, exclusions, partial zoom and replacement. The mixed segment and line-string test failed on the baseline with 34 draws. It verifies source tile attribution with more than 255 merged vertices, a second viewport, a move and deletion. Builds, lint, API extraction, 48 focused frontend tests and 61 full-stack tests per runtime passed, with one existing skip per runtime and existing full-stack lint warnings.

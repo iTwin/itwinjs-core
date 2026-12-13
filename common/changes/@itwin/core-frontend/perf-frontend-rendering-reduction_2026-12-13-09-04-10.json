@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Share dynamic line draws across compatible variable-length line strings.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

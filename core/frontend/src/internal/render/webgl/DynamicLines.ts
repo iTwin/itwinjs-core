@@ -9,6 +9,7 @@ import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
 import { PolylineParams } from "../../../common/internal/render/PolylineParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
+import { computeDimensions } from "../../../common/internal/render/VertexTable";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderSystem } from "../../../render/RenderSystem";
@@ -16,6 +17,10 @@ import { dynamicLineGroupSize as groupSize } from "../DynamicLineSupport";
 import { Batch, Graphic, GraphicsArray } from "./Graphic";
 import { RenderCommands } from "./RenderCommands";
 import { RenderPass } from "./RenderFlags";
+
+// Bound the CPU copies needed to split a group to 64 KiB, regardless of tessellation density.
+const maxLineBytes = 64 * 1024 / groupSize;
+const vertexStride = 5 * 4;
 
 function createBatch(system: RenderSystem, params: PolylineParams, features: RenderFeatureTable, range: Range3d, tileId?: string): Batch | undefined {
   const geometry = system.createPolylineGeometry(params);
@@ -31,7 +36,7 @@ function createBatch(system: RenderSystem, params: PolylineParams, features: Ren
   return new Batch(graphic, features, range, { tileId });
 }
 
-/** Keep a compact copy of the two-vertex input, not views into the entire iMdl buffer.
+/** Keep a compact copy of the line input, not views into the entire iMdl buffer.
  * @internal
  */
 export function dynamicLineGraphic(graphic: RenderGraphic, document: ImdlModel.Document, system: RenderSystem): RenderGraphic {
@@ -52,15 +57,18 @@ export function dynamicLineGraphic(graphic: RenderGraphic, document: ImdlModel.D
     return graphic;
 
   const { vertices, polyline, type, linePixels, hasCumulativeDistances } = primitive.params;
+  const numIndices = polyline.indices.length / 3;
   if (type !== PolylineTypeFlags.Normal || linePixels !== LinePixels.Solid || hasCumulativeDistances || !vertices.usesUnquantizedPositions
-    || vertices.numVertices !== 2 || vertices.numRgbaPerVertex !== 5 || vertices.width !== 10 || vertices.height !== 1 || vertices.data.length !== 40
-    || vertices.hasTranslucency || undefined === vertices.uniformColor || vertices.featureIndexType !== FeatureIndexType.Uniform || vertices.uniformFeatureID !== 0
-    || polyline.indices.length !== 18 || polyline.prevIndices.length !== 18 || polyline.nextIndicesAndParams.length !== 24)
+    || vertices.numVertices < 2 || vertices.numRgbaPerVertex !== 5 || vertices.width !== vertices.numVertices * 5 || vertices.height !== 1
+    || vertices.data.length !== vertices.numVertices * vertexStride || vertices.hasTranslucency || undefined === vertices.uniformColor
+    || vertices.featureIndexType !== FeatureIndexType.Uniform || vertices.uniformFeatureID !== 0
+    || !numIndices || numIndices % 3 !== 0 || polyline.prevIndices.length !== polyline.indices.length || polyline.nextIndicesAndParams.length !== 4 * numIndices
+    || vertices.data.length + 10 * numIndices > maxLineBytes)
     return graphic;
 
   // The first three alpha bytes of each unquantized vertex must encode local feature zero.
-  for (const offset of [3, 7, 11, 23, 27, 31])
-    if (vertices.data[offset] !== 0)
+  for (let offset = 0; offset < vertices.data.length; offset += vertexStride)
+    if (vertices.data[offset + 3] || vertices.data[offset + 7] || vertices.data[offset + 11])
       return graphic;
 
   const params: PolylineParams = {
@@ -72,9 +80,9 @@ export function dynamicLineGraphic(graphic: RenderGraphic, document: ImdlModel.D
     },
   };
   const next = polyline.nextIndicesAndParams;
-  for (let i = 0; i < 6; ++i) {
-    if (params.polyline.indices.decodeIndex(i) > 1 || params.polyline.prevIndices.decodeIndex(i) > 1
-      || next[4 * i] > 1 || next[4 * i + 1] !== 0 || next[4 * i + 2] !== 0)
+  for (let i = 0; i < numIndices; ++i) {
+    if (params.polyline.indices.decodeIndex(i) >= vertices.numVertices || params.polyline.prevIndices.decodeIndex(i) >= vertices.numVertices
+      || next[4 * i] >= vertices.numVertices || next[4 * i + 1] !== 0 || next[4 * i + 2] !== 0)
       return graphic;
   }
 
@@ -172,31 +180,43 @@ function merge(lines: Line[]): LineGroup | undefined {
   const first = lines[0];
   const table = new FeatureTable(lines.length, first.features.batchModelId);
   const range = Range3d.createNull();
-  const data = new Uint8Array(40 * lines.length);
-  const indices = new VertexIndices(new Uint8Array(18 * lines.length));
-  const prevIndices = new VertexIndices(new Uint8Array(18 * lines.length));
-  const next = new Uint8Array(24 * lines.length);
+  let numVertices = 0;
+  let numIndices = 0;
+  for (const line of lines) {
+    numVertices += line.params.vertices.numVertices;
+    numIndices += line.params.polyline.indices.length;
+  }
+
+  const { width, height } = computeDimensions(numVertices, 5, 0, first.system.maxTextureSize);
+  const data = new Uint8Array(width * height * 4);
+  const indices = new VertexIndices(new Uint8Array(3 * numIndices));
+  const prevIndices = new VertexIndices(new Uint8Array(3 * numIndices));
+  const next = new Uint8Array(4 * numIndices);
+  let vertexOffset = 0;
+  let index = 0;
   const feature = ModelFeature.create();
   for (const [i, line] of lines.entries()) {
     line.features.getFeature(0, feature);
     table.insertWithIndex(new Feature(feature.elementId, feature.subCategoryId, feature.geometryClass), i);
     range.extendRange(line.range);
     const { vertices, polyline } = line.params;
-    data.set(vertices.data, i * 40);
-    // Unquantized vertices store the low byte of the feature index in the first RGBA's alpha.
-    data[i * 40 + 3] = data[i * 40 + 23] = i;
-    for (let j = 0; j < 6; ++j) {
-      const index = 6 * i + j;
-      indices.setNthIndex(index, 2 * i + polyline.indices.decodeIndex(j));
-      prevIndices.setNthIndex(index, 2 * i + polyline.prevIndices.decodeIndex(j));
-      next[index * 4] = 2 * i + polyline.nextIndicesAndParams[j * 4];
+    data.set(vertices.data, vertexOffset * vertexStride);
+    // The group has at most 32 features, but the vertex indices can exceed one byte.
+    for (let j = 0; j < vertices.numVertices; ++j)
+      data[(vertexOffset + j) * vertexStride + 3] = i;
+
+    for (let j = 0; j < polyline.indices.length; ++j, ++index) {
+      indices.setNthIndex(index, vertexOffset + polyline.indices.decodeIndex(j));
+      prevIndices.setNthIndex(index, vertexOffset + polyline.prevIndices.decodeIndex(j));
+      VertexIndices.encodeIndex(vertexOffset + polyline.nextIndicesAndParams[j * 4], next, index * 4);
       next[index * 4 + 3] = polyline.nextIndicesAndParams[j * 4 + 3];
     }
+    vertexOffset += vertices.numVertices;
   }
 
   const batch = createBatch(first.system, {
     ...first.params,
-    vertices: { ...first.params.vertices, data, width: 10 * lines.length, numVertices: 2 * lines.length, qparams: QParams3d.fromRange(range),
+    vertices: { ...first.params.vertices, data, width, height, numVertices, qparams: QParams3d.fromRange(range),
       featureIndexType: FeatureIndexType.NonUniform, uniformFeatureID: undefined },
     polyline: { indices, prevIndices, nextIndicesAndParams: next },
   }, PackedFeatureTable.pack(table), range);

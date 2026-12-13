@@ -13,7 +13,7 @@ import {
 } from "@itwin/core-frontend";
 import { DynamicIModelTile } from "@itwin/core-frontend/lib/cjs/internal/tile/DynamicIModelTile";
 import { IModelTileTree, IModelTileTreeParams } from "@itwin/core-frontend/lib/cjs/internal/tile/IModelTileTree";
-import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, makeLineSegment, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
+import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, insertLineStringElement, makeLineSegment, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
 import { TestUtility } from "../TestUtility";
 import { readUniqueElements, testOnScreenViewport } from "../TestViewport";
 
@@ -862,7 +862,14 @@ describe("GraphicalEditingScope", () => {
         try {
           for (let i = 0; i < 64; ++i) {
             const y = low.y + (0.1 + i / 80) * (high.y - low.y);
-            ids.push(await insertLineElement(db, model, category, makeLineSegment(new Point3d(low.x + 5, y, 0), new Point3d(high.x - 5, y, 0))));
+            if (i < 32) {
+              ids.push(await insertLineElement(db, model, category, makeLineSegment(new Point3d(low.x + 5, y, 0), new Point3d(high.x - 5, y, 0))));
+            } else {
+              // Mixed vertex counts take the merged indices past 255. Keep the bends between adjacent rows.
+              const count = 9 + i % 4;
+              const points = Array.from({ length: count }, (_, j) => new Point3d(low.x + 5 + (high.x - low.x - 10) * j / (count - 1), y + (j % 2) * 0.75, 0));
+              ids.push(await insertLineStringElement(db, { model, category, points }));
+            }
           }
           await save();
           using draws = vi.spyOn(WebGL2RenderingContext.prototype, "drawArrays");

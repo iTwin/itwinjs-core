@@ -15,7 +15,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 5 | Restrict small GPU picks to the requested rectangle | Implemented for browsers | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Dynamic groups and static root rejection implemented | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
-| 8 | Combine compatible geometry submissions | Implemented for eligible absolute-position lines | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
+| 8 | Combine compatible geometry submissions | Implemented for eligible absolute-position segments and line strings | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
 | 9 | Reuse unchanged scene work | Independent scenes and terminal subtree reuse implemented | Preserve linked and custom providers, selection, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Shader stages overlapped; speculative prelink rejected | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
 
@@ -33,7 +33,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-before-draw-setup), reuse each loaded tree's existing spatial bounds instead of maintaining a second index. This avoids draw setup but still visits the references.
 
-8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) now replaces individual GPU allocations in groups of 32 and maps picked features back to their original tiles. Retain the ordinary path for relative-to-center graphics and other unsupported geometry.
+8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) now replaces individual GPU allocations in groups of 32 and maps picked features back to their original tiles. [Variable-length line strings](./RENDERING-LEDGER.md#46-batch-variable-length-dynamic-line-strings) use the same groups with a 64 KiB limit on retained vertex and tessellation bytes per group. Retain the ordinary path for relative-to-center graphics, oversized lines and unsupported styles.
 
 ### Already done
 
