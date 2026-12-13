@@ -53,6 +53,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private readonly _hiliteSyncObserver: SyncObserver = {};
   private readonly _pickExclusionsSyncObserver: SyncObserver = {};
   private _anyOverridden = true;
+  private _allOverridden = false;
   private _allHidden = true;
   private _anyTranslucent = true;
   private _anyViewIndependentTranslucent = true;
@@ -63,6 +64,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private _cleanup?: FeatureOverridesCleanup;
 
   public get anyOverridden() { return this._anyOverridden; }
+  public get hasMixedOverrides() { return this._anyOverridden && !this._allOverridden; }
   public get allHidden() { return this._allHidden; }
   public get anyTranslucent() { return this._anyTranslucent; }
   public get anyViewIndependentTranslucent() { return this._anyViewIndependentTranslucent; }
@@ -298,6 +300,7 @@ export class FeatureOverrides implements WebGLDisposable {
 
     this._allHidden = (nHidden === map.numFeatures);
     this._anyOverridden = (nOverridden > 0);
+    this._allOverridden = nOverridden === map.numFeatures;
   }
 
   // NB: If hilites is undefined, it means that the hilited set has not changed.
@@ -310,6 +313,7 @@ export class FeatureOverrides implements WebGLDisposable {
     const allowFlash = true !== this._options.noFlash;
     const intersect = "intersection" === hilites.modelSubCategoryMode;
     this._anyOverridden = this._anyHilited = false;
+    this._allHidden = this._allOverridden = true;
     for (const feature of map.iterable(scratchPackedFeature)) {
       const dataIndex = feature.index * 4 * 3;
       const oldFlags = data.getOvrFlagsAtIndex(dataIndex);
@@ -339,11 +343,20 @@ export class FeatureOverrides implements WebGLDisposable {
       }
 
       data.setOvrFlagsAtIndex(dataIndex, newFlags);
-      if (OvrFlags.None !== newFlags) {
-        this._anyOverridden = true;
-        this._anyHilited = this._anyHilited || isHilited || OvrFlags.None !== (newFlags & OvrFlags.Emphasized);
-      }
+      this.updateVisibility(newFlags);
+      this._anyHilited = this._anyHilited || isHilited || OvrFlags.None !== (newFlags & OvrFlags.Emphasized);
     }
+  }
+
+  // Permanently hidden features have already been skipped by the caller.
+  private updateVisibility(flags: OvrFlags): void {
+    if (OvrFlags.None === flags)
+      this._allOverridden = false;
+    else
+      this._anyOverridden = true;
+
+    if (!(flags & OvrFlags.InvisibleDuringPick))
+      this._allHidden = false;
   }
 
   private updateFlashed(data: Texture2DDataUpdater, map: RenderFeatureTable, pickExcludes: Id64.Uint32Set | undefined, flashed?: FlashedElem): void {
@@ -351,6 +364,7 @@ export class FeatureOverrides implements WebGLDisposable {
       return;
 
     this._anyOverridden = false;
+    this._allHidden = this._allOverridden = true;
     const elemId = { lower: 0, upper: 0 };
     for (let i = 0; i < map.numFeatures; i++) {
       const dataIndex = i * 4 * 3;
@@ -378,8 +392,7 @@ export class FeatureOverrides implements WebGLDisposable {
       }
 
       data.setOvrFlagsAtIndex(dataIndex, newFlags);
-      if (OvrFlags.None !== newFlags)
-        this._anyOverridden = true;
+      this.updateVisibility(newFlags);
     }
   }
 

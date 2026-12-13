@@ -102,6 +102,16 @@ Compare the same seeded view during editing and after scope exit. All 257 IDs we
 
 A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls versus one and two after exit. This is **259 vs 3 draws**, not a 257× frame gain. Chromium image hashes matched between modes; Electron hashes differed. Never substitute static output for dynamic output. Measure compatible contiguous runs first. Prototype instancing only for identical geometry, otherwise consider merged buffers with distinct feature IDs. Compare against the original dynamic image, including highlighting, clips and transparency.
 
+## GPU follow-ups
+
+| Work | Status | Evidence or gate |
+| --- | --- | --- |
+| 1. Compatible opaque meshes | Implemented for plain surfaces | [Mesh storage and pick checks](./RENDERING-LEDGER.md#48-share-storage-for-plain-dynamic-meshes). Split groups with mixed overrides. |
+| 2. Large-coordinate batching | Next | Preserve relative-to-center arithmetic, rotated colors, depth and per-feature tile IDs. |
+| 3. Incremental buffer updates | Pending | Bound uploads and preserve siblings across edits, selection changes and disposal. |
+| 4. Dense read-view profiling | Pending | Measure GPU work separately from CPU submission and synchronized readback. |
+| 5. Decode-budget-aware scheduling | Pending | Reject stale work, priority inversions and higher peak decode load. |
+
 ## Remaining experiments
 
 - **6 follow-up.** Measure remote storage latency and mixed large and small tiles. Reconsider RPC and cache-miss refill only with a shared decode budget and evidence of lower latency at unchanged peak memory.

@@ -18,7 +18,7 @@ import { GraphicalEditingScope } from "../../GraphicalEditingScope";
 import { GeometryChangeEvent } from "../GeometryChangeEvent";
 import { RenderSystem } from "../../render/RenderSystem";
 import { GraphicBranch } from "../../render/GraphicBranch";
-import { dynamicLineSupport } from "../render/DynamicLineSupport";
+import { dynamicBatchSupport } from "../render/DynamicBatchSupport";
 import {
   acquireImdlDecoder, DynamicIModelTile, ImdlDecoder, IModelTile, IModelTileParams, iModelTileParamsFromJSON, LayerTileTreeHandler, MapLayerTreeSetting, Tile,
   TileContent, TileDrawArgs, TileLoadPriority, TileParams, TileRequest, TileRequestChannel, TileTree, TileTreeParams
@@ -293,7 +293,7 @@ class RootTile extends Tile {
 
     if (!args.planarClassifier && !args.drape && !args.secondaryClassifiers && !args.context.viewFlags.thematicDisplay) {
       const complete = tiles.length - numStaticTiles === this._tileState.rootTile.children?.length;
-      dynamicLineSupport.get(args.context.renderSystem)?.group(args.graphics.entries, start, complete);
+      dynamicBatchSupport.get(args.context.renderSystem)?.group(args.graphics.entries, start, complete);
     }
     args.drawGraphics();
   }

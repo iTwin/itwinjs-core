@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Share GPU storage for compatible dynamic meshes and refresh visibility after pick exclusions.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

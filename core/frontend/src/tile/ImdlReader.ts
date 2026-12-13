@@ -21,7 +21,7 @@ import { convertFeatureTable, ImdlParseError, ImdlParserOptions, ImdlTimeline, p
 import { decodeImdlGraphics, IModelTileContent } from "./internal";
 import { BatchOptions } from "../common/render/BatchOptions";
 import { LayerTileData } from "../internal/render/webgl/MapLayerParams";
-import { dynamicLineSupport } from "../internal/render/DynamicLineSupport";
+import { dynamicBatchSupport } from "../internal/render/DynamicBatchSupport";
 
 /** @internal */
 export interface ImdlReaderResult extends IModelTileContent {
@@ -72,7 +72,7 @@ export interface ImdlReaderCreateArgs {
 }
 
 /** @internal */
-export async function readImdlContent(args: ImdlReaderCreateArgs & { dynamicLines?: boolean, parseDocument?: (parseOpts: ImdlParserOptions) => Promise<ImdlModel.Document | ImdlParseError> }): Promise<ImdlReaderResult> {
+export async function readImdlContent(args: ImdlReaderCreateArgs & { batchDynamicGraphics?: boolean, parseDocument?: (parseOpts: ImdlParserOptions) => Promise<ImdlModel.Document | ImdlParseError> }): Promise<ImdlReaderResult> {
   const isCanceled = args.isCanceled ?? (() => false);
   let content;
   try {
@@ -122,8 +122,8 @@ export async function readImdlContent(args: ImdlReaderCreateArgs & { dynamicLine
   if (graphic && false !== args.options) {
     const featureTable = convertFeatureTable(document.featureTable, args.modelId);
     graphic = args.system.createBatch(graphic, featureTable, content.contentRange, args.options);
-    if (args.dynamicLines)
-      graphic = dynamicLineSupport.get(args.system)?.wrap(graphic, document, args.system) ?? graphic;
+    if (args.batchDynamicGraphics)
+      graphic = dynamicBatchSupport.get(args.system)?.wrap(graphic, document, args.system) ?? graphic;
   }
 
   if (graphic && document.rtcCenter) {

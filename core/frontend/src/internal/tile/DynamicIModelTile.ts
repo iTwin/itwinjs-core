@@ -14,7 +14,7 @@ import {
   BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
-import { dynamicLineGroupSize } from "../render/DynamicLineSupport";
+import { dynamicBatchSize } from "../render/DynamicBatchSupport";
 import { IModelApp } from "../../IModelApp";
 import {
   IModelTileTree, readImdlContent, RootIModelTile, Tile, TileContent, TileDrawArgs, TileParams, TileRequest, TileRequestChannel, TileTree,
@@ -521,8 +521,8 @@ class GraphicsTile extends Tile {
         loadEdges: false !== tree.edgeOptions,
         options: { tileId: this.contentId },
         timeline: tree.timeline,
-        dynamicLines: is3d && !containsTransformNodes && !tree.timeline && tree.batchType === BatchType.Primary
-          && !tree.stringifiedSectionClip && (this.parent?.parent?.children?.length ?? 0) >= dynamicLineGroupSize,
+        batchDynamicGraphics: is3d && !containsTransformNodes && !tree.timeline && tree.batchType === BatchType.Primary
+          && !tree.stringifiedSectionClip && (this.parent?.parent?.children?.length ?? 0) >= dynamicBatchSize,
       });
     } catch {
       return { isLeaf: true };

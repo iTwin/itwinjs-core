@@ -5,8 +5,8 @@
 import { expect, vi } from "vitest";
 import { TransformElementsToolBase, TransformGraphicsProvider } from "@itwin/editor-frontend";
 import { BeDuration, compareStrings, DbOpcode, Guid, Id64String, OpenMode, ProcessDetector } from "@itwin/core-bentley";
-import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
-import { BatchType, ChangedEntities, ElementGeometryChange, IModelError, RenderSchedule } from "@itwin/core-common";
+import { Box, Point3d, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
+import { BatchType, ChangedEntities, Code, ElementGeometryChange, GeometryStreamBuilder, IModelError, PhysicalElementProps, RenderSchedule } from "@itwin/core-common";
 import {
   BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, MultiIModelElementAgenda, OnScreenTarget, Pixel, SceneContext, StandardViewId, TileLoadPriority,
   ViewCreator3d
@@ -35,6 +35,7 @@ describe("GraphicalEditingScope", () => {
     let oldFilePath: string;
     // Editable; BisCore version == 1.0.11
     let newFilePath: string;
+    let meshFilePath: string | undefined;
 
     async function closeIModel(): Promise<void> {
       if (imodel) {
@@ -53,7 +54,7 @@ describe("GraphicalEditingScope", () => {
     afterAll(async () => {
       try {
         await closeIModel();
-        for (const filePath of [oldFilePath, newFilePath]) {
+        for (const filePath of [oldFilePath, newFilePath, meshFilePath]) {
           if (filePath)
             await coreFullStackTestIpc.deleteTempBimCopy(filePath);
         }
@@ -148,9 +149,9 @@ describe("GraphicalEditingScope", () => {
       }
     });
 
-    async function openWritable(): Promise<BriefcaseConnection> {
+    async function openWritable(filePath = newFilePath): Promise<BriefcaseConnection> {
       expect(imodel).toBeUndefined();
-      const rwConn = await BriefcaseConnection.openStandalone(newFilePath, OpenMode.ReadWrite);
+      const rwConn = await BriefcaseConnection.openStandalone(filePath, OpenMode.ReadWrite);
       await addAllowedChannel(rwConn, "shared");
       return rwConn;
     }
@@ -824,8 +825,10 @@ describe("GraphicalEditingScope", () => {
       await testViewportRefresh();
     });
 
-    it("shares line draws without losing source tile IDs when another view selects a subset or a member changes", async () => {
-      const db = imodel = await openWritable();
+    async function testSharedDraws(kind: "lines" | "boxes") {
+      if (kind === "boxes")
+        meshFilePath = await copyBackendTestAsset("test_ec_4003.bim");
+      const db = imodel = await openWritable(kind === "boxes" ? meshFilePath : newFilePath);
       const model = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(db.key, await makeModelCode(db, db.models.repositoryModelId, Guid.createValue()));
       const category = await coreFullStackTestCommandIpc.createAndInsertSpatialCategory(db.key, await db.models.getDictionaryModel(), Guid.createValue(), { color: 0 });
       const { low, high } = db.projectExtents;
@@ -844,25 +847,41 @@ describe("GraphicalEditingScope", () => {
           await changed;
           await vp.waitForAllTilesToRender();
         };
-        const checkPicks = () => {
+        const checkPicks = (excludedElements?: string[]) => {
           const hits = new Map<string, string | undefined>();
-          vp.readPixels(vp.viewRect, Pixel.Selector.All, (pixels) => {
-            const rect = vp.target.viewRect;
-            for (let y = 0; y < rect.height; ++y)
-              for (let x = 0; x < rect.width; ++x) {
-                const pixel = pixels?.getPixel(x, y);
-                if (pixel?.elementId && pixel.elementId !== seed)
-                  hits.set(pixel.elementId, pixel.tileId);
-              }
+          vp.readPixels({
+            rect: vp.viewRect, selector: Pixel.Selector.All, excludedElements,
+            receiver: (pixels) => {
+              const rect = vp.target.viewRect;
+              for (let y = 0; y < rect.height; ++y)
+                for (let x = 0; x < rect.width; ++x) {
+                  const pixel = pixels?.getPixel(x, y);
+                  if (pixel?.elementId && pixel.elementId !== seed)
+                    hits.set(pixel.elementId, pixel.tileId);
+                }
+            },
           });
-          expect(new Set(hits.keys())).toEqual(new Set(ids));
+          expect(new Set(hits.keys())).toEqual(new Set(ids.filter((id) => !excludedElements?.includes(id))));
           for (const [id, tile] of hits)
             expect(tile?.startsWith(`${id}_`)).toBe(true);
         };
         try {
           for (let i = 0; i < 64; ++i) {
             const y = low.y + (0.1 + i / 80) * (high.y - low.y);
-            if (i < 32) {
+            if (kind === "boxes") {
+              const builder = new GeometryStreamBuilder();
+              const pitch = Math.min(high.x - low.x, high.y - low.y) / 10;
+              const origin = db.projectExtents.center.plusXYZ((i % 8 - 3.5) * pitch, (Math.floor(i / 8) - 3.5) * pitch, 0);
+              const angles = new YawPitchRollAngles();
+              builder.setLocalToWorld3d(origin, angles);
+              const half = pitch * 0.3;
+              const box = Box.createRange(Range3d.create(origin.plusXYZ(-half, -half, -0.5), origin.plusXYZ(half, half, 0.5)), true);
+              if (!box || !builder.appendGeometry(box))
+                throw new Error("Could not construct box");
+
+              const props: PhysicalElementProps = { classFullName: "Generic:PhysicalObject", model, category, code: Code.createEmpty(), placement: { origin, angles }, geom: builder.geometryStream };
+              ids.push(await coreFullStackTestCommandIpc.insertElement(db.key, props));
+            } else if (i < 32) {
               ids.push(await insertLineElement(db, model, category, makeLineSegment(new Point3d(low.x + 5, y, 0), new Point3d(high.x - 5, y, 0))));
             } else {
               // Mixed vertex counts take the merged indices past 255. Keep the bends between adjacent rows.
@@ -877,6 +896,8 @@ describe("GraphicalEditingScope", () => {
           vp.renderFrame();
           expect(draws.mock.calls.length).toBeGreaterThan(0);
           expect(draws.mock.calls.length).toBeLessThan(10);
+          checkPicks();
+          checkPicks(ids.slice(0, 33));
           checkPicks();
           await testOnScreenViewport(view.clone(), db, 256, 256, async (other) => {
             other.zoom(low.interpolate(0.5, high), 0.2, { noSaveInUndo: true, animateFrustumChange: false });
@@ -896,7 +917,10 @@ describe("GraphicalEditingScope", () => {
           await scope.exit();
         }
       });
-    });
+    }
+
+    it("shares line draws without losing source tile IDs when another view selects a subset or a member changes", async () => testSharedDraws("lines"));
+    it("shares mesh draws without losing source tile IDs when another view selects a subset or a member changes", async () => testSharedDraws("boxes"));
 
     it("threads dynamicGraphicsAbsolutePositionThreshold through to dynamic graphics requests", async () => {
       // The setter test above only verifies the property; this verifies the value actually reaches the
