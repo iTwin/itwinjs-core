@@ -107,6 +107,32 @@ describe("Pickable graphic", () => {
     pick();
   });
 
+  it("only prepares the composite inputs used by the current frame", () => {
+    const id = "0x123";
+    const box = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id } });
+    const target = viewport.target as OnScreenTarget;
+    using record = vi.spyOn(target, "beginPerfMetricRecord");
+    const passes = () => {
+      record.mockClear();
+      viewport.invalidateScene();
+      viewport.renderFrame();
+      return record.mock.calls.map(([label]) => label).filter((label) => label === "Render Translucent" || label === "Render Hilite");
+    };
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
+    imodel.hilited.elements.addId(id);
+    try {
+      expect(passes()).toEqual(["Render Hilite"]);
+      box.color = ColorDef.red.withTransparency(128);
+      expect(passes()).toEqual(["Render Translucent", "Render Hilite"]);
+      imodel.hilited.elements.clear();
+      expect(passes()).toEqual(["Render Translucent"]);
+      box.color = ColorDef.red;
+      expect(passes()).toEqual([]);
+    } finally {
+      imodel.hilited.elements.clear();
+    }
+  });
+
   it("optionally draws only for pick", () => {
     const dec = new BoxDecorator({ viewport, color: ColorDef.blue, pickable: { id: "0x456", locateOnly: true } });
     expectColors(viewport, [viewport.view.displayStyle.backgroundColor]);

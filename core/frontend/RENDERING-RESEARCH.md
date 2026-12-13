@@ -109,8 +109,8 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 | 1. Compatible opaque meshes | Implemented for plain surfaces | [Mesh storage and pick checks](./RENDERING-LEDGER.md#48-share-storage-for-plain-dynamic-meshes). Split groups with mixed overrides. |
 | 2. Large-coordinate batching | Implemented for identical placements | [Exact shared transforms](./RENDERING-LEDGER.md#49-share-exact-relative-to-center-transforms). Distinct origins stay separate. |
 | 3. Incremental buffer updates | Implemented for one compatible replacement per group | [Omit pending triangles and patch their vertices](./RENDERING-LEDGER.md#50-update-one-member-of-a-shared-gpu-batch). Rebuild on incompatible topology or placement. |
-| 4. Dense read-view profiling | Next | Measure GPU work separately from CPU submission and synchronized readback. |
-| 5. Decode-budget-aware scheduling | Pending | Reject stale work, priority inversions and higher peak decode load. |
+| 4. Dense read-view profiling | Profiled and removed unused compositor passes | [GPU timer results](./RENDERING-LEDGER.md#51-profile-dense-read-views-and-skip-unused-composite-inputs). Next measure clear and end-of-frame bandwidth on additional GPUs. |
+| 5. Decode-budget-aware scheduling | Next | Reject stale work, priority inversions and higher peak decode load. |
 
 ## Remaining experiments
 

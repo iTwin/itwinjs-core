@@ -1388,24 +1388,31 @@ class Compositor extends SceneCompositor {
     this.renderLayers(commands, needComposite, RenderPass.TranslucentLayers);
     this.target.endPerfMetricRecord();
 
-    if (needComposite) {
-      expectDefined(this._geom.composite).update(compositeFlags);
+    // The composite shader only samples the attachments selected by these flags.
+    if (compositeFlags & CompositeFlags.Translucent) {
       this.target.beginPerfMetricRecord("Render Translucent");
       this.clearTranslucent();
       this.renderTranslucent(commands);
       this.target.endPerfMetricRecord();
+    }
+    this.target.frameStatsCollector.endTime("translucentTime");
 
-      this.target.frameStatsCollector.endTime("translucentTime");
+    if (compositeFlags & CompositeFlags.Hilite) {
+      // The hilite clear must not inherit disabled color writes from an earlier pass.
+      if (!(compositeFlags & CompositeFlags.Translucent))
+        System.instance.applyRenderState(this._noDepthMaskRenderState);
 
       this.target.beginPerfMetricRecord("Render Hilite");
       this.renderHilite(commands);
       this.target.endPerfMetricRecord();
+    }
 
+    if (needComposite) {
+      expectDefined(this._geom.composite).update(compositeFlags);
       this.target.beginPerfMetricRecord("Composite");
       this.composite();
       this.target.endPerfMetricRecord();
-    } else
-      this.target.frameStatsCollector.endTime("translucentTime");
+    }
 
     // Render overlay Layers
     this.target.frameStatsCollector.beginTime("overlaysTime");

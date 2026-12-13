@@ -682,3 +682,20 @@ Compared with `5a380685451`, temporarily omit the old triangle interval when rep
 In Chromium and Electron on a writable `test_ec_4003.bim` copy, move one of 128 members at a time and hold each response while checking the intermediate scene. Eight alternating moves included first, middle and last slots and a second group. For the first move, `bufferData` calls fell from 96 to 3 for lines and from 32 to 1 for boxes. The single `texSubImage2D` patch was 40 bytes for a segment, 180–240 for bent lines and 640 for a box. `drawArrays` calls after the first replacement fell from 36 to 5. Counts are workload-specific and are not frame times.
 
 All 102 before/after state pairs matched in image and pick signatures across the three geometry types and both runtimes. Screen picks and tile queries excluded the pending ID and retained all other IDs. The permanent tests hold a replacement, check both feature paths and verify a nonzero texture offset. Builds, lint, API extraction, 46 focused frontend tests and 87 full-stack tests per runtime passed with two existing skips per runtime and existing full-stack lint warnings.
+
+## 51. Profile dense read views and skip unused composite inputs
+
+Compared with `d1f4626d2ca`, use the same `CompositeFlags` that select the composite shader to decide whether to clear and draw its translucency and highlight inputs. Previously, a highlight-only frame cleared the full order-independent transparency buffers even with no translucent geometry. A transparency-only frame cleared the unused highlight buffer. Restore color writes before a highlight clear if the transparency pass was skipped. The composite itself, ambient occlusion, translucent layers and pick path remain unchanged.
+
+Reopen a seeded copy of `test_ec_4003.bim` read-only. Use 1,000 line segments on a 10 × 10 × 10 grid, a top view, tile size modifier 0.06, small tiles and unexpanded project extents. Warm all 250 selected tiles. Compare ordinary redraw, scene rebuild and a diagnostic center scissor covering 1/16 of the area. Rotate order over 21 timed groups of eight frames per launch after three warmups. Synchronize with a single-pixel read; measure CPU submission before that read. Run separate per-pass GL timers for attribution. Do not add instrumented pass times to the whole-frame query: query boundaries perturb the driver. Scissoring was only a diagnostic, not a reduction in shipped rendering quality.
+
+Electron on Apple M4 Max, ANGLE Metal, 1,536 × 1,536 device pixels. Two opposite-order pairs; 42 group samples per version. GPU timing uses `EXT_disjoint_timer_query_webgl2`, checks availability and discards disjoint results. Times in ms per redraw:
+
+| State | Draws | CPU submission median | Synchronized median | GPU median | GPU p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 252 → 252 | 0.319 → 0.325 | 1.062 → 1.050 | 0.858 → 0.825 | 0.927 → 0.943 |
+| 860 visible IDs highlighted | 504 → 503 | 0.612 → 0.613 | 2.050 → 1.763 | 2.297 → 1.718 | 2.325 → 1.754 |
+
+The original highlight frame spent a median 0.51 ms in the empty translucent pass. Afterward its measured composite, clear opaque and end-paint operations were 0.58, 0.47 and 0.86 ms respectively. Center scissoring cut whole GPU time from 1.72 to 0.21 ms without reducing submissions, pointing to pixel and attachment costs rather than just draw count. Chromium used SwiftShader at 768 × 768 with no GPU timer. Its synchronized highlighted redraw was 20.95 → 20.09 ms in one pair; do not compare the runtimes as equivalent GPUs.
+
+Image hashes matched in normal and highlighted states. Selected tile IDs and all 860 visible IDs survived the probe. The new alternating highlight/transparency test failed before the change. All 1,787 frontend tests, builds, lint and API extraction passed. Nine full-stack suites passed 106 tests per runtime with two existing skips. The four original read views matched the stored master reference for all 68 image cases, 6,947 sampled hits and selected tile IDs.
