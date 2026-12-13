@@ -9,7 +9,7 @@
 import { assert, BentleyError, BeTimePoint, ByteStream } from "@itwin/core-bentley";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import {
-  ColorDef, computeChildTileProps, computeChildTileRanges, computeTileChordTolerance, ElementAlignedBox3d, LinePixels, TileFormat, TileProps,
+  ColorDef, computeChildTileProps, computeChildTileRanges, computeTileChordTolerance, ElementAlignedBox3d, Frustum, FrustumPlanes, LinePixels, TileFormat, TileProps,
 } from "@itwin/core-common";
 import { IModelApp } from "../../IModelApp";
 import { GraphicBuilder } from "../../render/GraphicBuilder";
@@ -50,6 +50,10 @@ export interface IModelTileContent extends TileContent {
   /** A bitfield describing empty sub-volumes of this tile's volume. */
   emptySubRangeMask?: number;
 }
+
+// Child arrays are replaced on pruning. Do not keep a detached subtree alive for reuse.
+const visibleLeaves = new WeakMap<Tile[], Range3d>();
+const scratchLeafBox = new Frustum();
 
 /** A tile belonging to an [[IModelTileTree].
  */
@@ -132,6 +136,8 @@ export class IModelTile extends Tile {
 
   public override setContent(content: IModelTileContent): void {
     super.setContent(content);
+    if (this.parent?.children)
+      visibleLeaves.delete(this.parent.children);
 
     this._emptySubRangeMask = content.emptySubRangeMask;
 
@@ -200,6 +206,45 @@ export class IModelTile extends Tile {
     if (undefined !== children)
       for (const child of children)
         child.pruneChildren(olderThan);
+  }
+
+  // The parent has already passed this view's LOD and skip tests. Drawable leaves have no finer LOD.
+  private reuseLeaves(children: IModelTile[], selected: Tile[], args: TileDrawArgs): boolean {
+    const range = visibleLeaves.get(children);
+    if (!range)
+      return false;
+
+    const box = Frustum.fromRange(range, scratchLeafBox);
+    box.multiply(args.location);
+    if (args.frustumPlanes.computeFrustumContainment(box) !== FrustumPlanes.Containment.Inside)
+      return false;
+
+    for (const child of children)
+      if (!child.isReady || !child.hasGraphics || !child.isLeaf || !child.isDisplayable)
+        return false;
+
+    for (const child of children) {
+      args.markReady(child);
+      selected.push(child);
+    }
+    return true;
+  }
+
+  private rememberLeaves(children: IModelTile[]): void {
+    if (!children[0].isLeaf || visibleLeaves.has(children))
+      return;
+
+    // One point inside each region and each content box proves neither can be wholly outside the next frustum.
+    const range = Range3d.createNull();
+    for (const child of children) {
+      if (!child.isLeaf || !child.isDisplayable || !child.isReady || !child.hasGraphics || child.range.isNull || child.contentRange.isNull)
+        return;
+
+      range.extendPoint(child.center);
+      if (child.hasContentRange)
+        range.extendPoint(child.contentRange.center);
+    }
+    visibleLeaves.set(children, range);
   }
 
   public selectTiles(selected: Tile[], args: TileDrawArgs, numSkipped: number): SelectParent {
@@ -291,6 +336,11 @@ export class IModelTile extends Tile {
       // Otherwise, if we want to draw children in our place, we should wait for *all* of them to load, or else we would show missing chunks where not-yet-loaded children belong.
       const isUndisplayableRootTile = this.isUndisplayableRootTile;
       args.markUsed(this);
+      const reusable = children.length >= 4 && !args.boundingRange && !args.clip && !args.viewClip && !args.intersectionClip
+        && this.iModelTree.tileState === "static" && !args.context.viewport.isCameraOn;
+      if (reusable && this.reuseLeaves(children, selected, args))
+        return SelectParent.No;
+
       let drawChildren = true;
       const initialSize = selected.length;
       for (const child of children) {
@@ -306,8 +356,11 @@ export class IModelTile extends Tile {
         }
       }
 
-      if (drawChildren)
+      if (drawChildren) {
+        if (reusable && selected.length - initialSize === children.length)
+          this.rememberLeaves(children);
         return SelectParent.No;
+      }
 
       // Some types of tiles (like maps) allow the ready children to be drawn on top of the parent while other children are not yet loaded.
       if (args.parentsAndChildrenExclusive)

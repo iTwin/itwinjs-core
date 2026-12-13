@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Reuse complete visible leaf selections during orthographic navigation.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

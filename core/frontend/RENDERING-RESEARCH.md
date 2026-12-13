@@ -16,7 +16,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Dynamic groups and static root rejection implemented | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
 | 8 | Combine compatible geometry submissions | Implemented for eligible absolute-position lines | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
-| 9 | Reuse unchanged scene work | Independent scenes implemented; pan reuse open | Preserve linked and custom providers, selection, requests, usage and eviction. |
+| 9 | Reuse unchanged scene work | Independent scenes and terminal subtree reuse implemented | Preserve linked and custom providers, selection, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Shader stages overlapped; speculative prelink rejected | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
 
 ### Implementation results
@@ -41,13 +41,13 @@ For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-
 - Editing: dynamic request refill (`47e90a225bb`), event-local indexing (`224355030ea`), incremental ranges and group culling (`577647d622d`), localhost binary delivery (`1affb86886e`), small Electron responses (`72964946f00`) and ID-only scene invalidation (`8244d3a8245`).
 - Shared renderer: deferred override textures (`33bdd640f78`) and single-primitive pass writes plus indexed batch removal (`1e0d014f2ca`). These reduce setup and resource churn, not the number of draws.
 
-9. [Independent viewport reuse](./RENDERING-LEDGER.md#41-keep-independent-spatial-scenes-valid) avoids rebuilding an unrelated scene when primary tiles load. This does not reuse selected subtrees after a pan.
+9. [Independent viewport reuse](./RENDERING-LEDGER.md#41-keep-independent-spatial-scenes-valid) avoids rebuilding an unrelated scene when primary tiles load. [Terminal subtree reuse](./RENDERING-LEDGER.md#45-reuse-visible-leaf-selections-during-navigation) replays complete leaf selections after a pan only when the current view proves those leaves are visible.
 
 10. [Shader submission](./RENDERING-LEDGER.md#42-submit-both-shader-stages-before-waiting) avoids waiting between stages. Prelinking two programs during loading did not improve readiness consistently.
 
 ### Latest comparison and open work
 
-[Read views and picking vs master](./RENDERING-LEDGER.md#43-recheck-full-frame-picking-against-master) at `7a8234ce1f4`: the separate-launch `sim-master` full-frame pick p95 increase did not repeat in 480 interleaved samples per revision. Keep that measurement in future comparisons. The remaining design questions include batching more geometry types without precision loss and reuse across camera movement. No 100× end-to-end gain has been demonstrated.
+[Read views and picking vs master](./RENDERING-LEDGER.md#43-recheck-full-frame-picking-against-master) at `7a8234ce1f4`: the separate-launch `sim-master` full-frame pick p95 increase did not repeat in 480 interleaved samples per revision. Keep that measurement in future comparisons. The remaining design questions include batching more geometry types without precision loss and reusing deeper, mixed-LOD subtrees. No 100× end-to-end gain has been demonstrated.
 
 ## Research baseline
 
@@ -106,5 +106,5 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 
 - **6 follow-up.** Measure remote storage latency and mixed large and small tiles. Reconsider RPC and cache-miss refill only with a shared decode budget and evidence of lower latency at unchanged peak memory.
 - **7 follow-up.** Consider a cross-model hierarchy only if traversal still dominates after early root rejection. The iterator also supplies fit/depth calculations. Do not filter it globally. Preserve tree loading, layer initialization, current display and linked transforms, animation, selection timestamps and usage tracking. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
-- **9 follow-up.** For fixed-scale pans, retain only subtrees whose selection, LOD and bounds are provably unchanged. Preserve fit, depth, fallback graphics and usage tracking.
+- **9 follow-up.** Measure deeper mixed-LOD subtrees and perspective views. Do not skip parent refinement, requests, fallback, readiness or usage checks. Track GPU time separately from selection CPU time.
 - **10 follow-up.** Revisit prelinking only with evidence for predicting the actual first-use variants. Measure time to the loaded view and warm regressions separately.
