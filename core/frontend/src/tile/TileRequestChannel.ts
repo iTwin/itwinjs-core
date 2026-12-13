@@ -135,6 +135,7 @@ export class TileRequestChannel {
   private _previouslyPending = new TileRequestQueue();
   private _queueGeneration = 0;
   private _decodingRefills?: Set<TileRequest>;
+  private _outstandingLoads = 0; // Includes network requests and responses still being decoded.
   protected _statistics = new TileRequestChannelStatistics();
   /** Callback invoked by recordCompletion. See IModelTileMetadataCacheChannel.
    * @internal
@@ -371,20 +372,36 @@ export class TileRequestChannel {
     ++this._statistics.totalDispatchedRequests;
     this._active.add(request);
     const generation = this._queueGeneration;
+    const { cloudStorage, rpc } = IModelApp.tileAdmin.channels.iModelChannels;
+    const tracked = this === cloudStorage || this === rpc;
+    if (tracked)
+      ++this._outstandingLoads;
+
     let done = request.dispatch(() => {
       this.dropActiveRequest(request);
-      if (refill)
+      if (refill && request.state === TileRequest.State.Loading)
         (this._decodingRefills ??= new Set()).add(request);
     });
 
-    if (refill) {
-      // A speculative load consumes a slot until its decoder finishes, even across frames.
-      done = done.finally(() => this._decodingRefills?.delete(request));
-    } else if (!this._pending.isEmpty && this === IModelApp.tileAdmin.channels.iModelChannels.cloudStorage && request.tree.loadPriority === TileLoadPriority.Primary) {
-      // Cache misses must not feed an extra wave into the RPC decoder.
+    if (tracked) {
+      done = done.finally(() => {
+        --this._outstandingLoads;
+        if (refill)
+          this._decodingRefills?.delete(request);
+      });
+    }
+
+    if (tracked && !refill && !this._pending.isEmpty && request.tree.loadPriority === TileLoadPriority.Primary) {
       done = done.then(() => {
-        if (generation === this._queueGeneration && request.state === TileRequest.State.Completed)
-          this.dispatchPending(TileLoadPriority.Primary);
+        if (generation !== this._queueGeneration || request.state !== TileRequest.State.Completed)
+          return;
+
+        // Don't compete with pending cache work. Charge both channels' outstanding responses and decodes
+        // against the RPC limit before issuing extra work, without delaying normal frame scheduling.
+        if (this === rpc && (cloudStorage.numPending > 0 || rpc._outstandingLoads + cloudStorage._outstandingLoads >= rpc.concurrency))
+          return;
+
+        this.dispatchPending(TileLoadPriority.Primary);
       });
     }
 

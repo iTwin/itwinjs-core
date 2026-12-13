@@ -699,3 +699,20 @@ Electron on Apple M4 Max, ANGLE Metal, 1,536 × 1,536 device pixels. Two opposit
 The original highlight frame spent a median 0.51 ms in the empty translucent pass. Afterward its measured composite, clear opaque and end-paint operations were 0.58, 0.47 and 0.86 ms respectively. Center scissoring cut whole GPU time from 1.72 to 0.21 ms without reducing submissions, pointing to pixel and attachment costs rather than just draw count. Chromium used SwiftShader at 768 × 768 with no GPU timer. Its synchronized highlighted redraw was 20.95 → 20.09 ms in one pair; do not compare the runtimes as equivalent GPUs.
 
 Image hashes matched in normal and highlighted states. Selected tile IDs and all 860 visible IDs survived the probe. The new alternating highlight/transparency test failed before the change. All 1,787 frontend tests, builds, lint and API extraction passed. Nine full-stack suites passed 106 tests per runtime with two existing skips. The four original read views matched the stored master reference for all 68 image cases, 6,947 sampled hits and selected tile IDs.
+
+## 52. Budget static RPC refills against cache and decode work
+
+Compared with `ba55185f0f9`, each completed first-wave primary RPC can replace one slot in the same prioritized frame. Count both static channels from dispatch through completion or failure, including time in the decoder. Do not refill an RPC while cache work is pending or the combined outstanding count reaches the RPC limit. Keep the current selection checks, reserve unfinished speculative decodes across frames and do not chain another wave. This is an admission rule for extra requests, not a hard memory limit or a throttle on the ordinary scheduler. Cache misses still fall back on the next frame.
+
+The first trial also throttled cache hits and slowed the mixed Chromium fixture from 49.6 to 65.9 ms. Keep the existing cache-hit wave and give it priority. Two opposite-order pairs per runtime used 12 timed loads per case and version on temporary BIM copies. The 64-model view used one short segment per model except every fourth model used a 96-point line string. Direct RPC means local generation and delivery. Fast replay supplies previously captured iMdl bytes on the RPC channel after a 2 ms delay, then uses the real decoder. Times are ms to a frame with all 64 tiles ready.
+
+| Workload | Chromium `planprojection.bim` median / p95 | Electron `test_ec_4003.bim` median / p95 |
+| --- | ---: | ---: |
+| Direct RPC | 106.7 / 121.8 → 97.1 / 115.5 | 86.3 / 88.2 → 86.2 / 88.0 |
+| Fast replay | 82.8 / 86.4 → 49.9 / 57.2 | 45.1 / 47.0 → 34.8 / 36.8 |
+| Fast replay, zoom away and back | 116.1 / 121.6 → 82.6 / 92.2 | 112.0 / 114.4 → 103.1 / 110.7 |
+| Mixed cache and RPC replay | 50.0 / 52.4 → 49.8 / 62.1 | 36.4 / 38.4 → 35.2 / 44.0 |
+
+No speculative RPCs ran in the mixed, cache-miss, four-tile or 25 ms delayed-decode controls. Their timings varied; the mixed p95 increases above should be monitored. Fast replay peaked at 14 concurrent decodes and 49.7 KiB of in-flight input on Chromium and one decode and 8.3 KiB on Electron, unchanged in both. With delayed direct RPC decoding the peak was 28 in both versions and runtimes. No dispatch was observed during the invalidated camera interval. This is not a remote storage or total memory measurement.
+
+The primary RPC refill test failed on the baseline. Tests also cover cache contention and failed decode release. All 1,791 frontend tests, builds, lint, docs and API extraction passed. Nine full-stack suites passed 106 tests per runtime with two existing skips. The final frontend matched the stored master reference on 68 image cases, 6,947 sampled hits and selected tile IDs.

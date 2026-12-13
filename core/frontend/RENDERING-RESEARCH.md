@@ -110,11 +110,11 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 | 2. Large-coordinate batching | Implemented for identical placements | [Exact shared transforms](./RENDERING-LEDGER.md#49-share-exact-relative-to-center-transforms). Distinct origins stay separate. |
 | 3. Incremental buffer updates | Implemented for one compatible replacement per group | [Omit pending triangles and patch their vertices](./RENDERING-LEDGER.md#50-update-one-member-of-a-shared-gpu-batch). Rebuild on incompatible topology or placement. |
 | 4. Dense read-view profiling | Profiled and removed unused compositor passes | [GPU timer results](./RENDERING-LEDGER.md#51-profile-dense-read-views-and-skip-unused-composite-inputs). Next measure clear and end-of-frame bandwidth on additional GPUs. |
-| 5. Decode-budget-aware scheduling | Next | Reject stale work, priority inversions and higher peak decode load. |
+| 5. Decode-budget-aware scheduling | Implemented for spare primary RPC capacity | [Shared load accounting](./RENDERING-LEDGER.md#52-budget-static-rpc-refills-against-cache-and-decode-work). Count active loads through decode and defer to pending cache work. |
 
 ## Remaining experiments
 
-- **6 follow-up.** Measure remote storage latency and mixed large and small tiles. Reconsider RPC and cache-miss refill only with a shared decode budget and evidence of lower latency at unchanged peak memory.
+- **6 follow-up.** Measure the count-based RPC budget against real remote latency and much larger tiles. The local tests mixed two payload sizes, not remote storage or arbitrary payloads. Keep cache misses on the frame path unless measured peak memory stays bounded.
 - **7 follow-up.** Consider a cross-model hierarchy only if traversal still dominates after early root rejection. The iterator also supplies fit/depth calculations. Do not filter it globally. Preserve tree loading, layer initialization, current display and linked transforms, animation, selection timestamps and usage tracking. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
 - **9 follow-up.** Measure GPU time on representative dense projects separately from selection CPU. Tight frustum boundaries still require per-tile checks. Keep refinement, request, fallback, readiness and usage checks intact.
 - **10 follow-up.** Revisit prelinking only with evidence for predicting the actual first-use variants. Measure time to the loaded view and warm regressions separately.

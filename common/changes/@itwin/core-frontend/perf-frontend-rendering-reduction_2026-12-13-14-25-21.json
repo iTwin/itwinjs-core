@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Budget static tile RPC refills against outstanding cache requests and decoder work.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

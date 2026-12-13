@@ -383,6 +383,81 @@ describe("TileRequestChannel", () => {
     await tiles[4].resolveBoth();
   });
 
+  it("refills primary RPCs after decoding but never chains a third wave", async () => {
+    const rpc = IModelApp.tileAdmin.channels.iModelChannels.rpc;
+    rpc.concurrency = 1;
+    const tree = new TestTree(imodel, rpc);
+    const [first, second, third] = [0, 1, 2].map((priority) => new TestTile(tree, rpc, priority));
+    requestTiles(mockViewport(imodel), [third, second, first]);
+    await processOnce();
+    first.resolveRequest();
+    await runMicroTasks();
+    expect(second.requestContentCalled).toBe(false);
+    first.resolveRead();
+    await runMicroTasks();
+    expect(second.awaitingRequest).toBe(true);
+    await second.resolveBoth();
+    expect(third.requestContentCalled).toBe(false);
+    await processOnce();
+    await third.resolveBoth();
+  });
+
+  it("does not refill an RPC while a cache decode still consumes the shared budget", async () => {
+    const cache = mockCache();
+    const rpc = IModelApp.tileAdmin.channels.iModelChannels.rpc;
+    rpc.concurrency = 1;
+    const tree = new TestTree(imodel, rpc);
+    const cached = new TestTile(tree, cache);
+    const first = new TestTile(tree, rpc, 1);
+    const second = new TestTile(tree, rpc, 2);
+    requestTiles(mockViewport(imodel), [first, second, cached]);
+    await processOnce();
+    cached.resolveRequest();
+    await first.resolveBoth();
+    expect(cached.awaitingRead).toBe(true);
+    expect(second.requestContentCalled).toBe(false);
+    cached.resolveRead();
+    await processOnce();
+    await second.resolveBoth();
+  });
+
+  it("releases the shared budget when a cache decode fails", async () => {
+    const cache = mockCache();
+    const rpc = IModelApp.tileAdmin.channels.iModelChannels.rpc;
+    rpc.concurrency = 1;
+    const tree = new TestTree(imodel, rpc);
+    const cached = new TestTile(tree, cache);
+    const first = new TestTile(tree, rpc, 1);
+    const second = new TestTile(tree, rpc, 2);
+    requestTiles(mockViewport(imodel), [first, second, cached]);
+    await processOnce();
+    cached.resolveRequest();
+    await runMicroTasks();
+    cached.rejectRead();
+    await first.resolveBoth();
+    expect(second.awaitingRequest).toBe(true);
+    await second.resolveBoth();
+  });
+
+  it("reserves decoder capacity for pending cache work before refilling an RPC", async () => {
+    const cache = mockCache();
+    const rpc = IModelApp.tileAdmin.channels.iModelChannels.rpc;
+    cache.concurrency = 0;
+    rpc.concurrency = 1;
+    const tree = new TestTree(imodel, rpc);
+    const cached = new TestTile(tree, cache);
+    const first = new TestTile(tree, rpc, 1);
+    const second = new TestTile(tree, rpc, 2);
+    requestTiles(mockViewport(imodel), [first, second, cached]);
+    await processOnce();
+    await first.resolveBoth();
+    expect(cache.numPending).toBe(1);
+    expect(second.requestContentCalled).toBe(false);
+    cache.concurrency = 1;
+    await processOnce();
+    await Promise.all([cached.resolveBoth(), second.resolveBoth()]);
+  });
+
   it("leaves cache misses and lower-priority work for the next frame", async () => {
     const cache = mockCache();
     const { rpc } = IModelApp.tileAdmin.channels.iModelChannels;
