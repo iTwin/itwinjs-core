@@ -241,6 +241,9 @@ export class Batch extends Graphic {
   public readonly perTargetData = new PerTargetData(this);
   public readonly options: BatchOptions;
 
+  /** Source tile per feature for a batch shared by dynamic lines. */
+  public featureTileIds?: readonly string[];
+
   // Chiefly for debugging.
   public get tileId(): string | undefined {
     return this.options.tileId;

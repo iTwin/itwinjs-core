@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Share GPU buffers for compatible dynamic line segments while preserving per-element and source tile picks.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

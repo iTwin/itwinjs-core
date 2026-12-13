@@ -15,7 +15,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 5 | Restrict small GPU picks to the requested rectangle | Implemented for browsers | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Dynamic groups and static root rejection implemented | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
-| 8 | Combine compatible geometry submissions | Two prototypes rejected | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
+| 8 | Combine compatible geometry submissions | Implemented for eligible absolute-position lines | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
 | 9 | Reuse unchanged scene work | Independent scenes implemented; pan reuse open | Preserve linked and custom providers, selection, requests, usage and eviction. |
 | 10 | Overlap shader compilation and loading | Shader stages overlapped; speculative prelink rejected | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
 
@@ -33,7 +33,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-before-draw-setup), reuse each loaded tree's existing spatial bounds instead of maintaining a second index. This avoids draw setup but still visits the references.
 
-8. [Instancing and merged-buffer trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) reduced submissions but failed the precision, pick identity or memory checks. Revisit only with shared storage, a per-feature source tile mapping and a way to rebuild just changed elements.
+8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) now replaces individual GPU allocations in groups of 32 and maps picked features back to their original tiles. Retain the ordinary path for relative-to-center graphics and other unsupported geometry.
 
 ### Already done
 
@@ -47,7 +47,7 @@ For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-
 
 ### Latest comparison and open work
 
-[Read views and picking vs master](./RENDERING-LEDGER.md#43-recheck-full-frame-picking-against-master) at `7a8234ce1f4`: the separate-launch `sim-master` full-frame pick p95 increase did not repeat in 480 interleaved samples per revision. Keep that measurement in future comparisons. The largest open design questions are storage sharing for merged graphics (8) and reuse across camera movement (9). No 100× end-to-end gain has been demonstrated.
+[Read views and picking vs master](./RENDERING-LEDGER.md#43-recheck-full-frame-picking-against-master) at `7a8234ce1f4`: the separate-launch `sim-master` full-frame pick p95 increase did not repeat in 480 interleaved samples per revision. Keep that measurement in future comparisons. The remaining design questions include batching more geometry types without precision loss and reuse across camera movement. No 100× end-to-end gain has been demonstrated.
 
 ## Research baseline
 

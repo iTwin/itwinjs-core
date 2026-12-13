@@ -14,9 +14,10 @@ import {
   BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
+import { dynamicLineGroupSize } from "../render/DynamicLineSupport";
 import { IModelApp } from "../../IModelApp";
 import {
-  ImdlReader, IModelTileTree, RootIModelTile, Tile, TileContent, TileDrawArgs, TileParams, TileRequest, TileRequestChannel, TileTree,
+  IModelTileTree, readImdlContent, RootIModelTile, Tile, TileContent, TileDrawArgs, TileParams, TileRequest, TileRequestChannel, TileTree,
 } from "../../tile/internal";
 
 /** The root tile for the branch of an [[IModelTileTree]] containing dynamically-generated graphics for individual elements:
@@ -513,23 +514,18 @@ class GraphicsTile extends Tile {
     const tree = this.tree;
     assert(tree instanceof IModelTileTree);
     const { iModel, modelId, is3d, containsTransformNodes } = tree;
-    const reader = ImdlReader.create({
-      stream, iModel, modelId, is3d, system, isCanceled, containsTransformNodes,
-      type: tree.batchType,
-      loadEdges: false !== tree.edgeOptions,
-      options: { tileId: this.contentId },
-      timeline: tree.timeline,
-    });
-
-    let content: TileContent = { isLeaf: true };
-    if (reader) {
-      try {
-        content = await reader.read();
-      } catch {
-        //
-      }
+    try {
+      return await readImdlContent({
+        stream, iModel, modelId, is3d, system, isCanceled, containsTransformNodes,
+        type: tree.batchType,
+        loadEdges: false !== tree.edgeOptions,
+        options: { tileId: this.contentId },
+        timeline: tree.timeline,
+        dynamicLines: is3d && !containsTransformNodes && !tree.timeline && tree.batchType === BatchType.Primary
+          && !tree.stringifiedSectionClip && (this.parent?.parent?.children?.length ?? 0) >= dynamicLineGroupSize,
+      });
+    } catch {
+      return { isLeaf: true };
     }
-
-    return content;
   }
 }

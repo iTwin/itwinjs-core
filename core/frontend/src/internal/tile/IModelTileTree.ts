@@ -18,6 +18,7 @@ import { GraphicalEditingScope } from "../../GraphicalEditingScope";
 import { GeometryChangeEvent } from "../GeometryChangeEvent";
 import { RenderSystem } from "../../render/RenderSystem";
 import { GraphicBranch } from "../../render/GraphicBranch";
+import { dynamicLineSupport } from "../render/DynamicLineSupport";
 import {
   acquireImdlDecoder, DynamicIModelTile, ImdlDecoder, IModelTile, IModelTileParams, iModelTileParamsFromJSON, LayerTileTreeHandler, MapLayerTreeSetting, Tile,
   TileContent, TileDrawArgs, TileLoadPriority, TileParams, TileRequest, TileRequestChannel, TileTree, TileTreeParams
@@ -286,9 +287,14 @@ class RootTile extends Tile {
     }
 
     // Draw the dynamic tiles.
+    const start = args.graphics.entries.length;
     for (let i = numStaticTiles; i < tiles.length; i++)
       tiles[i].drawGraphics(args);
 
+    if (!args.planarClassifier && !args.drape && !args.secondaryClassifiers && !args.context.viewFlags.thematicDisplay) {
+      const complete = tiles.length - numStaticTiles === this._tileState.rootTile.children?.length;
+      dynamicLineSupport.get(args.context.renderSystem)?.group(args.graphics.entries, start, complete);
+    }
     args.drawGraphics();
   }
 

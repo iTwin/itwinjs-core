@@ -1,0 +1,20 @@
+/*---------------------------------------------------------------------------------------------
+* Copyright (c) Bentley Systems, Incorporated. All rights reserved.
+* See LICENSE.md in the project root for license terms and full copyright notice.
+*--------------------------------------------------------------------------------------------*/
+import type { ImdlModel } from "../../common/imdl/ImdlModel";
+import type { RenderGraphic } from "../../render/RenderGraphic";
+import type { RenderSystem } from "../../render/RenderSystem";
+
+/** Bound the number of lines affected when an edit or a partial view splits a group.
+ * @internal
+ */
+export const dynamicLineGroupSize = 32;
+
+/** Optional support for sharing dynamic line graphics without depending on WebGL in the tile reader.
+ * @internal
+ */
+export const dynamicLineSupport = new WeakMap<RenderSystem, {
+  wrap(graphic: RenderGraphic, document: ImdlModel.Document, system: RenderSystem): RenderGraphic;
+  group(entries: RenderGraphic[], start: number, complete: boolean): void;
+}>();

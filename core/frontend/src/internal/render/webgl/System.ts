@@ -46,6 +46,8 @@ import { DepthBuffer, FrameBufferStack } from "./FrameBuffer";
 import { GL } from "./GL";
 import { GLTimer } from "./GLTimer";
 import { AnimationTransformBranch, Batch, Branch, Graphic, GraphicOwner, GraphicsArray } from "./Graphic";
+import { dynamicLineSupport } from "../DynamicLineSupport";
+import { dynamicLineGraphic, groupDynamicLines } from "./DynamicLines";
 import { InstanceBuffers, isInstancedGraphicParams, PatternBuffers, RenderInstancesImpl } from "./InstancedGeometry";
 import { Layer, LayerContainer } from "./Layer";
 import { LineCode } from "./LineCode";
@@ -434,6 +436,7 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
     LineCode.initializeCapacity(this.maxTextureSize);
 
     this._techniques = Techniques.create(this.context);
+    dynamicLineSupport.set(this, { wrap: dynamicLineGraphic, group: groupDynamicLines });
 
     const noiseDim = 4;
     const noiseArr = new Uint8Array([152, 235, 94, 173, 219, 215, 115, 176, 73, 205, 43, 201, 10, 81, 205, 198]);

@@ -8,7 +8,7 @@ import { BeDuration, compareStrings, DbOpcode, Guid, Id64String, OpenMode, Proce
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { BatchType, ChangedEntities, ElementGeometryChange, IModelError, RenderSchedule } from "@itwin/core-common";
 import {
-  BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, MultiIModelElementAgenda, OnScreenTarget, SceneContext, StandardViewId, TileLoadPriority,
+  BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, MultiIModelElementAgenda, OnScreenTarget, Pixel, SceneContext, StandardViewId, TileLoadPriority,
   ViewCreator3d
 } from "@itwin/core-frontend";
 import { DynamicIModelTile } from "@itwin/core-frontend/lib/cjs/internal/tile/DynamicIModelTile";
@@ -822,6 +822,73 @@ describe("GraphicalEditingScope", () => {
 
     it("refreshes viewport contents when geometry is added to an empty model", async () => {
       await testViewportRefresh();
+    });
+
+    it("shares line draws without losing source tile IDs when another view selects a subset or a member changes", async () => {
+      const db = imodel = await openWritable();
+      const model = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(db.key, await makeModelCode(db, db.models.repositoryModelId, Guid.createValue()));
+      const category = await coreFullStackTestCommandIpc.createAndInsertSpatialCategory(db.key, await db.models.getDictionaryModel(), Guid.createValue(), { color: 0 });
+      const { low, high } = db.projectExtents;
+      const seed = await insertLineElement(db, model, category, makeLineSegment(low, high));
+      await saveBriefcaseChanges(db);
+      const view = await new ViewCreator3d(db).createDefaultView({ cameraOn: false, skyboxOn: false, standardViewId: StandardViewId.Top, useSeedView: false }, [model]);
+      view.categorySelector.categories.add(category);
+      await testOnScreenViewport(view, db, 256, 256, async (vp) => {
+        await vp.waitForAllTilesToRender();
+        const scope = await db.enterEditingScope();
+        scope.dynamicGraphicsAbsolutePositionThreshold = Number.POSITIVE_INFINITY;
+        const ids: string[] = [];
+        const save = async () => {
+          const changed = new Promise<void>((resolve) => scope.onGeometryChanges.addOnce(() => resolve()));
+          await saveBriefcaseChanges(db);
+          await changed;
+          await vp.waitForAllTilesToRender();
+        };
+        const checkPicks = () => {
+          const hits = new Map<string, string | undefined>();
+          vp.readPixels(vp.viewRect, Pixel.Selector.All, (pixels) => {
+            const rect = vp.target.viewRect;
+            for (let y = 0; y < rect.height; ++y)
+              for (let x = 0; x < rect.width; ++x) {
+                const pixel = pixels?.getPixel(x, y);
+                if (pixel?.elementId && pixel.elementId !== seed)
+                  hits.set(pixel.elementId, pixel.tileId);
+              }
+          });
+          expect(new Set(hits.keys())).toEqual(new Set(ids));
+          for (const [id, tile] of hits)
+            expect(tile?.startsWith(`${id}_`)).toBe(true);
+        };
+        try {
+          for (let i = 0; i < 64; ++i) {
+            const y = low.y + (0.1 + i / 80) * (high.y - low.y);
+            ids.push(await insertLineElement(db, model, category, makeLineSegment(new Point3d(low.x + 5, y, 0), new Point3d(high.x - 5, y, 0))));
+          }
+          await save();
+          using draws = vi.spyOn(WebGL2RenderingContext.prototype, "drawArrays");
+          vp.requestRedraw();
+          vp.renderFrame();
+          expect(draws.mock.calls.length).toBeGreaterThan(0);
+          expect(draws.mock.calls.length).toBeLessThan(10);
+          checkPicks();
+          await testOnScreenViewport(view.clone(), db, 256, 256, async (other) => {
+            other.zoom(low.interpolate(0.5, high), 0.2, { noSaveInUndo: true, animateFrustumChange: false });
+            await other.waitForAllTilesToRender();
+            const subset = readUniqueElements(other).filter((id) => ids.includes(id));
+            expect(subset.length).toBeGreaterThan(0);
+            expect(subset.length).toBeLessThan(ids.length);
+            checkPicks();
+          });
+          await transformElements(db, [ids[0]], Transform.createTranslationXYZ(1, 0, 0));
+          await save();
+          checkPicks();
+          await deleteElements(db, ids.splice(32, 1));
+          await save();
+          checkPicks();
+        } finally {
+          await scope.exit();
+        }
+      });
     });
 
     it("threads dynamicGraphicsAbsolutePositionThreshold through to dynamic graphics requests", async () => {

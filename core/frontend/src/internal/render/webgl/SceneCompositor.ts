@@ -587,7 +587,7 @@ class PixelBuffer implements Pixel.Buffer {
 
     return {
       featureTable: batch.featureTable,
-      tileId: batch.tileId,
+      tileId: batch.featureTileIds?.[featureId - batch.batchId] ?? batch.tileId,
       viewAttachmentId: batch.viewAttachmentId,
       inSectionDrawingAttachment: batch.inSectionDrawingAttachment,
     };
