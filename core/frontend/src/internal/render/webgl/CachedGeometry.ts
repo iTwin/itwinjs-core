@@ -20,7 +20,7 @@ import { DrawParams, ShaderProgramParams } from "./DrawCommand";
 import { LineCode } from "./LineCode";
 import { fromSumOf, FrustumUniformType } from "./FrustumUniforms";
 import { GL } from "./GL";
-import { BufferHandle, BufferParameters, BuffersContainer, QBufferHandle2d, QBufferHandle3d } from "./AttributeBuffers";
+import { BufferHandle, BufferParameters, BuffersContainer, QBufferHandle2d, QBufferHandle3d, qorigin3dToArray, qscale3dToArray } from "./AttributeBuffers";
 import { InstancedGeometry } from "./InstancedGeometry";
 import { MaterialInfo } from "./Material";
 import { MeshGeometry } from "./MeshGeometry";
@@ -33,7 +33,7 @@ import { System } from "./System";
 import { Target } from "./Target";
 import { computeCompositeTechniqueId, TechniqueId } from "./TechniqueId";
 import { RealityMeshGeometry } from "./RealityMesh";
-import { TextureHandle } from "./Texture";
+import { Texture2DHandle, TextureHandle } from "./Texture";
 import { VertexLUT } from "./VertexLUT";
 import { PlanarGridGeometry } from "./PlanarGrid";
 
@@ -191,6 +191,39 @@ export abstract class LUTGeometry extends CachedGeometry {
   private readonly _viewIndependentOrigin?: Point3d;
 
   public abstract get lutBuffers(): BuffersContainer;
+  private _omitted?: { first: number, end: number };
+
+  /** Exclude a complete run of triangles while a dynamic member is being replaced. */
+  public omitIndices(first: number, count: number): void {
+    this._omitted = { first, end: first + count };
+  }
+
+  public replaceVertices(firstTexel: number, data: Uint8Array, params: QParams3d): boolean {
+    const texture = this.lut.texture;
+    if (this.usesQuantizedPositions || !(texture instanceof Texture2DHandle) || texture.height !== 1 || firstTexel + data.length / 4 > texture.width
+      || !texture.replaceTextureData(data, firstTexel, data.length / 4))
+      return false;
+
+    this.qOrigin.set(qorigin3dToArray(params.origin));
+    this.qScale.set(qscale3dToArray(params.scale));
+    this._range = undefined;
+    this._omitted = undefined;
+    return true;
+  }
+
+  protected drawTriangles(count: number, numInstances: number): void {
+    const system = System.instance;
+    if (!this._omitted) {
+      system.drawArrays(GL.PrimitiveType.Triangles, 0, count, numInstances);
+      return;
+    }
+
+    const { first, end } = this._omitted;
+    if (first > 0)
+      system.drawArrays(GL.PrimitiveType.Triangles, 0, first, numInstances);
+    if (end < count)
+      system.drawArrays(GL.PrimitiveType.Triangles, end, count - end, numInstances);
+  }
 
   // The texture containing the vertex data.
   public abstract get lut(): VertexLUT;

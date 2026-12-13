@@ -15,10 +15,8 @@ import { LUTGeometry, PolylineBuffers } from "./CachedGeometry";
 import { ColorInfo } from "./ColorInfo";
 import { ShaderProgramParams } from "./DrawCommand";
 import { LineCode } from "./LineCode";
-import { GL } from "./GL";
 import { BuffersContainer } from "./AttributeBuffers";
 import { Pass, RenderOrder } from "./RenderFlags";
-import { System } from "./System";
 import { Target } from "./Target";
 import { TechniqueId } from "./TechniqueId";
 import { VertexLUT } from "./VertexLUT";
@@ -131,11 +129,10 @@ export class PolylineGeometry extends LUTGeometry implements RenderGeometry {
   }
 
   protected _draw(numInstances: number, instanceBuffersContainer?: BuffersContainer): void {
-    const gl = System.instance;
     const bufs = instanceBuffersContainer !== undefined ? instanceBuffersContainer : this._buffers.buffers;
 
     bufs.bind();
-    gl.drawArrays(GL.PrimitiveType.Triangles, 0, this.numIndices, numInstances);
+    this.drawTriangles(this.numIndices, numInstances);
     bufs.unbind();
   }
 

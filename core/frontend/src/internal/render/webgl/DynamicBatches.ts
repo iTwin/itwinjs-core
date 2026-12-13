@@ -17,7 +17,11 @@ import { RenderGraphic } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderSystem } from "../../../render/RenderSystem";
 import { dynamicBatchSize as groupSize } from "../DynamicBatchSupport";
+import { LUTGeometry } from "./CachedGeometry";
 import { Batch, Branch, Graphic, GraphicsArray } from "./Graphic";
+import { MeshGraphic } from "./Mesh";
+import { PolylineGeometry } from "./Polyline";
+import { Primitive } from "./Primitive";
 import { RenderCommands } from "./RenderCommands";
 import { RenderPass } from "./RenderFlags";
 
@@ -129,7 +133,7 @@ class Member extends Graphic {
   public override unionRange(range: Range3d) { range.extendRange(this.range); }
   public collectStatistics(stats: RenderMemory.Statistics) {
     this._batch?.collectStatistics(stats);
-    if (this.group?.members[0] === this)
+    if (this.group?.owner === this)
       this.group.collectStatistics(stats);
   }
 
@@ -154,7 +158,8 @@ class Member extends Graphic {
 
   public dispose() {
     this.isDisposed = true;
-    this.group?.[Symbol.dispose]();
+    if (this.group?.pending !== this)
+      this.group?.[Symbol.dispose]();
     this._batch = dispose(this._batch);
   }
 
@@ -170,11 +175,130 @@ class Member extends Graphic {
   public override addHiliteCommands(commands: RenderCommands, pass: RenderPass) { this._individual?.addHiliteCommands(commands, pass); }
 }
 
+function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+function sameTopology(a: Params, b: Params): boolean {
+  if (a.vertices.numVertices !== b.vertices.numVertices)
+    return false;
+
+  if ("surface" in a)
+    return "surface" in b && equalBytes(a.surface.indices.data, b.surface.indices.data);
+
+  return "polyline" in b && equalBytes(a.polyline.indices.data, b.polyline.indices.data)
+    && equalBytes(a.polyline.prevIndices.data, b.polyline.prevIndices.data) && equalBytes(a.polyline.nextIndicesAndParams, b.polyline.nextIndicesAndParams);
+}
+
+/** Retain a slot only for absolute positions, never for a change of coordinate frame.
+ * @internal
+ */
+export function beginDynamicUpdate(graphic: RenderGraphic): void {
+  if (graphic instanceof Member)
+    graphic.group?.suspend(graphic);
+}
+
 class Group extends GraphicsArray {
+  private _patch?: { geometry: LUTGeometry, firstTexel: number, index: number };
+
   public constructor(public readonly members: Member[], private _batch: Batch | undefined) {
     super(members);
     for (const member of members)
       member.join(this);
+  }
+
+  public get pending() { return this._patch ? this.members[this._patch.index] : undefined; }
+  public get owner() { return this.members[this._patch?.index === 0 ? 1 : 0]; }
+
+  public suspend(member: Member): void {
+    const batch = this._batch;
+    if (this._patch || !batch)
+      return;
+
+    const graphic = batch.graphic;
+    const primitive = graphic instanceof MeshGraphic && graphic.primitives.length === 1 ? graphic.primitives[0] : graphic;
+    const geometry = primitive instanceof Primitive ? primitive.cachedGeometry.asLUT : undefined;
+    if (!geometry)
+      return;
+
+    // A second simultaneous change dissolves the group through the normal disposal path.
+    let firstTexel = 0;
+    let firstIndex = 0;
+    for (const [index, current] of this.members.entries()) {
+      const params = current.params;
+      const count = ("surface" in params ? params.surface : params.polyline).indices.length;
+      if (current === member) {
+        this._patch = { geometry, firstTexel, index };
+        geometry.omitIndices(firstIndex, count);
+        batch.pendingFeatureIndex = index;
+        return;
+      }
+      firstTexel += params.vertices.width;
+      firstIndex += count;
+    }
+  }
+
+  private replace(member: Member): boolean {
+    const batch = this._batch;
+    const patch = this._patch;
+    if (!batch || !patch || !member.canJoin)
+      return false;
+
+    const old = this.members[patch.index];
+    if (member.tileId !== old.tileId || !old.compatibleWith(member) || !sameTopology(old.params, member.params))
+      return false;
+
+    const previous = old.features.getFeature(0, ModelFeature.create());
+    const replacement = member.features.getFeature(0, ModelFeature.create());
+    if (previous.subCategoryId !== replacement.subCategoryId || previous.geometryClass !== replacement.geometryClass)
+      return false;
+
+    const range = Range3d.createNull();
+    for (const current of this.members)
+      range.extendRange(current === old ? member.range : current.range);
+
+    const data = member.params.vertices.data.slice();
+    for (let offset = 3; offset < data.length; offset += vertexStride)
+      data[offset] = patch.index;
+
+    const params = QParams3d.fromRange(range);
+    if (!patch.geometry.replaceVertices(patch.firstTexel, data, params))
+      return false;
+
+    if (batch.graphic instanceof MeshGraphic)
+      batch.graphic.updateRange(range);
+    else if (patch.geometry instanceof PolylineGeometry)
+      patch.geometry.vertexParams = params;
+
+    range.clone(batch.range);
+    batch.pendingFeatureIndex = undefined;
+    this._patch = undefined;
+    old.group = undefined;
+    this.members[patch.index] = member;
+    member.join(this);
+    return true;
+  }
+
+  /** The selected run must still be contiguous and in its original order, except for the pending slot. */
+  public match(entries: RenderGraphic[], start: number, complete: boolean): number {
+    const first = entries[start];
+    let count = 0;
+    let replacement: Member | undefined;
+    for (const member of this.members) {
+      const entry = entries[start + count];
+      if (member === this.pending) {
+        if (entry instanceof Member && entry.tileId === member.tileId)
+          replacement = entry;
+        else if (!complete)
+          continue;
+        else
+          return 0;
+      } else if (memberOf(entry) !== member || !samePlacement(first, entry)) {
+        return 0;
+      }
+      ++count;
+    }
+    return replacement && !this.replace(replacement) ? 0 : count;
   }
 
   public override get isDisposed() { return !this._batch; }
@@ -188,6 +312,7 @@ class Group extends GraphicsArray {
   public override dispose() {
     // The tiles, not this scene entry, own the individual graphics.
     this._batch = dispose(this._batch);
+    this._patch = undefined;
     for (const member of this.members)
       member.group = undefined;
   }
@@ -300,7 +425,14 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
     const first = memberOf(entry);
     if (first) {
       let group = first.group;
-      if (group && !group.members.every((member, offset) => memberOf(entries[i + offset]) === member && samePlacement(entry, entries[i + offset]))) {
+      if (!group && first.canJoin) {
+        // If the first member was replaced, the next member still owns the old group.
+        const neighbour = memberOf(entries[i + 1])?.group;
+        if (neighbour?.pending?.tileId === first.tileId)
+          group = neighbour;
+      }
+      let count = group?.match(entries, i, complete);
+      if (group && !count) {
         group[Symbol.dispose]();
         group = undefined;
       }
@@ -314,11 +446,13 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
             break;
           members.push(member);
         }
-        if (members.length === groupSize)
+        if (members.length === groupSize) {
           group = merge(members);
+          count = groupSize;
+        }
       }
 
-      if (group) {
+      if (group && count) {
         if (entry instanceof Branch) {
           const branch = new GraphicBranch();
           branch.add(group);
@@ -326,7 +460,7 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
         } else {
           entries[dst++] = group;
         }
-        i += group.members.length;
+        i += count;
         continue;
       }
     }

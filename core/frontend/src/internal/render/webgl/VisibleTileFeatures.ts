@@ -84,6 +84,9 @@ function* commandIterator(features: VisibleTileFeatures, pass: RenderPass) {
     const scratchFeature = PackedFeature.createWithIndex();
     const table = command.batch.featureTable;
     for (const feature of table.iterable(scratchFeature)) {
+      if (feature.index === command.batch.pendingFeatureIndex)
+        continue;
+
       if (!ovrs.anyOverridden || isFeatureVisible(feature, features.target, features.includeNonLocatable)) {
         yield {
           elementId: Id64.fromUint32PairObject(feature.elementId),

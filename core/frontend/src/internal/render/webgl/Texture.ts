@@ -489,8 +489,8 @@ export class Texture2DHandle extends TextureHandle {
     return this.replaceTextureData(this._dataBytes);
   }
 
-  /** Replace the 2D texture contents. */
-  public replaceTextureData(data: Texture2DData): boolean {
+  /** Replace the entire texture or a contiguous span of columns. */
+  public replaceTextureData(data: Texture2DData, x = 0, width = this.width): boolean {
     assert((GL.Texture.DataType.Float === this._dataType) === (data instanceof Float32Array));
 
     const tex = expectDefined(this.getHandle());
@@ -502,7 +502,7 @@ export class Texture2DHandle extends TextureHandle {
 
     // Go through System to ensure we don't interfere with currently-bound textures!
     System.instance.activateTexture2d(TextureUnit.Zero, tex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.width, this.height, this._format, this._dataType, data);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, 0, width, this.height, this._format, this._dataType, data);
     System.instance.bindTexture2d(TextureUnit.Zero, undefined);
 
     return true;

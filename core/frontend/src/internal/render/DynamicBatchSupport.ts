@@ -17,4 +17,5 @@ export const dynamicBatchSize = 32;
 export const dynamicBatchSupport = new WeakMap<RenderSystem, {
   wrap(graphic: RenderGraphic, document: ImdlModel.Document, system: RenderSystem): RenderGraphic;
   group(entries: RenderGraphic[], start: number, complete: boolean): void;
+  beginUpdate(graphic: RenderGraphic): void;
 }>();

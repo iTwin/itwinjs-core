@@ -903,6 +903,40 @@ describe("GraphicalEditingScope", () => {
           expect(draws.mock.calls.length).toBeGreaterThan(0);
           expect(draws.mock.calls.length).toBeLessThan(10);
           checkPicks();
+          if (kind !== "relative") {
+            const admin = IModelApp.tileAdmin;
+            const request = admin.requestElementGraphics.bind(admin);
+            let release!: () => void;
+            const gate = new Promise<void>((resolve) => { release = resolve; });
+            using requests = vi.spyOn(admin, "requestElementGraphics");
+            requests.mockImplementationOnce(async (connection, props) => {
+              const result = await request(connection, props);
+              await gate;
+              return result;
+            });
+            using uploads = vi.spyOn(WebGL2RenderingContext.prototype, "texSubImage2D");
+            const moved = ids[15];
+            await transformElements(db, [moved], Transform.createTranslationXYZ(0.25, 0, 0));
+            try {
+              await saveBriefcaseChanges(db);
+              await vi.waitFor(() => expect(requests).toHaveBeenCalledOnce());
+              const expected = new Set([seed, ...ids]);
+              expected.delete(moved);
+              expect(new Set(readUniqueElements(vp))).toEqual(expected);
+              vp.queryVisibleFeatures({ source: "tiles" }, (features) => {
+                expect(new Set(Array.from(features, (feature) => feature.elementId))).toEqual(expected);
+              });
+            } finally {
+              release();
+            }
+            await vp.waitForAllTilesToRender();
+            expect(uploads.mock.calls.some((call) => call[2] > 0)).toBe(true);
+            draws.mockClear();
+            vp.requestRedraw();
+            vp.renderFrame();
+            expect(draws.mock.calls.length).toBeLessThan(10);
+            checkPicks();
+          }
           checkPicks(ids.slice(0, 33));
           checkPicks();
           await testOnScreenViewport(view.clone(), db, 256, 256, async (other) => {

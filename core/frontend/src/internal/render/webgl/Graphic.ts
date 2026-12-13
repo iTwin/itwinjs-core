@@ -243,6 +243,8 @@ export class Batch extends Graphic {
 
   /** Source tile per feature for a batch shared by dynamic graphics. */
   public featureTileIds?: readonly string[];
+  /** A member temporarily omitted from both draw and feature enumeration during replacement. */
+  public pendingFeatureIndex?: number;
 
   // Chiefly for debugging.
   public get tileId(): string | undefined {

@@ -14,7 +14,7 @@ import {
   BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
-import { dynamicBatchSize } from "../render/DynamicBatchSupport";
+import { dynamicBatchSize, dynamicBatchSupport } from "../render/DynamicBatchSupport";
 import { IModelApp } from "../../IModelApp";
 import {
   IModelTileTree, readImdlContent, RootIModelTile, Tile, TileContent, TileDrawArgs, TileParams, TileRequest, TileRequestChannel, TileTree,
@@ -400,10 +400,14 @@ class ElementTile extends Tile {
     const radius = 0.5 * this.range.low.distance(this.range.high);
     this.boundingSphere.init(center, radius);
 
-    // Discard out-dated graphics.
+    // Only a replacement, not pruning or deletion, can reuse a slot in a shared batch.
     assert(undefined !== this.children);
-    for (const child of this.children)
+    for (const child of this.children) {
+      const graphic = child.produceGraphics();
+      if (graphic)
+        dynamicBatchSupport.get(IModelApp.renderSystem)?.beginUpdate(graphic);
       child[Symbol.dispose]();
+    }
 
     this.children.length = 0;
   }

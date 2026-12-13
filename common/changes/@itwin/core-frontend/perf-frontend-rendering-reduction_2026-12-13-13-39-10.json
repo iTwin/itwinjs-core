@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Patch compatible dynamic geometry in place without recreating the other members of a shared draw.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

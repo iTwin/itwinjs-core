@@ -159,7 +159,7 @@ export class SurfaceGeometry extends MeshGeometry {
 
     const bufs = instanceBuffersContainer !== undefined ? instanceBuffersContainer : this._buffers;
     bufs.bind();
-    system.drawArrays(GL.PrimitiveType.Triangles, 0, this._numIndices, numInstances);
+    this.drawTriangles(this._numIndices, numInstances);
     bufs.unbind();
 
     if (offset)

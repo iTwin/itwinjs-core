@@ -115,6 +115,7 @@ export class MeshGraphic extends Graphic {
 
   public get primitives(): readonly Primitive[] { return this._primitives; }
   public get meshRange(): Readonly<Range3d> { return this._meshRange; }
+  public updateRange(range: Range3d): void { range.clone(this._meshRange); }
 
   public static create(geometry: MeshRenderGeometry, instances?: InstanceBuffers | PatternBuffers): MeshGraphic | undefined {
     return new MeshGraphic(geometry, instances);
