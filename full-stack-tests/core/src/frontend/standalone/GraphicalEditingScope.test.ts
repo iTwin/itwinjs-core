@@ -825,7 +825,7 @@ describe("GraphicalEditingScope", () => {
       await testViewportRefresh();
     });
 
-    async function testSharedDraws(kind: "lines" | "boxes") {
+    async function testSharedDraws(kind: "lines" | "boxes" | "relative") {
       if (kind === "boxes")
         meshFilePath = await copyBackendTestAsset("test_ec_4003.bim");
       const db = imodel = await openWritable(kind === "boxes" ? meshFilePath : newFilePath);
@@ -839,7 +839,7 @@ describe("GraphicalEditingScope", () => {
       await testOnScreenViewport(view, db, 256, 256, async (vp) => {
         await vp.waitForAllTilesToRender();
         const scope = await db.enterEditingScope();
-        scope.dynamicGraphicsAbsolutePositionThreshold = Number.POSITIVE_INFINITY;
+        scope.dynamicGraphicsAbsolutePositionThreshold = kind === "relative" ? 0 : Number.POSITIVE_INFINITY;
         const ids: string[] = [];
         const save = async () => {
           const changed = new Promise<void>((resolve) => scope.onGeometryChanges.addOnce(() => resolve()));
@@ -868,7 +868,13 @@ describe("GraphicalEditingScope", () => {
         try {
           for (let i = 0; i < 64; ++i) {
             const y = low.y + (0.1 + i / 80) * (high.y - low.y);
-            if (kind === "boxes") {
+            if (kind === "relative") {
+              // Distinct slopes, identical centers. Moving one line below must split only its group.
+              const center = db.projectExtents.center;
+              const dx = 0.38 * (high.x - low.x);
+              const dy = (2 * i - 63) * 1.1;
+              ids.push(await insertLineElement(db, model, category, makeLineSegment(center.plusXYZ(-dx, -dy, 0), center.plusXYZ(dx, dy, 0))));
+            } else if (kind === "boxes") {
               const builder = new GeometryStreamBuilder();
               const pitch = Math.min(high.x - low.x, high.y - low.y) / 10;
               const origin = db.projectExtents.center.plusXYZ((i % 8 - 3.5) * pitch, (Math.floor(i / 8) - 3.5) * pitch, 0);
@@ -900,7 +906,8 @@ describe("GraphicalEditingScope", () => {
           checkPicks(ids.slice(0, 33));
           checkPicks();
           await testOnScreenViewport(view.clone(), db, 256, 256, async (other) => {
-            other.zoom(low.interpolate(0.5, high), 0.2, { noSaveInUndo: true, animateFrustumChange: false });
+            const focus = kind === "relative" ? low.interpolate(0.73, high) : low.interpolate(0.5, high);
+            other.zoom(focus, 0.2, { noSaveInUndo: true, animateFrustumChange: false });
             await other.waitForAllTilesToRender();
             const subset = readUniqueElements(other).filter((id) => ids.includes(id));
             expect(subset.length).toBeGreaterThan(0);
@@ -921,6 +928,7 @@ describe("GraphicalEditingScope", () => {
 
     it("shares line draws without losing source tile IDs when another view selects a subset or a member changes", async () => testSharedDraws("lines"));
     it("shares mesh draws without losing source tile IDs when another view selects a subset or a member changes", async () => testSharedDraws("boxes"));
+    it("preserves source tile IDs for lines sharing a relative-to-center transform", async () => testSharedDraws("relative"));
 
     it("threads dynamicGraphicsAbsolutePositionThreshold through to dynamic graphics requests", async () => {
       // The setter test above only verifies the property; this verifies the value actually reaches the

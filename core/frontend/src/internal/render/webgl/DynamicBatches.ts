@@ -12,11 +12,12 @@ import { PolylineParams } from "../../../common/internal/render/PolylineParams";
 import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
 import { computeDimensions } from "../../../common/internal/render/VertexTable";
+import { GraphicBranch } from "../../../render/GraphicBranch";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderSystem } from "../../../render/RenderSystem";
 import { dynamicBatchSize as groupSize } from "../DynamicBatchSupport";
-import { Batch, Graphic, GraphicsArray } from "./Graphic";
+import { Batch, Branch, Graphic, GraphicsArray } from "./Graphic";
 import { RenderCommands } from "./RenderCommands";
 import { RenderPass } from "./RenderFlags";
 
@@ -88,7 +89,7 @@ function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams): Pa
 
 /** @internal */
 export function wrapDynamicGraphic(graphic: RenderGraphic, document: ImdlModel.Document, system: RenderSystem): RenderGraphic {
-  if (!(graphic instanceof Batch) || !graphic.tileId || document.rtcCenter || document.nodes.length !== 1 || graphic.range.isNull
+  if (!(graphic instanceof Batch) || !graphic.tileId || document.nodes.length !== 1 || graphic.range.isNull
     || document.featureTable.multiModel || document.featureTable.animationNodeIds || document.featureTable.numFeatures !== 1)
     return graphic;
 
@@ -274,26 +275,42 @@ function merge(members: Member[]): Group | undefined {
   return new Group(members, batch);
 }
 
+// The iMdl reader wraps relative-to-center graphics in an owning translation branch.
+function memberOf(entry: RenderGraphic): Member | undefined {
+  const graphic = entry instanceof Branch && entry.branch.entries.length === 1 ? entry.branch.entries[0] : entry;
+  return graphic instanceof Member ? graphic : undefined;
+}
+
+function samePlacement(first: RenderGraphic, other: RenderGraphic): boolean {
+  if (!(first instanceof Branch))
+    return !(other instanceof Branch);
+
+  // Even a small rebase can change depth after rotation. Never combine distinct transforms.
+  return other instanceof Branch && first.localToWorldTransform.origin.isExactEqual(other.localToWorldTransform.origin)
+    && first.localToWorldTransform.matrix.isExactEqual(other.localToWorldTransform.matrix);
+}
+
 /** Replace consecutive compatible graphics in a non-owning dynamic scene branch, never in the tile selection.
  * @internal
  */
 export function groupDynamicGraphics(entries: RenderGraphic[], start: number, complete: boolean): void {
   let dst = start;
   for (let i = start; i < entries.length;) {
-    const first = entries[i];
-    if (first instanceof Member) {
+    const entry = entries[i];
+    const first = memberOf(entry);
+    if (first) {
       let group = first.group;
-      if (group && !group.members.every((member, offset) => entries[i + offset] === member)) {
+      if (group && !group.members.every((member, offset) => memberOf(entries[i + offset]) === member && samePlacement(entry, entries[i + offset]))) {
         group[Symbol.dispose]();
         group = undefined;
       }
 
       // Don't combine out-of-order arrivals that a subsequent response would immediately split.
-      if (complete && first.canJoin && i + groupSize <= entries.length) {
-        const members: Member[] = [];
-        for (let j = i; j < i + groupSize; ++j) {
-          const member = entries[j];
-          if (!(member instanceof Member) || !member.canJoin || !first.compatibleWith(member))
+      if (complete && first.canJoin && i + groupSize <= entries.length && samePlacement(entry, entries[i + 1])) {
+        const members = [first];
+        for (let j = i + 1; j < i + groupSize; ++j) {
+          const member = memberOf(entries[j]);
+          if (!member?.canJoin || !samePlacement(entry, entries[j]) || !first.compatibleWith(member))
             break;
           members.push(member);
         }
@@ -302,13 +319,19 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
       }
 
       if (group) {
-        entries[dst++] = group;
+        if (entry instanceof Branch) {
+          const branch = new GraphicBranch();
+          branch.add(group);
+          entries[dst++] = first.system.createBranch(branch, entry.localToWorldTransform);
+        } else {
+          entries[dst++] = group;
+        }
         i += group.members.length;
         continue;
       }
     }
 
-    entries[dst++] = first;
+    entries[dst++] = entry;
     ++i;
   }
   entries.length = dst;

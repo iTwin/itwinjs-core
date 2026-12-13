@@ -33,7 +33,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-before-draw-setup), reuse each loaded tree's existing spatial bounds instead of maintaining a second index. This avoids draw setup but still visits the references.
 
-8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) now replaces individual GPU allocations in groups of 32 and maps picked features back to their original tiles. [Variable-length line strings](./RENDERING-LEDGER.md#46-batch-variable-length-dynamic-line-strings) use the same groups with a 64 KiB limit on retained vertex and tessellation bytes per group. Retain the ordinary path for relative-to-center graphics, oversized lines and unsupported styles.
+8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) now replaces individual GPU allocations in groups of 32 and maps picked features back to their original tiles. [Variable-length line strings](./RENDERING-LEDGER.md#46-batch-variable-length-dynamic-line-strings) use the same groups with a 64 KiB limit on retained vertex and tessellation bytes per group. Retain the ordinary path for different relative-to-center transforms, oversized lines and unsupported styles.
 
 ### Already done
 
@@ -107,8 +107,8 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 | Work | Status | Evidence or gate |
 | --- | --- | --- |
 | 1. Compatible opaque meshes | Implemented for plain surfaces | [Mesh storage and pick checks](./RENDERING-LEDGER.md#48-share-storage-for-plain-dynamic-meshes). Split groups with mixed overrides. |
-| 2. Large-coordinate batching | Next | Preserve relative-to-center arithmetic, rotated colors, depth and per-feature tile IDs. |
-| 3. Incremental buffer updates | Pending | Bound uploads and preserve siblings across edits, selection changes and disposal. |
+| 2. Large-coordinate batching | Implemented for identical placements | [Exact shared transforms](./RENDERING-LEDGER.md#49-share-exact-relative-to-center-transforms). Distinct origins stay separate. |
+| 3. Incremental buffer updates | Next | Bound uploads and preserve siblings across edits, selection changes and disposal. |
 | 4. Dense read-view profiling | Pending | Measure GPU work separately from CPU submission and synchronized readback. |
 | 5. Decode-budget-aware scheduling | Pending | Reject stale work, priority inversions and higher peak decode load. |
 
