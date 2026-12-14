@@ -15,6 +15,7 @@ import { BoxDecorator, TestDecorator } from "../../TestDecorators";
 import { expectColors } from "../../ExpectColors";
 import { GraphicType, Pixel, ViewRect } from "../../../core-frontend";
 import { OnScreenTarget } from "../../../internal/render/webgl/Target";
+import { RenderMemory } from "../../../render/RenderMemory";
 
 describe("Pickable graphic", () => {
   let imodel: IModelConnection;
@@ -71,6 +72,33 @@ describe("Pickable graphic", () => {
     expectColors(viewport, [dec.color, viewport.view.displayStyle.backgroundColor]);
     expect(dec.pickable).toBeDefined();
     expectIds([dec.pickable!.id]);
+  });
+
+  it("uses byte attachments for opaque picks and reuses the pair after transparency is enabled", () => {
+    const target = viewport.target as OnScreenTarget;
+    viewport.antialiasSamples = 1;
+    const box = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x123" } });
+    const attachments = () => {
+      const stats = new RenderMemory.Statistics();
+      target.compositor.collectStatistics(stats);
+      return stats.textureAttachments;
+    };
+    expectIds(["0x123"]);
+    const opaque = attachments();
+    expect(opaque.maxBytes).toBeLessThanOrEqual(4 * target.viewRect.width * target.viewRect.height);
+    box.color = ColorDef.red.withTransparency(128);
+    expectIds(["0x123"]);
+    const translucent = attachments();
+    expect(translucent.count).toBe(opaque.count);
+    expect(translucent.totalBytes).toBeGreaterThanOrEqual(opaque.totalBytes);
+    box.color = ColorDef.red;
+    expectIds(["0x123"]);
+    expect(attachments().totalBytes).toBe(translucent.totalBytes);
+    viewport.antialiasSamples = 4;
+    expectIds(["0x123"]);
+    viewport.antialiasSamples = 1;
+    expectIds(["0x123"]);
+    expect(attachments().totalBytes).toBe(translucent.totalBytes);
   });
 
   it("restricts small picks to device pixels and restores the scissor even on a draw failure", () => {

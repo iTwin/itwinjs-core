@@ -127,29 +127,9 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
     return rVal;
   }
 
-  public ensureOit(width: number, height: number): boolean {
-    if (undefined !== this.accumulation && undefined !== this.revealage)
-      return true;
-
-    let pixelDataType: GL.Texture.DataType = GL.Texture.DataType.UnsignedByte;
-    switch (System.instance.maxRenderType) {
-      case RenderType.TextureFloat: {
-        pixelDataType = GL.Texture.DataType.Float;
-        break;
-      }
-      case RenderType.TextureHalfFloat: {
-        pixelDataType = System.instance.context.HALF_FLOAT;
-        break;
-      }
-      /* falls through */
-      case RenderType.TextureUnsignedByte: {
-        break;
-      }
-    }
-
-    // NB: Both of these must be of the same type, because they are borrowed by pingpong and bound to the same frame buffer.
-    this.accumulation = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, pixelDataType);
-    this.revealage = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, pixelDataType);
+  public ensurePickPair(width: number, height: number, type: GL.Texture.DataType): boolean {
+    this.accumulation ??= TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, type);
+    this.revealage ??= TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, type);
     return undefined !== this.accumulation && undefined !== this.revealage;
   }
 
@@ -268,15 +248,6 @@ class FrameBuffers implements WebGLDisposable {
 
     assert(undefined === this.opaqueAll);
     return this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
-  }
-
-  public ensureOit(textures: Textures, depth: DepthBuffer): boolean {
-    assert(undefined !== textures.accumulation && undefined !== textures.revealage);
-    const colors = [textures.accumulation, textures.revealage];
-    this.translucent ??= FrameBuffer.create(colors, depth);
-    // Both the pick copy and the transparency clear use these attachments without depth.
-    this.pingPong ??= FrameBuffer.create(colors);
-    return undefined !== this.translucent && undefined !== this.pingPong;
   }
 
   public ensureHilite(textures: Textures, depth: DepthBuffer): boolean {
@@ -823,19 +794,38 @@ class Compositor extends SceneCompositor {
   public get depthAndOrder(): TextureHandle { return this.getSamplerTexture(this._readPickDataFromPingPong ? 1 : 2); }
   private get _samplerFbo(): FrameBuffer {
     if (this._readPickDataFromPingPong) {
-      this.ensureOit();
+      this.ensurePickPair();
       return expectDefined(this._fbos.pingPong);
     }
     return expectDefined(this._fbos.opaqueAll);
   }
   private getSamplerTexture(index: number) { return this._samplerFbo.getColor(index); }
 
-  protected ensureOit(): boolean {
-    if (undefined !== this._fbos.translucent && undefined !== this._fbos.pingPong)
+  // Opaque picks only copy two RGBA8 buffers. Upgrade the same slots when transparency needs higher precision.
+  private ensurePickPair(type = GL.Texture.DataType.UnsignedByte): boolean {
+    if (this._fbos.pingPong)
       return true;
-    if (!this._textures.ensureOit(this._width, this._height))
+    if (!this._textures.ensurePickPair(this._width, this._height, type))
       return false;
-    if (!this._fbos.ensureOit(this._textures, expectDefined(this._depth)))
+    this._fbos.pingPong = FrameBuffer.create([expectDefined(this._textures.accumulation), expectDefined(this._textures.revealage)]);
+    return undefined !== this._fbos.pingPong;
+  }
+
+  protected ensureOit(): boolean {
+    if (this._fbos.translucent)
+      return true;
+    const renderType = System.instance.maxRenderType;
+    const type = renderType === RenderType.TextureFloat ? GL.Texture.DataType.Float :
+      renderType === RenderType.TextureHalfFloat ? System.instance.context.HALF_FLOAT : GL.Texture.DataType.UnsignedByte;
+    if (this._textures.accumulation?.dataType !== type || this._textures.revealage?.dataType !== type) {
+      this._fbos.pingPong = dispose(this._fbos.pingPong);
+      this._textures.accumulation = dispose(this._textures.accumulation);
+      this._textures.revealage = dispose(this._textures.revealage);
+    }
+    if (!this.ensurePickPair(type))
+      return false;
+    this._fbos.translucent = FrameBuffer.create([expectDefined(this._textures.accumulation), expectDefined(this._textures.revealage)], expectDefined(this._depth));
+    if (!this._fbos.translucent)
       return false;
     this._geom.composite?.setOitTextures(
       expectDefined(this._textures.accumulation?.getHandle()),
@@ -1108,19 +1098,13 @@ class Compositor extends SceneCompositor {
     this._readPickDataFromPingPong = false;
   }
 
-  protected clearTranslucent() {
-    if (!this.ensureOit())
-      return;
+  protected renderTranslucent(commands: RenderCommands) {
     System.instance.applyRenderState(this._noDepthMaskRenderState);
     System.instance.frameBufferStack.execute(expectDefined(this._fbos.pingPong), true, false, () => {
       const params = getDrawParams(this.target, expectDefined(this._geom.clearTranslucent));
       this.target.techniques.draw(params);
     });
-  }
 
-  protected renderTranslucent(commands: RenderCommands) {
-    if (!this.ensureOit())
-      return;
     System.instance.frameBufferStack.execute(expectDefined(this._fbos.translucent), true, false, () => {
       this.drawPass(commands, RenderPass.Translucent);
     });
@@ -1136,7 +1120,7 @@ class Compositor extends SceneCompositor {
       this._fbos.opaqueAll?.blitMsBuffersToTextures(false, 1);
       this._fbos.opaqueAll?.blitMsBuffersToTextures(false, 2);
     } else {
-      if (!this.ensureOit())
+      if (!this.ensurePickPair())
         return;
       System.instance.applyRenderState(this._noDepthMaskRenderState);
       System.instance.frameBufferStack.execute(expectDefined(this._fbos.pingPong), true, this.useMsBuffers, () => {
@@ -1355,6 +1339,8 @@ class Compositor extends SceneCompositor {
       return;
 
     const compositeFlags = commands.compositeFlags;
+    if ((compositeFlags & CompositeFlags.Translucent) && !this.ensureOit())
+      return;
     const needComposite = CompositeFlags.None !== compositeFlags;
 
     // Clear output targets
@@ -1424,7 +1410,6 @@ class Compositor extends SceneCompositor {
     // The composite shader only samples the attachments selected by these flags.
     if (compositeFlags & CompositeFlags.Translucent) {
       this.target.beginPerfMetricRecord("Render Translucent");
-      this.clearTranslucent();
       this.renderTranslucent(commands);
       this.target.endPerfMetricRecord();
     }

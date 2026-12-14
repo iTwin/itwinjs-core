@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Use byte-sized pick buffers for opaque scenes until transparency needs higher precision.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}
