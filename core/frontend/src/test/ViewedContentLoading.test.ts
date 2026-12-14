@@ -237,6 +237,35 @@ describe("Viewed content loading", () => {
     }
   });
 
+  it("retires a removed reference's model request even if Models.load registers requests asynchronously", async () => {
+    using vp = openBlankViewport();
+    const refs = vp.iModelRefs;
+    if (!refs.isSpatial)
+      throw new Error("Expected spatial references");
+    const db = createBlankConnection();
+    const gate = deferred();
+    const id = "0x30";
+    const row = (name: string) => ({ id, classFullName: "BisCore:Model", modeledElement: { id }, name });
+    try {
+      const load = db.models.load.bind(db.models);
+      vi.spyOn(db.models, "load").mockImplementation(async (ids) => { await Promise.resolve(); return load(ids); });
+      const query = vi.spyOn(db.models, "getProps").mockImplementationOnce(async () => { await gate.promise; return [row("old")]; })
+        .mockResolvedValueOnce([row("replacement")]);
+      const old = refs.link({ iModel: db });
+      const oldLoad = old.addAndLoadViewedModels([id]);
+      await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
+      refs.unlink(old);
+      await refs.link({ iModel: db }).addAndLoadViewedModels([id]);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(db.models.getLoaded(id)?.name).toBe("replacement");
+      gate.resolve();
+      await oldLoad;
+    } finally {
+      gate.resolve();
+      db.closeSync();
+    }
+  });
+
   it("still constructs the next model of the same class when one model's constructor fails", async () => {
     using vp = openBlankViewport();
     const models = vp.iModel.models;
