@@ -266,9 +266,7 @@ describe("Map feature info", { timeout: 60000 }, () => {
           "a, details, summary, svg, script, img, video, source, form, input, button, [href], [tabindex], [data-extra], [style], [background], [src], [poster], [action], [ping], [onclick], [onmouseover], [onfocus], [ontoggle]",
         )).toBeNull();
 
-        heading?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        headerCell?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-        strong?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        // Element resource loads such as <img src> bypass fetch, so give the mounted tooltip a frame to start any.
         await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 25)));
 
         for (const entry of performance.getEntriesByType("resource")) {

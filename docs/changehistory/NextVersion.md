@@ -5,6 +5,8 @@ publish: false
 
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
+  - [Frontend](#frontend)
+    - [Tooltip HTML formatting](#tooltip-html-formatting)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -13,6 +15,16 @@ publish: false
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
+
+## Frontend
+
+### Tooltip HTML formatting
+
+Map-layer tooltips and element tooltips built by `IModelApp.formatElementToolTip` now keep only static formatting markup: headings, paragraphs, lists, tables and inline emphasis. Links, images and other media, disclosure widgets, form controls, inline styles, and attributes such as `class`, `title`, `tabindex` and `border` are removed; the text inside a removed element is kept.
+
+WMS `GetFeatureInfo` responses are displayed as formatted HTML only when the response `Content-Type` is `text/html` or `application/xhtml+xml`. Responses with any other or no `Content-Type`, such as `text/plain` or GML, are displayed as literal text.
+
+[IModelApp.makeLogoCard]($frontend) is unchanged. See [Server-supplied text](../learning/frontend/MapLayersAndBasemaps.md#server-supplied-text) for details.
 
 ## Backend
 
