@@ -56,11 +56,6 @@ export interface ArcGisOAuthConfig {
   clientIds: ArcGisOAuthClientIds;
 }
 
-interface EndPointsCacheEntry {
-  authorizeEndpoint?: ArcGisOAuth2Endpoint;
-  tokenEndpoint?: ArcGisOAuth2Endpoint;
-}
-
 type MapLayerUrl = string;
 
 /** @beta */
@@ -191,7 +186,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       return undefined;
     }
 
-    if ((targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") || this.isArcGisOnlineHost(targetUrl) || this.isArcGisHostValid(targetUrl)) {
+    if ((targetUrl.protocol !== "https:" && targetUrl.protocol !== "http:") || this.isArcGisOnlineHost(targetUrl)) {
       return undefined;
     }
 
@@ -311,18 +306,19 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   // i.e. 	  https://hostname/server/rest/services/NewYork/NewYork3857/MapServer
   //      =>  https://hostname/portal/sharing/oauth2/authorize
 
-  private _endPointsCache = new Map<MapLayerUrl, EndPointsCacheEntry>();
+  // A key mapped to undefined records a lookup that found no endpoint, so it is not repeated.
+  private _endPointsCache = new Map<string, ArcGisOAuth2Endpoint | undefined>();
+
+  private static getEndpointCacheKey(url: MapLayerUrl, endpointType: ArcGisOAuth2EndpointType): string {
+    return `${endpointType}\0${url}`;
+  }
 
   /**
  * Get OAuth2 endpoint that must be cause to get the Oauth2 token
  * @internal
  */
   private cacheEndpoint(url: MapLayerUrl, endpointType: ArcGisOAuth2EndpointType, endPoint: ArcGisOAuth2Endpoint) {
-    const existing = this._endPointsCache.get(url) ?? {};
-    const entry = endpointType === ArcGisOAuth2EndpointType.Authorize
-      ? { ...existing, authorizeEndpoint: endPoint }
-      : { ...existing, tokenEndpoint: endPoint };
-    this._endPointsCache.set(url, entry);
+    this._endPointsCache.set(ArcGisAccessClient.getEndpointCacheKey(url, endpointType), endPoint);
   }
 
   /**
@@ -357,7 +353,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       return false;
     }
 
-    if (this.isArcGisOnlineHost(oauthEndpointUrl) || this.isArcGisHostValid(oauthEndpointUrl)) {
+    if (oauthEndpointUrl.username !== "" || oauthEndpointUrl.password !== "" || this.isArcGisOnlineHost(oauthEndpointUrl)) {
       return false;
     }
 
@@ -414,9 +410,9 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
  */
   private async getOAuth2Endpoint(mapLayerUrl: string, endpointType: ArcGisOAuth2EndpointType): Promise<ArcGisOAuth2Endpoint | undefined> {
     // Return from cache if available
-    const cachedEndpoint = this._endPointsCache.get(mapLayerUrl);
-    if (cachedEndpoint !== undefined) {
-      return (endpointType === ArcGisOAuth2EndpointType.Authorize ? cachedEndpoint.authorizeEndpoint : cachedEndpoint.tokenEndpoint);
+    const cacheKey = ArcGisAccessClient.getEndpointCacheKey(mapLayerUrl, endpointType);
+    if (this._endPointsCache.has(cacheKey)) {
+      return this._endPointsCache.get(cacheKey);
     }
 
     const endpointStr = (endpointType === ArcGisOAuth2EndpointType.Authorize ? "authorize" : "token");
@@ -474,7 +470,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     }
 
     // If we reach here, we were not successful creating an endpoint
-    this._endPointsCache.set(mapLayerUrl, {});  // Cache an empty entry, and avoid making repeated failing requests.
+    this._endPointsCache.set(cacheKey, undefined);  // Cache the failed lookup, and avoid making repeated failing requests.
 
     return undefined;   // we could not find any valid oauth2 endpoint
   }
