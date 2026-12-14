@@ -260,6 +260,38 @@ describe("ArcGisUtilities tests", () => {
       }
     });
 
+    it("requests a new legacy token on every call when SubtleCrypto is unavailable", async () => {
+      const { mapLayerUrl, getTokenPostCount } = mockLegacyTokenService({
+        "alice:correct-alice-password": "ALICE_VALID_PRIVATE_MAP_TOKEN",
+      });
+      const client = new ArcGisAccessClient();
+      // Browsers leave crypto.subtle undefined on pages that are not served from a secure context.
+      sandbox.stub(globalThis.crypto, "subtle").value(undefined);
+      try {
+        (globalThis as any).location = { origin: "http://intranet.example.test" };
+        const params = { mapLayerUrl, userName: "alice", password: "correct-alice-password" };
+        expect((await client.getAccessToken(params))?.token).to.equal("ALICE_VALID_PRIVATE_MAP_TOKEN");
+        expect((await client.getAccessToken(params))?.token).to.equal("ALICE_VALID_PRIVATE_MAP_TOKEN");
+        expect(getTokenPostCount()).to.equal(2);
+        expect(((client as any)._tokenManager._cache as Map<string, unknown>).size).to.equal(0);
+
+        expect(await client.getAccessToken({ ...params, password: "definitely-wrong-password" })).to.be.undefined;
+      } finally {
+        client.unInitialize();
+        delete (globalThis as any).location;
+      }
+    });
+
+    it("releases the global OAuth callback when re-initialized without a configuration", async () => {
+      const client = new ArcGisAccessClient();
+      client.initialize({ redirectUri: "https://test.com/oauth-redirect", clientIds: {} });
+      const callback = (globalThis as any).arcGisOAuth2Callback;
+      expect(callback).to.be.a("function");
+
+      client.initialize();
+      expect((globalThis as any).arcGisOAuth2Callback).to.be.undefined;
+    });
+
     it("handles correct->wrong, wrong->correct, password rotation, invalidation, and expiry threshold on a client", async () => {
       const { mapLayerUrl, getTokenPostCount } = mockLegacyTokenService({
         "alice:correct-password-1": "ALICE_TOKEN_V1",

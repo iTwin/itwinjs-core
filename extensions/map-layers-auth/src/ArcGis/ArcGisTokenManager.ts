@@ -65,6 +65,14 @@ export class ArcGisTokenManager {
     }
 
     const generation = this._cacheGeneration;
+
+    // SubtleCrypto only exists in secure contexts. Without it a cached token cannot be tied to the
+    // password that obtained it, so request a new token every time instead of caching.
+    if (!globalThis.crypto?.subtle) {
+      const uncachedToken = await this._generator.generate(arcGisRestServiceUrl, userName, password, options);
+      return this._cacheGeneration === generation && uncachedToken?.token ? uncachedToken as ArcGisToken : undefined;
+    }
+
     const tokenCacheKey = `${encodeURIComponent(userName)}@${arcGisRestServiceUrl}`;
     const passwordVerifier = await this.computePasswordVerifier(arcGisRestServiceUrl, userName, password);
     if (this._cacheGeneration !== generation) {

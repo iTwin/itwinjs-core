@@ -99,8 +99,16 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       this._expiration = undefined;
       this._clientIds = undefined;
       this._oauthStateNonce = undefined;
+      this.releaseOAuthCallback();
     }
     return true;
+  }
+
+  private releaseOAuthCallback(): void {
+    if ((globalThis as any).arcGisOAuth2Callback === this._oauthCallback) {
+      (globalThis as any).arcGisOAuth2Callback = undefined;
+    }
+    this._oauthCallback = undefined;
   }
 
   private initOauthCallbackFunction() {
@@ -163,10 +171,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     this._expiration = undefined;
     this._clientIds = undefined;
     this._oauthStateNonce = undefined;
-    if ((globalThis as any).arcGisOAuth2Callback === this._oauthCallback) {
-      (globalThis as any).arcGisOAuth2Callback = undefined;
-    }
-    this._oauthCallback = undefined;
+    this.releaseOAuthCallback();
   }
 
   public async getAccessToken(params: MapLayerAccessTokenParams): Promise<MapLayerAccessToken | undefined> {
