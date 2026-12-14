@@ -257,6 +257,7 @@ export abstract class ViewState extends ElementState {
    * Subclasses that display specialized content - [[SpatialViewState]] and [[ViewState2d]] - supply their own
    * implementations. For other subclasses, the default represents only the primary iModel, deriving its state from
    * the view's category selector and display style, and its tile trees from [[getModelTreeRefs]].
+   * Obtaining the references requests no data from the backend; selector data is loaded by [[load]] and when the view is attached to a [[Viewport]].
    * @beta
    */
   public get iModelRefs(): IModelDisplayReferences {
@@ -2441,13 +2442,13 @@ export abstract class ViewState2d extends ViewState {
   public readonly angle: Angle;
   protected _baseModelId: Id64String;
   public get baseModelId(): Id64String { return this._baseModelId; }
-  #iModelRefs?: IModelDisplayReferences2d;
+  readonly #iModelRefs: IModelDisplayReferences2d;
 
   /** The set of iModels displayed by this view.
    * @beta
    */
   public override get iModelRefs(): IModelDisplayReferences2d {
-    return this.#iModelRefs ??= createIModelDisplayReferences2d(this);
+    return this.#iModelRefs;
   }
 
   public constructor(props: ViewDefinition2dProps, iModel: IModelConnection, categories: CategorySelectorState, displayStyle: DisplayStyle2dState) {
@@ -2460,6 +2461,9 @@ export abstract class ViewState2d extends ViewState {
     this._baseModelId = Id64.fromJSON(resolveNavPropId(props.baseModel, props.baseModelId));
 
     this._details = new ViewDetails(this.jsonProperties);
+
+    // Construction requests no selector data; attaching to a viewport starts any loads ViewState.load did not perform.
+    this.#iModelRefs = createIModelDisplayReferences2d(this);
   }
 
   public override toJSON(): ViewDefinition2dProps {
