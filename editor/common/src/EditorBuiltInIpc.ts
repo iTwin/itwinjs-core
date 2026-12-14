@@ -53,6 +53,14 @@ export interface BasicManipulationCommandIpc extends EditCommandIpc {
    */
   insertGeometricElement(props: GeometricElementProps): Promise<Id64String>;
 
+  /** Create and insert multiple new geometric elements in a single IPC call.
+   * @param props Properties for each new [GeometricElement]($backend)
+   * @returns The element Ids of the newly inserted elements, in the same order as `props`.
+   * @see [GeometryStream]($docs/learning/common/geometrystream.md), [ElementGeometry]($common)
+   * @throws [[IModelError]] if unable to insert any element
+   */
+  insertGeometricElements(props: GeometricElementProps[]): Promise<Id64String[]>;
+
   /** Create and insert a new geometry part element.
    * @param props Properties for the new [GeometryPart]($backend)
    * @see [GeometryStream]($docs/learning/common/geometrystream.md), [ElementGeometry]($common)

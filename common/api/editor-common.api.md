@@ -24,6 +24,7 @@ export interface BasicManipulationCommandIpc extends EditCommandIpc {
     // (undocumented)
     deleteElements(ids: CompressedId64Set): Promise<IModelStatus>;
     insertGeometricElement(props: GeometricElementProps): Promise<Id64String>;
+    insertGeometricElements(props: GeometricElementProps[]): Promise<Id64String[]>;
     insertGeometryPart(props: GeometryPartProps): Promise<Id64String>;
     // (undocumented)
     removeAllowedChannel(channelKey: string): Promise<void>;

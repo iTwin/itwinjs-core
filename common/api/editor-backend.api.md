@@ -34,6 +34,8 @@ export class BasicManipulationCommand extends EditCommand implements BasicManipu
     // (undocumented)
     insertGeometricElement(props: GeometricElementProps): Promise<Id64String>;
     // (undocumented)
+    insertGeometricElements(props: GeometricElementProps[]): Promise<Id64String[]>;
+    // (undocumented)
     insertGeometryPart(props: GeometryPartProps): Promise<Id64String>;
     // (undocumented)
     onStart(): Promise<string>;

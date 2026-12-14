@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/editor-common",
+      "comment": "Add bulk insertGeometricElements IPC method to BasicManipulationCommandIpc",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/editor-common"
+}

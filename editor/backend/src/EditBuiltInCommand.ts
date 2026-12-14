@@ -155,6 +155,23 @@ export class BasicManipulationCommand extends EditCommand implements BasicManipu
     return this.txn.insertElement(props);
   }
 
+  public async insertGeometricElements(props: GeometricElementProps[]): Promise<Id64String[]> {
+    if (0 === props.length)
+      return [];
+
+    const models = new Set<Id64String>();
+    for (const item of props)
+      models.add(item.model);
+
+    await this.iModel.locks.acquireLocks({ shared: models });
+    this.beginEditing();
+
+    const ids: Id64String[] = [];
+    for (const item of props)
+      ids.push(this.txn.insertElement(item));
+    return ids;
+  }
+
   public async insertGeometryPart(props: GeometryPartProps): Promise<Id64String> {
     await this.iModel.locks.acquireLocks({ shared: props.model });
     this.beginEditing();

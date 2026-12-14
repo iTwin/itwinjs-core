@@ -276,23 +276,29 @@ export function createWebMcpEditingTools(
 
         const insertStart = performance.now();
         const elementIds: string[] = [];
-        for (let i = 0; i < count; ++i) {
-          const col = i % cols;
-          const row = Math.floor(i / cols);
-          const placement: PlacementProps = {
-            origin: new Point3d(baseOrigin.x + col * spacing, baseOrigin.y + row * spacing, baseOrigin.z),
-            angles: new YawPitchRollAngles(),
-          };
-          const props: GeometricElementProps = {
-            classFullName: "Generic:PhysicalObject",
-            model: modelId,
-            category: categoryId,
-            code: Code.createEmpty(),
-            placement,
-            geom: [geomJson],
-          };
-          const id = await basicManipulationIpc.insertGeometricElement(props);
-          elementIds.push(id);
+        const insertChunkSize = 1000;
+        for (let offset = 0; offset < count; offset += insertChunkSize) {
+          const end = Math.min(count, offset + insertChunkSize);
+          const chunk: GeometricElementProps[] = [];
+          for (let i = offset; i < end; ++i) {
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            const placement: PlacementProps = {
+              origin: new Point3d(baseOrigin.x + col * spacing, baseOrigin.y + row * spacing, baseOrigin.z),
+              angles: new YawPitchRollAngles(),
+            };
+            chunk.push({
+              classFullName: "Generic:PhysicalObject",
+              model: modelId,
+              category: categoryId,
+              code: Code.createEmpty(),
+              placement,
+              geom: [geomJson],
+            });
+          }
+          const ids = await basicManipulationIpc.insertGeometricElements(chunk);
+          for (const id of ids)
+            elementIds.push(id);
         }
         const insertMs = round3(performance.now() - insertStart);
 
