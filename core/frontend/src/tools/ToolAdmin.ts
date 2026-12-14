@@ -2375,6 +2375,8 @@ export class WheelEventProcessor {
     }
   }
 
+  private static _lastBumpPickTime = 0;
+
   private static async doZoom(ev: BeWheelEvent): Promise<ViewStatus> {
     const vp = ev.viewport;
     if (undefined === vp)
@@ -2446,7 +2448,14 @@ export class WheelEventProcessor {
         offset.scaleToLength(bumpDist, offset); // move bump distance, just to get to the other side.
         target.addInPlace(offset);
         newEye.setFrom(eye.plus(offset));
-        currentInputState.lastWheelEvent = undefined; // we need to search on the "other side" of what we were bumping into
+        // Throttle re-picking on rapid scroll bursts to avoid synchronous readPixels GPU stalls on every tick.
+        if (now - this._lastBumpPickTime >= 120 || !currentInputState.lastWheelEvent) {
+          this._lastBumpPickTime = now;
+          currentInputState.lastWheelEvent = undefined; // we need to search on the "other side" of what we were bumping into
+        } else {
+          currentInputState.lastWheelEvent.point.setFrom(target);
+          currentInputState.lastWheelEvent.time = now;
+        }
       }
 
       const zDir = view.getZVector();
