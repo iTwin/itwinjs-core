@@ -16,7 +16,7 @@ import { GraphicBranch } from "../../../render/GraphicBranch";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderSystem } from "../../../render/RenderSystem";
-import { dynamicBatchSize as groupSize } from "../DynamicBatchSupport";
+import { dynamicBatchSize as minGroupSize } from "../DynamicBatchSupport";
 import { LUTGeometry } from "./CachedGeometry";
 import { Batch, Branch, Graphic, GraphicsArray } from "./Graphic";
 import { MeshGraphic } from "./Mesh";
@@ -25,10 +25,24 @@ import { Primitive } from "./Primitive";
 import { RenderCommands } from "./RenderCommands";
 import { RenderPass } from "./RenderFlags";
 
-// Bound the CPU copies needed to split a group to 64 KiB, regardless of tessellation density.
-const maxMemberBytes = 64 * 1024 / groupSize;
+// Bound per-member and merged-group CPU/GPU allocation size so 20k-30k elements coalesce into ~10-15 draw calls.
+const maxGroupSize = 2048;
+const maxMemberBytes = 64 * 1024;
+const maxGroupBytes = 2 * 1024 * 1024;
+const maxMismatchDissolves = 3;
 const vertexStride = 5 * 4;
 type Params = PolylineParams | MeshParams;
+
+function memberByteSize(params: Params): number {
+  const count = ("surface" in params ? params.surface : params.polyline).indices.length;
+  return params.vertices.data.length + ("surface" in params ? 3 : 10) * count;
+}
+
+function writeFeatureIndex(data: Uint8Array, offset: number, featureIndex: number): void {
+  data[offset + 3] = featureIndex & 0xff;
+  data[offset + 7] = (featureIndex >>> 8) & 0xff;
+  data[offset + 11] = (featureIndex >>> 16) & 0xff;
+}
 
 function createBatch(system: RenderSystem, params: Params, features: RenderFeatureTable, range: Range3d, tileId?: string): Batch | undefined {
   const geometry = "surface" in params ? system.createMeshGeometry(params) : system.createPolylineGeometry(params);
@@ -117,17 +131,22 @@ export function wrapDynamicGraphic(graphic: RenderGraphic, document: ImdlModel.D
 class Member extends Graphic {
   public readonly features: RenderFeatureTable;
   public readonly range: Range3d;
+  public readonly byteSize: number;
   public group?: Group;
-  public canJoin = true;
   public isDisposed = false;
+  private _mismatches = 0;
   private _batch?: Batch;
 
   public constructor(public readonly system: RenderSystem, batch: Batch, public readonly tileId: string, public readonly params: Params) {
     super();
     this.features = batch.featureTable;
     this.range = batch.range;
+    this.byteSize = memberByteSize(params);
     this._batch = batch;
   }
+
+  public get canJoin(): boolean { return !this.isDisposed && this._mismatches < maxMismatchDissolves; }
+  public onMismatchDissolve(): void { ++this._mismatches; }
 
   public get isPickable() { return true; }
   public override unionRange(range: Range3d) { range.extendRange(this.range); }
@@ -150,8 +169,6 @@ class Member extends Graphic {
   }
 
   public join(group: Group) {
-    // Different viewports can select conflicting subsets. Never alternate representations on every frame.
-    this.canJoin = false;
     this.group = group;
     this._batch = dispose(this._batch);
   }
@@ -258,8 +275,8 @@ class Group extends GraphicsArray {
       range.extendRange(current === old ? member.range : current.range);
 
     const data = member.params.vertices.data.slice();
-    for (let offset = 3; offset < data.length; offset += vertexStride)
-      data[offset] = patch.index;
+    for (let offset = 0; offset < data.length; offset += vertexStride)
+      writeFeatureIndex(data, offset, patch.index);
 
     const params = QParams3d.fromRange(range);
     if (!patch.geometry.replaceVertices(patch.firstTexel, data, params))
@@ -309,6 +326,13 @@ class Group extends GraphicsArray {
       super.collectStatistics(stats);
   }
 
+  public disposeMismatch(): void {
+    // Different viewports can select conflicting subsets. Stop re-merging after repeated mismatches to prevent thrashing.
+    for (const member of this.members)
+      member.onMismatchDissolve();
+    this[Symbol.dispose]();
+  }
+
   public override dispose() {
     // The tiles, not this scene entry, own the individual graphics.
     this._batch = dispose(this._batch);
@@ -352,6 +376,8 @@ function merge(members: Member[]): Group | undefined {
   }
 
   const { width, height } = computeDimensions(numVertices, 5, 0, first.system.maxTextureSize);
+  if (height > first.system.maxTextureSize)
+    return undefined;
   const data = new Uint8Array(width * height * 4);
   const indices = new VertexIndices(new Uint8Array(3 * numIndices));
   const previous = "polyline" in first.params ? new VertexIndices(new Uint8Array(3 * numIndices)) : undefined;
@@ -366,9 +392,8 @@ function merge(members: Member[]): Group | undefined {
     const { params } = member;
     const { vertices } = params;
     data.set(vertices.data, vertexOffset * vertexStride);
-    // The group has at most 32 features, but the vertex indices can exceed one byte.
     for (let j = 0; j < vertices.numVertices; ++j)
-      data[(vertexOffset + j) * vertexStride + 3] = i;
+      writeFeatureIndex(data, (vertexOffset + j) * vertexStride, i);
 
     const src = "surface" in params ? params.surface : params.polyline;
     for (let j = 0; j < src.indices.length; ++j, ++index) {
@@ -433,22 +458,27 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
       }
       let count = group?.match(entries, i, complete);
       if (group && !count) {
-        group[Symbol.dispose]();
+        group.disposeMismatch();
         group = undefined;
       }
 
       // Don't combine out-of-order arrivals that a subsequent response would immediately split.
-      if (complete && first.canJoin && i + groupSize <= entries.length && samePlacement(entry, entries[i + 1])) {
+      if (!group && complete && first.canJoin && i + minGroupSize <= entries.length && samePlacement(entry, entries[i + 1])) {
         const members = [first];
-        for (let j = i + 1; j < i + groupSize; ++j) {
+        let totalBytes = first.byteSize;
+        const limit = Math.min(entries.length, i + maxGroupSize);
+        for (let j = i + 1; j < limit; ++j) {
           const member = memberOf(entries[j]);
-          if (!member?.canJoin || !samePlacement(entry, entries[j]) || !first.compatibleWith(member))
+          if (!member || member.group || !member.canJoin || !samePlacement(entry, entries[j]) || !first.compatibleWith(member))
             break;
+          if (totalBytes + member.byteSize > maxGroupBytes)
+            break;
+          totalBytes += member.byteSize;
           members.push(member);
         }
-        if (members.length === groupSize) {
+        if (members.length >= minGroupSize) {
           group = merge(members);
-          count = groupSize;
+          count = group ? members.length : 0;
         }
       }
 

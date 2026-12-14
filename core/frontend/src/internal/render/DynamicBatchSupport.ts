@@ -6,10 +6,10 @@ import type { ImdlModel } from "../../common/imdl/ImdlModel";
 import type { RenderGraphic } from "../../render/RenderGraphic";
 import type { RenderSystem } from "../../render/RenderSystem";
 
-/** Bound the number of graphics affected when an edit or a partial view splits a group.
+/** Minimum number of compatible dynamic graphics required before sharing a dynamic batch.
  * @internal
  */
-export const dynamicBatchSize = 32;
+export const dynamicBatchSize = 2;
 
 /** Optional support for sharing dynamic graphics without depending on WebGL in the tile reader.
  * @internal

@@ -45,6 +45,9 @@ export abstract class DynamicIModelTile extends Tile {
   /** Strictly for tests. */
   public abstract get dynamicElements(): Id64Array;
 
+  /** True if the most recent selectTiles call enqueued missing dynamic element graphics. */
+  public abstract get hasPendingSelection(): boolean;
+
   /** Select tiles for display, requesting content for tiles as necessary. */
   public abstract selectTiles(selected: Tile[], args: TileDrawArgs): void;
 
@@ -251,19 +254,28 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     throw new Error("Root dynamic tile has no content");
   }
 
+  private _hasPendingSelection = false;
+
+  public get hasPendingSelection(): boolean { return this._hasPendingSelection; }
+
   public selectTiles(selected: Tile[], args: TileDrawArgs): void {
+    const missingBefore = args.context.missingTiles.size;
     const children = this._elementChildren;
     let allVisible = false;
     // The aggregate box changes with edits; the root's original bounding sphere does not.
     if (children.length >= 16 && !this._hasUnknownRange) {
       const containment = classifyRange(this.range, args);
-      if (containment === FrustumPlanes.Containment.Outside)
+      if (containment === FrustumPlanes.Containment.Outside) {
+        this._hasPendingSelection = false;
         return;
+      }
 
       const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
       if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
         this._blocks ??= new ElementBlocks(children);
-        return this._blocks.select(children, selected, args, unclipped);
+        this._blocks.select(children, selected, args, unclipped);
+        this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
+        return;
       }
 
       allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
@@ -271,6 +283,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
     for (const child of children)
       child.selectTiles(selected, args, allVisible);
+    this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
   }
 
   public pruneChildren(olderThan: BeTimePoint): void {

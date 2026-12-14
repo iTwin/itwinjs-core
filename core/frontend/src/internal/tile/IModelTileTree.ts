@@ -292,8 +292,8 @@ class RootTile extends Tile {
       tiles[i].drawGraphics(args);
 
     if (!args.planarClassifier && !args.drape && !args.secondaryClassifiers && !args.context.viewFlags.thematicDisplay) {
-      const complete = tiles.length - numStaticTiles === this._tileState.rootTile.children?.length;
-      dynamicBatchSupport.get(args.context.renderSystem)?.group(args.graphics.entries, start, complete);
+      const ready = !this._tileState.rootTile.hasPendingSelection;
+      dynamicBatchSupport.get(args.context.renderSystem)?.group(args.graphics.entries, start, ready);
     }
     args.drawGraphics();
   }
