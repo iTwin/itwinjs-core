@@ -115,6 +115,35 @@ describe("Tile tree replacement", () => {
     });
   });
 
+  it("keeps the model's elements drawn when the editing scope is exited and entered again", async () => {
+    const lines = await insertLines(4);
+    await withView(lines, async (vp) => {
+      const dy = spacing * 0.25;
+      let scope = await imodel.enterEditingScope();
+      await transformElements(imodel, [lines.ids[0]], Transform.createTranslation(new Point3d(0, dy, 0)));
+      await saveBriefcaseChanges(imodel);
+      await vp.waitForAllTilesToRender();
+
+      await scope.exit();
+      scope = await imodel.enterEditingScope();
+      const movedLineAtNewPosition: boolean[] = [];
+      const frames = await recordFrames(vp, () => movedLineAtNewPosition.push(isLineDrawnAt(vp, lines, 0, dy)));
+      for (const frame of frames)
+        expect([...frame].sort()).toEqual([...lines.ids].sort());
+
+      expect(movedLineAtNewPosition.every((x) => x)).toBe(true);
+
+      // An edit in the new scope is drawn by the new tree.
+      await transformElements(imodel, [lines.ids[1]], Transform.createTranslation(new Point3d(0, dy, 0)));
+      await saveBriefcaseChanges(imodel);
+      await vp.waitForAllTilesToRender();
+      expect(isLineDrawnAt(vp, lines, 0, dy)).toBe(true);
+      expect(isLineDrawnAt(vp, lines, 1, dy)).toBe(true);
+      expect(isLineDrawnAt(vp, lines, 1, 0)).toBe(false);
+      await scope.exit();
+    });
+  });
+
   it("keeps the model's elements drawn while its tile tree reloads after changes are saved outside an editing scope", async () => {
     const lines = await insertLines(4);
     await withView(lines, async (vp) => {
