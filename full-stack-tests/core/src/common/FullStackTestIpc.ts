@@ -17,6 +17,8 @@ export interface FullStackTestCommandIpc extends EditCommandIpc {
   insertElement(iModelKey: string, props: ElementProps): Promise<Id64String>;
   updateElement(iModelKey: string, props: ElementProps): Promise<void>;
   deleteDefinitionElements(iModelKey: string, ids: string[]): Promise<void>;
+  /** Delete a model and the element it models. */
+  deleteModel(iModelKey: string, modelId: string): Promise<void>;
   saveChangesAndReturnProps(iModelKey: string, propertyName: string, description?: string): Promise<SaveChangesArgs | undefined>;
   endEditsAndReturnProps(iModelKey: string, propertyName: string, description?: string): Promise<SaveChangesArgs | undefined>;
 }

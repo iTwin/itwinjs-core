@@ -159,4 +159,23 @@ describe("Tile tree replacement", () => {
       expect(isLineDrawnAt(vp, lines, 0, spacing * 0.25)).toBe(true);
     });
   });
+
+  it("stops drawing a model that is deleted", async () => {
+    const lines = await insertLines(4);
+    await withView(lines, async (vp) => {
+      expect(readUniqueElements(vp).length).toBe(4);
+
+      // The view still includes the model, so its tile tree is replaced by one that cannot load.
+      const treesReplaced = new Promise<void>((resolve) => imodel.onBufferedModelChanges.addOnce(() => resolve()));
+      await coreFullStackTestCommandIpc.deleteModel(imodel.key, lines.modelId);
+      await saveBriefcaseChanges(imodel);
+      await treesReplaced;
+
+      await vp.waitForAllTilesToRender();
+      for (let i = 0; i < 5; i++)
+        await vp.drawFrame();
+
+      expect(readUniqueElements(vp)).toEqual([]);
+    });
+  });
 });

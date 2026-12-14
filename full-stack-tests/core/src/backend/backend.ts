@@ -162,6 +162,14 @@ class FullStackTestIpcHandler extends IpcHandler implements FullStackTestIpc {
     });
   }
 
+  public async deleteModel(iModelKey: string, modelId: string): Promise<void> {
+    const iModelDb = IModelDb.findByKey(iModelKey);
+    return withEditTxn(iModelDb, "delete model", (txn) => {
+      txn.deleteModel(modelId);
+      txn.deleteElement(modelId);
+    });
+  }
+
   public async insertSheetViewWithAttachment(filePath: string): Promise<Id64String> {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);

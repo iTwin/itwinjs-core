@@ -26,8 +26,8 @@ import { SceneContext } from "../../ViewContext";
 import { AttachToViewportArgs } from "../../ViewState";
 import {
   DisclosedTileTreeSet,
-  IModelTileTree, IModelTileTreeParams, iModelTileTreeParamsFromJSON, LayerTileTreeReferenceHandler, MapLayerTileTreeReference, RealityModelTileTree, TileDrawArgs, TileGraphicType, TileTree, TileTreeOwner, TileTreeReference,
-  TileTreeSupplier,
+  IModelTileTree, IModelTileTreeParams, iModelTileTreeParamsFromJSON, LayerTileTreeReferenceHandler, MapLayerTileTreeReference, RealityModelTileTree, TileDrawArgs, TileGraphicType, TileTree, TileTreeLoadStatus, TileTreeOwner,
+  TileTreeReference, TileTreeSupplier,
 } from "../../tile/internal";
 import { composeSourcePlacement } from "./RealityModelTileTree";
 import { _backingView, _getModelClip, _replacedTileTree, _replaceTileTree, _scheduleScriptReference } from "../../common/internal/Symbols";
@@ -384,7 +384,9 @@ class PrimaryTreeReference extends TileTreeReference {
     const replaced = owner[_replacedTileTree];
     if (replaced) {
       const newTree = owner.load();
-      if (!isTreeReady(newTree, newTree ? this.createDrawArgs(context) : undefined)) {
+      // If the new tree cannot load, for example because the model was deleted, stop drawing the replaced tree.
+      const newTreeFailed = TileTreeLoadStatus.NotFound === owner.loadStatus;
+      if (!newTreeFailed && !isTreeReady(newTree, newTree ? this.createDrawArgs(context) : undefined)) {
         this._replacedTreeToDraw = replaced;
         try {
           // The layer handler belongs to the new tree. Until that tree loads, draw the replaced tree without layers.
@@ -399,6 +401,9 @@ class PrimaryTreeReference extends TileTreeReference {
 
       replaced[Symbol.dispose]();
       owner[_replacedTileTree] = undefined;
+
+      // Other views of the model may have drawn the replaced tree in their current scenes.
+      IModelApp.viewManager.invalidateScenes();
     }
 
     const tree = this.treeOwner.load() as IModelTileTree;

@@ -158,6 +158,10 @@ export const coreFullStackTestCommandIpc: FullStackTestCommandIpc = {
     await ensureFullStackCommand(iModelKey);
     return fullStackTestIpc.deleteDefinitionElements(iModelKey, ids);
   },
+  deleteModel: async (iModelKey, modelId) => {
+    await ensureFullStackCommand(iModelKey);
+    return fullStackTestIpc.deleteModel(iModelKey, modelId);
+  },
   saveChangesAndReturnProps: async (iModelKey, propertyName, description) => {
     await ensureFullStackCommand(iModelKey);
     return fullStackTestIpc.saveChangesAndReturnProps(iModelKey, propertyName, description);

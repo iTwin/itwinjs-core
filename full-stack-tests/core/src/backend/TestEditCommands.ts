@@ -122,6 +122,13 @@ export class FullStackTestEditCommand extends BasicManipulationCommand implement
     this.txn.deleteDefinitionElements(ids);
   }
 
+  public async deleteModel(iModelKey: string, modelId: string): Promise<void> {
+    this.verifyIModelKey(iModelKey);
+    this.beginEditing();
+    this.txn.deleteModel(modelId);
+    this.txn.deleteElement(modelId);
+  }
+
   public async saveChangesAndReturnProps(iModelKey: string, propertyName: string, description?: string): Promise<SaveChangesArgs | undefined> {
     this.beginSaveArgsEdit(iModelKey, propertyName);
     await this.saveChanges(description);
