@@ -5,6 +5,7 @@
 
 import * as chai from "chai";
 import * as chaiAsPromised from "chai-as-promised";
+import * as sinon from "sinon";
 import { HubMock } from "../../internal/HubMock";
 import { KnownTestLocations } from "../KnownTestLocations";
 import { HubWrappers, IModelTestUtils } from "../IModelTestUtils";
@@ -15,7 +16,7 @@ import type { RebaseConflict } from "../../InteractiveRebase";
 import { InteractiveRebaseError } from "../../InteractiveRebase";
 import { _nativeDb } from "../../internal/Symbols";
 import { LineSegment3d, Point2d, Point3d, XYProps } from "@itwin/core-geometry";
-import { Guid, GuidString, Id64String } from "@itwin/core-bentley";
+import { Guid, GuidString, Id64String, Logger } from "@itwin/core-bentley";
 
 chai.use(chaiAsPromised);
 
@@ -5269,24 +5270,162 @@ describe("InteractiveRebase deletion replay", () => {
       return ids;
     });
 
-  // Gap: an upstream link-table insert raises no conflict, so the pull fast-forwards past InteractiveRebase and nothing removes the row.
-  // TODO: this has nothing to do with InteractiveRebase, but it's still a problem.
-  /*it("known gap: leaves no link-table relationship referencing our deleted element after a fast-forward pull", async () => {
+  const rebaseLinkTableInsertAgainstDeletedEndpoint = async (deletedIsSource: boolean) => {
     const [aId, xId] = await withEditTxn(briefcase1, async (txn) => [insertGraphic(txn, "A"), insertGraphic(txn, "X")]);
     await briefcase1.pushChanges({ description: "Insert A and X" });
     await briefcase2.pullChanges();
 
-    const relId = await withEditTxn(briefcase1, async (txn) => insertGroupsMembers(txn, xId, aId));
+    const relId = await withEditTxn(briefcase1, async (txn) => deletedIsSource
+      ? insertGroupsMembers(txn, aId, xId)
+      : insertGroupsMembers(txn, xId, aId));
     await briefcase1.pushChanges({ description: "Relate X to A" });
     await withEditTxn(briefcase2, async (txn) => txn.deleteElement(aId));
 
     using interactive = await briefcase2.pullChangesInteractive();
-    while (interactive !== undefined && !interactive.isComplete)
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive)
+      return;
+
+    while (!interactive.isComplete)
       interactive.nextGroup();
 
     chai.expect(briefcase2.elements.tryGetElementProps(aId)).to.be.undefined;
     chai.expect(danglingLinkTableRelationships()).to.not.include(relId);
-  });*/
+    const effect = allDeletionEffects(interactive).find((entry) => entry.affectedId === relId);
+    chai.expect(effect?.action).to.equal("cascade");
+  };
+
+  it("rebases an upstream link-table insert referencing our deleted source", async () => {
+    await rebaseLinkTableInsertAgainstDeletedEndpoint(true);
+  });
+
+  it("rebases an upstream link-table insert referencing our deleted target", async () => {
+    await rebaseLinkTableInsertAgainstDeletedEndpoint(false);
+  });
+
+  it("fast-forwards a valid link-table insert while local changes delete an unrelated element", async () => {
+    const [aId, xId, yId] = await withEditTxn(briefcase1, async (txn) => [
+      insertGraphic(txn, "A"), insertGraphic(txn, "X"), insertGraphic(txn, "Y"),
+    ]);
+    await briefcase1.pushChanges({ description: "Insert A, X, and Y" });
+    await briefcase2.pullChanges();
+
+    const relId = await withEditTxn(briefcase1, async (txn) => insertGroupsMembers(txn, xId, yId));
+    await briefcase1.pushChanges({ description: "Relate X to Y" });
+    await withEditTxn(briefcase2, async (txn) => txn.deleteElement(aId));
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).to.be.undefined;
+    chai.expect(linkTableRelationshipExists(relId)).to.be.true;
+    chai.expect(danglingLinkTableRelationships()).to.be.empty;
+  });
+
+  it("checks relationship endpoints after all rows in the incoming changeset have been applied", async () => {
+    const [aId, bId] = await withEditTxn(briefcase1, async (txn) => [insertGraphic(txn, "A"), insertGraphic(txn, "B")]);
+    await briefcase1.pushChanges({ description: "Insert A and B" });
+    await briefcase2.pullChanges();
+
+    const relId = await withEditTxn(briefcase1, async (txn) => {
+      const xId = insertGraphic(txn, "X");
+      const yId = insertGraphic(txn, "Y");
+      return insertGroupsMembers(txn, xId, yId);
+    });
+    await briefcase1.pushChanges({ description: "Insert X, Y, and their relationship" });
+    await withEditTxn(briefcase2, async (txn) => insertGroupsMembers(txn, aId, bId));
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).to.be.undefined;
+    chai.expect(linkTableRelationshipExists(relId)).to.be.true;
+  });
+
+  it("logs a fast-forward validation error and rolls back before rebasing", async () => {
+    const [aId, xId, yId] = await withEditTxn(briefcase1, async (txn) =>
+      ["A", "X", "Y"].map((label) => insertGraphic(txn, label)));
+    await briefcase1.pushChanges({ description: "Insert A, X, and Y" });
+    await briefcase2.pullChanges();
+    const relId = await withEditTxn(briefcase1, async (txn) => insertGroupsMembers(txn, xId, yId));
+    await briefcase1.pushChanges({ description: "Relate X and Y" });
+    const expectedChangeset = briefcase1.changeset.id;
+    await withEditTxn(briefcase2, async (txn) => txn.deleteElement(aId));
+
+    const nativeDb = briefcase2[_nativeDb];
+    const apply = nativeDb.applyChangesetForInteractiveFastForward.bind(nativeDb);
+    const failure = new Error("Failed to validate link-table relationships");
+    const stub = sinon.stub(nativeDb, "applyChangesetForInteractiveFastForward").callsFake((changeset) => {
+      chai.expect(apply(changeset)).to.be.true;
+      throw failure;
+    });
+    const warning = sinon.spy(Logger, "logWarning");
+    try {
+      using interactive = await briefcase2.pullChangesInteractive();
+      chai.expect(interactive).not.to.be.undefined;
+      while (interactive !== undefined && !interactive.isComplete)
+        interactive.nextGroup();
+      sinon.assert.calledOnce(stub);
+      sinon.assert.calledWith(warning, sinon.match.string, sinon.match(expectedChangeset).and(sinon.match(failure.message)));
+    } finally {
+      warning.restore();
+      stub.restore();
+    }
+
+    chai.expect(briefcase2.changeset.id).to.equal(expectedChangeset);
+    chai.expect(briefcase2.elements.tryGetElementProps(aId)).to.be.undefined;
+    chai.expect(linkTableRelationshipExists(relId)).to.be.true;
+    chai.expect(danglingLinkTableRelationships()).to.be.empty;
+  });
+
+  for (const deletedIsSource of [true, false]) {
+    it(`rebases when an upstream deletion would orphan a local link-table ${deletedIsSource ? "source" : "target"}`, async () => {
+      const [aId, xId] = await withEditTxn(briefcase1, async (txn) => [insertGraphic(txn, "A"), insertGraphic(txn, "X")]);
+      await briefcase1.pushChanges({ description: "Insert A and X" });
+      await briefcase2.pullChanges();
+
+      await withEditTxn(briefcase1, async (txn) => txn.deleteElement(aId));
+      await briefcase1.pushChanges({ description: "Delete A" });
+      await withEditTxn(briefcase2, async (txn) => deletedIsSource
+        ? insertGroupsMembers(txn, aId, xId)
+        : insertGroupsMembers(txn, xId, aId));
+
+      using interactive = await briefcase2.pullChangesInteractive();
+      chai.expect(interactive).not.to.be.undefined;
+    });
+  }
+
+  it("rebases from the failed changeset after an earlier changeset fast-forwards", async () => {
+    const [aId, xId, bId, yId] = await withEditTxn(briefcase1, async (txn) =>
+      ["A", "X", "B", "Y"].map((label) => insertGraphic(txn, label)));
+    await briefcase1.pushChanges({ description: "Insert A, X, B, and Y" });
+    await briefcase2.pullChanges();
+
+    const safeRelId = await withEditTxn(briefcase1, async (txn) => insertGroupsMembers(txn, bId, yId));
+    await briefcase1.pushChanges({ description: "Relate B and Y" });
+    const relId = await withEditTxn(briefcase1, async (txn) => insertGroupsMembers(txn, aId, xId));
+    await briefcase1.pushChanges({ description: "Relate A and X" });
+    const expectedChangeset = briefcase1.changeset.id;
+    await withEditTxn(briefcase2, async (txn) => txn.deleteElement(aId));
+
+    const spy = sinon.spy(briefcase2[_nativeDb], "applyChangesetForInteractiveFastForward");
+    let interactive: Awaited<ReturnType<typeof briefcase2.pullChangesInteractive>>;
+    try {
+      interactive = await briefcase2.pullChangesInteractive();
+    } finally {
+      spy.restore();
+    }
+    using rebase = interactive;
+    chai.expect(spy.callCount).to.equal(2);
+    chai.expect(spy.firstCall.returnValue).to.be.true;
+    chai.expect(spy.secondCall.returnValue).to.be.false;
+    chai.expect(spy.secondCall.exception).to.be.undefined;
+    chai.expect(rebase).not.to.be.undefined;
+    if (!rebase)
+      return;
+
+    chai.expect(briefcase2.changeset.id).to.equal(expectedChangeset);
+    while (!rebase.isComplete)
+      rebase.nextGroup();
+    chai.expect(linkTableRelationshipExists(safeRelId)).to.be.true;
+    chai.expect(danglingLinkTableRelationships()).to.not.include(relId);
+  });
 
   it("records no conflict for our deletion of an existing link-table relationship upstream left unchanged", async () => {
     const [aId, yId, bId] = await withEditTxn(briefcase1, async (txn) => [insertGraphic(txn, "A"), insertGraphic(txn, "Y"), insertGraphic(txn, "B")]);
@@ -5501,5 +5640,31 @@ describe("InteractiveRebase deletion replay", () => {
       chai.expect(getKeys(eId)).to.deep.equal(["Reused"]);
       chai.expect(interactive.conflicts).to.be.empty;
     });
+  });
+
+  it("rebases a relationship insert in a schema changeset without losing the schema", async () => {
+    const [aId, xId] = await withEditTxn(briefcase1, async (txn) => [insertGraphic(txn, "A"), insertGraphic(txn, "X")]);
+    await briefcase1.pushChanges({ description: "Insert A and X" });
+    await briefcase2.pullChanges();
+
+    const relId = await withEditTxn(briefcase1, async (txn) => {
+      await txn.iModel.importSchemaStrings([`
+        <ECSchema schemaName="FastForwardSchemaTest" alias="ffst" version="01.00.00" xmlns="http://www.bentley.com/schemas/Bentley.ECXML.3.2">
+          <ECSchemaReference name="BisCore" version="01.00.00" alias="bis"/>
+          <ECEntityClass typeName="TestElement"><BaseClass>bis:DrawingGraphic</BaseClass></ECEntityClass>
+        </ECSchema>`]);
+      return insertGroupsMembers(txn, aId, xId);
+    });
+    await briefcase1.pushChanges({ description: "Import schema and relate A to X" });
+    await withEditTxn(briefcase2, async (txn) => txn.deleteElement(aId));
+
+    using interactive = await briefcase2.pullChangesInteractive();
+    chai.expect(interactive).not.to.be.undefined;
+    if (!interactive)
+      return;
+    while (!interactive.isComplete)
+      interactive.nextGroup();
+    chai.expect(danglingLinkTableRelationships()).to.not.include(relId);
+    chai.expect((await briefcase2.getSchemaView()).findClass("FastForwardSchemaTest:TestElement")).not.to.be.undefined;
   });
 });

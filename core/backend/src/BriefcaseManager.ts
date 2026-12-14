@@ -504,16 +504,22 @@ export class BriefcaseManager {
     return status;
   }
 
-  private static async applySingleChangeset(db: IModelDb, changesetFile: ChangesetFileProps, fastForward: boolean, noUpdateLoop?: boolean) {
+  private static async applySingleChangeset(db: IModelDb, changesetFile: ChangesetFileProps, interactiveFastForward: boolean, noUpdateLoop?: boolean) {
     // SchemaSync sets the Schema bit on top of its own, so test the bit rather than comparing whole values.
     if ((changesetFile.changesType & ChangesetType.Schema) !== 0)
       db.clearCaches(); // for schema changesets, statement caches may become invalid. Do this *before* applying, in case db needs to be closed (open statements hold db open.)
 
-    db[_nativeDb].applyChangeset(changesetFile, fastForward, noUpdateLoop);
+    if (interactiveFastForward) {
+      if (!db[_nativeDb].applyChangesetForInteractiveFastForward(changesetFile))
+        return false;
+    } else {
+      db[_nativeDb].applyChangeset(changesetFile, false, noUpdateLoop);
+    }
     db.changeset = db[_nativeDb].getCurrentChangeset();
 
     // we're done with this changeset, delete it
     IModelJsFs.removeSync(changesetFile.pathname);
+    return true;
   }
 
   /** @internal */
@@ -629,21 +635,23 @@ export class BriefcaseManager {
       for (const changeset of changesets) {
         const stopwatch = new StopWatch(`[${changeset.id}]`, true);
         Logger.logInfo(loggerCategory, `Starting fast-forward application of changeset with id ${stopwatch.description}`);
+        let saved = false;
         try {
-          // Pass false for the fastForward parameter because the native layer's idea of a fast forward is different.
-          // We need to abort the fast forward if there are any conflicts, including in indirect changes. This is handled by
-          // `withFastForwardOnlyMerge`.
-          await this.applySingleChangeset(db, changeset, false);
+          // Unlike the native fast-forward mode, this rejects indirect conflicts too.
+          if (!await this.applySingleChangeset(db, changeset, true)) {
+            Logger.logInfo(loggerCategory, `Fast-forward failed for changeset with id ${stopwatch.description}, starting rebase`);
+            // Retry this changeset and the remaining ones after reversing local changes.
+            return changesets.slice(changesets.indexOf(changeset));
+          }
           nativeDb.saveChanges(`Fast-forward merge changeset with id ${changeset.id}.`);
+          saved = true;
           Logger.logInfo(loggerCategory, `Fast-forwarded changeset with id ${stopwatch.description} (${stopwatch.elapsedSeconds} seconds)`);
-        } catch (err: any) {
-          // A failure to fast-forward means we need to rebase, starting with the failed changeset.
-          Logger.logInfo(loggerCategory, `Fast-forward failed for changeset with id ${stopwatch.description}, starting rebase`);
-          nativeDb.abandonChanges();
-
-          // Return the remaining changesets starting from the failed one. These are the changesets that will need to
-          // be applied after reversing local changes.
+        } catch (err) {
+          Logger.logWarning(loggerCategory, `Fast-forward failed for changeset with id ${changeset.id}, starting rebase: ${String(err)}`);
           return changesets.slice(changesets.indexOf(changeset));
+        } finally {
+          if (!saved)
+            nativeDb.abandonChanges();
         }
       }
 
