@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { Angle, Constant } from "@itwin/core-geometry";
 import { MapLayerProviderProperties, MapSubLayerProps } from "@itwin/core-common";
-import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, ValidateSourceArgs} from "../../../tile/internal";
+import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, tryGetOrigin, ValidateSourceArgs } from "../../../tile/internal";
 import { IModelApp } from "../../../IModelApp";
 import { headersIncludeAuthMethod } from "../../../request/utils";
 
@@ -317,17 +317,6 @@ export class ArcGisUtilities {
       return false;
     };
 
-    const tryGetOrigin = (candidate: string | undefined): string | undefined => {
-      if (!candidate)
-        return undefined;
-      try {
-        const parsed = new URL(candidate);
-        return parsed.origin !== "null" ? parsed.origin : undefined;
-      } catch {
-        return undefined;
-      }
-    };
-
     let cacheKey: string | undefined;
     let usedSsoCredentials = false;
 
@@ -372,7 +361,7 @@ export class ArcGisUtilities {
 
       // Only proven-public responses are cached, keyed by format and effective URL (including query parameters).
       // Credentialed, token-bearing, SSO-challenged, fetch-handler-managed, or same-origin (ambient cookie) requests neither read nor write the cache.
-      const appOrigin = tryGetOrigin(globalThis.location?.origin ?? globalThis.location?.href);
+      const appOrigin = tryGetOrigin(globalThis.location?.origin ?? globalThis.location?.href ?? "");
       const requestSharesAppOrigin = appOrigin !== undefined && tryGetOrigin(tmpUrl.toString()) === appOrigin;
       const hasFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
       const hasCredentials = Boolean(userName || password) || Boolean(requireToken) || hasEmbeddedToken(tmpUrl);
