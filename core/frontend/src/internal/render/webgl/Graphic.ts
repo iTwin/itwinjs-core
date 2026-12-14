@@ -250,6 +250,10 @@ export class Batch extends Graphic {
     return true === this.options.locateOnly;
   }
 
+  public get nonLocatable(): boolean {
+    return true === this.options.nonLocatable;
+  }
+
   /** The following are valid only during a draw and reset afterward. */
   public get batchId() { return this._context.batchId; }
   public get iModelRef() { return this._context.iModelRef; }
@@ -306,7 +310,7 @@ export class Batch extends Graphic {
   }
 
   public override get isPickable(): boolean {
-    return true;
+    return !this.nonLocatable;
   }
 
   public getThematicSensors(target: Target): ThematicSensors {

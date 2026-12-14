@@ -635,6 +635,9 @@ export class RenderCommands implements Iterable<DrawCommands> {
     if (batch.locateOnly && !this.target.isReadPixelsInProgress)
       return;
 
+    if (batch.nonLocatable && this.target.isReadPixelsInProgress && !this.target.drawNonLocatable)
+      return;
+
     // Batches (aka element tiles) should only draw during ordinary (translucent or opaque) passes.
     // They may draw during both, or neither.
     // NB: This is no longer true - pickable overlay decorations are defined as Batches. Problem?

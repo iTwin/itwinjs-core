@@ -29,6 +29,11 @@ export interface BatchOptions {
   noEmphasis?: boolean;
   /** If true, the contents of the batch will only be drawn by [[Viewport.readPixels]], not [[Viewport.renderFrame]], causing them to be locatable but invisible. */
   locateOnly?: boolean;
+  /** If true, the contents of the batch will not be drawn by [[Viewport.readPixels]], allowing featurized batches to participate in
+   * [[FeatureSymbology.Overrides]] and per-feature rendering without being locatable/pickable.
+   * @beta
+   */
+  nonLocatable?: boolean;
 }
 
 /** Options used as part of [[GraphicBuilderOptions]] to describe a [pickable]($docs/learning/frontend/ViewDecorations#pickable-view-graphic-decorations) [[RenderGraphic]].

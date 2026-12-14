@@ -272,6 +272,8 @@ namespace Quantized { // eslint-disable-line @typescript-eslint/no-redeclare
     protected appendFeatureIndex(vertIndex: number) {
       if (undefined !== this.args.features.featureIDs) {
         this.append32(this.args.features.featureIDs[vertIndex]);
+      } else if (FeatureIndexType.Uniform === this.args.features.type) {
+        this.append32(this.args.features.featureID);
       } else {
         this.advance(4);
       }
@@ -459,7 +461,9 @@ namespace Unquantized { // eslint-disable-line @typescript-eslint/no-redeclare
       const x = this.convertFloat32 (pt.x);
       const y = this.convertFloat32 (pt.y);
       const z = this.convertFloat32 (pt.z);
-      const featID = (this.args.features.featureIDs) ? this.args.features.featureIDs[vertIndex] : 0;
+      const featID = this.args.features.featureIDs
+        ? this.args.features.featureIDs[vertIndex]
+        : (FeatureIndexType.Uniform === this.args.features.type ? this.args.features.featureID : 0);
       this.append8(x & 0x000000ff);
       this.append8(y & 0x000000ff);
       this.append8(z & 0x000000ff);
@@ -488,6 +492,8 @@ namespace Unquantized { // eslint-disable-line @typescript-eslint/no-redeclare
     protected appendFeatureIndex(vertIndex: number) {
       if (this.args.features.featureIDs)
         this.append32(this.args.features.featureIDs[vertIndex]);
+      else if (FeatureIndexType.Uniform === this.args.features.type)
+        this.append32(this.args.features.featureID);
       else
         this.advance(4);
     }

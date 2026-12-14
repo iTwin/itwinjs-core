@@ -79,6 +79,12 @@ describe("Pickable graphic", () => {
     expectIds([dec.pickable!.id]);
   });
 
+  it("can be featurized while excluded from locate/picking via nonLocatable", () => {
+    const dec = new BoxDecorator({ viewport, color: ColorDef.green, pickable: { id: "0x789", nonLocatable: true } });
+    expectColors(viewport, [dec.color, viewport.view.displayStyle.backgroundColor]);
+    expectIds([]);
+  });
+
   it("can contain multiple features", () => {
     expect(viewport.viewFlags.constructions).toBe(false);
     const bgColor = viewport.view.displayStyle.backgroundColor;
