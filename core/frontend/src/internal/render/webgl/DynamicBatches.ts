@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { dispose } from "@itwin/core-bentley";
 import { Feature, FeatureIndexType, FeatureTable, LinePixels, ModelFeature, PackedFeatureTable, PolylineTypeFlags, QParams3d, RenderFeatureTable } from "@itwin/core-common";
-import { Range3d, Transform, XYZ } from "@itwin/core-geometry";
+import { Point3d, Range3d, Transform, XYZ } from "@itwin/core-geometry";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
 import { allocateIndexedEdges, EdgeParams, IndexedEdgeParams, SegmentEdgeParams, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
@@ -349,13 +349,16 @@ export function beginDynamicUpdate(graphic: RenderGraphic): void {
 
 class Group extends GraphicsArray {
   private _patch?: { geometry: LUTGeometry, firstTexel: number, index: number };
+  private _fallback?: Graphic[];
+  private readonly _origins?: Point3d[];
   public readonly placement?: Transform;
   public readonly rebased: boolean;
 
-  public constructor(public readonly members: Member[], private _batch: Batch | undefined, placement?: Transform, rebased = false) {
+  public constructor(public readonly members: Member[], private _batch: Batch | undefined, placement?: Transform, rebased = false, origins?: XYZ[]) {
     super(members);
     this.placement = placement?.clone();
     this.rebased = rebased;
+    this._origins = rebased && origins ? origins.map((o) => Point3d.createFrom(o)) : undefined;
     for (const member of members)
       member.join(this);
   }
@@ -495,6 +498,15 @@ class Group extends GraphicsArray {
   }
 
   public override get isDisposed() { return !this._batch; }
+  public override unionRange(range: Range3d) {
+    if (this._batch) {
+      this._batch.unionRange(range);
+      return;
+    }
+    for (const graphic of this.fallbackGraphics())
+      graphic.unionRange(range);
+  }
+
   public override collectStatistics(stats: RenderMemory.Statistics) {
     if (this._batch)
       this._batch.collectStatistics(stats);
@@ -517,6 +529,26 @@ class Group extends GraphicsArray {
       member.group = undefined;
   }
 
+  private fallbackGraphics(): Graphic[] {
+    if (!this.rebased || !this.placement || !this._origins)
+      return this.members;
+    if (!this._fallback) {
+      const base = this.placement.origin;
+      this._fallback = this.members.map((member, i) => {
+        const origin = this._origins![i];
+        const dx = origin.x - base.x;
+        const dy = origin.y - base.y;
+        const dz = origin.z - base.z;
+        if (0 === dx && 0 === dy && 0 === dz)
+          return member;
+        const branch = new GraphicBranch();
+        branch.add(member);
+        return member.system.createBranch(branch, Transform.createTranslationXYZ(dx, dy, dz)) as Graphic;
+      });
+    }
+    return this._fallback;
+  }
+
   public override addCommands(commands: RenderCommands) {
     // A mesh override can change the shader (and pick depth) for an otherwise unmodified neighbour.
     if (this._batch && "surface" in this.members[0].params) {
@@ -529,14 +561,16 @@ class Group extends GraphicsArray {
     if (this._batch)
       this._batch.addCommands(commands);
     else
-      super.addCommands(commands);
+      for (const graphic of this.fallbackGraphics())
+        graphic.addCommands(commands);
   }
 
   public override addHiliteCommands(commands: RenderCommands, pass: RenderPass) {
     if (this._batch)
       this._batch.addHiliteCommands(commands, pass);
     else
-      super.addHiliteCommands(commands, pass);
+      for (const graphic of this.fallbackGraphics())
+        graphic.addHiliteCommands(commands, pass);
   }
 }
 
@@ -699,7 +733,7 @@ function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group
     return undefined;
 
   batch.featureTileIds = members.map((member) => member.tileId);
-  return new Group(members, batch, placement, rebased);
+  return new Group(members, batch, placement, rebased, origins);
 }
 
 // The iMdl reader wraps relative-to-center graphics in an owning translation branch.

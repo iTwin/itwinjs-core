@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from "vitest";
-import { CompressedId64Set, Guid } from "@itwin/core-bentley";
+import { CompressedId64Set, Guid, UnexpectedErrors } from "@itwin/core-bentley";
 import {
   BatchType, type ChangesetIndexAndId, Frustum, FrustumPlanes, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type ModelGeometryChanges, type RemoveFunction,
 } from "@itwin/core-common";
@@ -11,7 +11,7 @@ import { ClipMaskXYZRangePlanes, ClipShape, ClipVector, Range3d, Transform } fro
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority } from "../tile/internal";
+import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest } from "../tile/internal";
 import { openBlankViewport } from "./openBlankViewport";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
@@ -198,6 +198,68 @@ describe("BriefcaseConnection", () => {
       IModelApp.tileAdmin.onTileLoad.raiseEvent(tree.staticBranch);
       expect(vp.sceneValid).toBe(false);
       refs.unlink(linked);
+    });
+
+    it("does not throw from TileAdmin.invalidateTileScenes on content-less root and dynamic tiles and defers active dynamic graphics", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      using vp = openBlankViewport();
+      const admin = IModelApp.tileAdmin;
+      const unexpected = vi.spyOn(UnexpectedErrors, "handle");
+      try {
+        vp.renderFrame();
+        admin.markTileUsed(tree.rootTile.usageMarker, vp);
+        expect(vp.sceneValid).toBe(true);
+
+        // Content-less IModelTileTree.RootTile must invalidate without invoking throwing tile.channel.
+        admin.onTileLoad.raiseEvent(tree.rootTile);
+        admin.onTileChildrenLoad.raiseEvent(tree.rootTile);
+        expect(unexpected).not.toHaveBeenCalled();
+        expect(vp.sceneValid).toBe(false);
+
+        // Dynamic RootTile and ElementTile constructors raise onTileChildrenLoad and onTileLoad; neither may throw.
+        vp.renderFrame();
+        admin.markTileUsed(tree.rootTile.usageMarker, vp);
+        expect(vp.sceneValid).toBe(true);
+        const model = { id: tree.modelId, guid: Guid.createValue(), range };
+        scope.notifyGeometryChanged([{ ...model, inserted: inserted("0x1", "0x2", "0x3") }]);
+        expect(unexpected).not.toHaveBeenCalled();
+        expect(vp.sceneValid).toBe(false);
+
+        // A dynamic GraphicsTile completing while elementGraphicsRpc has active/pending work defers scene invalidation.
+        const dynamicBranch = tree.rootTile.children![1] as DynamicIModelTile;
+        const missing: TileRequest["tile"][] = [];
+        dynamicBranch.selectTiles([], {
+          location: Transform.createIdentity(),
+          frustumPlanes: FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(-10, -10, -10, 10, 10, 10))),
+          markUsed: vi.fn(),
+          insertMissing: (t: TileRequest["tile"]) => missing.push(t),
+          getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        expect(missing.length).toBe(3);
+
+        const dynChannel = admin.channels.elementGraphicsRpc;
+        const req = new TileRequest(missing[0], vp);
+        missing[0].request = req;
+        const pendingSpy = vi.spyOn(dynChannel, "numPending", "get").mockReturnValue(2);
+        const scheduleSpy = vi.spyOn(vp, "scheduleDynamicSceneInvalidation");
+        try {
+          vp.renderFrame();
+          admin.markTileUsed(tree.rootTile.usageMarker, vp);
+          expect(vp.sceneValid).toBe(true);
+          admin.onTileLoad.raiseEvent(missing[0]);
+          expect(unexpected).not.toHaveBeenCalled();
+          expect(scheduleSpy).toHaveBeenCalledTimes(1);
+          expect(vp.sceneValid).toBe(true);
+        } finally {
+          missing[0].request = undefined;
+          pendingSpy.mockRestore();
+          scheduleSpy.mockRestore();
+        }
+      } finally {
+        unexpected.mockRestore();
+        await scope.exit();
+      }
     });
 
     it("extends dynamic bounds for interior moves and shrinks them when extremes move or disappear", async () => {

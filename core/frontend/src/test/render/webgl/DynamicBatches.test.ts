@@ -160,8 +160,45 @@ describe("DynamicBatches scaling", () => {
       groupDynamicGraphics(entries, 0, true);
       expect(entries.length).toBe(2);
       expect(entries[0]).toBeInstanceOf(Branch);
-      expect((entries[0] as Branch).localToWorldTransform.origin.x).toBe(20_000_000);
+      const mergedBranch = entries[0] as Branch;
+      expect(mergedBranch.localToWorldTransform.origin.x).toBe(20_000_000);
       expect(entries[1]).toBe(branches[3]);
+
+      // unionRange must include rebased members' full world-space extent (not collapse to baseOrigin).
+      const activeRange = Range3d.createNull();
+      mergedBranch.unionRange(activeRange);
+      // member 0 local x is [100, 101] at origin 20_000_000; member 2 local x is [104, 105] at origin 20_000_050.
+      expect(activeRange.low.x).toBeCloseTo(20_000_100, 3);
+      expect(activeRange.high.x).toBeCloseTo(20_000_155, 3);
+      expect(activeRange.high.y).toBeCloseTo(5_000_021, 3);
+
+      // Disposing the merged Group mid-frame must preserve per-member relative offsets in both unionRange and addCommands.
+      const groupGraphic = mergedBranch.branch.entries[0];
+      groupGraphic[Symbol.dispose]();
+      const fallbackRange = Range3d.createNull();
+      mergedBranch.unionRange(fallbackRange);
+      expect(fallbackRange.low.x).toBeCloseTo(20_000_100, 3);
+      expect(fallbackRange.high.x).toBeCloseTo(20_000_155, 3);
+      expect(fallbackRange.high.y).toBeCloseTo(5_000_021, 3);
+
+      const emittedBranches: Branch[] = [];
+      const emittedBatches: Batch[] = [];
+      const fakeCommands = {
+        target: {
+          currentBranch: { groupNodeId: undefined },
+          getAnimationTransformNodeId: () => undefined,
+        },
+        addBranch: (b: Branch) => emittedBranches.push(b),
+        addBatch: (b: Batch) => emittedBatches.push(b),
+      };
+      (groupGraphic as unknown as { addCommands(c: typeof fakeCommands): void }).addCommands(fakeCommands);
+      // member 0 is at delta (0,0,0) -> emitted directly as a Batch; members 1 & 2 get relative translation Branches.
+      expect(emittedBatches.length).toBe(1);
+      expect(emittedBranches.length).toBe(2);
+      expect(emittedBranches[0].localToWorldTransform.origin.x).toBe(10);
+      expect(emittedBranches[0].localToWorldTransform.origin.y).toBe(5);
+      expect(emittedBranches[1].localToWorldTransform.origin.x).toBe(50);
+      expect(emittedBranches[1].localToWorldTransform.origin.y).toBe(20);
     } finally {
       for (const m of geoMembers)
         m[Symbol.dispose]();

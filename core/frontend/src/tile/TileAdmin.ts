@@ -661,7 +661,7 @@ export class TileAdmin {
       return this.invalidateAllScenes();
 
     const dynChannel = this.channels.elementGraphicsRpc;
-    const deferDynamic = tile.channel === dynChannel && (dynChannel.numPending > 0 || dynChannel.numActive > 0);
+    const deferDynamic = (dynChannel.numPending > 0 || dynChannel.numActive > 0) && tile.request?.channel === dynChannel;
     for (const user of this.tileUsers)
       if (user instanceof Viewport && !this.isIndependentScene(user, tree)) {
         if (deferDynamic)

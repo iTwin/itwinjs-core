@@ -374,15 +374,10 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
   public get hasPendingSelection(): boolean { return this._hasPendingSelection; }
 
-  private selectElementChildren(selected: Tile[], args: TileDrawArgs, pending?: Set<ElementTile>): boolean {
+  private selectElementChildren(selected: Tile[], args: TileDrawArgs, containment?: FrustumPlanes.Containment, pending?: Set<ElementTile>): boolean {
     const children = this._elementChildren;
     let allVisible = false;
-    // The aggregate box changes with edits; the root's original bounding sphere does not.
-    if (children.length >= 16 && !this._hasUnknownRange) {
-      const containment = classifyRange(this.range, args);
-      if (containment === FrustumPlanes.Containment.Outside)
-        return false;
-
+    if (undefined !== containment) {
       const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
       if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
         this._blocks ??= new ElementBlocks(children);
@@ -402,24 +397,28 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   }
 
   public selectTiles(selected: Tile[], args: TileDrawArgs): void {
-    const missingBefore = args.context.missingTiles.size;
-    const batch = this._pendingBatch;
+    // The aggregate box changes with edits; the root's original bounding sphere does not.
+    const containment = this._elementChildren.length >= 16 && !this._hasUnknownRange ? classifyRange(this.range, args) : undefined;
+    if (containment === FrustumPlanes.Containment.Outside) {
+      this._hasPendingSelection = false;
+      return;
+    }
 
+    const batch = this._pendingBatch;
     if (!batch) {
-      this.selectElementChildren(selected, args);
-      this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
+      this._hasPendingSelection = this.selectElementChildren(selected, args, containment);
       return;
     }
 
     const selectedStart = selected.length;
-    const anyPendingUnsettled = this.selectElementChildren(selected, args, batch.pendingElements);
+    const anyPendingUnsettled = this.selectElementChildren(selected, args, containment, batch.pendingElements);
 
     if (!anyPendingUnsettled || Date.now() >= batch.deadlineMs) {
       // Atomic commit: reveal all fresh replacement graphics together on this exact frame.
       // On a timeout commit, keep stale graphics for any still-loading elements until their own tile settles.
       this.commitPendingBatch(true, anyPendingUnsettled);
       selected.length = selectedStart;
-      this.selectElementChildren(selected, args);
+      this._hasPendingSelection = this.selectElementChildren(selected, args, containment);
     } else {
       // Keep graphics from deleted elements in a mixed delete+insert transaction visible until commit.
       for (const deletedGraphic of batch.pendingDeletedGraphics) {
@@ -428,9 +427,8 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
           args.markUsed(deletedGraphic);
         }
       }
+      this._hasPendingSelection = anyPendingUnsettled;
     }
-
-    this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
   }
 
   public pruneChildren(olderThan: BeTimePoint): void {
