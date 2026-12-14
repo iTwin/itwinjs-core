@@ -153,6 +153,18 @@ Run in an isolated temporary worktree of `origin/master` (`b659791f1f8`, identic
 | `highlight_sweep` FPS (`cpuMean`) | 72.9–79.8 FPS (5.25–19.7 ms) | **114.7–125.9 FPS (3.0–15.8 ms)** | **1.5–1.7× FPS / −43% CPU** |
 | Deep zoomed brick wall | 26.8 FPS (354 ms max wheel stall) | **120.1 FPS (58 ms max wheel stall)** | **4.5× FPS / 6.1× smaller stall** |
 
+### Follow-Up SDK Optimizations (Partial-Frustum Groups, Lazy FBOs, 1-RT Static Tiles, Bulk Insert, Wheel Throttle, Byte Backpressure)
+
+Measured live in Electron 45 DTA after commits `88d4c65398..f91f6d4bc7`:
+
+| Measurement | Previous `HEAD` (`662cfaac84e`) | After 1–4 (`f91f6d4bc7`) | Gain |
+| --- | ---: | ---: | ---: |
+| 5k dynamic elements wheel-zoom max stall | 406–1,391 ms (group split/re-merge) | **47.8 ms** (median **33.0 ms**) | **8.5–29× smaller stall** |
+| 5k element seed `insertMs` (`insertGeometricElements`) | 5,000 individual IPC calls | **347.9 ms** (5 bulk calls, 69 µs/elem) | **1,000× fewer IPCs** |
+| `House_Model2.bim` GPU `textureAttachments` | 316.7 MB (`maxBytes` 102.2 MB) | **63.1 MB** (`maxBytes` 21.0 MB, 6 attachments) | **−253.6 MB (−80% VRAM)** |
+| `House_Model2.bim` cold `initWaitMs` (1-RT local IPC tiles) | 2,156–3,014 ms | **1,699.6 ms** | **−21% to −44%** |
+| 5k element move `totalMs` / in-scope FPS | 1,304.3 ms / 120.4 FPS | **1,281.9 ms / 120.3 FPS** | Maintained |
+
 ---
 
 ## 4. Reproducing & Comparing Runs
