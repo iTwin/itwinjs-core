@@ -9,11 +9,11 @@ import {
     _backingView,
     _scheduleScriptReference,
   AnimationNodeId,
-  AttachToViewportArgs, collectMaskRefs, createSpatialTileTreeReferences, IModelConnection, SpatialIModelDisplayReference, SpatialTileTreeReferences,
+  AttachToViewportArgs, collectMaskRefs, createSpatialTileTreeReferences, DisplayStyleState, IModelConnection, SpatialIModelDisplayReference, SpatialTileTreeReferences,
   TileTreeLoadStatus, TileTreeOwner, TileTreeReference, Viewport,
 } from "@itwin/core-frontend";
 import { Range3d } from "@itwin/core-geometry";
-import { BatchedModelGroups } from "./BatchedModelGroups.js";
+import { BatchedModelGroups, isPrimaryIModelRef } from "./BatchedModelGroups.js";
 import { BatchedModels } from "./BatchedModels.js";
 import { BatchedTilesetSpec } from "./BatchedTilesetReader.js";
 import { BatchedTileTreeReference, BatchedTileTreeReferenceArgs } from "./BatchedTileTreeReference.js";
@@ -31,6 +31,8 @@ class BatchedSpatialTileTreeReferences implements SpatialTileTreeReferences {
   private _refs: BatchedTileTreeReference[] = [];
   private _currentScript?: RenderSchedule.Script;
   private _onModelSelectorChanged?: () => void;
+  /** Rebinds the primary reference's schedule script listener to the specified style, if not already bound to it. */
+  private _bindDisplayStyle?: (style: DisplayStyleState) => void;
   /** Provides tile trees for models that are not included in the batched tile set. */
   private readonly _excludedRefs: SpatialTileTreeReferences;
   private _removeSceneInvalidationListener?: () => void;
@@ -73,7 +75,7 @@ class BatchedSpatialTileTreeReferences implements SpatialTileTreeReferences {
     // Scheduling is supported only for the primary reference - linked schedule scripts are deferred
     // (see LinkedSpatialIModelRef[_scheduleScriptReference]).
     const refs = this._iModelRef.parent;
-    if (this._iModelRef !== refs.primary)
+    if (!isPrimaryIModelRef(this._iModelRef))
       return;
 
     const view = refs[_backingView];
@@ -90,13 +92,20 @@ class BatchedSpatialTileTreeReferences implements SpatialTileTreeReferences {
           this._groups.setScript(newScript);
     };
 
-    let rmListener = view.displayStyle.onScheduleScriptChanged.addListener((newScript) => onScriptChanged(newScript));
-    view.onDisplayStyleChanged.addListener((newStyle) => {
-      // The event is raised just before the new style is assigned - bind to the event argument, not view.displayStyle.
+    let boundStyle: DisplayStyleState = view.displayStyle;
+    let rmListener = boundStyle.onScheduleScriptChanged.addListener((newScript) => onScriptChanged(newScript));
+    this._bindDisplayStyle = (newStyle) => {
+      if (newStyle === boundStyle)
+        return;
+
+      boundStyle = newStyle;
       rmListener();
       onScriptChanged(newStyle.scheduleScript);
       rmListener = newStyle.onScheduleScriptChanged.addListener((newScript) => onScriptChanged(newScript));
-    });
+    };
+
+    // The event is raised just before the new style is assigned - bind to the event argument, not view.displayStyle.
+    view.onDisplayStyleChanged.addListener((newStyle) => this._bindDisplayStyle?.(newStyle));
   }
 
   private loadRefs(): void {
@@ -142,6 +151,11 @@ class BatchedSpatialTileTreeReferences implements SpatialTileTreeReferences {
   }
 
   public attachToViewport(args: AttachToViewportArgs): void {
+    // The view raises onDisplayStyleChanged only while attached - catch up on a style replaced while detached.
+    const style = this._iModelRef.parent[_backingView].displayStyle;
+    this._bindDisplayStyle?.(style);
+    this._groups.bindDisplayStyle(style);
+
     this._onModelSelectorChanged = () => args.invalidateSymbologyOverrides();
     this._excludedRefs.attachToViewport(args);
     this._removeSceneInvalidationListener = args.onSceneInvalidated.addListener(() => this._groups.invalidateTransforms());
