@@ -237,12 +237,24 @@ export class TileRequestChannel {
   public process(): void {
     this._statistics.numCanceled = 0;
 
-    // Recompute priority of each request.
-    for (const pending of this._pending)
-      pending.priority = pending.tile.computeLoadPriority(pending.viewports, pending.users);
+    // Recompute priority of each request, skipping O(K log K) sort when already non-decreasing
+    // (e.g., elementGraphicsRpc where all dynamic tiles share loadPriority Dynamic and priority 0).
+    let needsSort = false;
+    let prevTreePriority = Number.NEGATIVE_INFINITY;
+    let prevPriority = Number.NEGATIVE_INFINITY;
+    for (const pending of this._pending) {
+      const priority = pending.tile.computeLoadPriority(pending.viewports, pending.users);
+      pending.priority = priority;
+      const treePriority = pending.tile.tree.loadPriority;
+      if (treePriority < prevTreePriority || (treePriority === prevTreePriority && priority < prevPriority))
+        needsSort = true;
+      prevTreePriority = treePriority;
+      prevPriority = priority;
+    }
 
-    // Sort pending requests by priority.
-    this._pending.sort();
+    // Sort pending requests by priority only when order changed.
+    if (needsSort)
+      this._pending.sort();
 
     // Cancel any previously pending requests that are no longer needed.
     for (const queued of this._previouslyPending)
@@ -269,6 +281,13 @@ export class TileRequestChannel {
     this.dispatchPending();
   }
 
+  /** Dispatch pending requests up to concurrency without rebuilding or re-sorting the queue.
+   * @internal
+   */
+  public dispatchAvailable(): void {
+    this.dispatchPending();
+  }
+
   private dispatchPending(refill?: TileLoadPriority): void {
     while (this._active.size + (this._decodingRefills?.size ?? 0) < this._concurrency) {
       if (undefined !== refill) {
@@ -284,15 +303,13 @@ export class TileRequestChannel {
       if (!request)
         return;
 
-      if (undefined !== refill) {
-        // An edit, scope exit or disconnect can supersede a queued tile between frames.
-        if (!request.isQueued || request.tile.request !== request)
-          continue;
+      // An edit, scope exit, disconnect, or prior completion can supersede a queued tile between frames.
+      if (!request.isQueued || request.tile.request !== request)
+        continue;
 
-        if (!request.tile.isQueued || request.isCanceled) {
-          this.cancel(request);
-          continue;
-        }
+      if (!request.tile.isQueued || request.isCanceled) {
+        this.cancel(request);
+        continue;
       }
 
       if (refill === TileLoadPriority.Primary) {

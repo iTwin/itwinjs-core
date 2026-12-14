@@ -50,7 +50,7 @@ import { RenderTarget } from "./render/RenderTarget";
 import { StandardView, StandardViewId } from "./StandardView";
 import {
   DisclosedTileTreeSet, MapCartoRectangle, MapFeatureInfo, MapFeatureInfoOptions, MapLayerFeatureInfo, MapLayerImageryProvider, MapLayerIndex, MapLayerInfoFromTileTree, MapTiledGraphicsProvider,
-  MapTileTreeReference, MapTileTreeScaleRangeVisibility, TileBoundingBoxes, TiledGraphicsProvider, TileTreeLoadStatus, TileTreeReference, TileUser,
+  MapTileTreeReference, MapTileTreeScaleRangeVisibility, TileBoundingBoxes, TiledGraphicsProvider, TileRequest, TileTreeLoadStatus, TileTreeReference, TileUser,
 } from "./tile/internal";
 import { EventController } from "./tools/EventController";
 import { ToolSettings } from "./tools/ToolSettings";
@@ -470,11 +470,17 @@ export abstract class Viewport implements Disposable, TileUser {
     IModelApp.requestNextAnimation();
   }
 
+  private _dynamicInvalidateTimer?: ReturnType<typeof setTimeout>;
+
   /** Mark the viewport's scene as having changed, so that the next call to [[renderFrame]] will recreate it.
    * This method is not typically invoked directly - the scene is automatically invalidated in response to events such as moving the viewing frustum,
    * changing the set of viewed models, new tiles being loaded, etc.
    */
   public invalidateScene(): void {
+    if (undefined !== this._dynamicInvalidateTimer) {
+      clearTimeout(this._dynamicInvalidateTimer);
+      this._dynamicInvalidateTimer = undefined;
+    }
     this._sceneValid = false;
     this._timePointValid = false;
     this.onSceneInvalidated.raiseEvent(this);
@@ -1217,6 +1223,11 @@ export abstract class Viewport implements Disposable, TileUser {
   public [Symbol.dispose](): void {
     if (this.isDisposed)
       return;
+
+    if (undefined !== this._dynamicInvalidateTimer) {
+      clearTimeout(this._dynamicInvalidateTimer);
+      this._dynamicInvalidateTimer = undefined;
+    }
 
     this.clearFeatureOverrideProviderRegistrations();
     this._target = dispose(this._target);
@@ -3445,8 +3456,31 @@ export abstract class Viewport implements Disposable, TileUser {
     return this.viewportId;
   }
 
+  /** Schedule a coalesced scene invalidation while dynamic element graphics are actively draining.
+   * @internal
+   */
+  public scheduleDynamicSceneInvalidation(): void {
+    if (undefined === this._dynamicInvalidateTimer) {
+      this._dynamicInvalidateTimer = setTimeout(() => {
+        this._dynamicInvalidateTimer = undefined;
+        if (!this.isDisposed)
+          this.invalidateScene();
+      }, 150);
+    }
+  }
+
   /** TileUser implementation @internal */
-  public onRequestStateChanged(): void {
+  public onRequestStateChanged(request?: TileRequest): void {
+    // While elementGraphicsRpc is draining a large dynamic batch, coalesce scene invalidations so the main thread
+    // stays free to refill IPC slots instead of re-selecting and redrawing N elements on every rAF (avoiding O(N^2)).
+    if (request && request.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc) {
+      const channel = request.channel;
+      if (channel.numPending > 0 || channel.numActive > 0) {
+        this.scheduleDynamicSceneInvalidation();
+        return;
+      }
+    }
+
     this.invalidateScene();
   }
 

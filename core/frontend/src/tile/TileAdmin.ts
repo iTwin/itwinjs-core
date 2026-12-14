@@ -109,6 +109,7 @@ export class TileAdmin {
   public readonly channels: TileRequestChannels;
   private readonly _users = new Set<TileUser>();
   private readonly _requestsPerUser = new Map<TileUser, Set<Tile>>();
+  private _requestsDirty = false;
   private readonly _tileUsagePerUser = new Map<TileUser, Set<TileUsageMarker>>();
   private readonly _selectedAndReady = new Map<TileUser, SelectedAndReadyTiles>();
   private readonly _tileUserSetsForRequests = new UniqueTileUserSets();
@@ -570,6 +571,7 @@ export class TileAdmin {
    */
   public requestTiles(user: TileUser, tiles: Set<Tile>): void {
     this._requestsPerUser.set(user, tiles);
+    this._requestsDirty = true;
   }
 
   /** Returns two sets of tiles associated with the specified user - typically, a viewport's current scene.
@@ -656,9 +658,15 @@ export class TileAdmin {
     if (!(tree instanceof IModelTileTree) || !tree.rootTile || tree.batchType !== BatchType.Primary)
       return this.invalidateAllScenes();
 
+    const dynChannel = this.channels.elementGraphicsRpc;
+    const deferDynamic = tile.channel === dynChannel && (dynChannel.numPending > 0 || dynChannel.numActive > 0);
     for (const user of this.tileUsers)
-      if (user instanceof Viewport && !this.isIndependentScene(user, tree))
-        user.invalidateScene();
+      if (user instanceof Viewport && !this.isIndependentScene(user, tree)) {
+        if (deferDynamic)
+          user.scheduleDynamicSceneInvalidation();
+        else
+          user.invalidateScene();
+      }
   }
 
   private isIndependentScene(vp: Viewport, tree: IModelTileTree): boolean {
@@ -699,6 +707,7 @@ export class TileAdmin {
       req.abandon();
 
     this._requestsPerUser.clear();
+    this._requestsDirty = false;
     this._retriesWhenOnline.clear();
     this._tileUserSetsForRequests.clear();
     this._tileUsagePerUser.clear();
@@ -929,6 +938,15 @@ export class TileAdmin {
   }
 
   private processQueue(): void {
+    // While elementGraphicsRpc is draining a large dynamic batch and no user changed its requested tile set,
+    // avoid tearing down and re-appending all K pending requests on every rAF; dropActiveRequest refills slots directly.
+    if (!this._requestsDirty && this.channels.elementGraphicsRpc.numPending > 0) {
+      this.channels.elementGraphicsRpc.dispatchAvailable();
+      return;
+    }
+
+    this._requestsDirty = false;
+
     // Mark all requests as being associated with no users, indicating they are no longer needed.
     this._tileUserSetsForRequests.clearAll();
 
@@ -1063,6 +1081,7 @@ export class TileAdmin {
       }
 
       this._requestsPerUser.delete(user);
+    this._requestsDirty = true;
     }
   }
 

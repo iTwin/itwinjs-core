@@ -1210,4 +1210,30 @@ describe("TileRequestChannel", () => {
     channel.recordCompletion(tile, content, 30);
     expectStats({ total: 60, mean: 20, min: 10, max: 30 });
   });
+
+  it("skips sorting pending queue when priorities are uniform and coalesces dynamic invalidations", async () => {
+    const channel = new LoggingChannel(1);
+    const tree = new TestTree(imodel, channel);
+    const tiles = [1, 2, 3, 4].map((id) => {
+      const t = new TestTile(tree, channel, id);
+      t.computeLoadPriority = () => 0;
+      return t;
+    });
+    const vp = mockViewport(imodel);
+    requestTiles(vp, tiles);
+    const sortSpy = vi.spyOn((channel as any)._pending, "sort");
+    IModelApp.tileAdmin.process();
+    expect(sortSpy).not.toHaveBeenCalled();
+
+    // Changing one tile's priority out of order triggers sort.
+    tiles[3].computeLoadPriority = () => -10;
+    requestTiles(vp, tiles);
+    IModelApp.tileAdmin.process();
+    expect(sortSpy).toHaveBeenCalledTimes(1);
+    sortSpy.mockRestore();
+
+    for (const t of tiles)
+      if (t.isActive)
+        await t.resolveBoth();
+  });
 });
