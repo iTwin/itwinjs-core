@@ -880,6 +880,13 @@ export class CompositeGeometry extends TexturedViewportQuadGeometry {
   public get accum() { return this._textures[1]; }
   public get reveal() { return this._textures[2]; }
   public get hilite() { return this._textures[3]; }
+  public setOitTextures(accum: WebGLTexture, reveal: WebGLTexture): void {
+    this._textures[1] = accum;
+    this._textures[2] = reveal;
+  }
+  public setHiliteTexture(hilite: WebGLTexture): void {
+    this._textures[3] = hilite;
+  }
   public get occlusion(): WebGLTexture | undefined {
     return this._textures.length > 4 ? this._textures[4] : undefined;
   }
