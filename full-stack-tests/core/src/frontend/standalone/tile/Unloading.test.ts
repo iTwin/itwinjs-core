@@ -19,7 +19,7 @@ describe("Tile unloading", async () => {
   // software rendering (headless Chrome, Linux CI) frame cost scales with viewport area, so keep these viewports small.
   // They must stay large enough for the tile trees to refine below the root: the depth checks below fail at about
   // 800 pixels wide (812x408 fails, 927x466 passes).
-  const vpWidth = 1280; // 720p: about half the pixels of the original 1854x931 viewports.
+  const vpWidth = 1280; // 720p
   const vpHeight = 720;
   const expirationSeconds = 0.1;
   const waitSeconds = 4 * expirationSeconds;
