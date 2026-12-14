@@ -34,7 +34,7 @@ export async function getSettingsEditor(scope: SettingsScope): Promise<{ editor:
     const userToken = await IModelHost.getAccessToken();
     const tokenProps = await BlobContainer.service?.requestToken({ accessLevel: "write", containerId, userToken });
     if (!tokenProps)
-      ITwinSettingsError.throwError("failed-to-obtain-container-token", { message: `Failed to obtain access token for settings container '${containerId}'.`, iTwinId: scope.iTwinId });
+      ITwinSettingsError.throwError("failed-to-obtain-container-token", { message: `Failed to obtain access token for settings container '${containerId}'.`, iTwinId: scope.iTwinId, iModelId: scope.iModelId });
 
     const container = editor.getContainer({
       accessToken: tokenProps.token,
@@ -122,11 +122,11 @@ export async function publishSettingsChange(container: EditableWorkspaceContaine
   try {
     const { db, hasExistingDraft } = await getDraftDbLocked(container, cloudContainer);
     let changed: boolean;
-    db.open();
     try {
+      db.open();
       changed = operation(db);
     } finally {
-      db.close();
+      container.closeWorkspaceDb(db);
     }
     if (!changed && !hasExistingDraft) {
       abandoning = true;
@@ -207,9 +207,10 @@ async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Pro
         db.removeString(args.name);
         return true;
       }
+      const normalizedSettings = JSON.parse(JSON.stringify(args.settings));
       if (undefined !== existingJson) {
         try {
-          if (Setting.areEqual(JSON.parse(existingJson), args.settings))
+          if (Setting.areEqual(JSON.parse(existingJson), normalizedSettings))
             return false;
         } catch {
           // existing JSON is malformed; overwrite it

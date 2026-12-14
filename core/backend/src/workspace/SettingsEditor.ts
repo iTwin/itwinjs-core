@@ -31,8 +31,7 @@ export namespace SettingsEditor {
 
   /**
    * Create a new [[SettingsEditor]] for creating new versions of [[SettingsDb]]s.
-   * @note The caller becomes the owner of the SettingsEditor and is responsible for calling [[SettingsEditor.close]] on it when finished.
-   * @note It is illegal to have more than one SettingsEditor active in a single session.
+   * @note The caller becomes the owner of the SettingsEditor and is responsible for calling [[WorkspaceEditor.close]] on it when finished.
    */
   export async function constructForITwin(iTwinId: GuidString): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer }> {
     return constructSettingsEditor({ iTwinId });
@@ -41,8 +40,7 @@ export namespace SettingsEditor {
   /**
    * Obtain a [[SettingsEditor]] for the existing settings container associated with an iTwin.
    * @returns The editor and container, or `undefined` if no settings container exists for the iTwin.
-   * @note The caller becomes the owner of the SettingsEditor and is responsible for calling [[SettingsEditor.close]] on it when finished.
-   * @note It is illegal to have more than one SettingsEditor active in a single session.
+   * @note The caller becomes the owner of the SettingsEditor and is responsible for calling [[WorkspaceEditor.close]] on it when finished.
    */
   export async function getForITwin(iTwinId: GuidString): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer } | undefined> {
     return getSettingsEditor({ iTwinId });

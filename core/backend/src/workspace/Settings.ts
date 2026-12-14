@@ -41,8 +41,8 @@ export namespace Setting { // eslint-disable-line @typescript-eslint/no-redeclar
       return true;
     }
 
-    // For primitive types, === suffices.
-    if (typeof a !== "object" || typeof b !== "object") {
+    // For primitive types (and null, whose typeof is "object"), === suffices.
+    if (null === a || null === b || typeof a !== "object" || typeof b !== "object") {
       return false;
     }
 

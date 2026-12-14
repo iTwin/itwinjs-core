@@ -581,4 +581,65 @@ describe("ITwin Workspace", () => {
       WorkspaceEditor.deleteSettingDictionary({ iTwinId: Guid.createValue(), name: "app/rates", versionType: "invalid" as any }),
     ).to.be.rejectedWith("Invalid versionType");
   });
+
+  it("saveSettingDictionary treats undefined properties as unchanged after JSON serialization", async () => {
+    sinon.stub(SettingsEditor, "constructForITwin").resolves({ editor: { close: sinon.spy() } as any, container: {} as any });
+    const db = fakeSettingsDb({ myDict: JSON.stringify({ "app/a": 1, "app/nested": { x: 2 } }) });
+    const { written } = stubPublish(db);
+
+    await WorkspaceEditor.saveSettingDictionary({
+      iTwinId: Guid.createValue(),
+      name: "myDict",
+      settings: { "app/a": 1, "app/b": undefined, "app/nested": { x: 2, y: undefined } },
+    });
+
+    expect(written).to.deep.equal([false]);
+  });
+
+  it("includes iModelId when failing to obtain a write token for an iModel settings container", async () => {
+    const iTwinId = Guid.createValue();
+    const iModelId = Guid.createValue();
+    const service = createSettingsContainerService(iTwinId, []);
+    service.queryContainersMetadata = async () => [
+      { containerId: "imodel-container", containerType: "settings", label: "imodel", iTwinId, iModelId },
+    ];
+    service.requestToken = async () => undefined as any;
+    BlobContainer.service = service;
+    await IModelHost.startup(opts);
+
+    let caught: unknown;
+    try {
+      await SettingsEditor.getForIModel(iTwinId, iModelId);
+    } catch (error) {
+      caught = error;
+    }
+    expect(ITwinSettingsError.isError(caught, "failed-to-obtain-container-token")).to.be.true;
+    expect((caught as ITwinSettingsError).iTwinId).to.equal(iTwinId);
+    expect((caught as ITwinSettingsError).iModelId).to.equal(iModelId);
+  });
+
+  it("publishChange closes the workspaceDb on the container even when db.open throws", async () => {
+    const closeWorkspaceDb = sinon.spy();
+    const abandonChanges = sinon.spy();
+    const fakeDb = {
+      version: "1.0.1-beta.0",
+      dbFileName: "settings-db:1.0.1-beta.0",
+      open: sinon.stub().throws(new Error("open failed")),
+      close: sinon.spy(),
+    };
+    const fakeCloudContainer = {
+      queryDatabases: () => ["settings-db:1.0.1-beta.0"],
+    };
+    const fakeContainer = {
+      cloudContainer: fakeCloudContainer,
+      acquireWriteLock: sinon.spy(),
+      getEditableDb: () => fakeDb,
+      closeWorkspaceDb,
+      abandonChanges,
+    } as any;
+
+    await expect(SettingsEditor.publishChange(fakeContainer, "tester", () => true)).to.be.rejectedWith("open failed");
+    expect(closeWorkspaceDb.calledOnceWithExactly(fakeDb)).to.be.true;
+    expect(abandonChanges.calledOnce).to.be.true;
+  });
 });

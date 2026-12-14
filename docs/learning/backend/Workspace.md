@@ -6,13 +6,15 @@ iTwin.js applications need shared configuration (such as unit systems or pricing
 
 ```mermaid
 flowchart LR
-    A["App defaults"] --> O["Organization"]
-    O --> T["iTwin"]
-    T --> M["iModel"]
-    M --> W["Workspace<br/>(effective settings)"]
+    subgraph W["Workspace (effective settings)"]
+        direction LR
+        A["App defaults"] -->|"overridden by"| O["Organization"]
+        O -->|"overridden by"| T["iTwin"]
+        T -->|"overridden by"| M["iModel"]
+    end
 ```
 
-Each scope has a numeric [SettingsPriority]($backend). When two scopes define the same setting, the higher priority wins. Array settings with `combineArray: true` merge across scopes instead.
+A [Workspace]($backend) combines all four scopes to compute the effective value of each setting. Each scope stores only its own overrides, so an iModel can override one setting while inheriting the rest from the iTwin, organization, or app defaults. Each scope has a numeric [SettingsPriority]($backend). When two scopes define the same setting, the higher priority wins. Array settings with `combineArray: true` merge across scopes instead.
 
 > **Settings are configuration, not iModel data.** The price of one tree is a setting. A planting estimate computed from that price belongs in the iModel.
 
