@@ -5714,6 +5714,7 @@ export class IModelTileTree extends TileTree {
     debugMaxDepth?: number;
     // (undocumented)
     decoder: ImdlDecoder;
+    detachFromEditingScope(): void;
     // (undocumented)
     draw(args: TileDrawArgs): void;
     get dynamicElements(): Id64Array;

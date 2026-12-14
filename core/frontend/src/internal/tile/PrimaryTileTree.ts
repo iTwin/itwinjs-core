@@ -7,7 +7,7 @@
  */
 
 import {
-  assert, comparePossiblyUndefined, compareStrings, Id64String,
+  assert, BeTimePoint, comparePossiblyUndefined, compareStrings, Id64String,
   OrderedId64Iterable,
 } from "@itwin/core-bentley";
 import {
@@ -30,7 +30,7 @@ import {
   TileTreeSupplier,
 } from "../../tile/internal";
 import { composeSourcePlacement } from "./RealityModelTileTree";
-import { _backingView, _getModelClip, _scheduleScriptReference } from "../../common/internal/Symbols";
+import { _backingView, _getModelClip, _replacedTileTree, _replaceTileTree, _scheduleScriptReference } from "../../common/internal/Symbols";
 import { IModelDisplayReference, SpatialIModelDisplayReference } from "../../IModelDisplayReference";
 import { getTileSymbologyOverridesSource } from "../TileSymbologyOverridesSource";
 
@@ -127,9 +127,35 @@ export function disposeTileTreesForGeometricModels(modelIds: Set<Id64String>, iM
   for (const kvp of trees) {
     const id = kvp.id as PrimaryTreeId;
     assert(undefined !== id.modelId);
-    if (modelIds.has(id.modelId))
-      kvp.owner[Symbol.dispose]();
+    if (!modelIds.has(id.modelId))
+      continue;
+
+    // Keep drawing the current tree until the new one is ready, so the model does not vanish while it reloads.
+    const owner = kvp.owner as TileTreeOwner & { [_replaceTileTree]?: () => void };
+    if (owner[_replaceTileTree]) {
+      if (owner.tileTree instanceof IModelTileTree)
+        owner.tileTree.detachFromEditingScope();
+
+      owner[_replaceTileTree]();
+    }
+    else
+      owner[Symbol.dispose]();
   }
+}
+
+type ReplaceableOwner = TileTreeOwner & { [_replacedTileTree]?: TileTree };
+
+/** True if `tree` is loaded and every tile it needs to draw this frame has graphics. Requests missing tiles. */
+function isTreeReady(tree: TileTree | undefined, args: TileDrawArgs | undefined): boolean {
+  if (!tree || !args)
+    return false;
+
+  tree.selectTiles(args);
+  for (const tile of args.context.missingTiles)
+    if (tile.tree === tree)
+      return false;
+
+  return true;
 }
 
 class PrimaryTreeReference extends TileTreeReference {
@@ -252,12 +278,32 @@ class PrimaryTreeReference extends TileTreeReference {
   }
 
   public override createDrawArgs(context: SceneContext): TileDrawArgs | undefined {
-    const args = super.createDrawArgs(context);
-    if (args)
-      args.intersectionClip = this._sectionClip;
+    const tree = this._replacedTreeToDraw ?? this.treeOwner.load();
+    if (!tree)
+      return undefined;
 
+    const args = new TileDrawArgs({
+      context,
+      tree,
+      now: BeTimePoint.now(),
+      location: this.computeTransform(tree),
+      viewFlagOverrides: this.getViewFlagOverrides(tree),
+      clipVolume: this.getClipVolume(tree),
+      parentsAndChildrenExclusive: tree.parentsAndChildrenExclusive,
+      symbologyOverrides: this.getSymbologyOverrides(tree, context),
+      symbologyOverridesSource: this.getSymbologyOverridesSource(tree, context),
+      appearanceProvider: this.getAppearanceProvider(tree),
+      hiddenLineSettings: this.getHiddenLineSettings(tree),
+      animationTransformNodeId: this.getAnimationTransformNodeId(),
+      groupNodeId: this.getGroupNodeId(tree),
+    });
+
+    args.intersectionClip = this._sectionClip;
     return args;
   }
+
+  /** Set only while [[addToScene]] draws the tree that the owner is replacing. */
+  private _replacedTreeToDraw?: TileTree;
 
   public get treeOwner(): TileTreeOwner {
     const newId = this.createTreeId(this.iModelRef, this._id.modelId);
@@ -334,6 +380,27 @@ class PrimaryTreeReference extends TileTreeReference {
   }
 
   public override addToScene(context: SceneContext): void {
+    const owner = this.treeOwner as ReplaceableOwner;
+    const replaced = owner[_replacedTileTree];
+    if (replaced) {
+      const newTree = owner.load();
+      if (!isTreeReady(newTree, newTree ? this.createDrawArgs(context) : undefined)) {
+        this._replacedTreeToDraw = replaced;
+        try {
+          // The layer handler belongs to the new tree. Until that tree loads, draw the replaced tree without layers.
+          if (!newTree || this._layerRefHandler.initializeLayers(context))
+            super.addToScene(context);
+        } finally {
+          this._replacedTreeToDraw = undefined;
+        }
+
+        return;
+      }
+
+      replaced[Symbol.dispose]();
+      owner[_replacedTileTree] = undefined;
+    }
+
     const tree = this.treeOwner.load() as IModelTileTree;
     if (undefined === tree || !this._layerRefHandler.initializeLayers(context))
       return;     // Not loaded yet.

@@ -129,17 +129,24 @@ class InteractiveState {
 class DynamicState {
   public readonly type = "dynamic";
   public readonly rootTile: DynamicIModelTile;
-  private readonly _dispose: () => void;
+  private _dispose: () => void;
 
   public [Symbol.dispose](): void {
     this._dispose();
     this.rootTile[Symbol.dispose]();
   }
 
+  /** Stops responding to the editing scope, keeping the graphics of the modified elements. */
+  public detach(): void {
+    this._dispose();
+    this._dispose = () => { };
+  }
+
   public constructor(root: RootTile, elemChanges: Iterable<ElementGeometryChange>, scope: GraphicalEditingScope) {
     this.rootTile = DynamicIModelTile.create(root, elemChanges, scope.dynamicGraphicsAbsolutePositionThreshold);
 
-    const removeEndingListener = scope.onExiting.addOnce((_) => {
+    // Wait until the scope has exited: by then, a tree that is about to be replaced has called detach() to keep these graphics.
+    const removeEndingListener = scope.onExited.addOnce((_) => {
       root.transition(new StaticState(root));
     });
 
@@ -454,6 +461,15 @@ export class IModelTileTree extends TileTree {
   public prune(): void {
     const olderThan = BeTimePoint.now().minus(this.expirationTime);
     this._rootTile.prune(olderThan);
+  }
+
+  /** Keeps the graphics of elements modified during the current editing scope after the scope exits.
+   * Used for a tree that is drawn until the tree that replaces it is ready.
+   */
+  public detachFromEditingScope(): void {
+    const state = this._rootTile.tileState;
+    if (state instanceof DynamicState)
+      state.detach();
   }
 
   /** Exposed strictly for tests. */

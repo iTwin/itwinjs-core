@@ -5,6 +5,8 @@ publish: false
 
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
+  - [Frontend](#frontend)
+    - [Models stay visible while their tiles reload](#models-stay-visible-while-their-tiles-reload)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -13,6 +15,12 @@ publish: false
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
+
+## Frontend
+
+### Models stay visible while their tiles reload
+
+When a model's geometry changes outside a [GraphicalEditingScope]($frontend), or when the scope exits, the model's tile tree is replaced. Before, the model was not drawn until the new tree and its first tiles loaded, so the whole model disappeared from the view for a short time. Now the view continues to draw the previous tree until the new tree is ready. When a scope exits, the previous tree keeps the graphics of the elements modified in the scope, so those elements stay where they were edited to. No code changes are required.
 
 ## Backend
 

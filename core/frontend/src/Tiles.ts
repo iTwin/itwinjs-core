@@ -10,6 +10,7 @@ import { BeTimePoint, Dictionary, dispose, Id64Array, Id64String, IModelStatus }
 import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
 import { TileTree, TileTreeLoadStatus, TileTreeOwner, TileTreeSupplier } from "./tile/internal";
+import { _replacedTileTree, _replaceTileTree } from "./common/internal/Symbols";
 
 class TreeOwner implements TileTreeOwner {
   private _tileTree?: TileTree;
@@ -40,6 +41,26 @@ class TreeOwner implements TileTreeOwner {
   }
 
   public [Symbol.dispose](): void {
+    this[_replacedTileTree] = dispose(this[_replacedTileTree]);
+    this.disposeTree();
+  }
+
+  /** The tree that was loaded before [[_replaceTileTree]] was called, kept so it can be drawn until its replacement is ready. */
+  public [_replacedTileTree]?: TileTree;
+
+  /** Starts to load a new tree, keeping the loaded tree in [[_replacedTileTree]]. */
+  public [_replaceTileTree](): void {
+    if (!this[_replacedTileTree] && TileTreeLoadStatus.Loaded === this._loadStatus && this._tileTree) {
+      // Keep the oldest complete tree. A tree still loading when the next change arrives is discarded.
+      IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this._tileTree);
+      this[_replacedTileTree] = this._tileTree;
+      this._tileTree = undefined;
+    }
+
+    this.disposeTree();
+  }
+
+  private disposeTree(): void {
     IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this);
     if (this._tileTree)
       IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this._tileTree);
@@ -259,6 +280,11 @@ export class Tiles implements Iterable<{ supplier: TileTreeSupplier, id: any, ow
     for (const entry of this._treesBySupplier) {
       const dict = entry[1];
       dict.forEach((_treeId, owner) => {
+        // A replaced tree is drawn only until its replacement is ready. Discard it if no frame has used it since `olderThan`.
+        const replaced = owner[_replacedTileTree];
+        if (replaced && replaced.lastSelectedTime.milliseconds < olderThan.milliseconds)
+          owner[_replacedTileTree] = dispose(replaced);
+
         const tree = owner.tileTree;
         if (undefined !== tree && tree.lastSelectedTime.milliseconds < olderThan.milliseconds)
           if (undefined === exclude || !exclude.has(tree))

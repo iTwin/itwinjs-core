@@ -163,7 +163,8 @@ for (const watchForChanges of [false, true]) {
       expect(newTree).not.toBeUndefined();
       expect(newTree).not.toBe(prevTree);
       expect(newTree.isDisposed).toBe(false);
-      expect(prevTree.isDisposed).toBe(true);
+      // The previous tree is kept so that views can draw it until the new tree is ready.
+      expect(prevTree.isDisposed).toBe(false);
 
       expect(newTree.range.isAlmostEqual(prevTree.range)).toBe(true);
       expect(newTree.iModelTransform.isAlmostEqual(prevTree.iModelTransform)).toBe(false);

@@ -33,6 +33,8 @@ export const _invalidateRenderedSymbologyOverrides = Symbol.for(sym("invalidateR
 export const _loadModels = Symbol.for(sym("loadModels"));
 export const _nodes = Symbol.for(sym("nodes"));
 export const _onScheduleScriptReferenceChanged = Symbol.for(sym("onScheduleScriptReferenceChanged"));
+export const _replaceTileTree = Symbol.for(sym("replaceTileTree"));
+export const _replacedTileTree = Symbol.for(sym("replacedTileTree"));
 export const _requestSnap = Symbol.for(sym("requestSnap"));
 export const _renderSystem = Symbol.for(sym("renderSystem"));
 /** @internal */
