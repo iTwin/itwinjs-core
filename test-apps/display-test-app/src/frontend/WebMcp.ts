@@ -11,6 +11,7 @@ import {
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { DisplayTestApp } from "./App";
 import { createWebMcpBenchmarkTools } from "./WebMcpBenchmarks";
+import { createWebMcpEditingTools } from "./WebMcpEditing";
 import { createWebMcpNavigationTools } from "./WebMcpNavigation";
 
 export type WebMcpErrorCode =
@@ -443,7 +444,10 @@ function summarizeViewportTiles(vp: ScreenViewport) {
   };
 }
 
-export function createWebMcpToolDefinitions(lifecycleSignal?: AbortSignal): WebMcpToolDefinition[] {
+export function createWebMcpToolDefinitions(
+  configuration: DtaConfiguration = {},
+  lifecycleSignal?: AbortSignal,
+): WebMcpToolDefinition[] {
   return [
     {
       name: "dta_view_status",
@@ -704,6 +708,7 @@ export function createWebMcpToolDefinitions(lifecycleSignal?: AbortSignal): WebM
     },
     ...createWebMcpNavigationTools(lifecycleSignal),
     ...createWebMcpBenchmarkTools(lifecycleSignal),
+    ...createWebMcpEditingTools(configuration, lifecycleSignal),
   ];
 }
 
@@ -726,7 +731,7 @@ export async function registerWebMcpTools(configuration: DtaConfiguration): Prom
   activeRegistration?.dispose();
 
   const controller = new AbortController();
-  const tools = createWebMcpToolDefinitions(controller.signal);
+  const tools = createWebMcpToolDefinitions(configuration, controller.signal);
   const registeredNames: string[] = [];
 
   try {

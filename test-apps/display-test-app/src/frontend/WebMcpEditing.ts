@@ -1,0 +1,532 @@
+/*---------------------------------------------------------------------------------------------
+* Copyright (c) Bentley Systems, Incorporated. All rights reserved.
+* See LICENSE.md in the project root for license terms and full copyright notice.
+*--------------------------------------------------------------------------------------------*/
+
+import { Id64 } from "@itwin/core-bentley";
+import { Code, GeometricElementProps, PlacementProps } from "@itwin/core-common";
+import { IModelJson, LineString3d, Point3d, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
+import { BriefcaseConnection, IModelApp, Pixel, ScreenViewport, ViewRect } from "@itwin/core-frontend";
+import { editorBuiltInCmdIds } from "@itwin/editor-common";
+import { basicManipulationIpc, EditTools } from "@itwin/editor-frontend";
+import { DtaConfiguration } from "../common/DtaConfiguration";
+import { transformElements } from "./EditingTools";
+import { setTitle } from "./Title";
+import {
+  asArgsObject, expectAllowedKeys, optionalBoolean, optionalEnum, optionalInteger, optionalNumber,
+  optionalString, optionalVector3, requireString, requireVector3, resolveViewport, SceneWaitResult,
+  waitForSceneBounded, WebMcpError, WebMcpToolDefinition,
+} from "./WebMcp";
+import { summarizeSamples } from "./WebMcpBenchmarks";
+
+const MAX_SEED_COUNT = 2000;
+const MAX_MOVE_ELEMENTS = 5000;
+const MAX_VERIFY_ELEMENTS = 2000;
+const MAX_ITERATIONS = 100;
+const MAX_TIMEOUT_MS = 120_000;
+const EDIT_SCOPE_ACTIONS = ["status", "enter", "exit"] as const;
+
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
+function getBasename(filePath: string): string {
+  const normalized = filePath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return -1 === idx ? normalized : normalized.slice(idx + 1);
+}
+
+/**
+ * Returns true only for paths that clearly refer to a disposable copy rather than a shared fixture.
+ * Rejects any path inside a `test-models` directory unconditionally.
+ */
+export function isDisposableIModelPath(iModelPath: string, allowModelBasename?: string): boolean {
+  if (!iModelPath || 0 === iModelPath.trim().length)
+    return false;
+
+  const normalized = iModelPath.replace(/\\/g, "/");
+  const lower = normalized.toLowerCase();
+  if (lower.includes("/test-models/") || lower.startsWith("test-models/"))
+    return false;
+
+  const base = getBasename(normalized);
+  if (allowModelBasename && base === allowModelBasename)
+    return true;
+
+  if (
+    lower.startsWith("/tmp/") ||
+    lower.startsWith("/private/tmp/") ||
+    lower.startsWith("/var/folders/") ||
+    lower.startsWith("/private/var/folders/") ||
+    lower.includes("/temp/") ||
+    lower.includes("/tmp/")
+  ) {
+    return true;
+  }
+
+  const lowerBase = base.toLowerCase();
+  return (
+    lowerBase.includes(".disposable.") ||
+    lowerBase.includes("-disposable") ||
+    lowerBase.includes("_disposable") ||
+    lowerBase.includes("-scratch") ||
+    lowerBase.includes("_scratch")
+  );
+}
+
+function requireEditableDisposableViewport(
+  configuration: DtaConfiguration,
+  viewportId?: number,
+): { vp: ScreenViewport; iModel: BriefcaseConnection } {
+  if (true !== configuration.enableWebMcpEditing)
+    throw new WebMcpError("READ_ONLY", "WebMCP editing tools require IMJS_ENABLE_WEBMCP_EDITING.");
+
+  const vp = resolveViewport(viewportId);
+  const iModel = vp.iModel;
+  if (!iModel.isBriefcaseConnection() || iModel.isReadonly)
+    throw new WebMcpError("READ_ONLY", "Editing requires a read-write standalone/briefcase iModel (set IMJS_READ_WRITE=1).");
+
+  const keyOrName = iModel.key || iModel.name;
+  if (!isDisposableIModelPath(keyOrName, configuration.webMcpEditingAllowModel)) {
+    throw new WebMcpError(
+      "NOT_DISPOSABLE",
+      `Refusing to edit non-disposable iModel '${keyOrName}'. Copy the BIM to a temporary directory or name it with '-disposable' / '-scratch'.`,
+    );
+  }
+
+  return { vp, iModel };
+}
+
+function requireIdArray(obj: Record<string, unknown>, key: string, maxItems: number): string[] {
+  const val = obj[key];
+  if (!Array.isArray(val) || 0 === val.length || val.length > maxItems)
+    throw new WebMcpError("INVALID_ARG", `Argument '${key}' must be a non-empty array of at most ${maxItems} Id64 strings.`);
+  if (val.some((item) => "string" !== typeof item || !Id64.isValid(item)))
+    throw new WebMcpError("INVALID_ARG", `Argument '${key}' contains an invalid Id64 string.`);
+  return val as string[];
+}
+
+async function resolveModelAndCategory(
+  vp: ScreenViewport,
+  iModel: BriefcaseConnection,
+  requestedModelId?: string,
+  requestedCategoryId?: string,
+): Promise<{ modelId: string; categoryId: string }> {
+  let modelId = requestedModelId ?? iModel.editorToolSettings.model;
+  if (!modelId) {
+    if (vp.view.isSpatialView()) {
+      for (const m of vp.view.modelSelector.models) {
+        modelId = m;
+        break;
+      }
+    }
+    if (!modelId) {
+      for await (const row of iModel.createQueryReader("SELECT ECInstanceId FROM bis.PhysicalModel LIMIT 1")) {
+        modelId = row[0] as string;
+        break;
+      }
+    }
+    if (!modelId)
+      throw new WebMcpError("NOT_FOUND", "No spatial/physical model found for element insertion.");
+    iModel.editorToolSettings.model = modelId;
+  }
+
+  let categoryId = requestedCategoryId ?? iModel.editorToolSettings.category;
+  if (!categoryId) {
+    for await (const row of iModel.createQueryReader("SELECT ECInstanceId FROM bis.SpatialCategory LIMIT 1")) {
+      categoryId = row[0] as string;
+      break;
+    }
+    if (!categoryId)
+      throw new WebMcpError("NOT_FOUND", "No spatial category found for element insertion.");
+    iModel.editorToolSettings.category = categoryId;
+  }
+
+  return { modelId, categoryId };
+}
+
+export function createWebMcpEditingTools(
+  configuration: DtaConfiguration,
+  lifecycleSignal?: AbortSignal,
+): WebMcpToolDefinition[] {
+  if (true !== configuration.enableWebMcpEditing)
+    return [];
+
+  return [
+    {
+      name: "dta_edit_scope",
+      description: "Inspect, enter, or exit GraphicalEditingScope on an explicitly approved disposable read-write iModel.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: [...EDIT_SCOPE_ACTIONS], description: "Action: 'status', 'enter', or 'exit'." },
+          viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+      execute: async (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["action", "viewportId"]);
+        const action = optionalEnum(args, "action", EDIT_SCOPE_ACTIONS) ?? requireString(args, "action") as typeof EDIT_SCOPE_ACTIONS[number];
+        const { vp, iModel } = requireEditableDisposableViewport(
+          configuration,
+          optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER),
+        );
+
+        if ("enter" === action && !iModel.editingScope) {
+          await iModel.enterEditingScope();
+          setTitle(iModel);
+        } else if ("exit" === action && iModel.editingScope) {
+          await iModel.editingScope.exit();
+          setTitle(iModel);
+        }
+
+        return JSON.stringify({
+          viewportId: vp.viewportId,
+          action,
+          inEditingScope: Boolean(iModel.editingScope),
+          iModelKey: iModel.key,
+        });
+      },
+    },
+    {
+      name: "dta_edit_seed_elements",
+      description: "Seed deterministic editable Generic:PhysicalObject elements on a disposable read-write iModel.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          count: { type: "integer", minimum: 1, maximum: MAX_SEED_COUNT, description: "Number of elements to insert (default 10)." },
+          spacing: { type: "number", minimum: 0.1, maximum: 1000, description: "Grid spacing in meters (default 2)." },
+          size: { type: "number", minimum: 0.05, maximum: 100, description: "Element square side length in meters (default 0.5)." },
+          origin: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Optional grid origin [x, y, z]." },
+          modelId: { type: "string", description: "Optional target spatial model Id64." },
+          categoryId: { type: "string", description: "Optional target spatial category Id64." },
+          viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
+          waitForScene: { type: "boolean", description: "Wait for scene completion after save (default true)." },
+          timeoutMs: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_MS, description: "Scene wait timeout in ms (default 30000)." },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+      execute: async (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["count", "spacing", "size", "origin", "modelId", "categoryId", "viewportId", "waitForScene", "timeoutMs"]);
+        const { vp, iModel } = requireEditableDisposableViewport(
+          configuration,
+          optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER),
+        );
+
+        const count = optionalInteger(args, "count", 1, MAX_SEED_COUNT) ?? 10;
+        const spacing = optionalNumber(args, "spacing", 0.1, 1000) ?? 2;
+        const size = optionalNumber(args, "size", 0.05, 100) ?? 0.5;
+        const originArg = optionalVector3(args, "origin");
+        const waitForScene = optionalBoolean(args, "waitForScene") ?? true;
+        const timeoutMs = optionalInteger(args, "timeoutMs", 1, MAX_TIMEOUT_MS);
+
+        let enteredEditingScope = false;
+        if (!iModel.editingScope) {
+          await iModel.enterEditingScope();
+          setTitle(iModel);
+          enteredEditingScope = true;
+        }
+
+        const { modelId, categoryId } = await resolveModelAndCategory(
+          vp,
+          iModel,
+          optionalString(args, "modelId"),
+          optionalString(args, "categoryId"),
+        );
+
+        const baseOrigin = originArg
+          ? new Point3d(originArg[0], originArg[1], originArg[2])
+          : iModel.projectExtents.center.clone();
+        const cols = Math.ceil(Math.sqrt(count));
+        const half = size / 2;
+        const loop = LineString3d.create([
+          new Point3d(-half, -half, 0),
+          new Point3d(half, -half, 0),
+          new Point3d(half, half, 0),
+          new Point3d(-half, half, 0),
+          new Point3d(-half, -half, 0),
+        ]);
+        const geomJson = IModelJson.Writer.toIModelJson(loop);
+        if (!geomJson)
+          throw new WebMcpError("EXECUTION_FAILED", "Failed to serialize seed geometry.");
+
+        const totalStart = performance.now();
+        await EditTools.startCommand<string>({ commandId: editorBuiltInCmdIds.cmdBasicManipulation, iModelKey: iModel.key });
+
+        const rows = Math.ceil(count / cols);
+        const seedRange = Range3d.createXYZXYZ(
+          baseOrigin.x - half,
+          baseOrigin.y - half,
+          baseOrigin.z - half,
+          baseOrigin.x + (cols - 1) * spacing + half,
+          baseOrigin.y + (rows - 1) * spacing + half,
+          baseOrigin.z + half,
+        );
+        if (!iModel.projectExtents.containsRange(seedRange)) {
+          const extents = iModel.projectExtents.clone();
+          extents.extendRange(seedRange);
+          await basicManipulationIpc.updateProjectExtents(extents.toJSON());
+          iModel.projectExtents = extents;
+        }
+
+        const insertStart = performance.now();
+        const elementIds: string[] = [];
+        for (let i = 0; i < count; ++i) {
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          const placement: PlacementProps = {
+            origin: new Point3d(baseOrigin.x + col * spacing, baseOrigin.y + row * spacing, baseOrigin.z),
+            angles: new YawPitchRollAngles(),
+          };
+          const props: GeometricElementProps = {
+            classFullName: "Generic:PhysicalObject",
+            model: modelId,
+            category: categoryId,
+            code: Code.createEmpty(),
+            placement,
+            geom: [geomJson],
+          };
+          const id = await basicManipulationIpc.insertGeometricElement(props);
+          elementIds.push(id);
+        }
+        const insertMs = round3(performance.now() - insertStart);
+
+        const saveStart = performance.now();
+        await basicManipulationIpc.saveChanges("WebMCP seed elements");
+        const saveMs = round3(performance.now() - saveStart);
+
+        let sceneWait: SceneWaitResult | null = null;
+        let sceneWaitMs = 0;
+        if (waitForScene) {
+          const waitStart = performance.now();
+          sceneWait = await waitForSceneBounded(vp, timeoutMs, lifecycleSignal);
+          sceneWaitMs = round3(performance.now() - waitStart);
+        }
+
+        return JSON.stringify({
+          viewportId: vp.viewportId,
+          modelId,
+          categoryId,
+          enteredEditingScope,
+          count: elementIds.length,
+          elementIds,
+          insertMs,
+          saveMs,
+          sceneWaitMs,
+          totalMs: round3(performance.now() - totalStart),
+          sceneWait,
+        });
+      },
+    },
+    {
+      name: "dta_edit_move_elements",
+      description: "Translate editable elements on a disposable read-write iModel across one or more iterations, measuring save-to-frame latency and tile request deltas.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          elementIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_MOVE_ELEMENTS, description: "Element Id64 strings to translate." },
+          delta: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Translation offset [dx, dy, dz] per iteration." },
+          iterations: { type: "integer", minimum: 1, maximum: MAX_ITERATIONS, description: "Number of repeated translate+save cycles (default 1)." },
+          viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
+          waitForScene: { type: "boolean", description: "Wait for scene completion after each save (default true)." },
+          timeoutMs: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_MS, description: "Per-iteration scene wait timeout in ms (default 30000)." },
+        },
+        required: ["elementIds", "delta"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+      execute: async (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["elementIds", "delta", "iterations", "viewportId", "waitForScene", "timeoutMs"]);
+        const { vp, iModel } = requireEditableDisposableViewport(
+          configuration,
+          optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER),
+        );
+
+        const elementIds = requireIdArray(args, "elementIds", MAX_MOVE_ELEMENTS);
+        const delta = requireVector3(args, "delta");
+        const iterations = optionalInteger(args, "iterations", 1, MAX_ITERATIONS) ?? 1;
+        const waitForScene = optionalBoolean(args, "waitForScene") ?? true;
+        const timeoutMs = optionalInteger(args, "timeoutMs", 1, MAX_TIMEOUT_MS);
+
+        if (!iModel.editingScope) {
+          await iModel.enterEditingScope();
+          setTitle(iModel);
+        }
+
+        const tileBefore = { ...IModelApp.tileAdmin.statistics };
+        const transform = Transform.createTranslationXYZ(delta[0], delta[1], delta[2]);
+        const perIteration: Array<{
+          iteration: number;
+          transformMs: number;
+          saveMs: number;
+          sceneWaitMs: number;
+          totalMs: number;
+          sceneStatus: string | null;
+        }> = [];
+        const saveSamples: number[] = [];
+        const saveToFrameSamples: number[] = [];
+        const totalSamples: number[] = [];
+
+        for (let i = 0; i < iterations; ++i) {
+          const iterStart = performance.now();
+          await transformElements(iModel, elementIds, transform);
+          const afterTransform = performance.now();
+          await basicManipulationIpc.saveChanges(`WebMCP move ${i + 1}`);
+          const afterSave = performance.now();
+
+          let sceneWait: SceneWaitResult | null = null;
+          let sceneWaitMs = 0;
+          if (waitForScene) {
+            sceneWait = await waitForSceneBounded(vp, timeoutMs, lifecycleSignal);
+            sceneWaitMs = round3(performance.now() - afterSave);
+          }
+
+          const transformMs = round3(afterTransform - iterStart);
+          const saveMs = round3(afterSave - afterTransform);
+          const totalMs = round3(performance.now() - iterStart);
+          saveSamples.push(saveMs);
+          saveToFrameSamples.push(round3(saveMs + sceneWaitMs));
+          totalSamples.push(totalMs);
+
+          perIteration.push({
+            iteration: i + 1,
+            transformMs,
+            saveMs,
+            sceneWaitMs,
+            totalMs,
+            sceneStatus: sceneWait?.status ?? null,
+          });
+        }
+
+        const tileAfter = { ...IModelApp.tileAdmin.statistics };
+        const tileDelta = {
+          completedRequestsDelta: (tileAfter.totalCompletedRequests ?? 0) - (tileBefore.totalCompletedRequests ?? 0),
+          canceledRequestsDelta: (tileAfter.numCanceled ?? 0) - (tileBefore.numCanceled ?? 0),
+          failedRequestsDelta: (tileAfter.totalFailedRequests ?? 0) - (tileBefore.totalFailedRequests ?? 0),
+        };
+
+        return JSON.stringify({
+          viewportId: vp.viewportId,
+          elementCount: elementIds.length,
+          delta,
+          iterations,
+          saveMs: summarizeSamples(saveSamples),
+          saveToFrameMs: summarizeSamples(saveToFrameSamples),
+          totalMs: summarizeSamples(totalSamples),
+          tileDelta,
+          perIteration,
+        });
+      },
+    },
+    {
+      name: "dta_edit_verify_elements",
+      description: "Verify element existence, current placement origins, and optional screen pickability on a disposable read-write iModel.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          elementIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_VERIFY_ELEMENTS, description: "Element Id64 strings to verify." },
+          checkSelectable: { type: "boolean", description: "Project each element's origin into the viewport and check readPixels hit (checks up to 25 elements; default false)." },
+          viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
+        },
+        required: ["elementIds"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["elementIds", "checkSelectable", "viewportId"]);
+        const { vp, iModel } = requireEditableDisposableViewport(
+          configuration,
+          optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER),
+        );
+
+        const elementIds = requireIdArray(args, "elementIds", MAX_VERIFY_ELEMENTS);
+        const checkSelectable = optionalBoolean(args, "checkSelectable") ?? false;
+
+        const found = new Map<string, [number, number, number] | null>();
+        const chunkSize = 200;
+        for (let offset = 0; offset < elementIds.length; offset += chunkSize) {
+          const chunk = elementIds.slice(offset, offset + chunkSize);
+          // Every element ID was validated with Id64.isValid above.
+          const inList = chunk.join(",");
+          const sql = `SELECT ECInstanceId, Origin.X, Origin.Y, Origin.Z FROM bis.GeometricElement3d WHERE ECInstanceId IN (${inList})`;
+          for await (const row of iModel.createQueryReader(sql)) {
+            const id = row[0] as string;
+            const ox = row[1];
+            const oy = row[2];
+            const oz = row[3];
+            const origin: [number, number, number] | null =
+              ("number" === typeof ox && "number" === typeof oy && "number" === typeof oz) ? [ox, oy, oz] : null;
+            found.set(id, origin);
+          }
+        }
+
+        const missingIds = elementIds.filter((id) => !found.has(id));
+        let pickChecks: Array<{ id: string; inView: boolean; pickedId: string | null; matched: boolean }> | undefined;
+
+        if (checkSelectable) {
+          pickChecks = [];
+          const rect = vp.viewRect;
+          const sampleIds = elementIds.filter((id) => found.has(id)).slice(0, 25);
+          for (const id of sampleIds) {
+            const origin = found.get(id);
+            if (!origin) {
+              pickChecks.push({ id, inView: false, pickedId: null, matched: false });
+              continue;
+            }
+            const viewPt = vp.worldToView(new Point3d(origin[0], origin[1], origin[2]));
+            const cssX = Math.floor(viewPt.x);
+            const cssY = Math.floor(viewPt.y);
+            const queryRect = new ViewRect(cssX - 4, cssY - 4, cssX + 5, cssY + 5).computeOverlap(rect);
+            if (!queryRect || queryRect.isNull) {
+              pickChecks.push({ id, inView: false, pickedId: null, matched: false });
+              continue;
+            }
+
+            let pickedId: string | null = null;
+            let matched = false;
+            vp.readPixels(queryRect, Pixel.Selector.Feature, (pixels) => {
+              if (!pixels)
+                return;
+              const left = vp.cssPixelsToDevicePixels(queryRect.left);
+              const right = vp.cssPixelsToDevicePixels(queryRect.right);
+              const top = vp.cssPixelsToDevicePixels(queryRect.top);
+              const bottom = vp.cssPixelsToDevicePixels(queryRect.bottom);
+              for (let px = left; px < right && !matched; ++px) {
+                for (let py = top; py < bottom && !matched; ++py) {
+                  const data = pixels.getPixel(px, py);
+                  if (data.elementId && Id64.isValid(data.elementId)) {
+                    pickedId = pickedId ?? data.elementId;
+                    if (data.elementId === id) {
+                      pickedId = id;
+                      matched = true;
+                    }
+                  }
+                }
+              }
+            });
+
+            pickChecks.push({ id, inView: true, pickedId, matched });
+          }
+        }
+
+        return JSON.stringify({
+          viewportId: vp.viewportId,
+          requestedCount: elementIds.length,
+          foundCount: found.size,
+          missingIds,
+          elements: elementIds
+            .filter((id) => found.has(id))
+            .map((id) => ({ id, origin: found.get(id) ?? null })),
+          pickChecks: pickChecks ?? null,
+        });
+      },
+    },
+  ];
+}

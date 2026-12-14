@@ -100,6 +100,7 @@ const MockDock = { Left: 1, Right: 2, Top: 4, Bottom: 8, Full: 15 };
 
 class MockPoint3d {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  clone() { return new MockPoint3d(this.x, this.y, this.z); }
 }
 class MockVector3d {
   constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
@@ -107,6 +108,32 @@ class MockVector3d {
 class MockAngle {
   constructor(degrees) { this.degrees = degrees; this.radians = (degrees * Math.PI) / 180; }
   static createDegrees(d) { return new MockAngle(d); }
+}
+class MockYawPitchRollAngles {}
+class MockLineString3d {
+  constructor(points) { this.points = points; }
+  static create(points) { return new MockLineString3d(points); }
+}
+class MockRange3d {
+  constructor(low, high) { this.low = low; this.high = high; }
+  static createXYZXYZ(x0, y0, z0, x1, y1, z1) {
+    return new MockRange3d(new MockPoint3d(x0, y0, z0), new MockPoint3d(x1, y1, z1));
+  }
+  get center() {
+    return new MockPoint3d(
+      (this.low.x + this.high.x) / 2,
+      (this.low.y + this.high.y) / 2,
+      (this.low.z + this.high.z) / 2,
+    );
+  }
+  containsRange() { return true; }
+  clone() { return new MockRange3d(this.low.clone(), this.high.clone()); }
+  extendRange() {}
+  toJSON() { return { low: [this.low.x, this.low.y, this.low.z], high: [this.high.x, this.high.y, this.high.z] }; }
+}
+class MockTransform {
+  constructor(dx, dy, dz) { this.dx = dx; this.dy = dy; this.dz = dz; }
+  static createTranslationXYZ(dx, dy, dz) { return new MockTransform(dx, dy, dz); }
 }
 
 function makeViewFlags(init = {}) {
@@ -255,6 +282,23 @@ function createHarness(opts = {}) {
     console: { warn: (msg) => warnings.push(String(msg)) },
   };
 
+  const insertedElements = new Map();
+  let nextElemId = 0x500;
+  let saveCalls = 0;
+  let transformCalls = 0;
+  const basicManipulationIpc = {
+    async insertGeometricElement(props) {
+      const id = `0x${(nextElemId++).toString(16)}`;
+      insertedElements.set(id, { ...props, origin: props.placement.origin.clone() });
+      return id;
+    },
+    async saveChanges() { ++saveCalls; },
+    async updateProjectExtents() {},
+  };
+  const EditTools = {
+    async startCommand() { return "cmd"; },
+  };
+
   function loadModule(relPath) {
     if (moduleCache.has(relPath))
       return moduleCache.get(relPath);
@@ -267,9 +311,20 @@ function createHarness(opts = {}) {
         if (id === "@itwin/core-bentley")
           return { Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
         if (id === "@itwin/core-common")
-          return { RenderMode: MockRenderMode };
-        if (id === "@itwin/core-geometry")
-          return { Angle: MockAngle, Geometry: { hypotenuseXY: (x, y) => Math.sqrt(x * x + y * y) }, Point3d: MockPoint3d, Vector3d: MockVector3d };
+          return { RenderMode: MockRenderMode, Code: { createEmpty: () => ({}) } };
+        if (id === "@itwin/core-geometry") {
+          return {
+            Angle: MockAngle,
+            Geometry: { hypotenuseXY: (x, y) => Math.sqrt(x * x + y * y) },
+            Point3d: MockPoint3d,
+            Vector3d: MockVector3d,
+            YawPitchRollAngles: MockYawPitchRollAngles,
+            LineString3d: MockLineString3d,
+            Range3d: MockRange3d,
+            Transform: MockTransform,
+            IModelJson: { Writer: { toIModelJson: (g) => ({ lineString: g.points }) } },
+          };
+        }
         if (id === "@itwin/core-frontend") {
           return {
             IModelApp,
@@ -282,10 +337,31 @@ function createHarness(opts = {}) {
             connectViewportViews,
           };
         }
+        if (id === "@itwin/editor-common")
+          return { editorBuiltInCmdIds: { cmdBasicManipulation: "basic" } };
+        if (id === "@itwin/editor-frontend")
+          return { basicManipulationIpc, EditTools };
         if (id === "./App")
           return { DisplayTestApp };
         if (id === "./Window")
           return { Dock: MockDock };
+        if (id === "./Title")
+          return { setTitle: () => {} };
+        if (id === "./EditingTools") {
+          return {
+            async transformElements(_imodel, ids, transform) {
+              ++transformCalls;
+              for (const id of ids) {
+                const elem = insertedElements.get(id);
+                if (elem) {
+                  elem.origin.x += transform.dx;
+                  elem.origin.y += transform.dy;
+                  elem.origin.z += transform.dz;
+                }
+              }
+            },
+          };
+        }
         if (id.startsWith("./"))
           return loadModule(`src/frontend/${id.slice(2)}.ts`);
         throw new Error(`Unexpected require: ${id}`);
@@ -295,20 +371,28 @@ function createHarness(opts = {}) {
   }
 
   const exports = loadModule("src/frontend/WebMcp.ts");
+  const editingMod = loadModule("src/frontend/WebMcpEditing.ts");
 
   return {
     mod: exports,
+    editingMod,
     registrations,
     warnings,
     IModelApp,
     window: windowObj,
     syncedPairs,
+    insertedElements,
+    get saveCalls() { return saveCalls; },
+    get transformCalls() { return transformCalls; },
     get syncDisconnects() { return syncDisconnects; },
     get resetStatsCalls() { return resetStatsCalls; },
     getTool(name) {
       const entry = registrations.find((r) => r.tool.name === name && !r.signal?.aborted);
       assert.ok(entry, `Expected active tool '${name}'`);
       return entry.tool;
+    },
+    hasTool(name) {
+      return registrations.some((r) => r.tool.name === name && !r.signal?.aborted);
     },
   };
 }
@@ -777,4 +861,110 @@ test("dta_run_benchmark runs all four workloads and restores view state", async 
     assert.deepEqual(vp.iModel.hilited.elements.toId64Array(), ["0x999"]);
     assert.equal(vp.continuousRendering, false);
   }
+});
+
+test("WebMCP editing tools are gated, reject fixtures/read-only, and work on disposable BIMs", async () => {
+  // 1. Not registered without enableWebMcpEditing
+  const hOff = createHarness({ search: "?webmcp=1" });
+  await hOff.mod.registerWebMcpTools({ enableWebMcp: true });
+  assert.equal(hOff.hasTool("dta_edit_scope"), false);
+  assert.equal(hOff.hasTool("dta_edit_seed_elements"), false);
+
+  // 2. Path disposability rules
+  const { isDisposableIModelPath } = hOff.editingMod;
+  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim"), false);
+  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim", "JoesHouse.bim"), false);
+  assert.equal(isDisposableIModelPath("/Users/dev/project/house.bim"), false);
+  assert.equal(isDisposableIModelPath("/tmp/dta-edit/JoesHouse.bim"), true);
+  assert.equal(isDisposableIModelPath("/var/folders/xx/yy/T/JoesHouse.bim"), true);
+  assert.equal(isDisposableIModelPath("/Users/dev/house-disposable.bim"), true);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "custom.bim"), true);
+
+  // 3. Rejects read-only and non-disposable models at runtime
+  const roVp = makeViewport(1);
+  roVp.iModel.isBriefcaseConnection = () => false;
+  const nonDispIModel = {
+    isReadonly: false,
+    isBriefcaseConnection: () => true,
+    key: "/repo/test-models/JoesHouse.bim",
+    name: "JoesHouse.bim",
+    hilited: { elements: makeHiliteIdSet() },
+  };
+  const nonDispVp = makeViewport(2, { iModel: nonDispIModel });
+
+  // 4. Writable disposable iModel
+  let editingScope;
+  const h = createHarness({ viewports: [roVp, nonDispVp], selectedView: roVp });
+  const dispIModel = {
+    isReadonly: false,
+    isBriefcaseConnection: () => true,
+    key: "/tmp/dta-test/JoesHouse-copy.bim",
+    name: "JoesHouse-copy.bim",
+    hilited: { elements: makeHiliteIdSet() },
+    editorToolSettings: { model: "0x20", category: "0x30" },
+    projectExtents: MockRange3d.createXYZXYZ(-50, -50, -50, 50, 50, 50),
+    get editingScope() { return editingScope; },
+    async enterEditingScope() {
+      editingScope = { async exit() { editingScope = undefined; } };
+      return editingScope;
+    },
+    async *createQueryReader(sql) {
+      if (sql.includes("WHERE ECInstanceId IN")) {
+        for (const [id, elem] of h.insertedElements.entries())
+          yield [id, elem.origin.x, elem.origin.y, elem.origin.z];
+      }
+    },
+    tiles: { forEachTreeOwner() {} },
+  };
+  const dispVp = makeViewport(3, {
+    iModel: dispIModel,
+    worldToView: () => new MockPoint3d(50, 50, 0),
+    pixelLookup: () => ({ elementId: "0x500", type: MockPixel.GeometryType.Surface }),
+  });
+  h.IModelApp.viewManager.selectedView = dispVp;
+  // Add dispVp to viewports via harness? Re-create cleanly with all 3 viewports:
+  const hEdit = createHarness({ viewports: [roVp, nonDispVp, dispVp], selectedView: dispVp });
+  // Bind dispIModel query reader to hEdit.insertedElements
+  dispIModel.createQueryReader = async function* (sql) {
+    if (sql.includes("WHERE ECInstanceId IN")) {
+      for (const [id, elem] of hEdit.insertedElements.entries())
+        yield [id, elem.origin.x, elem.origin.y, elem.origin.z];
+    }
+  };
+
+  await hEdit.mod.registerWebMcpTools({ enableWebMcp: true, enableWebMcpEditing: true });
+  assert.equal(hEdit.hasTool("dta_edit_scope"), true);
+
+  await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 1, action: "enter" }), /\[READ_ONLY\]/);
+  await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 2, action: "enter" }), /\[NOT_DISPOSABLE\]/);
+
+  const entered = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "enter" }));
+  assert.equal(entered.inEditingScope, true);
+
+  const seeded = JSON.parse(await hEdit.getTool("dta_edit_seed_elements").execute({ count: 4, spacing: 2 }));
+  assert.equal(seeded.count, 4);
+  assert.equal(seeded.elementIds.length, 4);
+  assert.equal(hEdit.saveCalls, 1);
+
+  const moved = JSON.parse(await hEdit.getTool("dta_edit_move_elements").execute({
+    elementIds: seeded.elementIds,
+    delta: [1, 2, 0],
+    iterations: 3,
+  }));
+  assert.equal(moved.iterations, 3);
+  assert.equal(hEdit.transformCalls, 3);
+  assert.equal(hEdit.saveCalls, 4);
+  assert.equal(moved.saveToFrameMs.count, 3);
+
+  const verified = JSON.parse(await hEdit.getTool("dta_edit_verify_elements").execute({
+    elementIds: seeded.elementIds,
+    checkSelectable: true,
+  }));
+  assert.equal(verified.foundCount, 4);
+  assert.equal(verified.missingIds.length, 0);
+  assert.deepEqual(verified.elements[0].origin, [3, 6, 0]);
+  assert.equal(verified.pickChecks[0].matched, true);
+
+  const exited = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "exit" }));
+  assert.equal(exited.inEditingScope, false);
 });
