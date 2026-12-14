@@ -176,6 +176,8 @@ export class TileAdmin {
   private readonly _removeIModelConnectionOnCloseListener: () => void;
   private _totalElided = 0;
   private _rpcInitialized = false;
+  private _defaultGenerateTileContent?: IModelTileRpcInterface["generateTileContent"];
+  private _useIpcTileContent = true;
   private _nextPruneTime: BeTimePoint;
   private _nextPurgeTime: BeTimePoint;
   private _tileTreePropsRequests: TileTreePropsRequest[] = [];
@@ -795,7 +797,26 @@ export class TileAdmin {
   public async generateTileContent(tile: { iModelTree: IModelTileTree, contentId: string, request?: { isCanceled: boolean } }): Promise<Uint8Array> {
     this.initializeRpc();
     const props = this.getTileRequestProps(tile);
-    const retrieveMethod = await IModelTileRpcInterface.getClient().generateTileContent(props.tokenProps, props.treeId, props.contentId, props.guid);
+    const client = IModelTileRpcInterface.getClient();
+
+    // In IPC apps (Electron/Native), request local static tiles in one round trip unless generateTileContent was overridden.
+    if (this._useIpcTileContent && IpcApp.isValid && client.generateTileContent === this._defaultGenerateTileContent) {
+      try {
+        const direct = await IpcApp.appFunctionIpc.requestTileContent(props.tokenProps, props.treeId, props.contentId);
+        if (tile.request?.isCanceled)
+          return new Uint8Array();
+        if (undefined !== direct)
+          return direct;
+      } catch (err) {
+        // Fall back to two-step RPC if an older IPC backend lacks requestTileContent; propagate genuine tile/db errors.
+        if (err instanceof Error && /no handler|not a function|not implemented/i.test(err.message))
+          this._useIpcTileContent = false;
+        else
+          throw err;
+      }
+    }
+
+    const retrieveMethod = await client.generateTileContent(props.tokenProps, props.treeId, props.contentId, props.guid);
     if (tile.request?.isCanceled) {
       // the content is no longer needed, return an empty array.
       return new Uint8Array();
@@ -807,7 +828,7 @@ export class TileAdmin {
         throw new IModelError(IModelStatus.NoContent, "Failed to fetch generated tile from external cache");
       return tileContent;
     } else if (retrieveMethod === TileContentSource.Backend) {
-      return IModelTileRpcInterface.getClient().retrieveTileContent(props.tokenProps, this.getTileRequestProps(tile));
+      return client.retrieveTileContent(props.tokenProps, this.getTileRequestProps(tile));
     }
     throw new BackendError(BentleyStatus.ERROR, "", "Invalid response from RPC backend");
   }
@@ -1113,6 +1134,7 @@ export class TileAdmin {
       return;
 
     this._rpcInitialized = true;
+    this._defaultGenerateTileContent = IModelTileRpcInterface.getClient().generateTileContent;
     const retryInterval = this._retryInterval;
     RpcOperation.lookup(IModelTileRpcInterface, "requestTileTreeProps").policy.retryInterval = () => retryInterval;
 

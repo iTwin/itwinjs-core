@@ -218,6 +218,10 @@ export interface IpcAppFunctions {
   pushChanges: (key: string, description: string, options?: PushChangesOptions) => Promise<ChangesetIndexAndId>;
   /** Cancels the download of changesets that [[pushChanges]] performs before uploading. Has no effect once uploading has begun. */
   cancelPushChangesRequest: (key: string) => Promise<void>;
+  /** Generate and return static tile content in a single IPC round trip when external tile caching is not in use.
+   * Returns `undefined` when the backend uses an external tile cache so the caller falls back to the cache-aware RPC path.
+   */
+  requestTileContent: (tokenProps: IModelRpcProps, treeId: string, contentId: string) => Promise<Uint8Array | undefined>;
   /** Cancels currently pending or active generation of tile content.  */
   cancelTileContentRequests: (tokenProps: IModelRpcProps, _contentIds: TileTreeContentIds[]) => Promise<void>;
 

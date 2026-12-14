@@ -237,6 +237,18 @@ export class IModelTileRpcImpl extends RpcInterface implements IModelTileRpcInte
   }
 }
 
+/** Generate and return static tile content in a single IPC round trip when external tile caching is disabled.
+ * @internal
+ */
+export async function requestLocalTileContent(tokenProps: IModelRpcProps, treeId: string, contentId: string): Promise<Uint8Array | undefined> {
+  if (IModelHost.usingExternalTileCache)
+    return undefined;
+
+  const db = IModelDb.findByKey(tokenProps.key);
+  const tile = await db.tiles.requestTileContent(treeId, contentId);
+  return tile.content;
+}
+
 /** @internal */
 export async function cancelTileContentRequests(tokenProps: IModelRpcProps, contentIds: TileTreeContentIds[]): Promise<void> {
   const iModel = IModelDb.findByKey(tokenProps.key);

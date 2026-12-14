@@ -20,7 +20,7 @@ import { BriefcaseDb, IModelDb, SnapshotDb, StandaloneDb } from "./IModelDb";
 import { IModelHost, IModelHostOptions } from "./IModelHost";
 import { IModelNative } from "./internal/NativePlatform";
 import { _implicitTxn, _nativeDb } from "./internal/Symbols";
-import { cancelTileContentRequests } from "./rpc-impl/IModelTileRpcImpl";
+import { cancelTileContentRequests, requestLocalTileContent } from "./rpc-impl/IModelTileRpcImpl";
 
 /**
   * Options for [[IpcHost.startup]]
@@ -270,6 +270,9 @@ class IpcAppHandler extends IpcHandler implements IpcAppFunctions {
     }
   }
 
+  public async requestTileContent(tokenProps: IModelRpcProps, treeId: string, contentId: string): Promise<Uint8Array | undefined> {
+    return requestLocalTileContent(tokenProps, treeId, contentId);
+  }
   public async cancelTileContentRequests(tokenProps: IModelRpcProps, contentIds: TileTreeContentIds[]): Promise<void> {
     return cancelTileContentRequests(tokenProps, contentIds);
   }

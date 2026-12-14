@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "Add single-round-trip IPC static tile content delivery when external tile caching is not in use",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}
