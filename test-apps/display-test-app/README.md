@@ -1,5 +1,7 @@
 # display-test-app Application
 
+**[Start with the DTA field guide](./GUIDE.md)** for a task-based tour, keyboard shortcuts, editing and rendering checks. See the [WebMCP experiment](./WEBMCP.md) for browser automation.
+
 ## About this Application
 
 The application contained within this directory provides a test environment for developers working on the frontend functionality of iTwin.js. It is `not` intended to serve as an example or template for the design of "real" iTwin.js applications.
@@ -70,12 +72,12 @@ Viewports are displayed as floating windows. The currently-focused window is ind
 * Ctrl-\: clone the focused viewport.
 * Ctrl-|: close the focused window.
 * Ctrl-p: toggle pinned state of the focused window. A pinned window renders on top of other windows even when it is not focused.  Pinned windows will show a right red tringle in the right right corner of the window.
-* Ctrl-m: maximize the focused window.
-* Ctrl-i: restore the focused window.
+* Ctrl-i: maximize the focused window.
+* Ctrl-m: restore the focused window.
 
 The currently-selected viewport is indicated by a gold border. The toolbar always operates on the selected viewport, and many key-ins operate on the selected viewport if no explicit viewport ID argument is supplied.
 
-The notifications window can be focused by pressing Ctrl-n. Pressing Ctrl-n again will restore focus to the previously-focused window.
+Ctrl-n focuses Notifications, then cycles to the next window. Some browsers intercept this shortcut.
 
 ## Debugging
 
@@ -317,7 +319,7 @@ display-test-app has access to all key-ins defined in the `@itwin/core-frontend`
 * `win dock` dock *windowId* - dock the specified or focused window. `dock` is a 1- or 2-character combination of the characters `t`, `l`, `r`, and `b`. e.g., to dock the focused window into the bottom-left corner, execute `win dock bl`.
 * `win restore` *windowId* - restore (un-dock) the specified or focused window.
 * `win close` *windowId* - close the specified or focused window.
-* `vp clone` *viewportId* - create a new viewport looking at the same view as the specified or currently-selected viewport.
+* `vp clone` *viewportId* - clone the viewport with the specified numeric ID, for example `vp clone 1`. To clone the focused viewer without an ID, use `Ctrl+\`.
 * `dta gltf` - load a glTF asset from and display it at the center of the project extents in the currently-selected viewport. If no URL is provided, a file picker allows selection of an asset from the local file system; in this case the asset must be fully self-contained (no references to other files). Optional arguments:
   * `u=assetUrl` - URL for the asset to load.
   * `i=numInstances` - the number of instances (at least 1) of the asset to render. If more than one, each will be drawn with a random translation roughly within the project extents.
@@ -327,7 +329,7 @@ display-test-app has access to all key-ins defined in the `@itwin/core-frontend`
   * `c=0|1` if true, apply a random color to each instance.
   * `w=0|1` - if true, does not force smooth shade rendering mode for the glTF asset.
 * `dta text` *command* *args* - display a TextAnnotation loaded from a JSON file as a decoration graphic in the current viewport, then optionally persist it to the iModel. Start with `dta text init [categoryId] [defaultTextStyleId]` (defaults to the first category in the view), then `dta text import annotation <path>` to load `TextAnnotationProps` from a file. Other commands: `center`, `debug`, `export annotation <path> [force]`, `insert`, `update <annotationId>`, `delete <annotationId>`, `insertstyle|updatestyle <name> <path>`, `deletestyle <name>`, and `scale <factor>`. To test quantity field formatting, `dta text import formatset <path> [id]` registers a `FormatSet` from a JSON file for the current iModel (as the default when no `id` is given, or addressable by a FieldRun's `formatSet` option when one is), and `dta text import formatset off` reverts to the schema defaults. Use `dta text clear` to remove the decoration and reset all state, and `dta text help` to print the full command list to the console. The file, FormatSet, and iModel-editing commands go through DTA's IPC handler, which is only registered in the Electron app; when running in a browser, only `help`, `init`, `clear`, `center`, and `debug` are available.
-* `dta version compare` - emulate version comparison.
+* `dta timepoint comparison` - toggle a comparison of schedule time points in a spatial view.
 * `dta save image` - capture the contents of the selected viewport as a PNG image. By default, opens a new window to display the image. Accepts any of the following arguments:
   * `w=width` - the desired width of the image in pixels. e.g. `w=640`.
   * `h=height` - the desired height of the image in pixels. e.g. `h=480`.
@@ -357,16 +359,7 @@ display-test-app has access to all key-ins defined in the `@itwin/core-frontend`
 * `dta exit` - Shuts down the backend server and exits the app.
 * `dta shutdown` - Closes all open viewports and iModels, invokes IModelApp.shutdown(), and finally breaks in the debugger (if debugger is open). Useful for diagnosing memory leaks.
 * `dta shadow tiles` - Display in all but the selected viewport the tiles that are selected for generating the shadow map for the selected viewport. Updates each time the shadow map is regenerated. Argument: "toggle", "on", or "off"; defaults to "toggle" if not supplied.
-* `dta detach views` - If the selected viewport is displaying a sheet view, remove all view attachments from it.
-* `dta attach view` - If the selected viewport is displaying a sheet view, add the specified view as a view attachment. Arguments:
-  * `view=` (required): The Id of the persistent view, in hexadecimal format (e.g. `0x1ac`).
-  * `category=`: The Id of the category onto which to place the attachment. Defaults to the first category found in the view's category selector.
-  * `x=`, `y=`: The origin of the attachment on the sheet. Default to zero.
-  * `rotation=`: Rotation of the attachment on the sheet in degrees. Defaults to zero.
-  * `size=`: Ratio of the sheet's area that the attachment should occupy. Defaults to 1, making the attachment fill the entire sheet.
-  * `priority=`: Display priority of the attachment in [-500,500]. Defaults to zero.
-  * `image=`: Display as a raster image, even if view is orthographic. Perspective views always draw as raster images.
-  * `background=`: Preserve background color when drawing as a raster image.
+* `fdt attachments` - toggle the display of sheet view attachments.
 * `dta aspect skew decorator` *apply=0|1* - Toggle a decorator that draws a simple bspline curve based on the project extents, for testing the effect of aspect ratio skew on the curve stroke tolerance. Use in conjunction with `fdt aspect skew` to adjust the skew. If `apply` is 0, then the skew will have no effect on the curve's level of detail; otherwise a higher aspect ratio skew should produce higher-resolution curve graphics.
 * `dta drape terrain` - Start a tool that demonstrates draping a linestring to either a reality mesh model or background map with terrain applied. The model is first selected and subsequent points define the linestring.
 * `dta classify` - Start a tool that demonstrates how to use dynamically-created geometry to classify a reality model. First select the reality model to classify, then enter data points to place spheres as classifiers, and finally right-click to apply the classification. Options:
@@ -420,7 +413,8 @@ Using an editing scope is optional, but outside of a scope, the viewport's graph
 display-test-app has access to all key-ins defined in the `@itwin/editor-frontend` package. It also provides the following additional key-ins.
 
 * `dta edit` - begin a new editing scope, or end the current editing scope. The title of the window or browser tab will update to reflect the current state: "[R/W]" indicating no current editing scope, or "[EDIT]" indicating an active editing scope.
-* `dta place line string` - start placing a line string. Each data point defines another point in the string; a reset (right mouse button) finishes. The element is placed into the first spatial model and spatial category in the viewport's model and category selectors.
+* `dta editor settings m=<modelId> c=<categoryId>` - choose the target model and category for placement.
+* `dta place line string` - start placing a line string using the editor settings. Each data point defines another point in the string; a reset (right mouse button) finishes.
 * `dta move element e=*elementId* x=*x* y=*y* z=*z*` - Move an element, given an element Id and an x y z offset (in world space, relative to its current). If X, Y and/or Z are not specified they will default to 0. If element Id is not specified, all currently-selected elements will be moved. You must specify at least one argument.
 * `dta push` - push local changes to iModelHub. A description of the changes must be supplied. It should be enclosed in double quotes if it contains whitespace characters.
 * `dta pull` - pull and merge changes from iModelHub into the local briefcase. You must be signed in.
