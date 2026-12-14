@@ -112,6 +112,58 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 | 4. Dense read-view profiling | Profiled and removed unused compositor passes | [GPU timer results](./RENDERING-LEDGER.md#51-profile-dense-read-views-and-skip-unused-composite-inputs). Next measure clear and end-of-frame bandwidth on additional GPUs. |
 | 5. Decode-budget-aware scheduling | Implemented for spare primary RPC capacity | [Shared load accounting](./RENDERING-LEDGER.md#52-budget-static-rpc-refills-against-cache-and-decode-work). Count active loads through decode and defer to pending cache work. |
 
+## WebGPU feasibility
+
+**Prototype a second renderer before considering a replacement.** Use optimized WebGL2 at `63dbf9e0843` as the control, not master. No WebGPU timings have been collected. Native already produces portable iMdl bytes. Neither a new tile format nor a change to `imodel-native` is required to test WebGPU.
+
+### What could get faster?
+
+[The dense read benchmark](./RENDERING-LEDGER.md#51-profile-dense-read-views-and-skip-unused-composite-inputs) used 250 warm tiles at 1,536 × 1,536 device pixels in Electron on an M4 Max. These WebGL medians come from that experiment, not a new run. The last two columns ask separate **hypothetical** questions, not what WebGPU will deliver.
+
+| View | Measured synchronized redraw | CPU work saved if submission time halves | Redraw if GPU time falls 20% and all savings shorten the frame |
+| --- | ---: | ---: | ---: |
+| Ordinary | 1.050 ms | 0.163 ms | 0.885 ms (1.19×) |
+| 860 visible IDs highlighted | 1.763 ms | 0.307 ms | 1.419 ms (1.24×) |
+
+CPU and GPU work overlap. Do not add these savings. Halving submission time may not shorten a GPU-bound frame. Restricting the highlighted draw to 1/16 of the area cut GPU time from 1.72 to 0.21 ms without reducing submissions. That diagnostic rendered fewer pixels. Test whether reducing attachment reads and writes helps at **full** quality, including on WebGL. Separately test [render bundles](https://developer.mozilla.org/en-US/docs/Web/API/GPURenderBundle) for stable draws and measure how often a pan, tile arrival or edit forces them to be rebuilt. Compare incremental writes against the [existing WebGL patch path](./RENDERING-LEDGER.md#50-update-one-member-of-a-shared-gpu-batch), not the original per-element draws.
+
+### Prototype and compatibility checks
+
+1. Render one opaque iMdl mesh offscreen. Reuse the parser and packed inputs to `createMeshGeometry`, not WebGL objects. Hold parser limits constant: `ImdlReader` reads `IModelApp.renderSystem.maxTextureSize`. Compare color, feature IDs and depth, then translate the camera and geometry together far from the origin. Preserve relative coordinates and account for WebGPU's 0–1 clip depth.
+2. Request a device before startup and pass a `RenderSystem` instance to `IModelApp.startup({ renderSys })`. Keep WebGL2 as the default and fallback. Reuse selection, LOD and streaming. Implement GPU buffers, WGSL shaders, pipelines, passes and targets separately. Account for device loss, WebGL-specific antialiasing settings and application-supplied GLSL effects.
+3. Prove picking before expanding coverage. `ElementPicker.doPick` and `Viewport.determineVisibleDepthRange` consume results before `readPixels` returns. `readImageBuffer` is synchronous too. [WebGPU mapping is asynchronous](https://developer.mozilla.org/en-US/docs/Web/API/GPUBuffer/mapAsync). Test an additive async path and reject stale results after a view or edit change. Keep synchronous consumers on WebGL. Compare click-to-correct-hit latency, exclusions, snapping, source tile identity and depth.
+4. Alternate both backends on the same hardware with matching tile selections, device pixels and antialiasing. Measure ordinary and highlighted views, navigation and editing. Record median and p95 frame time, submission, GPU time, cold startup and memory. Check clipping, classification, transparency, highlighting and multiple views. Never compare software Chromium with hardware Electron as an API benchmark.
+
+**Proposed investment threshold:** at least 20% lower p95 frame time on a representative slow project, repeated on a second GPU family, with correct picking, unchanged fidelity and no material regressions. An API swap alone may be flat or slower. Defer GPU-driven culling and indirect draws until profiling shows the need.
+
+WebGPU does not remove database saves or per-element graphics generation. In the [authoring measurements](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring), the Electron save call alone took 16.3 ms, longer than the 3.44 ms target for all 256 edits. That interval includes more than native commit work. Investigate cancellation, generation and delivery independently of the renderer.
+
+## Native authoring without WebGPU
+
+**Start with commit-time range updates for settled edits and cancellation for overlapping edits.** Both work with the current WebGL renderer and iMdl format. The native proposals below are source findings, not measured speedups.
+
+### Where the time went
+
+Recomputed medians from the saved [single-primitive command experiment](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring) at `1e0d014f2ca`, not a fresh run at the branch tip. Each row covers 40 translations of 256 lines in two launches, excluding initial insertion. Every move made 256 requests and picked all 257 IDs including the seed. Times in ms:
+
+| Runtime / BIM | Save call | Save start to first dispatch | First dispatch to last response | Last response to complete frame | Save start to complete frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Electron / `planprojection` | 15.30 | 18.40 | 17.90 | 4.85 | 41.90 |
+| Electron / `test_ec_4003` | 15.90 | 17.65 | 16.05 | 2.60 | 39.15 |
+| Chromium localhost / `planprojection` | 17.90 | 24.30 | 45.90 | 5.15 | 75.50 |
+| Chromium localhost / `test_ec_4003` | 14.80 | 21.45 | 44.70 | 4.75 | 70.60 |
+
+Compute each interval per move before taking its median. The save call overlaps the time to first dispatch. The response interval includes scheduling, generation, transport and overlapping frontend work. The last interval excludes rendering already done during delivery. Do not sum the medians or attribute the browser/Electron difference to native code alone.
+
+### Experiments in order
+
+1. **Measure redundant spatial index writes.** In `imodel-native`, direct edits can update the range index in `DgnModel.cpp` (`GeometricModel::UpdateRangeIndex`). `TxnManager.cpp` (`OnGeometricModelChanges`) reads each inserted or updated element's placement and bounds through `GetElementRange`, then calls `UpdateElementRange`, which removes and reinserts the entry if an index exists. Count exact matches first. Test skipping just that mutation when the indexed `FBox` already matches the new one, including flags, under the tree lock. Keep the full-precision notification range. Never skip the whole handler: undo, redo and external changes may need real updates. Verify index contents, query results, model extents, notification order and selected tiles, including invalid ranges and 2D models.
+2. **Cancel the right request during rapid edits.** `TileRequestChannels.ts` queues the tile content ID (`elementId_tolerance`), while `DynamicIModelTile.ts` generates a separate ID per dispatch. `IpcHost` forwards the supplied IDs and native `Requests::Cancel` looks up dispatch IDs. Trace the exact dispatched request through IPC before changing native code. Hold the first wave across a second save and check native work stopped, not just [obsolete frontend decodes](./RENDERING-LEDGER.md#35-discard-superseded-dynamic-graphics). Keep late-result rejection and ensure replacement requests survive.
+3. **Separate queueing from generation and delivery.** Instrument request creation, element/model lookup, worker wait, `GenerateGeometry`, `WriteIModelTile`, the copy into `Napi::Uint8Array`, transport, decode and upload. If transport dominates, test small progressive groups over the existing backend first. If per-request setup dominates, test an optional enqueue-many entry in `imodel-native/iModelJsNodeAddon/IModelJsNative.cpp` with bounded workers in `imodel-native-internal`. Keep per-item IDs, status, priority, cancellation, worker geometry scopes, shutdown handling and a single-item fallback. Do not wait for the slowest element before displaying the others.
+4. **Avoid regeneration for verified translations.** `Geometric::HasChangeInColumns` currently returns a boolean, not proof that only placement changed. Explore an optional, revision-checked translation hint for previously loaded dynamic graphics. Require unchanged geometry, dependencies, appearance, tolerance, edge policy, clipping and coordinate precision. Revalidate at delivery. Fall back on uncertainty, missing prior graphics, changed geometry parts or incompatible batches. Validate rotated and tilted views, picks, source tile IDs and depth against regeneration. Preview reuse alone is not authoritative completion.
+
+Source checkpoints: `imodel-native` `bc175d0861` (`iModelCore/iModelPlatform/DgnCore` owns transaction and index code) and `imodel-native-internal` `4e6b2735` (`iModelCore/Visualization/src/Visualization.cpp` and `TileGraphics.cpp` own scheduling and generation). The installed package reported 5.17.11 while `core/backend` declared 5.17.31. Establish a matched binary baseline before attributing native timings. Test one, 16 and 256 edits, small lines and complex geometry, and report first visible and complete-frame median/p95, wasted work and peak memory. Preserve durability and undo history.
+
 ## Remaining experiments
 
 - **6 follow-up.** Measure the count-based RPC budget against real remote latency and much larger tiles. The local tests mixed two payload sizes, not remote storage or arbitrary payloads. Keep cache misses on the frame path unless measured peak memory stays bounded.
