@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ColorDef, EmptyLocalization, Feature, FeatureIndexType, FeatureTable, FillFlags, LinePixels, PackedFeatureTable, PolylineTypeFlags, QParams3d, RenderMaterialParams } from "@itwin/core-common";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../../IModelApp";
@@ -47,10 +47,10 @@ function makeLineMember(index: number, lod = 0): RenderGraphic {
   const indices = new Uint8Array(6 * 3);
   const prevIndices = new Uint8Array(6 * 3);
   const nextIndicesAndParams = new Uint8Array(6 * 4);
-  const vi = new VertexIndices(indices);
+  const vertexIndices = new VertexIndices(indices);
   const pvi = new VertexIndices(prevIndices);
   for (let i = 0; i < 6; ++i) {
-    vi.setNthIndex(i, i % 2);
+    vertexIndices.setNthIndex(i, i % 2);
     pvi.setNthIndex(i, (i + 1) % 2);
     nextIndicesAndParams[i * 4] = (i + 1) % 2;
   }
@@ -334,10 +334,19 @@ describe("DynamicBatches scaling", () => {
       makeMeshMember(3, matB, true),
     ];
     try {
+      using create = vi.spyOn(System.instance, "createMeshGeometry");
       const entries = [...meshes];
       groupDynamicGraphics(entries, 0, true);
       expect(entries.length).toBe(2);
       expect(entries[1]).toBe(meshes[3]);
+      const expected = allocateIndexedEdges(6, 3, System.instance.maxTextureSize);
+      for (let i = 0; i < 3; ++i) {
+        const start = 3 * i;
+        setIndexedEdge(expected.edges, 2 * i, start, start + 1);
+        setIndexedEdge(expected.edges, 2 * i + 1, start + 1, start + 2);
+        setIndexedEdge(expected.edges, i, start + 2, start, 0x01020304);
+      }
+      expect(create.mock.calls[0][0].edges?.indexed).toEqual(expected);
     } finally {
       for (const m of meshes)
         m[Symbol.dispose]();

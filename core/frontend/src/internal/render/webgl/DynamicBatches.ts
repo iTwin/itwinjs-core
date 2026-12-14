@@ -7,7 +7,7 @@ import { Feature, FeatureIndexType, FeatureTable, LinePixels, ModelFeature, Pack
 import { Point3d, Range3d, Transform, XYZ } from "@itwin/core-geometry";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
-import { allocateIndexedEdges, EdgeParams, IndexedEdgeParams, SegmentEdgeParams, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
+import { allocateIndexedEdges, EdgeParams, EdgeTable, IndexedEdgeParams, SegmentEdgeParams, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
 import { MeshParams } from "../../../common/internal/render/MeshParams";
 import { PolylineParams } from "../../../common/internal/render/PolylineParams";
 import { SurfaceRenderMaterial, SurfaceType } from "../../../common/internal/render/SurfaceParams";
@@ -96,6 +96,24 @@ function createBatch(system: RenderSystem, params: Params, features: RenderFeatu
   return new Batch(graphic, features, range, { tileId });
 }
 
+function readIndex(data: Uint8Array, offset: number): number {
+  return data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
+}
+
+// Packed segments contain two 24-bit endpoints. Silhouettes append two oct-encoded normals.
+function visitEdges(table: EdgeTable, count: number, visit: (a: number, b: number, normals?: number) => boolean): boolean {
+  const { data, numSegments, silhouettePadding } = table;
+  const base = numSegments * 6 + silhouettePadding;
+  for (let i = 0; i < count; ++i) {
+    const segment = i < numSegments;
+    const offset = segment ? i * 6 : base + (i - numSegments) * 10;
+    const normals = segment ? undefined : readIndex(data, offset + 6) | (data[offset + 9] << 24);
+    if (!visit(readIndex(data, offset), readIndex(data, offset + 3), normals))
+      return false;
+  }
+  return true;
+}
+
 function copyEdges(source: ImdlModel.EdgeParams, numVertices: number): EdgeParams | undefined {
   if (source.silhouettes || source.polylines)
     return undefined;
@@ -105,15 +123,12 @@ function copyEdges(source: ImdlModel.EdgeParams, numVertices: number): EdgeParam
     const segCount = source.segments.indices.length / 3;
     if (!segCount || segCount % 6 !== 0 || source.segments.endPointAndQuadIndices.length !== segCount * 4)
       return undefined;
-    const segIndices = new VertexIndices(source.segments.indices.slice());
-    const endAndQuad = source.segments.endPointAndQuadIndices.slice();
-    for (let i = 0; i < segCount; ++i) {
-      const p0 = segIndices.decodeIndex(i);
-      const p1 = endAndQuad[i * 4] | (endAndQuad[i * 4 + 1] << 8) | (endAndQuad[i * 4 + 2] << 16);
-      if (p0 >= numVertices || p1 >= numVertices)
+    const { indices, endPointAndQuadIndices } = source.segments;
+    for (let i = 0; i < segCount; ++i)
+      if (readIndex(indices, i * 3) >= numVertices || readIndex(endPointAndQuadIndices, i * 4) >= numVertices)
         return undefined;
-    }
-    segments = { indices: segIndices, endPointAndQuadIndices: endAndQuad };
+
+    segments = { indices: new VertexIndices(indices.slice()), endPointAndQuadIndices: endPointAndQuadIndices.slice() };
   }
 
   let indexed: IndexedEdgeParams | undefined;
@@ -124,25 +139,9 @@ function copyEdges(source: ImdlModel.EdgeParams, numVertices: number): EdgeParam
       return undefined;
     const numSilhouettes = numEdges - edges.numSegments;
     const minBytes = edges.numSegments * 6 + (numSilhouettes > 0 ? edges.silhouettePadding + numSilhouettes * 10 : 0);
-    if (edges.data.length < minBytes)
+    if (edges.data.length < minBytes || !visitEdges(edges, numEdges, (a, b) => a < numVertices && b < numVertices))
       return undefined;
-    const data = edges.data.slice();
-    for (let k = 0; k < edges.numSegments; ++k) {
-      const off = k * 6;
-      const p0 = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16);
-      const p1 = data[off + 3] | (data[off + 4] << 8) | (data[off + 5] << 16);
-      if (p0 >= numVertices || p1 >= numVertices)
-        return undefined;
-    }
-    const silBase = edges.numSegments * 6 + edges.silhouettePadding;
-    for (let k = 0; k < numSilhouettes; ++k) {
-      const off = silBase + k * 10;
-      const p0 = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16);
-      const p1 = data[off + 3] | (data[off + 4] << 8) | (data[off + 5] << 16);
-      if (p0 >= numVertices || p1 >= numVertices)
-        return undefined;
-    }
-    indexed = { indices: new VertexIndices(idxBytes.slice()), edges: { ...edges, data } };
+    indexed = { indices: new VertexIndices(idxBytes.slice()), edges: { ...edges, data: edges.data.slice() } };
   }
 
   if (!segments && !indexed)
@@ -543,8 +542,9 @@ class Group extends GraphicsArray {
       return this.members;
     if (!this._fallback) {
       const base = this.placement.origin;
+      const origins = this._origins;
       this._fallback = this.members.map((member, i) => {
-        const origin = this._origins![i];
+        const origin = origins[i];
         const dx = origin.x - base.x;
         const dy = origin.y - base.y;
         const dz = origin.z - base.z;
@@ -609,7 +609,7 @@ function mergeMeshEdges(members: Member[], maxTextureSize: number): EdgeParams |
       for (let j = 0; j < seg.indices.length; ++j, ++dstIndex) {
         indices.setNthIndex(dstIndex, vertexOffset + seg.indices.decodeIndex(j));
         const srcOff = j * 4;
-        const p1 = seg.endPointAndQuadIndices[srcOff] | (seg.endPointAndQuadIndices[srcOff + 1] << 8) | (seg.endPointAndQuadIndices[srcOff + 2] << 16);
+        const p1 = readIndex(seg.endPointAndQuadIndices, srcOff);
         VertexIndices.encodeIndex(vertexOffset + p1, endPointAndQuadIndices, dstIndex * 4);
         endPointAndQuadIndices[dstIndex * 4 + 3] = seg.endPointAndQuadIndices[srcOff + 3];
       }
@@ -636,29 +636,17 @@ function mergeMeshEdges(members: Member[], maxTextureSize: number): EdgeParams |
     let vertexOffset = 0;
     let segCursor = 0;
     let silCursor = 0;
-    for (const m of members) {
-      if (!("surface" in m.params) || !m.params.edges?.indexed)
+    const destination = mergedIndexed.edges;
+    const append = (a: number, b: number, normals?: number) => {
+      setIndexedEdge(destination, undefined === normals ? segCursor++ : silCursor++, vertexOffset + a, vertexOffset + b, normals);
+      return true;
+    };
+    for (const { params } of members) {
+      if (!("surface" in params) || !params.edges?.indexed)
         return undefined;
-      const idx = m.params.edges.indexed;
-      const src = idx.edges;
-      const srcData = src.data;
-      const numEdges = idx.indices.data.length / 18;
-      const numSil = numEdges - src.numSegments;
-      for (let k = 0; k < src.numSegments; ++k) {
-        const off = k * 6;
-        const p0 = srcData[off] | (srcData[off + 1] << 8) | (srcData[off + 2] << 16);
-        const p1 = srcData[off + 3] | (srcData[off + 4] << 8) | (srcData[off + 5] << 16);
-        setIndexedEdge(mergedIndexed.edges, segCursor++, vertexOffset + p0, vertexOffset + p1);
-      }
-      const silBase = src.numSegments * 6 + src.silhouettePadding;
-      for (let k = 0; k < numSil; ++k) {
-        const off = silBase + k * 10;
-        const p0 = srcData[off] | (srcData[off + 1] << 8) | (srcData[off + 2] << 16);
-        const p1 = srcData[off + 3] | (srcData[off + 4] << 8) | (srcData[off + 5] << 16);
-        const normals = srcData[off + 6] | (srcData[off + 7] << 8) | (srcData[off + 8] << 16) | (srcData[off + 9] << 24);
-        setIndexedEdge(mergedIndexed.edges, silCursor++, vertexOffset + p0, vertexOffset + p1, normals);
-      }
-      vertexOffset += m.params.vertices.numVertices;
+      const { edges, indices } = params.edges.indexed;
+      visitEdges(edges, indices.length / 6, append);
+      vertexOffset += params.vertices.numVertices;
     }
   }
 

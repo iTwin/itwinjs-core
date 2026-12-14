@@ -11,13 +11,8 @@ import { IModelApp } from "../IModelApp";
 import { IModelConnection } from "../IModelConnection";
 import { Tile, TileContent, TileLoadPriority, TileRequest } from "./internal";
 
-class TileRequestQueue extends PriorityQueue<TileRequest> {
-  public constructor() {
-    super((lhs, rhs) => {
-      const diff = lhs.tile.tree.loadPriority - rhs.tile.tree.loadPriority;
-      return 0 !== diff ? diff : lhs.priority - rhs.priority;
-    });
-  }
+function compareRequests(lhs: TileRequest, rhs: TileRequest): number {
+  return lhs.tile.tree.loadPriority - rhs.tile.tree.loadPriority || lhs.priority - rhs.priority;
 }
 
 /** As part of a [[TileRequestChannelStatistics]], summarizes cumulative time spent decoding tile content.
@@ -131,8 +126,8 @@ export class TileRequestChannel {
   private _concurrency: number;
   /** Protected strictly for tests. @internal */
   protected readonly _active = new Set<TileRequest>();
-  private _pending = new TileRequestQueue();
-  private _previouslyPending = new TileRequestQueue();
+  private _pending = new PriorityQueue(compareRequests);
+  private _previouslyPending = new PriorityQueue(compareRequests);
   private _queueGeneration = 0;
   private _decodingRefills?: Set<TileRequest>;
   private _outstandingLoads = 0; // Includes network requests and responses still being decoded.
@@ -242,22 +237,15 @@ export class TileRequestChannel {
   public process(): void {
     this._statistics.numCanceled = 0;
 
-    // Recompute priority of each request, skipping O(K log K) sort when already non-decreasing
-    // (e.g., elementGraphicsRpc where all dynamic tiles share loadPriority Dynamic and priority 0).
+    // Dynamic edits often arrive in priority order already.
     let needsSort = false;
-    let prevTreePriority = Number.NEGATIVE_INFINITY;
-    let prevPriority = Number.NEGATIVE_INFINITY;
+    let previous: TileRequest | undefined;
     for (const pending of this._pending) {
-      const priority = pending.tile.computeLoadPriority(pending.viewports, pending.users);
-      pending.priority = priority;
-      const treePriority = pending.tile.tree.loadPriority;
-      if (treePriority < prevTreePriority || (treePriority === prevTreePriority && priority < prevPriority))
-        needsSort = true;
-      prevTreePriority = treePriority;
-      prevPriority = priority;
+      pending.priority = pending.tile.computeLoadPriority(pending.viewports, pending.users);
+      needsSort ||= undefined !== previous && compareRequests(previous, pending) > 0;
+      previous = pending;
     }
 
-    // Sort pending requests by priority only when order changed.
     if (needsSort)
       this._pending.sort();
 
