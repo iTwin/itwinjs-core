@@ -47,20 +47,19 @@ export class TitleText extends DetailingSymbol {
  */
 export class ViewAttachmentLabel extends DetailingSymbol {
   public static override get className(): string { return "ViewAttachmentLabel"; }
-  /** The [[ViewAttachment]] that this label annotates.
-   * @beta
-   */
-  public viewAttachment?: RelatedElement;
-
   public constructor(props: ViewAttachmentLabelProps, iModel: IModelDb) {
     super(props, iModel);
-    this.viewAttachment = RelatedElement.fromJSON(props.viewAttachment);
   }
 
   protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
     super.collectReferenceIds(referenceIds);
-    if (undefined !== this.viewAttachment && Id64.isValidId64(this.viewAttachment.id))
-      referenceIds.addElement(this.viewAttachment.id);
+    // ViewAttachment is a navigation property with no typed member on this class. It may hold a RelatedElement or a bare id.
+    const viewAttachment = this.asAny.viewAttachment;
+    if (viewAttachment) {
+      const viewAttachmentId = RelatedElement.idFromJson(viewAttachment);
+      if (Id64.isValidId64(viewAttachmentId))
+        referenceIds.addElement(viewAttachmentId);
+    }
   }
 }
 
@@ -69,20 +68,19 @@ export class ViewAttachmentLabel extends DetailingSymbol {
  */
 export abstract class Callout extends DetailingSymbol {
   public static override get className(): string { return "Callout"; }
-  /** The [[DrawingModel]] that this callout refers to.
-   * @beta
-   */
-  public drawingModel?: RelatedElement;
-
   public constructor(props: CalloutProps, iModel: IModelDb) {
     super(props, iModel);
-    this.drawingModel = RelatedElement.fromJSON(props.drawingModel);
   }
 
   protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
     super.collectReferenceIds(referenceIds);
-    if (undefined !== this.drawingModel && Id64.isValidId64(this.drawingModel.id))
-      referenceIds.addModel(this.drawingModel.id);
+    // DrawingModel is a navigation property with no typed member on this class. It may hold a RelatedElement or a bare id.
+    const drawingModel = this.asAny.drawingModel;
+    if (drawingModel) {
+      const drawingModelId = RelatedElement.idFromJson(drawingModel);
+      if (Id64.isValidId64(drawingModelId))
+        referenceIds.addModel(drawingModelId);
+    }
   }
 }
 

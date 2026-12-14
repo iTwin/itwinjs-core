@@ -6,8 +6,8 @@ import { assert, expect } from "chai";
 import { DbResult, Guid, Id64, Id64String } from "@itwin/core-bentley";
 import { withEditTxn } from "../../EditTxn";
 import {
-  CalloutProps, CategoryProps, Code, DefinitionElementProps, ElementProps, GeometricElement3dProps, IModel, PhysicalElementProps, PhysicalTypeProps,
-  RelatedElement, TypeDefinitionElementProps, ViewAttachmentLabelProps,
+  CategoryProps, Code, DefinitionElementProps, ElementProps, GeometricElement3dProps, IModel, PhysicalElementProps, PhysicalTypeProps,
+  RelatedElement, TypeDefinitionElementProps,
 } from "@itwin/core-common";
 import {
   DefinitionModel, DocumentListModel, ECSqlStatement, Element, ExternalSourceAttachment, GenericDocument, GenericGraphicalModel3d, GenericGraphicalType2d, GenericPhysicalMaterial,
@@ -191,42 +191,32 @@ describe("Generic Domain", () => {
     // references reported by the base classes: code scope, category, and model
     const baseIds = ["e0x1", "e0x78", "m0x34"];
 
-    it("ViewAttachmentLabel reports its ViewAttachment", () => {
-      const props: ViewAttachmentLabelProps = {
-        ...detailingSymbolProps,
-        classFullName: ViewAttachmentLabel.classFullName,
-        viewAttachment: { id: "0x56", relClassName: "Generic.ViewAttachmentLabelAnnotatesViewAttachment" },
-      };
-      const label = new ViewAttachmentLabel(props, iModelDb);
-      expect(label.viewAttachment?.id).to.equal("0x56");
-      expect([...label.getReferenceIds()]).to.have.members(["e0x56", ...baseIds]);
-    });
+    const detailingSymbolNavigationProperties = [
+      [ViewAttachmentLabel, "viewAttachment", "Generic.ViewAttachmentLabelAnnotatesViewAttachment", "e0x56"],
+      [SectionCallout, "drawingModel", "Generic.CalloutRefersToDrawingModel", "m0x56"],
+    ] as const;
+    for (const [elementClass, propertyName, relClassName, referenceId] of detailingSymbolNavigationProperties) {
+      describe(`${elementClass.className}.${propertyName}`, () => {
+        const create = (value?: unknown) => iModelDb.elements.createElement({ ...detailingSymbolProps, classFullName: elementClass.classFullName, [propertyName]: value });
 
-    it("ViewAttachmentLabel without a ViewAttachment reports no attachment reference", () => {
-      const withoutAttachment = new ViewAttachmentLabel({ ...detailingSymbolProps, classFullName: ViewAttachmentLabel.classFullName }, iModelDb);
-      expect(withoutAttachment.viewAttachment).to.be.undefined;
-      expect([...withoutAttachment.getReferenceIds()]).to.have.members(baseIds);
+        it("is reported and preserved when given as a RelatedElement", () => {
+          const element = create({ id: "0x56", relClassName });
+          expect([...element.getReferenceIds()]).to.have.members([referenceId, ...baseIds]);
+          expect((element.toJSON() as any)[propertyName].id).to.equal("0x56");
+        });
 
-      const withInvalidAttachment = new ViewAttachmentLabel({ ...detailingSymbolProps, classFullName: ViewAttachmentLabel.classFullName, viewAttachment: RelatedElement.none }, iModelDb);
-      expect([...withInvalidAttachment.getReferenceIds()]).to.have.members(baseIds);
-    });
+        it("is reported and preserved when given as a bare id", () => {
+          const element = create("0x56");
+          expect([...element.getReferenceIds()]).to.have.members([referenceId, ...baseIds]);
+          expect((element.toJSON() as any)[propertyName]).to.equal("0x56");
+        });
 
-    it("Callout reports its DrawingModel", () => {
-      const props: CalloutProps = {
-        ...detailingSymbolProps,
-        classFullName: SectionCallout.classFullName,
-        drawingModel: { id: "0x9a", relClassName: "Generic.CalloutRefersToDrawingModel" },
-      };
-      const callout = new SectionCallout(props, iModelDb);
-      expect(callout.drawingModel?.id).to.equal("0x9a");
-      expect([...callout.getReferenceIds()]).to.have.members(["m0x9a", ...baseIds]);
-    });
-
-    it("Callout without a DrawingModel reports no drawing model reference", () => {
-      const callout = new SectionCallout({ ...detailingSymbolProps, classFullName: SectionCallout.classFullName }, iModelDb);
-      expect(callout.drawingModel).to.be.undefined;
-      expect([...callout.getReferenceIds()]).to.have.members(baseIds);
-    });
+        it("is not reported when unset or invalid", () => {
+          expect([...create().getReferenceIds()]).to.have.members(baseIds);
+          expect([...create(RelatedElement.none).getReferenceIds()]).to.have.members(baseIds);
+        });
+      });
+    }
 
     it("PhysicalElement reports its PhysicalMaterial", () => {
       const props: PhysicalElementProps = {

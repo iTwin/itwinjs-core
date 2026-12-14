@@ -817,8 +817,6 @@ export abstract class Callout extends DetailingSymbol {
     static get className(): string;
     // (undocumented)
     protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
-    // @beta
-    drawingModel?: RelatedElement;
 }
 
 // @beta
@@ -8320,8 +8318,6 @@ export class ViewAttachmentLabel extends DetailingSymbol {
     static get className(): string;
     // (undocumented)
     protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
-    // @beta
-    viewAttachment?: RelatedElement;
 }
 
 // @public @preview
