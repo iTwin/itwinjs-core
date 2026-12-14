@@ -89,11 +89,10 @@ function stripTrailingSlash(url: string): string {
 }
 
 function resolveUseGeographic(profile: string | undefined, srs: string | undefined): boolean {
-  const normProfile = profile?.trim().toLowerCase();
   const normSrs = srs?.trim().toUpperCase();
 
-  const fromProfile = normProfile ? profileToUseGeographic[normProfile] : undefined;
-  if (normProfile && fromProfile === undefined)
+  const fromProfile = profile ? profileToUseGeographic[profile] : undefined;
+  if (profile && fromProfile === undefined)
     throw new UnsupportedCesiumCoordinateSystemError(`Unsupported tiling profile '${profile}'. Only mercator and geodetic profiles are supported.`);
 
   const fromSrs = normSrs ? srsToUseGeographic[normSrs] : undefined;
@@ -121,7 +120,7 @@ function extensionFromMimeType(mimeType: string | null): string | undefined {
   return undefined;
 }
 
-function parseBoundingBox(bboxElem: Element | undefined, useGeographic: boolean): MapCartoRectangle | undefined {
+function parseBoundingBox(bboxElem: Element | undefined, useGeographic: boolean, profile: string | undefined): MapCartoRectangle | undefined {
   if (!bboxElem)
     return undefined;
 
@@ -136,7 +135,9 @@ function parseBoundingBox(bboxElem: Element | undefined, useGeographic: boolean)
   if (minx >= maxx || miny >= maxy)
     return undefined;
 
-  if (useGeographic)
+  // GDAL's "mercator" profile uses degrees, but some maps use the same name for projected meters.
+  const inDegrees = profile === "mercator" && minx >= -180 && maxx <= 180 && miny >= -90 && maxy <= 90;
+  if (useGeographic || inDegrees)
     return MapCartoRectangle.fromDegrees(minx, miny, maxx, maxy);
 
   return MapCartoRectangle.fromDegrees(
@@ -158,13 +159,10 @@ function parseTileMapResourceXml(xmlText: string): TileMapResourceMetadata {
 
   const tileSetsElem = tileMap.getElementsByTagName("TileSets")[0];
   const srsElem = tileMap.getElementsByTagName("SRS")[0];
-  const useGeographic = resolveUseGeographic(
-    tileSetsElem?.getAttribute("profile") ?? undefined,
-    srsElem?.textContent ?? undefined,
-  );
-
+  const profile = tileSetsElem?.getAttribute("profile")?.trim().toLowerCase();
+  const useGeographic = resolveUseGeographic(profile, srsElem?.textContent ?? undefined);
   const bboxElem = tileMap.getElementsByTagName("BoundingBox")[0];
-  const cartoRange = parseBoundingBox(bboxElem, useGeographic);
+  const cartoRange = parseBoundingBox(bboxElem, useGeographic, profile);
 
   const tileFormatElem = tileMap.getElementsByTagName("TileFormat")[0];
   const rawExt = tileFormatElem?.getAttribute("extension")?.trim().replace(/^\./, "").toLowerCase();
@@ -225,6 +223,9 @@ function validateEndpointForImagery(assetId: string, endpoint: CesiumAssetEndpoi
 
 type TokenRefreshResult = "refreshed" | "authFailed" | "unavailable";
 
+const unavailableRefreshRetries = 2;
+const unavailableRefreshRetryDelayMs = 1000;
+
 /** Map layer imagery provider for Cesium ion-hosted TMS raster imagery assets.
  * @internal
  */
@@ -279,17 +280,27 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
   }
 
   private async refreshToken(): Promise<TokenRefreshResult> {
+    // Share the entire retry sequence so concurrent tiles do not start separate retries.
     if (this._refreshPromise)
       return this._refreshPromise;
 
     this._refreshPromise = (async (): Promise<TokenRefreshResult> => {
       try {
-        const result = await resolveCesiumAssetEndpoint(this._assetId);
-        if ("failure" in result)
-          return result.failure === "unavailable" ? "unavailable" : "authFailed";
+        for (let attempt = 0; ; attempt++) {
+          const result = await resolveCesiumAssetEndpoint(this._assetId);
+          if (!("failure" in result)) {
+            this.applyEndpoint(result.endpoint);
+            return "refreshed";
+          }
 
-        this.applyEndpoint(result.endpoint);
-        return "refreshed";
+          if (result.failure !== "unavailable")
+            return "authFailed";
+
+          if (attempt >= unavailableRefreshRetries)
+            return "unavailable";
+
+          await new Promise<void>((resolve) => setTimeout(resolve, unavailableRefreshRetryDelayMs));
+        }
       } finally {
         this._refreshPromise = undefined;
       }

@@ -14,6 +14,9 @@ import {
   MapLayerFetchHandler,
   MapLayerImageryProviderStatus,
   MapLayerSourceStatus,
+  Tile,
+  TileRequest,
+  TileUser,
 } from "../../../tile/internal";
 
 const mercatorXml = `<?xml version="1.0" encoding="utf-8"?>
@@ -49,6 +52,17 @@ const customProfileXml = `<?xml version="1.0" encoding="utf-8"?>
     <TileSet href="0" order="0"/>
   </TileSets>
 </TileMap>`;
+
+function makeMetadataXml(profile: string | undefined, srs: string | undefined, bbox: string): string {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<TileMap version="1.0.0">
+  ${srs ? `<SRS>${srs}</SRS>` : ""}
+  <BoundingBox ${bbox}/>
+  <TileSets${profile ? ` profile="${profile}"` : ""}>
+    <TileSet href="0" order="0"/>
+  </TileSets>
+</TileMap>`;
+}
 
 function createSettings(url = "$CesiumIonAsset=3954:"): ImageMapLayerSettings {
   return ImageMapLayerSettings.fromJSON({
@@ -133,6 +147,39 @@ describe("CesiumIonImageryProvider", () => {
       // Level 1 geographic scheme: 2 Y tiles -> row 0 maps to y = 1, row 1 maps to y = 0.
       expect(await provider.constructUrl(0, 2, 1)).toBe("https://assets.ion.cesium.com/3954/1/2/1.png");
       expect(await provider.constructUrl(1, 2, 1)).toBe("https://assets.ion.cesium.com/3954/1/2/0.png");
+    });
+
+    describe("mercator bounding box units", () => {
+      async function initWithXml(xml: string): Promise<CesiumIonImageryProvider> {
+        const cesiumAccess: CesiumAccessClient = {
+          getAssetEndpoint: vi.fn(async () => makeEndpoint()),
+        };
+        await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess } });
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(xml, { status: 200 }));
+        const provider = new CesiumIonImageryProvider(createSettings());
+        await provider.initialize();
+        return provider;
+      }
+
+      const toRad = (deg: number) => deg * Math.PI / 180;
+
+      it("treats GDAL mercator profile bounding box as degrees", async () => {
+        const provider = await initWithXml(makeMetadataXml("mercator", "EPSG:900913",
+          `miny="33.77813507771944" minx="-117.99489134177065" maxy="33.88755137636971" maxx="-117.83164761068497"`));
+        expect(provider.useGeographicTilingScheme).toBe(false);
+        const r = provider.cartoRange!;
+        expect(r.west).toBeCloseTo(toRad(-117.99489134177065), 9);
+        expect(r.south).toBeCloseTo(toRad(33.77813507771944), 9);
+        expect(r.east).toBeCloseTo(toRad(-117.83164761068497), 9);
+        expect(r.north).toBeCloseTo(toRad(33.88755137636971), 9);
+      });
+
+      it.each(["global-mercator", undefined])("uses meters near the origin with profile %s", async (profile) => {
+        const bounds = `minx="-100" miny="-50" maxx="100" maxy="50"`;
+        const provider = await initWithXml(makeMetadataXml(profile, "EPSG:3857", bounds));
+        expect(provider.cartoRange!.east).toBeCloseTo(toRad(0.000898315), 9);
+        expect(provider.cartoRange!.north).toBeCloseTo(toRad(0.000449158), 9);
+      });
     });
 
     it("rejects non-IMAGERY assets", async () => {
@@ -359,7 +406,26 @@ describe("CesiumIonImageryProvider", () => {
       expect(new Headers((fetchSpy.mock.calls[3][1] as RequestInit).headers).get("Authorization")).toBe("Bearer token-3");
     });
 
-    it("treats temporarily unavailable endpoint refresh as transient and recovers on later tile loads", async () => {
+    // Dispatches a real TileRequest whose content comes from provider.loadTile, mirroring ImageryMapTileTree.requestTileContent.
+    function createTileRequest(provider: CesiumIonImageryProvider) {
+      const setContent = vi.fn();
+      const setNotFound = vi.fn();
+      const tile = {
+        iModel: { tiles: { isDisposed: false } },
+        channel: IModelApp.tileAdmin.channels.getForHttp("itwinjs-imagery"),
+        request: undefined,
+        requestContent: async () => provider.loadTile(0, 0, 0),
+        readContent: async () => ({}),
+        setContent,
+        setNotFound,
+      };
+      const user = { tileUserId: TileUser.generateId(), onRequestStateChanged: vi.fn() };
+      const request = new TileRequest(tile as unknown as Tile, user as unknown as TileUser);
+      return { request, setContent, setNotFound };
+    }
+
+    it("retries a temporarily unavailable endpoint refresh with a delay so the same tile request recovers", async () => {
+      vi.useFakeTimers();
       const getAssetEndpoint = vi.fn()
         .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-1" }))
         .mockRejectedValueOnce(new Error("temporary outage"))
@@ -367,23 +433,62 @@ describe("CesiumIonImageryProvider", () => {
 
       await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
 
-      vi.spyOn(globalThis, "fetch")
+      const fetchSpy = vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
-        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
         .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
         .mockResolvedValueOnce(makePngResponse());
 
       const provider = new CesiumIonImageryProvider(createSettings());
       await provider.initialize();
 
-      // Refresh fails transiently: tile load fails, but RequireAuth is not latched.
-      expect(await provider.loadTile(0, 0, 0)).toBeUndefined();
+      const { request, setContent, setNotFound } = createTileRequest(provider);
+      const dispatched = request.dispatch(() => undefined);
+
+      // The retry is delayed, so the endpoint is not re-resolved immediately.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(2);
+      expect(setNotFound).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(5000);
+      await dispatched;
+
+      expect(setContent).toHaveBeenCalledTimes(1);
+      expect(setNotFound).not.toHaveBeenCalled();
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(3);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(new Headers((fetchSpy.mock.calls[2][1] as RequestInit).headers).get("Authorization")).toBe("Bearer token-2");
+      expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
+    });
+
+    it("gives up after a bounded number of unavailable refresh retries without latching RequireAuth", async () => {
+      vi.useFakeTimers();
+      const getAssetEndpoint = vi.fn()
+        .mockResolvedValueOnce(makeEndpoint({ accessToken: "token-1" }))
+        .mockRejectedValue(new Error("temporary outage"));
+
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
+        .mockImplementation(async () => new Response("Unauthorized", { status: 401 }));
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      const { request, setContent, setNotFound } = createTileRequest(provider);
+      const dispatched = request.dispatch(() => undefined);
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      await dispatched;
+
+      expect(setContent).not.toHaveBeenCalled();
+      expect(setNotFound).toHaveBeenCalledTimes(1);
+      // 1 initial resolve + 1 attempt + 2 bounded retries; no further attempts however long we wait.
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(4);
+      expect(fetchSpy).toHaveBeenCalledTimes(2); // xml + initial tile; never retried without a fresh endpoint
       expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
 
-      // Once endpoint resolution recovers, subsequent tile loads refresh and succeed.
-      expect(await provider.loadTile(0, 0, 0)).toBeDefined();
-      expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
-      expect(getAssetEndpoint).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(60 * 1000);
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(4);
     });
 
     it("does not latch RequireAuth on a handler-managed 401 tile response", async () => {
