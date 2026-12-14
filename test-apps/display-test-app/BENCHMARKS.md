@@ -6,7 +6,7 @@ Repeatable rendering and authoring benchmarks collected with DTA's [WebMCP adapt
 
 | Property | Value |
 | --- | --- |
-| Branch / head | `perf/frontend-rendering-reduction` (`76e87d3dd4`) |
+| Branch / head | `perf/frontend-rendering-reduction` (`d875b4ea1f`) |
 | Runtimes | Electron 45.0.0 (Chromium 156.0.8078.48), Chrome 158.0.8127.108 |
 | Display / viewport | Apple Silicon macOS, 2x Retina (`1724×926` CSS / `3448×1852` device pixels, `dpiAwareViewports` ON) |
 | Harness | `IMJS_ENABLE_WEBMCP=1` (+ `IMJS_ENABLE_WEBMCP_EDITING=1` on disposable `/tmp` copies for editing) |
@@ -101,6 +101,20 @@ Four targeted `core/frontend` fixes addressed the scaling cliffs and flicker com
 - **Remaining bottlenecks / caveats:**
   - At 10k–30k elements, ~65% of remaining move time is native backend `transformPlacement` (`~200 µs/elem`: `2.0 s` at 10k, `6.1 s` at 30k) plus per-element Electron IPC (`~70 µs/elem`, addressable via `core/electron/RESEARCH.md` P1 batching).
   - Zooming in across a 2,048-member dynamic group causes a one-time partial-frustum split/re-merge spike (`wheelMaxMs` 406–1,391 ms at 5k–30k) before steady rendering returns to 120 FPS.
+
+### After Backend + Electron IPC P1 (`e7e3021bc2` + `d875b4ea1f`)
+
+5. **`e7e3021bc2`** (`@itwin/editor-backend`) — Bulk ECSQL placement reads + partial `{ id, placement }` `EditTxn.updateElement` in `BasicManipulationCommand.transformPlacement` and `rotatePlacement` (isolated 5k benchmark: `872.5 → 647.0 ms` p50, `−26%`).
+6. **`d875b4ea1f`** (`@itwin/core-electron`) — Direct completion of unchunked IPC messages (skipping `_partials` Map alloc/insert/delete) + per-sender bounded microtask batching (`16` items / `256 KiB`) for ready inline responses.
+
+| Elements | Transform p50 | Save p50 | Scene Wait p50 (µs/e) | Total Move p50 | In-Scope FPS (`cpuMean`) |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| **5,000** | 838.2 ms | 127.8 ms | **341.9 ms** (68.4 µs) | **1.31 s** | **120.1 FPS** (0.44 ms) |
+| **10,000** | 1,804.5 ms | 248.8 ms | **723.3 ms** (72.3 µs) | **2.79 s** | **121.8 FPS** (0.52 ms) |
+| **20,000** | 3,763.8 ms | 477.0 ms | **1,523.8 ms** (76.2 µs) | **5.80 s** | **122.9 FPS** (0.48 ms) |
+| **30,000** | **5,738.1 ms** | 756.0 ms | **2,616.0 ms** (87.2 µs) | **8.83 s** | **120.7 FPS** (0.20 ms) |
+
+- **Native C++ floor reached:** At 30,000 elements, ~94% of `transformPlacement` (`~180 µs/elem`) is inside `imodel-native`'s C++ `DgnDb::UpdateElement` (SQLite row + R-tree + Txn table), and the remaining `~70–87 µs/elem` of `sceneWait` is native C++ `generateElementGraphics` + iMdl decode. Further bulk-edit gains require `imodel-native` C++ batch APIs.
 
 ---
 
