@@ -4,14 +4,14 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ColorDef, ImageBuffer, ImageBufferFormat, RenderMode } from "@itwin/core-common";
+import { ColorDef, GraphicParams, ImageBuffer, ImageBufferFormat, RenderMode, RenderTexture, TextureMapping } from "@itwin/core-common";
 import {
   DecorateContext, Decorations, DecorationsCache, Decorator, DepthBias, DepthBiasProvider, GraphicBranch, GraphicType, IModelApp, IModelConnection,
-  OffScreenViewport, ScreenViewport, SpatialViewState, Viewport, ViewRect,
+  OffScreenViewport, Pixel, RenderInstancesParamsBuilder, ScreenViewport, SpatialViewState, Viewport, ViewRect,
 } from "@itwin/core-frontend";
 import { Angle, Box, Point3d, Range3d, Transform, Vector3d } from "@itwin/core-geometry";
 import {
-  AnalyticalContourRing, generateCurvedHillContours, generateRoadwayMarkings, RoadwayMarkings,
+  AnalyticalContourRing, curvedHillElevation, generateCurvedHillContours, generateRoadwayMarkings, RoadwayMarkings,
 } from "../../common/DepthBiasGeometry";
 import { DepthBiasSnapshotInfo, TestRpcInterface } from "../../common/RpcInterfaces";
 import { TestSnapshotConnection } from "../TestSnapshotConnection";
@@ -637,6 +637,375 @@ describe("GraphicBranchOptions.depthBias visual offscreen rendering", () => {
     );
   });
 
+  it("culls occluded WorldAnnotation labels, instanced pins, and non-locatable batched markers on the GPU", async () => {
+    const rings = generateCurvedHillContours(1.0, 5.0, 180);
+
+    const makeLabelTexture = (text: string): RenderTexture => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 256;
+      canvas.height = 64;
+      const ctx = canvas.getContext("2d")!;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Distinct magenta border + bright yellow text on dark pill so we can count exact label pixels reliably
+      ctx.fillStyle = "rgba(180, 20, 140, 0.96)";
+      ctx.strokeStyle = "#fde047";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(4, 4, canvas.width - 8, canvas.height - 8, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 34px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.save();
+      ctx.translate(0, canvas.height);
+      ctx.scale(1, -1);
+      ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1);
+      ctx.restore();
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const buffer = ImageBuffer.create(new Uint8Array(imgData.data.buffer), ImageBufferFormat.Rgba, canvas.width);
+      return IModelApp.renderSystem.createTexture({ type: RenderTexture.Type.Glyph, image: { source: buffer } })!;
+    };
+
+    const textures = new Map<string, RenderTexture>();
+    const getTex = (label: string): RenderTexture => {
+      let tex = textures.get(label);
+      if (!tex) {
+        tex = makeLabelTexture(label);
+        textures.set(label, tex);
+      }
+      return tex;
+    };
+
+    const labelSamples: { r: number, angleDeg: number }[] = [
+      // Exposed (-X) half of the existing curved terrain
+      { r: 8, angleDeg: 180 }, { r: 16, angleDeg: 150 }, { r: 16, angleDeg: 210 },
+      { r: 26, angleDeg: 145 }, { r: 26, angleDeg: 185 }, { r: 26, angleDeg: 220 },
+      { r: 32, angleDeg: 165 },
+      // Occluded (+X) half underneath the proposed grading pad & building
+      { r: 8, angleDeg: 0 }, { r: 16, angleDeg: -30 }, { r: 16, angleDeg: 30 },
+      { r: 26, angleDeg: -35 }, { r: 26, angleDeg: 5 }, { r: 26, angleDeg: 40 },
+      { r: 30, angleDeg: -10 },
+    ];
+
+    class AnnotationOcclusionDecorator implements Decorator {
+      public cullWhenOccluded = false;
+
+      public decorate(context: DecorateContext): void {
+        // 1. Existing contour lines with depthBias (depth-tested by proposed pad/building)
+        const contourBuilder = context.createGraphic({ type: GraphicType.Scene });
+        const majorColor = ColorDef.from(255, 220, 30);
+        const minorColor = ColorDef.from(0, 220, 240);
+        for (const ring of rings) {
+          contourBuilder.setSymbology(ring.isMajor ? majorColor : minorColor, ring.isMajor ? majorColor : minorColor, ring.isMajor ? 3 : 2);
+          contourBuilder.addLineString(ring.points);
+        }
+        const contourBranch = new GraphicBranch(true);
+        contourBranch.add(contourBuilder.finish());
+        context.addDecoration(
+          GraphicType.Scene,
+          context.createGraphicBranch(contourBranch, Transform.createIdentity(), { depthBias: { pixels: 4 } }),
+        );
+
+        // 2. Raised Proposed Grading Pad + Building covering the right (+X) half
+        const propBuilder = context.createGraphic({ type: GraphicType.Scene });
+        const padColor = ColorDef.from(172, 162, 146);
+        propBuilder.setSymbology(ColorDef.from(90, 86, 78), padColor, 1);
+        const padBox = Box.createRange(Range3d.createXYZXYZ(2, -32, 10.5, 34, 32, 12.0), true);
+        if (padBox)
+          propBuilder.addSolidPrimitive(padBox);
+        const bldgColor = ColorDef.from(115, 134, 158);
+        propBuilder.setSymbology(ColorDef.from(60, 72, 88), bldgColor, 1);
+        const bldgBox = Box.createRange(Range3d.createXYZXYZ(10, -14, 12.0, 28, 14, 21.0), true);
+        if (bldgBox)
+          propBuilder.addSolidPrimitive(bldgBox);
+        context.addDecoration(GraphicType.Scene, propBuilder.finish());
+
+        // 3. Per-branch WorldAnnotation callouts: leader line + anchor dot + elevated label quad
+        const halfW = 3.2;
+        const halfH = 0.96;
+        const leaderHeight = 2.8;
+        for (const s of labelSamples) {
+          const rad = Angle.degreesToRadians(s.angleDeg);
+          const anchor = Point3d.create(s.r * Math.cos(rad), s.r * Math.sin(rad), curvedHillElevation(s.r));
+          const labelPos = Point3d.create(anchor.x, anchor.y, anchor.z + leaderHeight);
+          const tex = getTex(`EL ${anchor.z.toFixed(1)}`);
+
+          const leaderBuilder = context.createGraphic({ type: GraphicType.WorldAnnotation });
+          const leaderColor = ColorDef.from(253, 224, 71);
+          leaderBuilder.setSymbology(leaderColor, leaderColor, 2);
+          leaderBuilder.addLineString([anchor, labelPos]);
+          leaderBuilder.setSymbology(leaderColor, leaderColor, 6);
+          leaderBuilder.addPointString([anchor]);
+
+          const quadBuilder = context.createGraphic({
+            type: GraphicType.WorldAnnotation,
+            viewIndependentOrigin: labelPos,
+          });
+          const mat = IModelApp.renderSystem.createRenderMaterial({
+            diffuse: { color: ColorDef.white },
+            textureMapping: { texture: tex, mode: TextureMapping.Mode.Parametric },
+          });
+          const gp = GraphicParams.fromSymbology(ColorDef.white, ColorDef.white, 1);
+          gp.material = mat;
+          quadBuilder.activateGraphicParams(gp);
+          quadBuilder.addShape([
+            Point3d.create(labelPos.x - halfW, labelPos.y - halfH, labelPos.z),
+            Point3d.create(labelPos.x + halfW, labelPos.y - halfH, labelPos.z),
+            Point3d.create(labelPos.x + halfW, labelPos.y + halfH, labelPos.z),
+            Point3d.create(labelPos.x - halfW, labelPos.y + halfH, labelPos.z),
+          ]);
+
+          const labelBranch = new GraphicBranch(true);
+          labelBranch.add(leaderBuilder.finish());
+          labelBranch.add(quadBuilder.finish());
+          context.addDecoration(
+            GraphicType.WorldAnnotation,
+            context.createGraphicBranch(labelBranch, Transform.createIdentity(), {
+              depthBias: { pixels: 6 },
+              cullWhenOccluded: this.cullWhenOccluded ? { anchor } : false,
+            }),
+          );
+        }
+
+        // 4. Instanced WorldAnnotation pins with per-instance occlusionAnchor (simulating instanced glyphs elevated above their shared contour anchor!)
+        const pinTemplateBuilder = context.createGraphic({ type: GraphicType.WorldAnnotation });
+        const pinOrange = ColorDef.from(255, 110, 20);
+        pinTemplateBuilder.setSymbology(pinOrange, pinOrange, 2);
+        pinTemplateBuilder.addLineString([Point3d.create(0, 0, -2.0), Point3d.create(0, 0, 0.0)]);
+        pinTemplateBuilder.addShape([
+          Point3d.create(-0.9, 0, 0.0),
+          Point3d.create(0, 0, 0.95),
+          Point3d.create(0.9, 0, 0.0),
+          Point3d.create(0, 0, -0.95),
+        ]);
+        const pinTemplate = pinTemplateBuilder.finishTemplate();
+        const instancesBuilder = RenderInstancesParamsBuilder.create({});
+        for (let i = 0; i < 20; i++) {
+          const deg = (360 * i) / 20 + 9;
+          const rad = Angle.degreesToRadians(deg);
+          const r = i % 2 === 0 ? 12 : 22;
+          const x = r * Math.cos(rad);
+          if (x > -2 && x < 5)
+            continue;
+          const pt = Point3d.create(x, r * Math.sin(rad), curvedHillElevation(r));
+          // Instance transform sits 2m above the contour while occlusionAnchor tests the contour contact point `pt`!
+          instancesBuilder.add({
+            transform: Transform.createTranslationXYZ(pt.x, pt.y, pt.z + 2.0),
+            occlusionAnchor: pt,
+          });
+        }
+        const renderInstances = IModelApp.renderSystem.createRenderInstances(instancesBuilder.finish());
+        if (renderInstances) {
+          const instancedGraphic = IModelApp.renderSystem.createGraphicFromTemplate({ template: pinTemplate, instances: renderInstances });
+          const instBranch = new GraphicBranch(true);
+          instBranch.add(instancedGraphic);
+          context.addDecoration(
+            GraphicType.WorldAnnotation,
+            context.createGraphicBranch(instBranch, Transform.createIdentity(), {
+              depthBias: { pixels: 6 },
+              cullWhenOccluded: this.cullWhenOccluded,
+            }),
+          );
+        }
+
+        // 5. Non-locatable batched WorldAnnotation flags via streamlined builder.activateOcclusionAnchor()!
+        // (Zero transientIds or pickable boilerplate; also exercises multi-symbology FeatureIndexType.Uniform primitives!)
+        const batchAnchors: Point3d[] = [];
+        for (let i = 0; i < 16; i++) {
+          const deg = (360 * i) / 16 + 11;
+          const rad = Angle.degreesToRadians(deg);
+          const r = i % 2 === 0 ? 14 : 24;
+          const x = r * Math.cos(rad);
+          if (x > -2 && x < 5)
+            continue;
+          batchAnchors.push(Point3d.create(x, r * Math.sin(rad), curvedHillElevation(r)));
+        }
+        if (batchAnchors.length > 0) {
+          const batchBuilder = context.createGraphic({
+            type: GraphicType.WorldAnnotation,
+          });
+          const badgeCyan = ColorDef.from(30, 144, 255);
+          const badgeBorder = ColorDef.from(224, 242, 254);
+          for (const a of batchAnchors) {
+            batchBuilder.activateOcclusionAnchor(a);
+            // Switch symbology per feature with default preserveOrder: true to also exercise
+            // FeatureIndexType.Uniform primitives inside a featurized Batch!
+            batchBuilder.setSymbology(badgeBorder, badgeBorder, 2);
+            batchBuilder.addLineString([a, Point3d.create(a.x, a.y, a.z + 2.2)]);
+            batchBuilder.setSymbology(badgeCyan, badgeCyan, 1);
+            batchBuilder.addShape([
+              Point3d.create(a.x, a.y, a.z + 1.5),
+              Point3d.create(a.x + 1.8, a.y, a.z + 2.0),
+              Point3d.create(a.x, a.y, a.z + 2.5),
+            ]);
+            // Horizontal cap diamond so the batched badge is clearly visible in top-down plan view too
+            batchBuilder.addShape([
+              Point3d.create(a.x - 0.9, a.y, a.z + 2.2),
+              Point3d.create(a.x, a.y - 0.9, a.z + 2.2),
+              Point3d.create(a.x + 0.9, a.y, a.z + 2.2),
+              Point3d.create(a.x, a.y + 0.9, a.z + 2.2),
+            ]);
+          }
+          const batchBranch = new GraphicBranch(true);
+          batchBranch.add(batchBuilder.finish());
+          context.addDecoration(
+            GraphicType.WorldAnnotation,
+            context.createGraphicBranch(batchBranch, Transform.createIdentity(), {
+              depthBias: { pixels: 6 },
+              cullWhenOccluded: this.cullWhenOccluded,
+            }),
+          );
+        }
+      }
+    }
+
+    const isLabelPillPixel = (r: number, g: number, b: number): boolean => r > 140 && g < 60 && b > 100;
+    const isInstancedPinPixel = (r: number, g: number, b: number): boolean => r > 200 && g > 65 && g < 155 && b < 60;
+    const isBatchedBadgePixel = (r: number, g: number, b: number): boolean => r < 70 && g > 110 && g < 180 && b > 210;
+    const countHalfPixels = (buf: ImageBuffer, pred: (r: number, g: number, b: number) => boolean, rightHalf: boolean): number => {
+      let count = 0;
+      const startX = rightHalf ? Math.floor(buf.width * 0.52) : 0;
+      const endX = rightHalf ? buf.width : Math.floor(buf.width * 0.48);
+      for (let y = 0; y < buf.height; y++) {
+        for (let x = startX; x < endX; x++) {
+          const idx = (y * buf.width + x) * 4;
+          if (pred(buf.data[idx], buf.data[idx + 1], buf.data[idx + 2]))
+            count++;
+        }
+      }
+      return count;
+    };
+    const countRightHalfLabelPixels = (buf: ImageBuffer): number => countHalfPixels(buf, isLabelPillPixel, true);
+    const countLeftHalfLabelPixels = (buf: ImageBuffer): number => countHalfPixels(buf, isLabelPillPixel, false);
+    const countRightHalfPinPixels = (buf: ImageBuffer): number => countHalfPixels(buf, isInstancedPinPixel, true);
+    const countLeftHalfPinPixels = (buf: ImageBuffer): number => countHalfPixels(buf, isInstancedPinPixel, false);
+    const countRightHalfBatchPixels = (buf: ImageBuffer): number => countHalfPixels(buf, isBatchedBadgePixel, true);
+    const countLeftHalfBatchPixels = (buf: ImageBuffer): number => countHalfPixels(buf, isBatchedBadgePixel, false);
+
+    const decorator = new AnnotationOcclusionDecorator();
+    const width = 640;
+    const height = 400;
+    const rows: ComparisonRow[] = [];
+
+    const view = (await curvedIModel.views.load(curvedInfo.viewId)) as SpatialViewState;
+    view.viewFlags = view.viewFlags.override({
+      renderMode: RenderMode.SmoothShade,
+      visibleEdges: false,
+      lighting: true,
+    });
+
+    const cameraPresets = [
+      {
+        name: "Oblique 3D View — Existing Contours & Labels Under Proposed Pad/Building",
+        file: "annotation-occlusion-oblique.png",
+        eye: Point3d.create(-12, -74, 56),
+        target: Point3d.create(2, 0, 8),
+        lensDegrees: 44,
+      },
+      {
+        name: "Top-Down Plan View — Buried Right-Half Labels Culled, Exposed Left-Half Unclipped",
+        file: "annotation-occlusion-topdown.png",
+        eye: Point3d.create(0, -1, 105),
+        target: Point3d.create(0, 0, 5),
+        lensDegrees: 42,
+      },
+    ];
+
+    try {
+      using vp = DecoratedOffScreenViewport.create({ view, viewRect: new ViewRect(0, 0, width, height) }) as DecoratedOffScreenViewport;
+      vp.decorators.push(decorator);
+
+      for (const preset of cameraPresets) {
+        view.lookAt({
+          eyePoint: preset.eye,
+          targetPoint: preset.target,
+          upVector: Vector3d.unitZ(),
+          lensAngle: Angle.createDegrees(preset.lensDegrees),
+        });
+        vp.synchWithView();
+        await vp.waitForAllTiles();
+
+        // BEFORE: WorldAnnotation labels + leader lines + instanced pins + batched flags with cullWhenOccluded: false X-ray through pad/building
+        decorator.cullWhenOccluded = false;
+        vp.invalidateDecorations();
+        vp.renderFrame();
+        const beforeImg = captureViewportImage(vp);
+        const beforeOccludedPx = countRightHalfLabelPixels(beforeImg);
+        const beforeExposedPx = countLeftHalfLabelPixels(beforeImg);
+        const beforeOccludedPinPx = countRightHalfPinPixels(beforeImg);
+        const beforeExposedPinPx = countLeftHalfPinPixels(beforeImg);
+        const beforeOccludedBatchPx = countRightHalfBatchPixels(beforeImg);
+        const beforeExposedBatchPx = countLeftHalfBatchPixels(beforeImg);
+
+        // AFTER: GPU anchor occlusion culling drops buried callouts, instanced pins, and batched flags completely while keeping exposed ones intact
+        decorator.cullWhenOccluded = true;
+        vp.invalidateDecorations();
+        vp.renderFrame();
+        const afterImg = captureViewportImage(vp);
+        const afterOccludedPx = countRightHalfLabelPixels(afterImg);
+        const afterExposedPx = countLeftHalfLabelPixels(afterImg);
+        const afterOccludedPinPx = countRightHalfPinPixels(afterImg);
+        const afterExposedPinPx = countLeftHalfPinPixels(afterImg);
+        const afterOccludedBatchPx = countRightHalfBatchPixels(afterImg);
+        const afterExposedBatchPx = countLeftHalfBatchPixels(afterImg);
+
+        const row: ComparisonRow = {
+          title: preset.name,
+          before: beforeImg,
+          after: afterImg,
+          beforeLabel: `BEFORE — ${beforeOccludedPx} label / ${beforeOccludedPinPx} pin / ${beforeOccludedBatchPx} batch buried px`,
+          afterLabel: `AFTER — ${afterOccludedPx} / ${afterOccludedPinPx} / ${afterOccludedBatchPx} buried (${afterExposedPx} / ${afterExposedPinPx} / ${afterExposedBatchPx} exposed intact)`,
+        };
+        rows.push(row);
+        await saveComparisonPng(preset.file, `GPU Annotation Occlusion — ${preset.name}`, [row]);
+
+        expect(beforeOccludedPx).toBeGreaterThan(200);
+        expect(afterOccludedPx).toBe(0);
+        expect(afterExposedPx).toBeGreaterThan(200);
+        expect(afterExposedPx).toBe(beforeExposedPx);
+
+        // Single-draw-call instanced pins with per-instance occlusionAnchor also cull per-instance on the GPU!
+        // (In oblique view, one valley pin's base sits behind the 10m hill crest itself and is legitimately culled too.)
+        expect(beforeOccludedPinPx).toBeGreaterThan(50);
+        expect(afterOccludedPinPx).toBe(0);
+        expect(afterExposedPinPx).toBeGreaterThan(100);
+        expect(afterExposedPinPx).toBeGreaterThanOrEqual(Math.floor(beforeExposedPinPx * 0.85));
+
+        // Single-draw-call batched non-locatable flags also cull per-feature on the GPU!
+        // (In oblique view, one valley flag sits behind the 10m hill crest itself and is legitimately culled too.)
+        expect(beforeOccludedBatchPx).toBeGreaterThan(30);
+        expect(afterOccludedBatchPx).toBe(0);
+        expect(afterExposedBatchPx).toBeGreaterThan(200);
+        expect(afterExposedBatchPx).toBeGreaterThanOrEqual(Math.floor(beforeExposedBatchPx * 0.8));
+      }
+
+      // Verify both activateOcclusionAnchor() and RenderInstances occlusionAnchor batches are non-locatable
+      const pickedSynthetic = new Set<string>();
+      vp.readPixels(vp.viewRect, Pixel.Selector.Feature, (pixels) => {
+        if (!pixels)
+          return;
+        for (let y = 0; y < vp.viewRect.height; y += 4) {
+          for (let x = 0; x < vp.viewRect.width; x += 4) {
+            const elemId = pixels.getPixel(x, y).elementId;
+            if (elemId && elemId.startsWith("0xfeffffff"))
+              pickedSynthetic.add(elemId);
+          }
+        }
+      });
+      expect(pickedSynthetic.size).toBe(0);
+
+      await saveComparisonPng(
+        "annotation-occlusion-all-views.png",
+        "GraphicType.WorldAnnotation — Per-Branch, Instanced, & Non-Locatable Batched GPU Anchor Occlusion",
+        rows,
+      );
+    } finally {
+      for (const tex of textures.values())
+        tex[Symbol.dispose]();
+    }
+  });
 });
 
 // Keep ViewRect imported cleanly if needed

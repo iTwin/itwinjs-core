@@ -815,7 +815,7 @@ export abstract class SceneCompositor implements WebGLDisposable, RenderMemory.C
   public abstract [Symbol.dispose](): void;
   public abstract preDraw(): void;
   public abstract draw(_commands: RenderCommands): void;
-  public abstract drawForReadPixels(_commands: RenderCommands, sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined): void;
+  public abstract drawForReadPixels(_commands: RenderCommands, sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined, worldAnnotationDecorations?: GraphicList): void;
   public abstract readPixels(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined;
   public abstract readDepthAndOrder(rect: ViewRect): Uint8Array | undefined;
   public abstract readFeatureIds(rect: ViewRect): Uint8Array | undefined;
@@ -828,6 +828,7 @@ export abstract class SceneCompositor implements WebGLDisposable, RenderMemory.C
 
   public abstract get featureIds(): TextureHandle;
   public abstract get depthAndOrder(): TextureHandle;
+  public abstract get sceneDepthTexture(): TextureHandle | undefined;
   public abstract get antialiasSamples(): number;
 
   public get needHiddenEdges(): boolean { return this._needHiddenEdges; }
@@ -883,12 +884,23 @@ class Compositor extends SceneCompositor {
   protected _vcAltDepthStencilMS?: DepthBuffer;
   protected _haveVolumeClassifier: boolean = false;
   protected _antialiasSamples: number = 1;
+  private _depthResolvedForOverlay = false;
   protected readonly _viewProjectionMatrix = new Matrix4();
   protected _primitiveDrawState = PrimitiveDrawState.Both; // used by drawPrimitive to decide whether a primitive needs to be drawn.
 
   public forceBufferChange(): void { this._width = this._height = -1; }
   public get featureIds(): TextureHandle { return this.getSamplerTexture(this._readPickDataFromPingPong ? 0 : 1); }
   public get depthAndOrder(): TextureHandle { return this.getSamplerTexture(this._readPickDataFromPingPong ? 1 : 2); }
+  public get sceneDepthTexture(): TextureHandle | undefined {
+    if (!this._depthResolvedForOverlay) {
+      this._depthResolvedForOverlay = true;
+      if (this._antialiasSamples > 1 && undefined !== this._depthMS && this.useMsBuffers) {
+        const fbo = this._fbos.opaqueColor ?? this._fbos.opaqueAndCompositeColor;
+        fbo?.blitMsBuffersToTextures(true, -1);
+      }
+    }
+    return this._depth instanceof TextureHandle ? this._depth : undefined;
+  }
   private get _samplerFbo(): FrameBuffer { return this._readPickDataFromPingPong ? expectDefined(this._fbos.pingPong) : expectDefined(this._fbos.opaqueAll); }
   private getSamplerTexture(index: number) { return this._samplerFbo.getColor(index); }
 
@@ -928,6 +940,7 @@ class Compositor extends SceneCompositor {
   }
 
   protected renderOpaque(commands: RenderCommands, compositeFlags: CompositeFlags, renderForReadPixels: boolean) {
+    this._depthResolvedForOverlay = false;
     if (CompositeFlags.None !== (compositeFlags & CompositeFlags.AmbientOcclusion) && !renderForReadPixels) {
       this.renderOpaqueAO(commands);
       return;
@@ -1503,7 +1516,7 @@ class Compositor extends SceneCompositor {
 
   public get fullHeight(): number { return this.target.viewRect.height; }
 
-  public drawForReadPixels(commands: RenderCommands, sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined): void {
+  public drawForReadPixels(commands: RenderCommands, sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined, worldAnnotationDecorations?: GraphicList): void {
     this.target.beginPerfMetricRecord("Render Background", true);
     if (!this.preDraw()) {
       this.target.endPerfMetricRecord(true); // End Render Background record if returning
@@ -1554,12 +1567,12 @@ class Compositor extends SceneCompositor {
       this.target.popViewClip();
     }
 
-    if (!sceneOverlays.length && !worldOverlayDecorations?.length && !viewOverlayDecorations?.length)
+    if (!sceneOverlays.length && !worldOverlayDecorations?.length && !viewOverlayDecorations?.length && !worldAnnotationDecorations?.length)
       return;
 
     // Now populate the opaque passes with any pickable world overlays
     this.target.beginPerfMetricRecord("Overlay Draws", true);
-    commands.initForPickOverlays(sceneOverlays, worldOverlayDecorations, viewOverlayDecorations);
+    commands.initForPickOverlays(sceneOverlays, worldOverlayDecorations, viewOverlayDecorations, worldAnnotationDecorations);
     if (commands.isEmpty) {
       this.target.endPerfMetricRecord(true); // End Overlay Draws record if returning
       return;

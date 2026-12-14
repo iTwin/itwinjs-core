@@ -298,4 +298,36 @@ describe("BranchState", () => {
     const veryCoarse = DepthBias.fromChordTolerance({ chordTolerance: 2.0, pixelSize: 1.5 });
     expect(veryCoarse.maxMeters).toBe(1.75);
   });
+
+  it("propagates and inherits cullWhenOccluded across nested branches", () => {
+    const target = makeTarget();
+    try {
+      expect(target.currentBranch.cullWhenOccluded).toBeUndefined();
+
+      const outer = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { cullWhenOccluded: true }) as Branch;
+      const inherited = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity) as Branch;
+      const explicit = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { cullWhenOccluded: { anchor: { x: 1, y: 2, z: 3 } } }) as Branch;
+      const disabled = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { cullWhenOccluded: false }) as Branch;
+
+      target.pushBranch(outer);
+      expect(target.currentBranch.cullWhenOccluded).toEqual(true);
+
+      target.pushBranch(inherited);
+      expect(target.currentBranch.cullWhenOccluded).toEqual(true);
+      target.popBranch();
+
+      target.pushBranch(explicit);
+      expect(target.currentBranch.cullWhenOccluded).toEqual({ anchor: { x: 1, y: 2, z: 3 } });
+      target.popBranch();
+
+      target.pushBranch(disabled);
+      expect(target.currentBranch.cullWhenOccluded).toEqual(false);
+      target.popBranch();
+
+      target.popBranch();
+      expect(target.currentBranch.cullWhenOccluded).toBeUndefined();
+    } finally {
+      dispose(target);
+    }
+  });
 });

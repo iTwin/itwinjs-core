@@ -298,6 +298,12 @@ export class DecorateContext extends RenderContext {
         this._decorations.worldOverlay.push(decoration);
         break;
 
+      case GraphicType.WorldAnnotation:
+        if (!this._decorations.worldAnnotation)
+          this._decorations.worldAnnotation = [];
+        this._decorations.worldAnnotation.push(decoration);
+        break;
+
       case GraphicType.ViewOverlay:
         if (!this._decorations.viewOverlay)
           this._decorations.viewOverlay = [];

@@ -309,6 +309,32 @@ export namespace DepthBias {
   }
 }
 
+/** Configures GPU anchor-point occlusion culling for [[GraphicType.WorldAnnotation]] graphics (e.g., elevation
+ * labels, billboards, callouts, leader lines, and pins).
+ *
+ * Instead of per-pixel depth testing (which can partially clip text or icons on curved slopes),
+ * the vertex shader tests a single 3D anchor point against the opaque scene depth buffer.
+ * If the anchor is occluded (e.g., beneath a proposed surface, wall, or building), the entire
+ * annotation is atomically culled on the GPU with zero CPU readback; otherwise it renders unclipped.
+ *
+ * Combine with [[GraphicBranchOptions.depthBias]] so an anchor lying directly on a decimated mesh
+ * is not self-occluded while still being occluded by geometry above it.
+ * @beta
+ */
+export interface OcclusionCulling {
+  /** World-space 3D anchor point to test against the opaque scene depth buffer.
+   * When both `anchor` and `localAnchor` are omitted, tests the branch's local origin `(0, 0, 0)` (or each
+   * instance's transform origin for instanced graphics, or [[BatchOptions.occlusionAnchors]] for batched graphics).
+   */
+  readonly anchor?: XYAndZ;
+  /** Local-space 3D anchor point transformed by the branch's (and each instance's) model-view matrix before
+   * testing against the opaque scene depth buffer. Useful when a template or branch's transform origin is at
+   * a billboard/rotation pivot rather than the surface contact point (e.g., `{ x: 0, y: 0, z: -2.5 }`).
+   * Takes precedence over `anchor` when both are specified.
+   */
+  readonly localAnchor?: XYAndZ;
+}
+
 /** Options passed to [[RenderSystem.createGraphicBranch]].
  * @public
  * @extensions
@@ -361,6 +387,14 @@ export interface GraphicBranchOptions {
    * @beta
    */
   depthBias?: number | DepthBias | DepthBiasProvider;
+  /** Controls GPU anchor-point occlusion culling for [[GraphicType.WorldAnnotation]] graphics.
+   * Occlusion culling is enabled by default in [[GraphicType.WorldAnnotation]] (testing each feature's
+   * [[BatchOptions.occlusionAnchors]], an explicit [[OcclusionCulling.anchor]], or the branch/instance origin);
+   * pass `false` to disable occlusion culling for a sub-branch, or pass an [[OcclusionCulling]] with an explicit
+   * world-space `anchor`.
+   * @beta
+   */
+  cullWhenOccluded?: boolean | OcclusionCulling;
   /** @internal */
   contours?: ContourDisplay;
 }

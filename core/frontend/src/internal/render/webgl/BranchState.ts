@@ -12,7 +12,7 @@ import {
   BatchType, ContourDisplay, FeatureAppearance, FeatureAppearanceProvider, GeometryClass, HiddenLine, RealityModelDisplaySettings, RenderMode, ViewFlags,
 } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
-import { DepthBias, DepthBiasProvider } from "../../../render/GraphicBranch";
+import { DepthBias, DepthBiasProvider, OcclusionCulling } from "../../../render/GraphicBranch";
 import { ClipVolume } from "./ClipVolume";
 import { Branch } from "./Graphic";
 import { PlanarClassifier } from "./PlanarClassifier";
@@ -57,6 +57,7 @@ export interface BranchStateOptions {
    */
   disableClipStyle?: true;
   readonly depthBias?: DepthBias | DepthBiasProvider;
+  readonly cullWhenOccluded?: boolean | OcclusionCulling;
   contourLine?: ContourDisplay;
 }
 
@@ -88,6 +89,7 @@ export class BranchState {
   public get groupNodeId() { return this._opts.groupNodeId; }
   public get disableClipStyle() { return this._opts.disableClipStyle; }
   public get depthBias() { return this._opts.depthBias; }
+  public get cullWhenOccluded() { return this._opts.cullWhenOccluded; }
   public get contourLine() { return this._opts.contourLine; }
 
   public get symbologyOverrides() {
@@ -150,6 +152,7 @@ export class BranchState {
       groupNodeId: branch.branch.groupNodeId ?? prev.groupNodeId,
       disableClipStyle: branch.disableClipStyle ?? prev.disableClipStyle,
       depthBias: branch.depthBias ?? prev.depthBias,
+      cullWhenOccluded: branch.cullWhenOccluded ?? prev.cullWhenOccluded,
       contourLine: branch.contourLine ?? (branchIModelRef?.isSpatial() ? branchIModelRef.activeContours : prev.contourLine),
     });
   }

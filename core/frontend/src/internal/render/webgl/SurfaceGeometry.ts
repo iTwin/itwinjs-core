@@ -359,6 +359,7 @@ export class SurfaceGeometry extends MeshGeometry {
       case RenderPass.OpaqueGeneral:
       case RenderPass.Translucent:
       case RenderPass.WorldOverlay:
+      case RenderPass.WorldAnnotation:
       case RenderPass.OpaqueLayers:
       case RenderPass.TranslucentLayers:
       case RenderPass.OverlayLayers: {

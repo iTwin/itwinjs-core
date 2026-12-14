@@ -64,7 +64,7 @@ describe("GraphicDescriptionBuilder", () => {
   }
 
   const computeChordTolerance = () => 0;
-  const graphicTypes = [GraphicType.ViewBackground, GraphicType.Scene, GraphicType.WorldDecoration, GraphicType.WorldOverlay, GraphicType.ViewOverlay];
+  const graphicTypes = [GraphicType.ViewBackground, GraphicType.Scene, GraphicType.WorldDecoration, GraphicType.WorldOverlay, GraphicType.WorldAnnotation, GraphicType.ViewOverlay];
 
   function expectOption(workerContext: WorkerGraphicDescriptionContext, options: Omit<GraphicDescriptionBuilderOptions, "context" | "computeChordTolerance">, option: "wantEdges" | "wantNormals" | "preserveOrder", expected: boolean): void {
     const builder = GraphicDescriptionBuilder.create({ ...options, context: workerContext, computeChordTolerance });
@@ -74,7 +74,7 @@ describe("GraphicDescriptionBuilder", () => {
   it("preserves order for overlay and background graphics", async () => {
     const { workerContext } = await createContexts();
     for (const type of graphicTypes) {
-      expectOption(workerContext, { type }, "preserveOrder", type === GraphicType.ViewOverlay || type === GraphicType.WorldOverlay || type === GraphicType.ViewBackground);
+      expectOption(workerContext, { type }, "preserveOrder", type === GraphicType.ViewOverlay || type === GraphicType.WorldOverlay || type === GraphicType.WorldAnnotation || type === GraphicType.ViewBackground);
     }
   });
 

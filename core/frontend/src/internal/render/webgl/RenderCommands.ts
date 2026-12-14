@@ -494,7 +494,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
     }
   }
 
-  public initForPickOverlays(sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined): void {
+  public initForPickOverlays(sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined, worldAnnotationDecorations?: GraphicList): void {
     this._clearCommands();
 
     this._addTranslucentAsOpaque = true;
@@ -505,6 +505,12 @@ export class RenderCommands implements Iterable<DrawCommands> {
     if (worldOverlayDecorations?.length) {
       this.pushAndPopState(this.target.decorationsState, () => {
         this.initForPickOverlayDecorations(worldOverlayDecorations);
+      });
+    }
+
+    if (worldAnnotationDecorations?.length) {
+      this.pushAndPopState(this.target.decorationsState, () => {
+        this.initForPickOverlayDecorations(worldAnnotationDecorations);
       });
     }
 
@@ -567,6 +573,9 @@ export class RenderCommands implements Iterable<DrawCommands> {
 
         if (undefined !== dec.worldOverlay && 0 < dec.worldOverlay.length)
           this.addDecorations(dec.worldOverlay, RenderPass.WorldOverlay);
+
+        if (undefined !== dec.worldAnnotation && 0 < dec.worldAnnotation.length)
+          this.addDecorations(dec.worldAnnotation, RenderPass.WorldAnnotation);
       });
     }
 

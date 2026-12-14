@@ -8,9 +8,9 @@
 
 import { assert, dispose, Id64String } from "@itwin/core-bentley";
 import { ContourDisplay, ElementAlignedBox3d, FeatureAppearanceProvider, RenderFeatureTable, ThematicDisplayMode, ViewFlags } from "@itwin/core-common";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
-import { DepthBias, DepthBiasProvider, GraphicBranch, GraphicBranchOptions } from "../../../render/GraphicBranch";
+import { DepthBias, DepthBiasProvider, GraphicBranch, GraphicBranchOptions, OcclusionCulling } from "../../../render/GraphicBranch";
 import { GraphicList, RenderGraphic } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { ClipVolume } from "./ClipVolume";
@@ -22,6 +22,8 @@ import { Primitive } from "./Primitive";
 import { RenderCommands } from "./RenderCommands";
 import { RenderPass } from "./RenderFlags";
 import { Target } from "./Target";
+import { System } from "./System";
+import { TextureHandle } from "./Texture";
 import { TextureDrape } from "./TextureDrape";
 import { ThematicSensors } from "./ThematicSensors";
 import { BranchState } from "./BranchState";
@@ -240,6 +242,9 @@ export class Batch extends Graphic {
   /** Public strictly for tests. */
   public readonly perTargetData = new PerTargetData(this);
   public readonly options: BatchOptions;
+  private _occlusionAnchorTexture?: TextureHandle;
+  private _occlusionAnchorOrigin?: Point3d;
+  private _occlusionAnchorTextureInitialized = false;
 
   // Chiefly for debugging.
   public get tileId(): string | undefined {
@@ -252,6 +257,41 @@ export class Batch extends Graphic {
 
   public get nonLocatable(): boolean {
     return true === this.options.nonLocatable;
+  }
+
+  public get occlusionAnchorOrigin(): Point3d | undefined {
+    return this._occlusionAnchorOrigin;
+  }
+
+  public getOcclusionAnchorTexture(): TextureHandle | undefined {
+    if (!this._occlusionAnchorTextureInitialized) {
+      this._occlusionAnchorTextureInitialized = true;
+      const anchors = this.options.occlusionAnchors;
+      if (anchors && anchors.length > 0) {
+        const count = anchors.length;
+        const width = Math.min(count, System.instance.maxTextureSize);
+        const height = Math.ceil(count / width);
+        const anchorRange = Range3d.createNull();
+        for (let i = 0; i < count; i++)
+          anchorRange.extendXYZ(anchors[i].x, anchors[i].y, anchors[i].z);
+        const origin = anchorRange.center;
+        const data = new Float32Array(width * height * 4);
+        for (let i = 0; i < count; i++) {
+          const a = anchors[i];
+          const base = i * 4;
+          data[base] = a.x - origin.x;
+          data[base + 1] = a.y - origin.y;
+          data[base + 2] = a.z - origin.z;
+          data[base + 3] = 1.0;
+        }
+        const tex = TextureHandle.createForData(width, height, data);
+        if (tex) {
+          this._occlusionAnchorTexture = tex;
+          this._occlusionAnchorOrigin = origin;
+        }
+      }
+    }
+    return this._occlusionAnchorTexture;
   }
 
   /** The following are valid only during a draw and reset afterward. */
@@ -290,6 +330,7 @@ export class Batch extends Graphic {
   // Note: This does not remove FeatureOverrides from the array, but rather disposes of the WebGL resources they contain
   public dispose() {
     dispose(this.graphic);
+    this._occlusionAnchorTexture = dispose(this._occlusionAnchorTexture);
 
     this.perTargetData[Symbol.dispose]();
     this._isDisposed = true;
@@ -298,6 +339,8 @@ export class Batch extends Graphic {
   public collectStatistics(stats: RenderMemory.Statistics): void {
     this.graphic.collectStatistics(stats);
     stats.addFeatureTable(this.featureTable.byteLength);
+    if (this._occlusionAnchorTexture)
+      stats.addFeatureTable(this._occlusionAnchorTexture.bytesUsed);
     this.perTargetData.collectStatistics(stats);
   }
 
@@ -350,6 +393,7 @@ export class Branch extends Graphic {
   public readonly inSectionDrawingAttachment?: boolean;
   public disableClipStyle?: true;
   public readonly depthBias?: DepthBias | DepthBiasProvider;
+  public readonly cullWhenOccluded?: boolean | OcclusionCulling;
   public iModelRef?: IModelDisplayReference;
   public contourLine?: ContourDisplay;
   /** Deprecated GraphicBranchOptions.iModel / transformFromIModel passthrough; resolved to an IModelDisplayReference
@@ -386,6 +430,8 @@ export class Branch extends Graphic {
       this.depthBias = opts.depthBias;
     else if (opts.depthBias && (opts.depthBias.pixels !== 0 || (opts.depthBias.slopeScale ?? 0) !== 0))
       this.depthBias = opts.depthBias;
+    if (opts.cullWhenOccluded !== undefined)
+      this.cullWhenOccluded = opts.cullWhenOccluded;
     this.contourLine = opts.contours;
 
     if (opts.hline)

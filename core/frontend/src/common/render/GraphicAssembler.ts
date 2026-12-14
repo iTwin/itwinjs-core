@@ -6,11 +6,11 @@
  * @module Rendering
  */
 
-import { assert, Id64String } from "@itwin/core-bentley";
+import { assert, Id64, Id64String } from "@itwin/core-bentley";
 import {
-  AnyCurvePrimitive, Arc3d, Box, CurvePrimitive, IndexedPolyface, LineSegment3d, LineString3d, Loop, Path, Point2d, Point3d, Polyface, Range3d, SolidPrimitive, Transform,
+  AnyCurvePrimitive, Arc3d, Box, CurvePrimitive, IndexedPolyface, LineSegment3d, LineString3d, Loop, Path, Point2d, Point3d, Polyface, Range3d, SolidPrimitive, Transform, XYAndZ,
 } from "@itwin/core-geometry";
-import { AnalysisStyle, ColorDef, Feature, Frustum, Gradient, GraphicParams, LinePixels, Npc, RenderTexture } from "@itwin/core-common";
+import { AnalysisStyle, ColorDef, Feature, FeatureTable, Frustum, Gradient, GraphicParams, LinePixels, Npc, RenderTexture } from "@itwin/core-common";
 import { _accumulator, _implementationProhibited } from "../internal/Symbols";
 import { GraphicType } from "./GraphicType";
 import { PickableGraphicOptions } from "./BatchOptions";
@@ -54,6 +54,8 @@ export abstract class GraphicAssembler {
   /** @internal */
   public readonly [_accumulator]: GeometryAccumulator;
   private readonly _graphicParams = new GraphicParams();
+  private _occlusionAnchorsByFeature?: Map<string, XYAndZ>;
+  private _nextOcclusionFeatureId = 1;
 
   /** The local-to-world transform in which the builder's geometry is to be defined. */
   public readonly placement: Transform;
@@ -118,9 +120,9 @@ export abstract class GraphicAssembler {
     return this.type === GraphicType.ViewBackground;
   }
 
-  /** True if the builder produces a graphic of [[GraphicType.WorldOverlay]] or [[GraphicType.ViewOerlay]]. */
+  /** True if the builder produces a graphic of [[GraphicType.WorldOverlay]], [[GraphicType.WorldAnnotation]], or [[GraphicType.ViewOverlay]]. */
   public get isOverlay(): boolean {
-    return this.type === GraphicType.ViewOverlay || this.type === GraphicType.WorldOverlay;
+    return this.type === GraphicType.ViewOverlay || this.type === GraphicType.WorldOverlay || this.type === GraphicType.WorldAnnotation;
   }
 
   /** Sets the current active symbology for this builder. Any new geometry subsequently added to the builder will be drawn using the specified symbology.
@@ -150,6 +152,52 @@ export abstract class GraphicAssembler {
   public activatePickableId(id: Id64String): void {
     const pick = this.pickable;
     this.activateFeature(new Feature(id, pick?.subCategoryId, pick?.geometryClass));
+  }
+
+  /** Associates a world-space 3D occlusion anchor point with subsequently-added geometry for [[GraphicType.WorldAnnotation]] graphics.
+   * When called one or more times, the builder automatically batches all annotations into a single GPU occlusion-culled batch
+   * (non-locatable unless [[pickable]] options were also supplied) without needing manual `FeatureTable` indices or transient Ids.
+   * @param anchor World-space 3D anchor point tested against the opaque scene depth buffer.
+   * @beta
+   */
+  public activateOcclusionAnchor(anchor: XYAndZ): void {
+    const copy: XYAndZ = { x: anchor.x, y: anchor.y, z: anchor.z };
+    if (!this._occlusionAnchorsByFeature)
+      this._occlusionAnchorsByFeature = new Map<string, XYAndZ>();
+
+    let feature = this[_accumulator].currentFeature;
+    if (!this.pickable || !feature) {
+      const id = Id64.fromUint32Pair(this._nextOcclusionFeatureId++, 0xfeffffff);
+      feature = new Feature(id);
+      this[_accumulator].currentFeature = feature;
+    }
+    const key = `${feature.elementId}|${feature.subCategoryId}|${feature.geometryClass}`;
+    this._occlusionAnchorsByFeature.set(key, copy);
+  }
+
+  /** @internal */
+  public get hasOcclusionAnchors(): boolean {
+    return undefined !== this._occlusionAnchorsByFeature && this._occlusionAnchorsByFeature.size > 0;
+  }
+
+  /** @internal Resolves per-feature occlusion anchors aligned 1-to-1 with `features` indices. */
+  public resolveOcclusionAnchors(features: FeatureTable): XYAndZ[] | undefined {
+    const map = this._occlusionAnchorsByFeature;
+    if (!map || map.size === 0 || features.length === 0)
+      return undefined;
+
+    const anchors: XYAndZ[] = new Array<XYAndZ>(features.length);
+    let fallback: XYAndZ = { x: 0, y: 0, z: 0 };
+    for (const first of map.values()) {
+      fallback = first;
+      break;
+    }
+    for (const entry of features.getArray()) {
+      const feature = entry.value;
+      const key = `${feature.elementId}|${feature.subCategoryId}|${feature.geometryClass}`;
+      anchors[entry.index] = map.get(key) ?? fallback;
+    }
+    return anchors;
   }
 
   /**

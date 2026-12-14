@@ -20,6 +20,7 @@ import { Branch } from "./Graphic";
 import { UniformHandle } from "./UniformHandle";
 import { Matrix3, Matrix4 } from "./Matrix";
 import { RenderCommands } from "./RenderCommands";
+import { RenderPass } from "./RenderFlags";
 import { desync, sync, SyncToken } from "./Sync";
 import { Target } from "./Target";
 import { ClipStack } from "./ClipStack";
@@ -66,6 +67,7 @@ export class BranchUniforms {
   private readonly _m32 = new Matrix4();
   private readonly _v32 = new Matrix3();
   private readonly _depthBias32 = new Float32Array(4);
+  private readonly _occlusionAnchor32 = new Float32Array(4);
   private _cachedBiasSpec?: DepthBias | DepthBiasProvider;
   private _cachedBiasFrustumKey = -1;
   private _cachedBiasViewRectKey = -1;
@@ -79,6 +81,7 @@ export class BranchUniforms {
   private readonly _scratchViewToWorld = Matrix3d.createIdentity();
   private readonly _scratchVIModelMatrix = Transform.createIdentity();
   private readonly _zeroPoint = new Point3d(0, 0, 0);
+  private readonly _scratchAnchorPoint = new Point3d(0, 0, 0);
 
   public get stack(): BranchStack { return this._stack; }
 
@@ -293,6 +296,35 @@ export class BranchUniforms {
     }
 
     uniform.setUniform4fv(this._depthBias32);
+  }
+
+  public bindOcclusionAnchor(uniform: UniformHandle, renderPass: RenderPass): void {
+    const cull = this.top.cullWhenOccluded;
+    const frustum = this._target.uniforms.frustum;
+    if (renderPass !== RenderPass.WorldAnnotation || cull === false || frustum.is2d || !this.top.is3d) {
+      this._occlusionAnchor32[0] = 0.0;
+      this._occlusionAnchor32[1] = 0.0;
+      this._occlusionAnchor32[2] = 0.0;
+      this._occlusionAnchor32[3] = 0.0;
+    } else if (typeof cull === "object" && cull.localAnchor) {
+      this._occlusionAnchor32[0] = cull.localAnchor.x;
+      this._occlusionAnchor32[1] = cull.localAnchor.y;
+      this._occlusionAnchor32[2] = cull.localAnchor.z;
+      this._occlusionAnchor32[3] = 3.0;
+    } else if (typeof cull === "object" && cull.anchor) {
+      frustum.viewMatrix.multiplyPoint3d(cull.anchor, this._scratchAnchorPoint);
+      this._occlusionAnchor32[0] = this._scratchAnchorPoint.x;
+      this._occlusionAnchor32[1] = this._scratchAnchorPoint.y;
+      this._occlusionAnchor32[2] = this._scratchAnchorPoint.z;
+      this._occlusionAnchor32[3] = 2.0;
+    } else {
+      this._occlusionAnchor32[0] = 0.0;
+      this._occlusionAnchor32[1] = 0.0;
+      this._occlusionAnchor32[2] = 0.0;
+      this._occlusionAnchor32[3] = 1.0;
+    }
+
+    uniform.setUniform4fv(this._occlusionAnchor32);
   }
 
   private update(uniform: UniformHandle, geometry: CachedGeometry, isViewCoords: boolean): boolean {

@@ -156,7 +156,7 @@ export abstract class GraphicBuilder extends GraphicAssembler {
     const placement = options.placement ?? Transform.createIdentity();
     const wantEdges = options.generateEdges ?? (options.type === GraphicType.Scene && (!vp || vp.viewFlags.edgesRequired()));
     const wantNormals = options.wantNormals ?? (wantEdges || options.type === GraphicType.Scene);
-    const preserveOrder = options.preserveOrder ?? (options.type === GraphicType.ViewOverlay || options.type === GraphicType.WorldOverlay || options.type === GraphicType.ViewBackground);
+    const preserveOrder = options.preserveOrder ?? (options.type === GraphicType.ViewOverlay || options.type === GraphicType.WorldOverlay || options.type === GraphicType.WorldAnnotation || options.type === GraphicType.ViewBackground);
 
     super({
       ...options,

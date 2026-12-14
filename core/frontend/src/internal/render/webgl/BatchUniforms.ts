@@ -9,6 +9,10 @@
 import { BatchState } from "./BatchState";
 import { FeatureOverrides } from "./FeatureOverrides";
 import { Batch } from "./Graphic";
+import { Matrix3 } from "./Matrix";
+import { TextureUnit } from "./RenderFlags";
+import { System } from "./System";
+import { Texture2DHandle } from "./Texture";
 import { UniformHandle } from "./UniformHandle";
 import { desync, sync } from "./Sync";
 import { Target } from "./Target";
@@ -18,6 +22,7 @@ import { Contours } from "./Contours";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { FeatureAppearanceProvider } from "@itwin/core-common";
 import { assert } from "@itwin/core-bentley";
+import { Point3d } from "@itwin/core-geometry";
 import { IModelConnection } from "../../../IModelConnection";
 
 const scratchRgb = new Float32Array(3);
@@ -32,10 +37,15 @@ export class BatchUniforms {
   private _featureMode = FeatureMode.None;
   public syncKey = 0;
 
+  private _currentBatch?: Batch;
   private _overrides?: FeatureOverrides;
   private _sensors?: ThematicSensors;
   private _contours?: Contours;
   private _batchId = new Float32Array(4);
+  private readonly _featureAnchorParams = new Float32Array(2);
+  private readonly _featureAnchorOriginEye = new Float32Array(3);
+  private readonly _featureAnchorViewRot = new Matrix3();
+  private readonly _scratchAnchorOrigin = new Point3d(0, 0, 0);
 
   private _scratchBytes = new Uint8Array(4);
   private _scratchUint32 = new Uint32Array(this._scratchBytes.buffer);
@@ -55,6 +65,7 @@ export class BatchUniforms {
 
   private _setCurrentBatch(batch: Batch | undefined, provider: FeatureAppearanceProvider | undefined, iModel: IModelConnection | undefined): void {
     desync(this);
+    this._currentBatch = batch;
 
     let overrides;
     if (undefined !== batch) {
@@ -152,6 +163,45 @@ export class BatchUniforms {
   public bindBatchId(uniform: UniformHandle): void {
     if (!sync(this, uniform))
       uniform.setUniform4fv(this._batchId);
+  }
+
+  public bindOcclusionAnchors(uniform: UniformHandle): void {
+    const tex = this._currentBatch?.getOcclusionAnchorTexture();
+    const handle = tex?.getHandle() ?? System.instance.lineCodeTexture?.getHandle();
+    if (undefined !== handle)
+      Texture2DHandle.bindSampler(uniform, handle, TextureUnit.FeatureAnchors);
+  }
+
+  public bindOcclusionAnchorParams(uniform: UniformHandle): void {
+    const tex = this._currentBatch?.getOcclusionAnchorTexture();
+    if (undefined !== tex) {
+      this._featureAnchorParams[0] = tex.width;
+      this._featureAnchorParams[1] = 1.0;
+    } else {
+      this._featureAnchorParams[0] = 1.0;
+      this._featureAnchorParams[1] = 0.0;
+    }
+    uniform.setUniform2fv(this._featureAnchorParams);
+  }
+
+  public bindOcclusionAnchorOriginEye(uniform: UniformHandle): void {
+    const origin = this._currentBatch?.occlusionAnchorOrigin;
+    if (undefined !== origin) {
+      this._target.uniforms.frustum.viewMatrix.multiplyPoint3d(origin, this._scratchAnchorOrigin);
+      this._featureAnchorOriginEye[0] = this._scratchAnchorOrigin.x;
+      this._featureAnchorOriginEye[1] = this._scratchAnchorOrigin.y;
+      this._featureAnchorOriginEye[2] = this._scratchAnchorOrigin.z;
+    } else {
+      this._featureAnchorOriginEye[0] = 0.0;
+      this._featureAnchorOriginEye[1] = 0.0;
+      this._featureAnchorOriginEye[2] = 0.0;
+    }
+    uniform.setUniform3fv(this._featureAnchorOriginEye);
+  }
+
+  public bindOcclusionAnchorViewRot(uniform: UniformHandle): void {
+    this._featureAnchorViewRot.initFromMatrix3d(this._target.uniforms.frustum.viewMatrix.matrix);
+    uniform.setMatrix3(this._featureAnchorViewRot);
   }
 
   public bindUniformColorOverride(uniform: UniformHandle): void {

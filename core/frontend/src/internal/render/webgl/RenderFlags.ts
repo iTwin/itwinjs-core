@@ -27,6 +27,7 @@ export const enum RenderPass {
   Hilite,
   OverlayLayers,      // Like Layers, but drawn atop all other geometry
   WorldOverlay,       // Decorations
+  WorldAnnotation,    // World-space annotations with GPU anchor-point occlusion culling
   ViewOverlay,        // Decorations
   SkyBox,
   BackgroundMap,
@@ -198,6 +199,14 @@ export enum TextureUnit {
   SurfaceDraping3 = RealityMeshThematicGradient,
   SurfaceDraping4 = WebGLRenderingContext.TEXTURE15,
   SurfaceDraping5 = WebGLRenderingContext.TEXTURE16,
+
+  // Resolved opaque scene depth texture sampled in WorldAnnotation vertex shaders for annotation occlusion culling
+  // (mutually exclusive with ShadowMap / ThematicSensors, which are not used during WorldAnnotation).
+  SceneDepth = ShadowMap,
+
+  // Per-feature world-annotation occlusion anchor LUT sampled in WorldAnnotation vertex shaders
+  // (mutually exclusive with AuxChannelLUT / PlanarClassification, which are not used during WorldAnnotation).
+  FeatureAnchors = AuxChannelLUT,
 }
 
 /**

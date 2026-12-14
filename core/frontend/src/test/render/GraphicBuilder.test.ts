@@ -51,7 +51,7 @@ describe("GraphicBuilder", () => {
     return IModelApp.renderSystem.createGraphic({ type, viewport, ...options });
   }
 
-  const graphicTypes = [GraphicType.ViewBackground, GraphicType.Scene, GraphicType.WorldDecoration, GraphicType.WorldOverlay, GraphicType.ViewOverlay];
+  const graphicTypes = [GraphicType.ViewBackground, GraphicType.Scene, GraphicType.WorldDecoration, GraphicType.WorldOverlay, GraphicType.WorldAnnotation, GraphicType.ViewOverlay];
 
   describe("generates normals", () => {
     function expectNormals(type: GraphicType, options: BuilderOpts, expected: boolean): void {

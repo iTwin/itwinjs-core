@@ -8,6 +8,7 @@
 
 import { assert, dispose } from "@itwin/core-bentley";
 import { Point3d, Range3d, Transform, XYAndZ } from "@itwin/core-geometry";
+import { BatchOptions } from "../../../common/render/BatchOptions";
 import { InstancedGraphicParams, InstancedGraphicProps, PatternGraphicParams } from "../../../common/render/InstancedGraphicParams";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { AttributeMap } from "./AttributeMap";
@@ -126,6 +127,7 @@ export class InstanceBuffersData extends InstanceData {
 /** @internal */
 export interface RenderInstancesImpl extends RenderInstances {
   readonly buffers: InstanceBuffersData;
+  readonly batchOptions?: BatchOptions;
 }
 
 /** @internal */
@@ -145,6 +147,7 @@ export namespace RenderInstancesImpl {
     return {
       [_implementationProhibited]: "renderInstances",
       buffers,
+      batchOptions: params.features?.batchOptions,
       [_transforms]: params.instances.transforms,
       [_transformCenter]: params.instances.transformCenter,
       [_featureTable]: featureTable,

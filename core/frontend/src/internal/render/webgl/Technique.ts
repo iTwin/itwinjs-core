@@ -29,7 +29,7 @@ import { createEdgeBuilder, EdgeBuilderType } from "./glsl/Edge";
 import { createEVSMProgram } from "./glsl/EVSMFromDepth";
 import { addFeatureId, addFeatureSymbology, addRenderOrder, addUniformFeatureSymbology, FeatureSymbologyOptions, mixFeatureColor } from "./glsl/FeatureSymbology";
 import { addFragColorWithPreMultipliedAlpha, addPickBufferOutputs } from "./glsl/Fragment";
-import { addLinearDepthBias, addLogDepth } from "./glsl/LogarithmicDepthBuffer";
+import { addAnnotationOcclusion, addLinearDepthBias, addLogDepth } from "./glsl/LogarithmicDepthBuffer";
 import { addUnlitMonochrome } from "./glsl/Monochrome";
 import createPlanarGridProgram from "./glsl/PlanarGrid";
 import { createPointCloudBuilder, createPointCloudHiliter } from "./glsl/PointCloud";
@@ -186,6 +186,16 @@ export abstract class VariedTechnique implements Technique {
     } else {
       addLinearDepthBias(builder);
     }
+
+    const index = this.getShaderIndex(flags);
+    this.addProgram(builder, index, gl);
+
+    assert(!builder.frag.requiresEarlyZWorkaround);
+  }
+
+  protected addAnnotationShader(builder: ProgramBuilder, flags: TechniqueFlags, gl: WebGL2RenderingContext): void {
+    const descr = `${this._debugDescription}: ${flags.buildDescription()}`;
+    builder.setDebugDescription(descr);
 
     const index = this.getShaderIndex(flags);
     this.addProgram(builder, index, gl);
@@ -823,6 +833,53 @@ abstract class MultipleTechnique implements Technique {
   }
 }
 
+class AnnotationTechnique extends VariedTechnique {
+  private static readonly _kInstanced = 1;
+  private static readonly _kFeature = 2;
+  private static readonly _kUnquantized = numFeatureVariants(AnnotationTechnique._kFeature);
+  private readonly _kind: "Surface" | "Polyline" | "PointString";
+
+  public constructor(gl: WebGL2RenderingContext, kind: "Surface" | "Polyline" | "PointString") {
+    super(AnnotationTechnique._kUnquantized * 2);
+    this._kind = kind;
+
+    const flags = scratchTechniqueFlags;
+    for (const posType of positionTypes) {
+      for (let instanced = IsInstanced.No; instanced <= IsInstanced.Yes; instanced++) {
+        for (const featureMode of featureModes) {
+          flags.reset(featureMode, instanced, IsShadowable.No, IsThematic.No, posType);
+          let builder: ProgramBuilder;
+          if ("Surface" === kind) {
+            builder = createSurfaceBuilder(flags);
+          } else if ("Polyline" === kind) {
+            builder = createPolylineBuilder(instanced, posType);
+            addUnlitMonochrome(builder.frag);
+            addFeatureSymbology(builder, featureMode, FeatureMode.Overrides === featureMode ? FeatureSymbologyOptions.Linear : FeatureSymbologyOptions.None);
+            addFragColorWithPreMultipliedAlpha(builder.frag);
+          } else {
+            builder = createPointStringBuilder(instanced, posType);
+            addUnlitMonochrome(builder.frag);
+            addFeatureSymbology(builder, featureMode, FeatureMode.Overrides === featureMode ? FeatureSymbologyOptions.Point : FeatureSymbologyOptions.None);
+            addFragColorWithPreMultipliedAlpha(builder.frag);
+          }
+
+          addAnnotationOcclusion(builder, System.instance.supportsLogZBuffer, FeatureMode.None !== featureMode);
+          this.addAnnotationShader(builder, flags, gl);
+        }
+      }
+    }
+
+    this.finishConstruction();
+  }
+
+  protected get _debugDescription() { return `Annotation${this._kind}`; }
+
+  public computeShaderIndex(flags: TechniqueFlags): number {
+    const idxOffset = flags.positionType === "unquantized" ? AnnotationTechnique._kUnquantized : 0;
+    return flags.isInstanced * AnnotationTechnique._kInstanced + flags.featureMode * AnnotationTechnique._kFeature + idxOffset;
+  }
+}
+
 class SkySphereTechnique extends MultipleTechnique {
   private static readonly _numVariants = 2; // one binary flag (2 ** 1)
   private readonly _isGradient: boolean;
@@ -890,6 +947,9 @@ const techniquesByPriority: PrioritizedTechniqueOrShader[] = [
   { techniqueId: TechniqueId.PointString },
   { techniqueId: TechniqueId.PointCloud },
   { techniqueId: TechniqueId.RealityMesh },
+  { techniqueId: TechniqueId.AnnotationSurface },
+  { techniqueId: TechniqueId.AnnotationPolyline },
+  { techniqueId: TechniqueId.AnnotationPointString },
 
   // The following techniques take a trivial amount of time to compile - do them last
   { techniqueId: TechniqueId.OITClearTranslucent },
@@ -1093,6 +1153,9 @@ export class Techniques implements WebGLDisposable {
     this._list[TechniqueId.PointString] = new PointStringTechnique(gl);
     this._list[TechniqueId.PointCloud] = new PointCloudTechnique(gl);
     this._list[TechniqueId.RealityMesh] = new RealityMeshTechnique(gl);
+    this._list[TechniqueId.AnnotationSurface] = new AnnotationTechnique(gl, "Surface");
+    this._list[TechniqueId.AnnotationPolyline] = new AnnotationTechnique(gl, "Polyline");
+    this._list[TechniqueId.AnnotationPointString] = new AnnotationTechnique(gl, "PointString");
     this._list[TechniqueId.PlanarGrid] = new SingularTechnique(createPlanarGridProgram(gl));
     this._list[TechniqueId.EDLCalcBasic] = new SingularTechnique(createEDLCalcBasicProgram(gl));
     this._list[TechniqueId.EDLCalcFull] = new SingularTechnique(createEDLCalcFullProgram(gl));

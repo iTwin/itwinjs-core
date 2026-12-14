@@ -58,7 +58,7 @@ export class GraphicDescriptionBuilderImpl extends GraphicAssembler implements G
     const placement = options.placement ?? Transform.createIdentity();
     const wantEdges = options.generateEdges ?? type === GraphicType.Scene;
     const wantNormals = wantEdges || type === GraphicType.Scene;
-    const preserveOrder = type === GraphicType.ViewOverlay || type === GraphicType.WorldOverlay || type === GraphicType.ViewBackground;
+    const preserveOrder = type === GraphicType.ViewOverlay || type === GraphicType.WorldOverlay || type === GraphicType.WorldAnnotation || type === GraphicType.ViewBackground;
 
     super({
       ...options,

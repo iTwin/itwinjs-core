@@ -7,7 +7,7 @@
  */
 
 import { Id64String } from "@itwin/core-bentley";
-import { Transform } from "@itwin/core-geometry";
+import { Transform, XYAndZ } from "@itwin/core-geometry";
 import { Feature, LinePixels, RgbColorProps } from "@itwin/core-common";
 import { _implementationProhibited } from "../internal/Symbols";
 import { collectRenderInstancesParamsTransferables, createRenderInstancesParamsBuilder } from "../../internal/render/RenderInstancesParamsImpl";
@@ -60,6 +60,12 @@ export interface Instance {
   feature?: Feature | Id64String;
   /** If present, specifies how to override aspects of the template's appearance, e.g., by changing its color. */
   symbology?: InstanceSymbology;
+  /** Optional world-space 3D occlusion anchor point for this instance when rendered as a [[GraphicType.WorldAnnotation]].
+   * Useful when multiple instances (e.g., individual glyph quads of a text label) share a common surface anchor point
+   * rather than testing each instance's own transform origin. Identical anchors are automatically deduplicated.
+   * @beta
+   */
+  occlusionAnchor?: XYAndZ;
 }
 
 /** Arguments supplied to [[RenderInstancesParamsBuilder.create]].

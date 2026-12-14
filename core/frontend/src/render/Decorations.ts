@@ -20,6 +20,7 @@ export class Decorations implements Disposable {
   private _normal?: GraphicList;       // drawn with zbuffer, with scene lighting
   private _world?: GraphicList;        // drawn with zbuffer, with default lighting, smooth shading
   private _worldOverlay?: GraphicList; // drawn in overlay mode, world units
+  private _worldAnnotation?: GraphicList; // drawn in annotation overlay mode, world units, with GPU anchor occlusion culling
   private _viewOverlay?: GraphicList;  // drawn in overlay mode, view units
 
   public canvasDecorations?: CanvasDecorationList;
@@ -59,6 +60,15 @@ export class Decorations implements Disposable {
     this._worldOverlay = worldOverlay;
   }
 
+  /** World-space annotations drawn atop the scene with GPU anchor-point occlusion culling. @see [[GraphicType.WorldAnnotation]].
+   * @beta
+   */
+  public get worldAnnotation(): GraphicList | undefined { return this._worldAnnotation; }
+  public set worldAnnotation(worldAnnotation: GraphicList | undefined) {
+    disposeArray(this._worldAnnotation);
+    this._worldAnnotation = worldAnnotation;
+  }
+
   /** Overlay decorations drawn in view coordinates. @see [[GraphicType.ViewOverlay]]. */
   public get viewOverlay(): GraphicList | undefined { return this._viewOverlay; }
   public set viewOverlay(viewOverlay: GraphicList | undefined) {
@@ -71,6 +81,7 @@ export class Decorations implements Disposable {
     this.viewBackground = undefined;
     this.world = undefined;
     this.worldOverlay = undefined;
+    this.worldAnnotation = undefined;
     this.viewOverlay = undefined;
     this.normal = undefined;
   }

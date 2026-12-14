@@ -54,7 +54,8 @@ export class PrimitiveBuilder extends GraphicBuilder {
   private toTemplate(noDispose: boolean): GraphicTemplate {
     const accum = this[_accumulator];
     const tolerance = this.computeTolerance(accum);
-    const result = this.saveToTemplate(this, tolerance, this.pickable, noDispose);
+    const featureOpts = this.pickable ?? (this.hasOcclusionAnchors ? {} : undefined);
+    const result = this.saveToTemplate(this, tolerance, featureOpts, noDispose);
     accum.clear();
 
     return result ?? createGraphicTemplate({ nodes: [], noDispose });
@@ -195,10 +196,17 @@ export class PrimitiveBuilder extends GraphicBuilder {
 
     let batch: GraphicTemplateBatch | undefined;
     if (meshes.features?.anyDefined) {
+      const occlusionAnchors = this.resolveOcclusionAnchors(meshes.features);
+      let batchOpts = this._options.pickable;
+      if (occlusionAnchors) {
+        batchOpts = batchOpts
+          ? { ...batchOpts, occlusionAnchors }
+          : { id: "0", nonLocatable: true, occlusionAnchors };
+      }
       batch = {
         featureTable: PackedFeatureTable.pack(meshes.features),
         range: meshes.range ?? new Range3d(),
-        options: this._options.pickable,
+        options: batchOpts,
       };
     }
 

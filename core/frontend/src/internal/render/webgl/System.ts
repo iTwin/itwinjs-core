@@ -555,7 +555,7 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
     if (instances && instances[_featureTable]) {
       const range = new Range3d();
       graphic.unionRange(range);
-      graphic = this.createBatch(graphic, instances[_featureTable], range);
+      graphic = this.createBatch(graphic, instances[_featureTable], range, instances.batchOptions);
     } else if (template[_batch]) {
       graphic = this.createBatch(graphic, template[_batch].featureTable, template[_batch].range, template[_batch].options);
     }

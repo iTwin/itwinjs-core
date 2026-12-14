@@ -7,7 +7,9 @@
  */
 
 import { Id64String } from "@itwin/core-bentley";
+import { XYAndZ } from "@itwin/core-geometry";
 import { _implementationProhibited } from "../../common/internal/Symbols";
+import { BatchOptions } from "../../common/render/BatchOptions";
 import { InstancedGraphicProps } from "../../common/render/InstancedGraphicParams";
 import { CreateRenderInstancesParamsBuilderArgs, Instance, RenderInstancesParams, RenderInstancesParamsBuilder } from "../../common/render/RenderInstancesParams";
 import { InstancedGraphicPropsBuilder } from "../../common/internal/render/InstancedGraphicPropsBuilder";
@@ -18,6 +20,7 @@ export interface InstancedFeaturesParams {
   modelId: Id64String;
   data: Uint32Array;
   count: number;
+  batchOptions?: BatchOptions;
 }
 
 /** This exists so that [[RenderInstancesParams]] can be an opaque type that can be copied between Workers.
@@ -34,6 +37,7 @@ class Builder implements RenderInstancesParamsBuilder {
   private readonly _instances = new InstancedGraphicPropsBuilder();
   private readonly _modelId?: Id64String;
   private _containsFeatures = false;
+  private _containsOcclusionAnchors = false;
 
   public constructor(modelId?: Id64String) {
     this._modelId = modelId;
@@ -45,6 +49,9 @@ class Builder implements RenderInstancesParamsBuilder {
     if (undefined !== instance.feature) {
       this._containsFeatures = true;
     }
+    if (undefined !== instance.occlusionAnchor) {
+      this._containsOcclusionAnchors = true;
+    }
   }
 
   public finish(): RenderInstancesParams {
@@ -54,11 +61,14 @@ class Builder implements RenderInstancesParamsBuilder {
     }
 
     let featureTable;
-    if (this._containsFeatures) {
+    let occlusionAnchors: XYAndZ[] | undefined;
+    if (this._containsFeatures || this._containsOcclusionAnchors) {
       featureTable = new FeatureTable(numInstances, this._modelId);
+      if (this._containsOcclusionAnchors)
+        occlusionAnchors = [];
     }
 
-    const instances = this._instances.finish(featureTable);
+    const instances = this._instances.finish(featureTable, occlusionAnchors);
     const result: RenderInstancesParamsImpl = {
       [_implementationProhibited]: "renderInstancesParams",
       instances,
@@ -70,6 +80,9 @@ class Builder implements RenderInstancesParamsBuilder {
         data: packedTable.data,
         modelId: packedTable.batchModelId,
         count: packedTable.numFeatures,
+        batchOptions: occlusionAnchors
+          ? { nonLocatable: !this._containsFeatures, occlusionAnchors }
+          : undefined,
       };
     }
 

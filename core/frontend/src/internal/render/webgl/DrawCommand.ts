@@ -40,7 +40,7 @@ export class ShaderProgramParams {
   public bindProjectionMatrix(uniform: UniformHandle) { this.target.uniforms.bindProjectionMatrix(uniform, this.isViewCoords); }
 
   public get isViewCoords() { return RenderPass.ViewOverlay === this.renderPass || RenderPass.Background === this.renderPass; }
-  public get isOverlayPass() { return RenderPass.WorldOverlay === this.renderPass || RenderPass.ViewOverlay === this.renderPass; }
+  public get isOverlayPass() { return RenderPass.WorldOverlay === this.renderPass || RenderPass.WorldAnnotation === this.renderPass || RenderPass.ViewOverlay === this.renderPass; }
   public get context() { return System.instance.context; }
 
   public init(target: Target, pass: RenderPass = RenderPass.OpaqueGeneral) {
@@ -198,18 +198,28 @@ export class PrimitiveCommand {
     if (exec.target.isGeometryOutsideActiveVolume(this.primitive.cachedGeometry))
       return;
 
-    const techniqueId = this.primitive.techniqueId;
+    let techniqueId = this.primitive.techniqueId;
     if (TechniqueId.Invalid === techniqueId)
       return;
 
+    const isAnnotationPass = exec.renderPass === RenderPass.WorldAnnotation;
+    if (isAnnotationPass) {
+      if (techniqueId === TechniqueId.Surface)
+        techniqueId = TechniqueId.AnnotationSurface;
+      else if (techniqueId === TechniqueId.Polyline)
+        techniqueId = TechniqueId.AnnotationPolyline;
+      else if (techniqueId === TechniqueId.PointString)
+        techniqueId = TechniqueId.AnnotationPointString;
+    }
+
     const target = exec.target;
-    const thematic = this.primitive.cachedGeometry.supportsThematicDisplay && target.wantThematicDisplay;
+    const thematic = !isAnnotationPass && this.primitive.cachedGeometry.supportsThematicDisplay && target.wantThematicDisplay;
     const shadowable = (techniqueId === TechniqueId.Surface || techniqueId === TechniqueId.RealityMesh) && target.solarShadowMap.isReady && target.currentViewFlags.shadows && !thematic;
     const isShadowable = shadowable ? IsShadowable.Yes : IsShadowable.No;
     let isThematic = thematic ? IsThematic.Yes : IsThematic.No;
-    const isClassified = (undefined !== target.currentPlanarClassifierOrDrape || undefined !== target.activeVolumeClassifierTexture) ? IsClassified.Yes : IsClassified.No;
+    const isClassified = (!isAnnotationPass && (undefined !== target.currentPlanarClassifierOrDrape || undefined !== target.activeVolumeClassifierTexture)) ? IsClassified.Yes : IsClassified.No;
     const isInstanced = this.primitive.isInstanced ? IsInstanced.Yes : IsInstanced.No;
-    const isAnimated = this.primitive.hasAnimation ? IsAnimated.Yes : IsAnimated.No;
+    const isAnimated = (!isAnnotationPass && this.primitive.hasAnimation) ? IsAnimated.Yes : IsAnimated.No;
 
     // Point clouds do not support hillshade or slope mode for thematic display.
     if (isThematic && (undefined !== this.primitive.cachedGeometry.asPointCloud) && (target.uniforms.thematic.wantSlopeMode || target.uniforms.thematic.wantHillShadeMode))

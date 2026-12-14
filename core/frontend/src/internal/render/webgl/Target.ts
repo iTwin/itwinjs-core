@@ -709,7 +709,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // Set this to true to visualize the output of readPixels()...useful for debugging pick.
     if (this.drawForReadPixels) {
       this.beginReadPixels(Pixel.Selector.Feature);
-      this.compositor.drawForReadPixels(this._renderCommands, this.graphics.overlays, this.graphics.decorations?.worldOverlay, this.graphics.decorations?.viewOverlay);
+      this.compositor.drawForReadPixels(this._renderCommands, this.graphics.overlays, this.graphics.decorations?.worldOverlay, this.graphics.decorations?.viewOverlay, this.graphics.decorations?.worldAnnotation);
       this.endReadPixels();
     } else {
       // After the Target is first created or any time its dimensions change, SceneCompositor.preDraw() must update
@@ -747,6 +747,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       this.drawPass(RenderPass.WorldOverlay);
       this.endPerfMetricRecord();
 
+      this.beginPerfMetricRecord("World Annotations");
+      this.drawPass(RenderPass.WorldAnnotation);
+      this.endPerfMetricRecord();
+
       this.beginPerfMetricRecord("View Overlays");
       this.drawPass(RenderPass.ViewOverlay);
       this.endPerfMetricRecord();
@@ -781,7 +785,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   private getRenderState(pass: RenderPass): RenderState {
     // the other passes are handled by SceneCompositor
-    assert(RenderPass.ViewOverlay === pass || RenderPass.WorldOverlay === pass);
+    assert(RenderPass.ViewOverlay === pass || RenderPass.WorldOverlay === pass || RenderPass.WorldAnnotation === pass);
     return this._overlayRenderState;
   }
 
@@ -1005,7 +1009,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     this.beginReadPixels(selector, rectFrust);
 
     // Draw the scene
-    this.compositor.drawForReadPixels(this._renderCommands, this.graphics.overlays, this.graphics.decorations?.worldOverlay, this.graphics.decorations?.viewOverlay);
+    this.compositor.drawForReadPixels(this._renderCommands, this.graphics.overlays, this.graphics.decorations?.worldOverlay, this.graphics.decorations?.viewOverlay, this.graphics.decorations?.worldAnnotation);
 
     if (this.performanceMetrics && !this.performanceMetrics.gatherCurPerformanceMetrics) { // Only collect readPixels data if in disp-perf-test-app
       this.performanceMetrics.endOperation(); // End the 'CPU Total Time' operation

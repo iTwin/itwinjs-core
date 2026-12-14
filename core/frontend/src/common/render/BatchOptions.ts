@@ -8,6 +8,7 @@
 
 import { Id64String } from "@itwin/core-bentley";
 import { GeometryClass } from "@itwin/core-common";
+import { XYAndZ } from "@itwin/core-geometry";
 
 /** Options used when constructing a `Batch` - that is, a [[RenderGraphic]] with an associated [FeatureTable]($common) describing individual [Feature]($common)s within the
  * graphic. Individual features can be resymbolized in a variety of ways including flashing and hiliting.
@@ -34,6 +35,14 @@ export interface BatchOptions {
    * @beta
    */
   nonLocatable?: boolean;
+  /** Optional world-space 3D occlusion anchor point per feature index (`0 .. featureTable.numFeatures - 1`).
+   * Used when the batch is rendered as a [[GraphicType.WorldAnnotation]]: each feature's geometry is atomically
+   * culled on the GPU if its anchor point is occluded by the opaque scene depth buffer.
+   * Combine with `nonLocatable: true` to batch many unique annotations (e.g., text labels or callouts) into a
+   * single draw call without making them pickable.
+   * @beta
+   */
+  occlusionAnchors?: readonly XYAndZ[];
 }
 
 /** Options used as part of [[GraphicBuilderOptions]] to describe a [pickable]($docs/learning/frontend/ViewDecorations#pickable-view-graphic-decorations) [[RenderGraphic]].

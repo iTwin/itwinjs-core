@@ -26,6 +26,9 @@ export const enum TechniqueId {
   IndexedEdge,
   RealityMesh,
   PlanarGrid,
+  AnnotationSurface,
+  AnnotationPolyline,
+  AnnotationPointString,
 
   // Techniques with a single associated shader that operates on the entire image
   CompositeHilite,

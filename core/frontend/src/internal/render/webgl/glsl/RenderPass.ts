@@ -42,6 +42,9 @@ export function addRenderPass(builder: ShaderBuilder) {
         case RenderPass.TranslucentLayers:
           renderPass = RenderPass.OpaqueLayers; // no distinction from shader POV...
           break;
+        case RenderPass.WorldAnnotation:
+          renderPass = RenderPass.WorldOverlay; // fragment shaders treat WorldAnnotation identically to WorldOverlay
+          break;
       }
 
       uniform.setUniform1f(renderPass);

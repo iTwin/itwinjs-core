@@ -54,6 +54,20 @@ export enum GraphicType {
    */
   WorldOverlay,
   /**
+   * Renders as an overlay on top of the scene with automatic GPU anchor-point occlusion culling against the opaque
+   * scene depth buffer. Designed for 3D annotations such as elevation labels, billboards, callouts, leader lines,
+   * and pins that should render unclipped atop surfaces when their 3D anchor is visible, and atomically vanish
+   * when their anchor is occluded by scene geometry.
+   * Drawn after [[GraphicType.WorldOverlay]] and before [[GraphicType.ViewOverlay]].
+   * Coordinates: [[CoordSystem.World]].
+   * RenderMode: [RenderMode.SmoothShade]($common).
+   * Lighting: default.
+   * Depth-testing: disabled (occluded atomically per anchor point).
+   * @see [[Decorations.worldAnnotation]]
+   * @beta
+   */
+  WorldAnnotation,
+  /**
    * Renders as an overlay on top of the scene. These decorations differ from [[GraphicType.WorldOverlay]] only in that their geometry is defined in view coordinates rather than world.
    * Coordinates: [[CoordSystem.View]].
    * RenderMode: [RenderMode.SmoothShade]($common)
