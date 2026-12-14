@@ -37,6 +37,9 @@ export class DtaRpcInterface extends RpcInterface {
   public async generateTextAnnotationGeometry(_iModelToken: IModelRpcProps, _annotationProps: TextAnnotationProps, _defaultTextStyleId: Id64String, _categoryId: Id64String, _modelId: Id64String, _placementProps: PlacementProps, _wantDebugGeometry?: boolean, _renderPriority?: { annotation?: number, annotationLabels?: number }): Promise<Uint8Array | undefined> { return this.forward(arguments); }
   public async getFormatSetFromFile(_filename: string): Promise<FormatSet> { return this.forward(arguments); }
 
+  /** Creates (or returns a cached) local SnapshotDb .bim file for the Depth Bias & WorldAnnotation showcase. */
+  public async createDepthBiasSnapshot(_kind: "curvedSurface" | "roadway"): Promise<string> { return this.forward(arguments); }
+
   /** Demonstrates backend-to-frontend Ipc invoke: asks the backend to call back into the frontend via
    * `IpcHost.invoke`/`IpcHost.makeIpcProxy` and returns the value the frontend computed.
    * @see DtaFrontendIpcInterface

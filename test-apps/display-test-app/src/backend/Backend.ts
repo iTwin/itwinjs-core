@@ -3,16 +3,28 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { Guid, Id64String, Logger, LogLevel, ProcessDetector } from "@itwin/core-bentley";
 import { ElectronMainAuthorization } from "@itwin/electron-authorization/Main";
 import { ElectronHost, ElectronHostOptions } from "@itwin/core-electron/main";
 import { BackendIModelsAccess } from "@itwin/imodels-access-backend";
 import { IModelsClient } from "@itwin/imodels-client-authoring";
-import { appendTextAnnotationGeometry, BriefcaseDb, Drawing, ElementDrivesTextAnnotation, IModelDb, IModelHost, IModelHostOptions, IpcHost, layoutTextBlock, LocalhostIpcHost, RenderPriority, SnapshotDb, TextStyleResolver } from "@itwin/core-backend";
 import {
-  DynamicGraphicsRequest2dProps, ElementGeometry, IModelReadRpcInterface, IModelRpcProps, IModelTileRpcInterface, Placement2dProps, RpcInterfaceDefinition, RpcManager, TextAnnotation, TextAnnotationProps,
+  appendTextAnnotationGeometry, BriefcaseDb, CategorySelector, DisplayStyle3d, Drawing, ElementDrivesTextAnnotation, GenericSchema,
+  IModelDb, IModelHost, IModelHostOptions, IpcHost, layoutTextBlock, LocalhostIpcHost, ModelSelector, PhysicalModel, PhysicalObject,
+  PhysicalPartition, RenderPriority, SnapshotDb, SpatialCategory, SpatialViewDefinition, SubjectOwnsPartitionElements, TextStyleResolver,
+  withEditTxn,
+} from "@itwin/core-backend";
+import {
+  Code, ColorDef, DynamicGraphicsRequest2dProps, ElementGeometry, GeometryParams, GeometryStreamBuilder, IModel, IModelReadRpcInterface,
+  IModelRpcProps, IModelTileRpcInterface, PhysicalElementProps, Placement2dProps, RenderMode, RpcInterfaceDefinition, RpcManager,
+  SubCategoryAppearance, TextAnnotation, TextAnnotationProps,
 } from "@itwin/core-common";
+import {
+  Angle, Box, BSplineCurve3d, Geometry, Path, Point3d, PolyfaceBuilder, Range3d, Ray3d, RotationalSweep, StrokeOptions, Vector3d,
+  YawPitchRollAngles,
+} from "@itwin/core-geometry";
 import { MobileHost, MobileHostOpts } from "@itwin/core-mobile/lib/cjs/MobileBackend";
 import { DtaConfiguration, getConfig } from "../common/DtaConfiguration";
 import { dtaFrontendChannel, DtaFrontendInfoResult, DtaFrontendIpcInterface } from "../common/DtaFrontendIpcInterface";
@@ -236,6 +248,219 @@ class DisplayTestAppRpc extends DtaRpcInterface {
     }
 
     return jsonData as FormatSet;
+  }
+
+  public override async createDepthBiasSnapshot(kind: "curvedSurface" | "roadway"): Promise<string> {
+    const outDir = path.join(os.tmpdir(), "itwin-dta-depth-bias");
+    fs.mkdirSync(outDir, { recursive: true });
+    const filePath = path.join(outDir, `depth-bias-${kind}-v3.bim`);
+    if (fs.existsSync(filePath))
+      return filePath;
+
+    GenericSchema.registerSchema();
+    const isCurved = kind === "curvedSurface";
+    const range = isCurved
+      ? Range3d.createXYZXYZ(-40, -40, -2, 40, 40, 24)
+      : Range3d.createXYZXYZ(-10, -32, -2, 190, 32, 16);
+
+    const db = SnapshotDb.createEmpty(filePath, {
+      rootSubject: { name: `DepthBias_${kind}` },
+      projectExtents: range.toJSON(),
+    });
+
+    try {
+      withEditTxn(db, (txn) => {
+        const partitionId = txn.insertElement({
+          classFullName: PhysicalPartition.classFullName,
+          model: IModel.repositoryModelId,
+          parent: new SubjectOwnsPartitionElements(IModel.rootSubjectId),
+          code: PhysicalPartition.createCode(db, IModel.rootSubjectId, `DepthBiasModel_${kind}`),
+        });
+        const modelId = txn.insertModel(db.models.createModel({
+          classFullName: PhysicalModel.classFullName,
+          modeledElement: { id: partitionId },
+        }).toJSON());
+
+        const surfaceColor = isCurved ? ColorDef.from(78, 118, 92) : ColorDef.from(58, 62, 68);
+        const terrainCatId = SpatialCategory.insert(txn, IModel.dictionaryId, isCurved ? "ExistingTerrain" : "RoadwaySurface", new SubCategoryAppearance({ color: surfaceColor.toJSON() }));
+        const structColor = isCurved ? ColorDef.from(115, 134, 158) : ColorDef.from(148, 154, 162);
+        const structureCatId = SpatialCategory.insert(txn, IModel.dictionaryId, isCurved ? "ProposedSite" : "OverpassBridge", new SubCategoryAppearance({ color: structColor.toJSON() }));
+
+        const insertGeomElement = (catId: Id64String, stream: GeometryStreamBuilder) => {
+          const elemProps: PhysicalElementProps = {
+            classFullName: PhysicalObject.classFullName,
+            model: modelId,
+            category: catId,
+            code: Code.createEmpty(),
+            placement: { origin: { x: 0, y: 0, z: 0 }, angles: YawPitchRollAngles.createDegrees(0, 0, 0).toJSON() },
+            geom: stream.geometryStream,
+          };
+          txn.insertElement(elemProps);
+        };
+
+        const geomBuilder = new GeometryStreamBuilder();
+        const geomParams = new GeometryParams(terrainCatId);
+        geomParams.lineColor = surfaceColor;
+        geomParams.fillColor = surfaceColor;
+        geomBuilder.appendGeometryParamsChange(geomParams);
+
+        if (isCurved) {
+          const pts: Point3d[] = [];
+          for (let i = 0; i <= 72; i++) {
+            const r = (36.0 * i) / 72;
+            pts.push(Point3d.create(r, 0, 5.0 * Math.cos((Math.PI * r) / 18.0) + 5.0));
+          }
+          const profile = BSplineCurve3d.createUniformKnots(pts, 4);
+          const solid = profile ? RotationalSweep.create(Path.create(profile), Ray3d.create(Point3d.createZero(), Vector3d.unitZ()), Angle.createDegrees(360), false) : undefined;
+          if (solid)
+            geomBuilder.appendGeometry(solid);
+          insertGeomElement(terrainCatId, geomBuilder);
+
+          // Insert Proposed Grading Pad + Building directly into the .bim so all scene occluders are real iModel elements
+          const padBuilder = new GeometryStreamBuilder();
+          const padParams = new GeometryParams(structureCatId);
+          padParams.lineColor = ColorDef.from(90, 86, 78);
+          padParams.fillColor = ColorDef.from(172, 162, 146);
+          padBuilder.appendGeometryParamsChange(padParams);
+          const padBox = Box.createRange(Range3d.createXYZXYZ(2, -32, 10.5, 34, 32, 12.0), true);
+          if (padBox)
+            padBuilder.appendGeometry(padBox);
+          insertGeomElement(structureCatId, padBuilder);
+
+          const bldgBuilder = new GeometryStreamBuilder();
+          const bldgParams = new GeometryParams(structureCatId);
+          bldgParams.lineColor = ColorDef.from(60, 72, 88);
+          bldgParams.fillColor = ColorDef.from(115, 134, 158);
+          bldgBuilder.appendGeometryParamsChange(bldgParams);
+          const bldgBox = Box.createRange(Range3d.createXYZXYZ(10, -14, 12.0, 28, 14, 21.0), true);
+          if (bldgBox)
+            bldgBuilder.appendGeometry(bldgBox);
+          insertGeomElement(structureCatId, bldgBuilder);
+        } else {
+          const roadLen = 180.0;
+          const evalRoad = (s: number, offset: number): Point3d => {
+            const yCenter = 16.0 * Math.sin((2.0 * Math.PI * s) / roadLen);
+            const dyDs = 16.0 * ((2.0 * Math.PI) / roadLen) * Math.cos((2.0 * Math.PI * s) / roadLen);
+            const invLen = 1.0 / Geometry.hypotenuseXY(1.0, dyDs);
+            const nx = -dyDs * invLen;
+            const ny = 1.0 * invLen;
+            const zGrade = 2.8 * Math.sin((2.0 * Math.PI * s) / roadLen) + 3.5;
+            const zCrown = -0.025 * Math.abs(offset);
+            return Point3d.create(s + nx * offset, yCenter + ny * offset, zGrade + zCrown);
+          };
+          const opts = StrokeOptions.createForFacets();
+          opts.needNormals = true;
+          const pb = PolyfaceBuilder.create(opts);
+          const offsets = [-7.2, -3.6, 0.0, 3.6, 7.2];
+          const slabThickness = 0.8;
+          const evalRoadBottom = (s: number, offset: number): Point3d => {
+            const p = evalRoad(s, offset);
+            return Point3d.create(p.x, p.y, p.z - slabThickness);
+          };
+          for (let i = 0; i < 90; i++) {
+            const s0 = (roadLen * i) / 90;
+            const s1 = (roadLen * (i + 1)) / 90;
+            // Top pavement deck
+            for (let j = 0; j < offsets.length - 1; j++) {
+              pb.addQuadFacet([
+                evalRoad(s0, offsets[j]),
+                evalRoad(s1, offsets[j]),
+                evalRoad(s1, offsets[j + 1]),
+                evalRoad(s0, offsets[j + 1]),
+              ]);
+              // Bottom underside of asphalt slab (reversed winding for outward-downward normal)
+              pb.addQuadFacet([
+                evalRoadBottom(s0, offsets[j + 1]),
+                evalRoadBottom(s1, offsets[j + 1]),
+                evalRoadBottom(s1, offsets[j]),
+                evalRoadBottom(s0, offsets[j]),
+              ]);
+            }
+            // Left (-7.2) and right (+7.2) longitudinal slab edges
+            const leftOff = offsets[0];
+            pb.addQuadFacet([
+              evalRoadBottom(s0, leftOff),
+              evalRoadBottom(s1, leftOff),
+              evalRoad(s1, leftOff),
+              evalRoad(s0, leftOff),
+            ]);
+            const rightOff = offsets[offsets.length - 1];
+            pb.addQuadFacet([
+              evalRoad(s0, rightOff),
+              evalRoad(s1, rightOff),
+              evalRoadBottom(s1, rightOff),
+              evalRoadBottom(s0, rightOff),
+            ]);
+          }
+          // Start (s = 0) and end (s = roadLen) end caps to make a closed solid slab
+          for (let j = 0; j < offsets.length - 1; j++) {
+            pb.addQuadFacet([
+              evalRoadBottom(0, offsets[j]),
+              evalRoad(0, offsets[j]),
+              evalRoad(0, offsets[j + 1]),
+              evalRoadBottom(0, offsets[j + 1]),
+            ]);
+            pb.addQuadFacet([
+              evalRoad(roadLen, offsets[j]),
+              evalRoadBottom(roadLen, offsets[j]),
+              evalRoadBottom(roadLen, offsets[j + 1]),
+              evalRoad(roadLen, offsets[j + 1]),
+            ]);
+          }
+          geomBuilder.appendGeometry(pb.claimPolyface(true));
+          insertGeomElement(terrainCatId, geomBuilder);
+
+          // Insert a raised concrete Highway Overpass Bridge spanning across the S-curve (s = 80..104)
+          // to test both depthBias maxMeters capping and WorldAnnotation GPU occlusion under a bridge deck!
+          const bridgeBuilder = new GeometryStreamBuilder();
+          const deckParams = new GeometryParams(structureCatId);
+          deckParams.lineColor = ColorDef.from(82, 88, 96);
+          deckParams.fillColor = ColorDef.from(156, 163, 175);
+          bridgeBuilder.appendGeometryParamsChange(deckParams);
+          const deckBox = Box.createRange(Range3d.createXYZXYZ(80, -24, 9.2, 104, 24, 10.8), true);
+          if (deckBox)
+            bridgeBuilder.appendGeometry(deckBox);
+          // Bridge parapets
+          const westParapet = Box.createRange(Range3d.createXYZXYZ(80, -24, 10.8, 81.0, 24, 11.9), true);
+          const eastParapet = Box.createRange(Range3d.createXYZXYZ(103.0, -24, 10.8, 104, 24, 11.9), true);
+          if (westParapet)
+            bridgeBuilder.appendGeometry(westParapet);
+          if (eastParapet)
+            bridgeBuilder.appendGeometry(eastParapet);
+          // Support piers outside the roadway shoulders
+          const pierParams = new GeometryParams(structureCatId);
+          pierParams.lineColor = ColorDef.from(70, 76, 84);
+          pierParams.fillColor = ColorDef.from(124, 132, 142);
+          bridgeBuilder.appendGeometryParamsChange(pierParams);
+          const southPier = Box.createRange(Range3d.createXYZXYZ(89, -18, 0.0, 95, -13, 9.2), true);
+          const northPier = Box.createRange(Range3d.createXYZXYZ(89, 13, 0.0, 95, 18, 9.2), true);
+          if (southPier)
+            bridgeBuilder.appendGeometry(southPier);
+          if (northPier)
+            bridgeBuilder.appendGeometry(northPier);
+          insertGeomElement(structureCatId, bridgeBuilder);
+        }
+
+        const modelSelectorId = ModelSelector.insert(txn, IModel.dictionaryId, `ModelSelector_${kind}`, [modelId]);
+        const categorySelectorId = CategorySelector.insert(txn, IModel.dictionaryId, `CategorySelector_${kind}`, [terrainCatId, structureCatId]);
+        const displayStyleId = DisplayStyle3d.insert(txn, IModel.dictionaryId, `DisplayStyle_${kind}`, {
+          backgroundColor: (isCurved ? ColorDef.from(24, 30, 38) : ColorDef.from(115, 140, 118)).toJSON(),
+          viewflags: {
+            renderMode: RenderMode.SmoothShade,
+            visEdges: false,
+            noSourceLights: false,
+            noCameraLights: false,
+            acs: false,
+            grid: false,
+          },
+        });
+        SpatialViewDefinition.insertWithCamera(txn, IModel.dictionaryId, `View_${kind}`, modelSelectorId, categorySelectorId, displayStyleId, range);
+      });
+    } finally {
+      db.close();
+    }
+
+    return filePath;
   }
 }
 

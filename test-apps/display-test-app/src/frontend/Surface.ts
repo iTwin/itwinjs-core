@@ -19,7 +19,9 @@ import { openIModel, OpenIModelProps } from "./openIModel";
 import { setTitle } from "./Title";
 import { openAnalysisStyleExample } from "./AnalysisStyleExample";
 import { openDecorationGeometryExample } from "./DecorationGeometryExample";
+import { openDepthBiasExample } from "./DepthBiasExample";
 import { DtaConfiguration } from "../common/DtaConfiguration";
+import { DtaRpcInterface } from "../common/DtaRpcInterface";
 import { openEmptyExample } from "./EmptyExample";
 
 // cspell:ignore textbox topdiv
@@ -161,6 +163,34 @@ export class Surface {
           extents: new Range3d(-1, -1, -1, 13, 2, 2),
         });
         void openDecorationGeometryExample(viewer);
+      },
+    }));
+
+    tb.addItem(createToolButton({
+      iconUnicode: "\ue96f",
+      tooltip: "Depth Bias Example (Curved Contours & Roadway Markings)",
+      click: async () => {
+        const focused = this.focusedWindow;
+        if (focused instanceof Viewer && !focused.viewport.iModel.isBlankConnection()) {
+          await openDepthBiasExample(focused);
+          return;
+        }
+        try {
+          const fileName = await DtaRpcInterface.getClient().createDepthBiasSnapshot("curvedSurface");
+          const iModel = await openIModel({ fileName, writable: false });
+          setTitle(iModel);
+          const bimViewer = await this.createViewer({ iModel, configuration: this.configuration });
+          bimViewer.dock(Dock.Full);
+          await openDepthBiasExample(bimViewer);
+          return;
+        } catch {
+          // Fall back to BlankConnection when backend RPC is unavailable.
+        }
+        const viewer = await this.openBlankConnection({
+          name: "Depth Bias Example",
+          extents: new Range3d(-40, -40, -5, 190, 40, 24),
+        });
+        await openDepthBiasExample(viewer);
       },
     }));
 
