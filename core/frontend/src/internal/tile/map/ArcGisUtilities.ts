@@ -440,12 +440,8 @@ export class ArcGisUtilities {
 
     // A token obtained for `mapLayerUrl` is scoped to `layerOrigin`; never attach it to a cross-origin request
     // unless the application explicitly listed the destination origin in `trustedCredentialsOrigins`.
-    const registry = IModelApp.mapLayerFormatRegistry;
-    if (targetOrigin !== layerOrigin && !registry?.trustedCredentialsOrigins.includes(targetOrigin))
+    if (targetOrigin !== layerOrigin && !IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins.includes(targetOrigin))
       return undefined;
-
-    if (targetOrigin !== layerOrigin)
-      registry?.logUntrustedOriginUse(url.toString(), accessTokenParams.mapLayerUrl.toString());
 
     // Append security token if available
     let accessToken: MapLayerAccessToken|undefined;

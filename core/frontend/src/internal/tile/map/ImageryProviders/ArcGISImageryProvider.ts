@@ -205,8 +205,11 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
     try {
       ({ response, managedByHandler } = await this.requestViaHandler(urlObj, true, options));
 
-      if ((this._lastAccessToken && !tokenWithheldForUntrustedOrigin && response.status === 400)
-       || response.headers.get("content-type")?.toLowerCase().includes("htm")) {
+      // A request whose token was withheld is answered as is: the fallback below would return the layer's
+      // own root service response, obtained with the token, in place of the other origin's response.
+      if (!tokenWithheldForUntrustedOrigin
+       && ((this._lastAccessToken && response.status === 400)
+        || response.headers.get("content-type")?.toLowerCase().includes("htm"))) {
       // For some reasons when we make a request with the fetch() api and there is a token error
       // we receive a status 400 instead of proper json response. (i.e doing the same request in the browser gives a different response)
       // For some other request, we also seen error message  in html.

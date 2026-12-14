@@ -169,6 +169,25 @@ describe("ArcGISImageryProvider", () => {
       expect(provider.blockedOrigins).toEqual(["https://foreign.example.net"]);
     });
 
+    it("returns a cross-origin HTML response as is when the token was withheld", async () => {
+      const settings = ImageMapLayerSettings.fromJSON(sampleSource);
+      const provider = new TestArcGISProvider(settings, true);
+      provider.useAccessClient({ getAccessToken: async () => ({ token: "live-token" }) });
+
+      const fetchStub = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }))
+        .mockResolvedValueOnce(new Response("<html>Not found</html>", { status: 404, headers: { "content-type": "text/html" } }));
+
+      await provider.fetch(new URL(`${settings.url}/tile/0/0/0`), { method: "GET" });
+      const response = await provider.fetch(new URL("https://foreign.example.net/tile/0/0/0"), { method: "GET" });
+
+      // No fallback request to the layer's root service, and no token sent anywhere after the first request.
+      expect(fetchStub).toHaveBeenCalledTimes(2);
+      expect(new URL(fetchStub.mock.calls[1][0] as string).searchParams.has("token")).toBe(false);
+      expect(response.status).toEqual(404);
+      expect(await response.text()).toEqual("<html>Not found</html>");
+    });
+
     it("applies redirect: error to token-bearing provider and getServiceJson requests when restrictCredentialsToTrustedOrigins is enabled", async () => {
       IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = true;
       IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", {
