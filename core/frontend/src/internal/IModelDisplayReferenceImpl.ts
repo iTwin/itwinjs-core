@@ -195,24 +195,39 @@ export function getSubCategoryAppearance(ref: IModelDisplayReference, id: Id64St
 }
 
 const unlinked = new WeakSet<IModelDisplayReference>();
-/** Viewed categories that lacked data when the load was scheduled, so a load completing before the microtask runs is still published. */
-const scheduledCategoryLoads = new WeakMap<IModelDisplayReference, { missing?: Id64Set }>();
+/** Categories published to the reference's cache while a viewed-category load is scheduled, so a load that completes before the microtask runs is still
+ * published - including for categories added by edits coalesced into the scheduled load.
+ */
+interface ScheduledCategoryLoad { readonly published: Set<Id64String>, readonly stopListening: () => void }
+const scheduledCategoryLoads = new WeakMap<IModelDisplayReference, ScheduledCategoryLoad>();
 interface ModelBatch { ids: Set<Id64String>, dispatched: Promise<Map<Id64String, Promise<void>>> }
 interface ModelLoads { active: Map<Promise<void>, Promise<void>>, next?: ModelBatch, refreshViewed: boolean }
 const modelLoads = new WeakMap<SpatialIModelDisplayReference, ModelLoads>();
+
+function endScheduledCategoryLoad(ref: IModelDisplayReference): void {
+  scheduledCategoryLoads.get(ref)?.stopListening();
+  scheduledCategoryLoads.delete(ref);
+}
 
 export function scheduleViewedCategoriesLoad(ref: IModelDisplayReference): void {
   if (unlinked.has(ref) || scheduledCategoryLoads.has(ref))
     return;
 
   const cache = ref.iModel.subcategories;
-  const scheduled = { missing: cache.getMissing(ref.viewedCategories) };
+  const published = new Set<Id64String>();
+  const scheduled: ScheduledCategoryLoad = {
+    published,
+    stopListening: cache.addLoadedListener((ids) => {
+      for (const id of ids)
+        published.add(id);
+    }),
+  };
   scheduledCategoryLoads.set(ref, scheduled);
   // Coalesce selector notifications and wait behind changeCategoryDisplay's own queued request.
   queueMicrotask(() => {
     if (scheduledCategoryLoads.get(ref) !== scheduled)
       return; // Canceled or superseded before the microtask ran.
-    scheduledCategoryLoads.delete(ref);
+    endScheduledCategoryLoad(ref);
 
     const missing = cache.getMissing(ref.viewedCategories);
     if (missing) {
@@ -223,15 +238,15 @@ export function scheduleViewedCategoriesLoad(ref: IModelDisplayReference): void 
           ref.invalidateSymbologyOverrides();
       }, ref.guid);
     }
-    // Publish categories loaded since scheduling. Register the remaining request before notifying listeners.
-    const loaded = scheduled.missing && [...scheduled.missing].filter((id) => !missing?.has(id) && ref.viewedCategories.has(id));
-    if (loaded?.length)
+    // Publish viewed categories loaded since scheduling. Register the remaining request before notifying listeners.
+    const loaded = [...published].filter((id) => !missing?.has(id) && ref.viewedCategories.has(id));
+    if (loaded.length)
       notifyCategoriesLoaded(ref, loaded);
   });
 }
 
 export function cancelSelectorRefresh(ref: IModelDisplayReference): void {
-  scheduledCategoryLoads.delete(ref);
+  endScheduledCategoryLoad(ref);
   const loads = ref.isSpatial() ? modelLoads.get(ref) : undefined;
   if (loads)
     loads.refreshViewed = false; // Do not cancel IDs promised to explicit addAndLoad callers.
@@ -340,7 +355,8 @@ export function scheduleViewedModelsLoad(ref: SpatialIModelDisplayReference, add
 
 export function isLoadingComplete(iModelRef: IModelDisplayReference): boolean {
   const scheduled = scheduledCategoryLoads.get(iModelRef);
-  if ((scheduled && (scheduled.missing || iModelRef.iModel.subcategories.getMissing(iModelRef.viewedCategories))) || iModelRef.parent.subcategories.hasPending(iModelRef.guid)
+  const viewed = iModelRef.viewedCategories;
+  if ((scheduled && ([...scheduled.published].some((id) => viewed.has(id)) || iModelRef.iModel.subcategories.getMissing(viewed))) || iModelRef.parent.subcategories.hasPending(iModelRef.guid)
     || (iModelRef.isSpatial() && modelLoads.has(iModelRef)))
     return false;
 

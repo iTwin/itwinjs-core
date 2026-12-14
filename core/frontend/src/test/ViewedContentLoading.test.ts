@@ -588,6 +588,37 @@ describe("Viewed content loading", () => {
     }
   });
 
+  it("publishes a category added by a coalesced selector edit if its in-flight load completes before the scheduled load runs", async () => {
+    using vp = openBlankViewport();
+    const db = vp.iModel;
+    const ref = vp.iModelRefs.primary;
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    const gate = deferred();
+    vi.spyOn(db, "isClosed", "get").mockReturnValue(false);
+    const query = vi.spyOn(db, "querySubCategories").mockImplementation(async () => { await gate.promise; return [{ parentId: "0xb", id: "0xb1", appearance: {} }]; });
+    db.subcategories.add("0xa", "0xa1", new SubCategoryAppearance(), true);
+    const info = db.categories.getCategoryInfo("0xb");
+    const loaded = vi.fn();
+    ref.onViewedCategoriesLoaded.addListener(loaded);
+
+    // Hold the scheduled load so the in-flight request for B publishes first.
+    const scheduled: VoidFunction[] = [];
+    const hold = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((task) => { scheduled.push(task); });
+    ref.viewedCategories.add("0xa"); // Cached - schedules the load.
+    ref.viewedCategories.add("0xb"); // In flight - coalesced into the scheduled load.
+    hold.mockRestore();
+    expect(scheduled).toHaveLength(1);
+
+    gate.resolve();
+    await info;
+    expect(ref.isLoadingComplete).toBe(false);
+    scheduled[0]();
+    expect(loaded).toHaveBeenCalledOnce();
+    expect(ref.getSymbologyOverrides().isSubCategoryIdVisible("0xb1")).toBe(true);
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   for (const phase of ["scheduled", "in flight", "queued"] as const) {
     it(`does not wait for an unlinked reference's ${phase} category work`, async () => {
       using vp = openBlankViewport();

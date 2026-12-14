@@ -11032,6 +11032,7 @@ export class SubCategoriesCache {
     constructor(imodel: IModelConnection);
     add(categoryId: string, subCategoryId: string, appearance: SubCategoryAppearance, override: boolean): void;
     addChangedListener(listener: () => void): () => void;
+    addLoadedListener(listener: (categoryIds: Iterable<Id64String>) => void): () => void;
     // (undocumented)
     attachToBriefcase(imodel: IModelConnection): void;
     // (undocumented)

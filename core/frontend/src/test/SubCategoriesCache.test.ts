@@ -517,6 +517,19 @@ describe("SubCategoriesCache", () => {
     expect(await d.promise).toBe(false);
   });
 
+  it("reports success to a caller whose categories loaded even if a shared request had other malformed categories", async () => {
+    const gate = createDeferred<SubCategoryResultRow[]>();
+    const query = vi.fn().mockReturnValueOnce(gate.promise);
+    const cache = new SubCategoriesCache({ isClosed: false, querySubCategories: query } as unknown as IModelConnection);
+    const both = cache.load(["0x1", "0x2"])!;
+    const onlyA = cache.load("0x1")!;
+    expect(query).toHaveBeenCalledOnce();
+    // @ts-expect-error -- ECSQL can return malformed JSON text instead of decoded appearance props.
+    gate.resolve([{ parentId: "0x1", id: "0x11", appearance: {} }, { parentId: "0x2", id: "0x21", appearance: "{" }]);
+    expect(await onlyA.promise).toBe(true);
+    expect(await both.promise).toBe(false);
+  });
+
   it("does not share a request that was in flight when the cache was invalidated", async () => {
     const stale = createDeferred<SubCategoryResultRow[]>();
     const query = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue([{ parentId: "0x1", id: "0x12", appearance: {} }]);
@@ -529,6 +542,30 @@ describe("SubCategoriesCache", () => {
     stale.resolve([{ parentId: "0x1", id: "0x11", appearance: {} }]);
     expect(await before.promise).toBe(false);
     expect([...cache.getSubCategories("0x1")!]).toEqual(["0x12"]);
+  });
+
+  it("batches additions to a selector whose load is in flight without delaying other selectors", async () => {
+    const gate = createDeferred<SubCategoryResultRow[]>();
+    const rows = (ids: string) => [...CompressedId64Set.iterable(ids)].map((parentId) => ({ parentId, id: `${parentId}1`, appearance: {} }));
+    const query = vi.fn().mockImplementationOnce(async (ids: string) => { await gate.promise; return rows(ids); }).mockImplementation(async (ids: string) => rows(ids));
+    const cache = new SubCategoriesCache({ isClosed: false, querySubCategories: query } as unknown as IModelConnection);
+    using queue = new SubCategoriesCache.Queue();
+    const loaded: string[] = [];
+    queue.pushSelector(cache, "0x1", () => loaded.push("A1"), "A");
+    await Promise.resolve();
+    queue.pushSelector(cache, "0x2", () => loaded.push("A2"), "A");
+    await Promise.resolve();
+    queue.pushSelector(cache, ["0x2", "0x3"], () => loaded.push("A3"), "A");
+    queue.pushSelector(cache, "0x4", () => loaded.push("B"), "B");
+    await waitForPromises();
+    expect(loaded).toEqual(["B"]);
+    expect(queue.hasPending("A")).toBe(true);
+
+    gate.resolve([]);
+    await waitForPromises();
+    expect(loaded).toEqual(["B", "A1", "A2", "A3"]);
+    expect(query.mock.calls.map(([ids]) => [...CompressedId64Set.iterable(ids)])).toEqual([["0x1"], ["0x4"], ["0x2", "0x3"]]);
+    expect(queue.isEmpty).toBe(true);
   });
 
   it("retries multiple coalesced explicit operations only once during a persistent failure", async () => {

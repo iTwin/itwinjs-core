@@ -41,6 +41,7 @@ export class SubCategoriesCache {
   private _invalidationGeneration = 0;
 
   private readonly _onChanged = new BeEvent<() => void>();
+  private readonly _onLoaded = new BeEvent<(categoryIds: Iterable<Id64String>) => void>();
 
   public constructor(imodel: IModelConnection) {
     this._imodel = imodel;
@@ -108,6 +109,10 @@ export class SubCategoriesCache {
    * @internal
    */
   public addChangedListener(listener: () => void): () => void { return this._onChanged.addListener(listener); }
+  /** Register a listener to be notified with the Ids of categories whose subcategory information was just published to the cache.
+   * @internal
+   */
+  public addLoadedListener(listener: (categoryIds: Iterable<Id64String>) => void): () => void { return this._onLoaded.addListener(listener); }
 
   /** Get the Ids of all subcategories belonging to the category with the specified Id, or undefined if no such information is present.
    * Reloading a category replaces its set, so callers can detect republished categories by the identity of the returned set.
@@ -144,8 +149,11 @@ export class SubCategoriesCache {
     for (const request of shared)
       ++request.subscribers;
 
+    const generation = this._invalidationGeneration;
     let canceled = false;
-    const promise = Promise.all(Array.from(shared, async (request) => request.promise)).then((results) => !canceled && results.every((loaded) => loaded));
+    // A shared request may also cover categories this caller didn't ask for, so judge success by this caller's categories alone.
+    const promise = Promise.all(Array.from(shared, async (request) => request.promise)).then(() =>
+      !canceled && !this._imodel.isClosed && generation === this._invalidationGeneration && undefined === this.getMissing(missing));
     return {
       missingCategoryIds: missing,
       promise,
@@ -204,12 +212,19 @@ export class SubCategoriesCache {
         // This preload can return partial results on very large iModels, so keep stale categories additive and
         // preserve their stale state until a targeted reload can fully reconcile them.
         const { appearances, invalid } = SubCategoriesCache.decode(results);
-        for (const [i, row] of results.entries())
-          if (!invalid?.has(row.parentId))
+        const published = new Set<Id64String>();
+        for (const [i, row] of results.entries()) {
+          if (!invalid?.has(row.parentId)) {
             this.add(row.parentId, row.id, appearances[i], staleCategories.has(row.parentId));
+            published.add(row.parentId);
+          }
+        }
 
         if (staleCategories.size > 0)
           this.markCategoriesStale(staleCategories);
+
+        if (published.size > 0)
+          this._onLoaded.raiseEvent(published);
       }
     } catch {
       // In case of a truncated response, gracefully handle the error and exit.
@@ -259,6 +274,7 @@ export class SubCategoriesCache {
   private processResults(result: SubCategoriesCache.Result, refreshedCategoryIds: Id64Set, override: boolean = true): boolean {
     const { appearances, invalid } = SubCategoriesCache.decode(result);
     const previousSubCategoryIds = new Map<Id64String, Id64Set>();
+    const published: Id64String[] = [];
     for (const id of refreshedCategoryIds) {
       if (invalid?.has(id))
         continue;
@@ -268,6 +284,7 @@ export class SubCategoriesCache {
 
       this._byCategoryId.set(id, new Set<string>());
       this.markCategoryFresh(id);
+      published.push(id);
     }
 
     for (const [i, row] of result.entries())
@@ -281,6 +298,10 @@ export class SubCategoriesCache {
           this._appearances.delete(subCategoryId);
       }
     }
+
+    if (published.length > 0)
+      this._onLoaded.raiseEvent(published);
+
     return !invalid;
   }
 
@@ -470,23 +491,32 @@ export namespace SubCategoriesCache {
     return !missing || missing.size < candidates.size;
   }
 
+  /** A selector's load in flight, and the batch of later additions that waits for it to settle. */
+  interface Selector {
+    readonly cache: SubCategoriesCache;
+    readonly owner: Owner;
+    active: Entry;
+    pending?: Entry;
+  }
+
   /** A "queue" of subcategory loads. Each operation specifies the cache through which to load a set of category IDs and a function to be executed
    * when loading is completed. Ordered operations ([[push]]) are notified in the order in which they were submitted, and consecutive operations on the same
-   * cache and owner are batched into a single request. Selector operations ([[pushSelector]]) load independently, unless they conflict with pending ordered work.
+   * cache and owner are batched into a single request. Selector operations ([[pushSelector]]) load independently, unless they conflict with pending ordered work;
+   * operations on a selector whose load is in flight are batched into a single request dispatched when it settles.
    * Chiefly used by [[Viewport]], whose display references may load subcategories from more than one [[IModelConnection]]'s cache.
    * @internal
    */
   export class Queue {
     private _current?: Entry;
     private _next: Entry[] = [];
-    private readonly _selectors = new Set<Entry>();
+    private readonly _selectors = new Set<Selector>();
     private _disposed = false;
     /** All previously pending category requests have settled, including failed requests. @internal */
     public readonly onDrained = new BeEvent<() => void>();
 
     /** Whether work for this owner is queued or in flight. @internal */
     public hasPending(owner: Owner): boolean {
-      return this._current?.owner === owner || this._next.some((entry) => entry.owner === owner) || this.hasSelector((entry) => entry.owner === owner);
+      return this._current?.owner === owner || this._next.some((entry) => entry.owner === owner) || this.hasSelector((selector) => selector.owner === owner);
     }
 
     public get isEmpty(): boolean {
@@ -505,28 +535,26 @@ export namespace SubCategoriesCache {
       }
 
       const operation = createOperation(cache, categoryIds, func, false);
+      for (const existing of this._selectors) {
+        if (existing.cache === cache && existing.owner === owner) {
+          const pending = existing.pending ??= { cache, owner, categoryIds: new Set(), operations: [] };
+          for (const id of operation.ids)
+            pending.categoryIds.add(id);
+
+          pending.operations.push(operation);
+          return;
+        }
+      }
+
       const request = cache.load(operation.ids);
       if (!request) {
         func(false);
         return;
       }
 
-      const entry: Entry = { cache, owner, categoryIds: operation.ids, operations: [operation], request };
-      this._selectors.add(entry);
-      const finish = (completed: boolean) => {
-        if (!this._selectors.delete(entry))
-          return; // Canceled or disposed.
-
-        entry.settled = true;
-        try {
-          this.complete(entry, completed);
-        } finally {
-          if (!this._current)
-            this.processNext(true);
-        }
-      };
-
-      void request.promise.then(finish, () => finish(false));
+      const selector: Selector = { cache, owner, active: { cache, owner, categoryIds: operation.ids, operations: [operation], request } };
+      this._selectors.add(selector);
+      this.awaitSelector(selector, request);
     }
 
     /** Push a request onto the queue. The requested categories will be loaded through the supplied cache if necessary, and then
@@ -549,22 +577,20 @@ export namespace SubCategoriesCache {
       const pending = this._next.length;
       this._next = this._next.filter((entry) => entry.owner !== owner);
       let canceled = pending !== this._next.length;
-      for (const entry of this._selectors) {
-        if (entry.owner === owner) {
-          this._selectors.delete(entry);
-          entry.request?.cancel();
+      for (const selector of this._selectors) {
+        if (selector.owner === owner) {
+          this._selectors.delete(selector);
+          this.cancelEntry(selector.active);
           canceled = true;
         }
       }
 
       const current = this._current;
       if (current?.owner === owner) {
-        current.canceled = true;
-        current.operations.length = 0;
+        this.cancelEntry(current);
         if (current.settled)
           return; // Its completion advances the queue once the current callback returns.
 
-        current.request?.cancel();
         this._current = undefined;
         canceled = true;
       }
@@ -575,14 +601,11 @@ export namespace SubCategoriesCache {
 
     /** Cancel all requests and empty the queue. */
     public [Symbol.dispose](): void {
-      for (const entry of this._selectors)
-        entry.request?.cancel();
+      for (const selector of this._selectors)
+        this.cancelEntry(selector.active);
 
-      if (this._current) {
-        this._current.canceled = true;
-        this._current.operations.length = 0;
-        this._current.request?.cancel();
-      }
+      if (this._current)
+        this.cancelEntry(this._current);
 
       this._selectors.clear();
       this._current = undefined;
@@ -590,12 +613,66 @@ export namespace SubCategoriesCache {
       this._disposed = true;
     }
 
-    private hasSelector(predicate: (entry: Entry) => boolean): boolean {
-      for (const entry of this._selectors)
-        if (predicate(entry))
+    private cancelEntry(entry: Entry): void {
+      entry.canceled = true;
+      entry.operations.length = 0;
+      if (!entry.settled)
+        entry.request?.cancel();
+    }
+
+    private hasSelector(predicate: (selector: Selector) => boolean): boolean {
+      for (const selector of this._selectors)
+        if (predicate(selector))
           return true;
 
       return false;
+    }
+
+    private awaitSelector(selector: Selector, request: SubCategoriesRequest): void {
+      const entry = selector.active;
+      const finish = (completed: boolean) => {
+        if (!this._selectors.has(selector) || selector.active !== entry)
+          return; // Canceled or disposed.
+
+        entry.settled = true;
+        try {
+          this.complete(entry, completed);
+        } finally {
+          this.nextSelectorBatch(selector);
+        }
+      };
+
+      void request.promise.then(finish, () => finish(false));
+    }
+
+    /** Dispatch a selector's pending batch once its previous load has settled, or release the selector if nothing is pending. */
+    private nextSelectorBatch(selector: Selector): void {
+      if (!this._selectors.has(selector))
+        return; // Canceled by a callback.
+
+      const next = selector.pending;
+      selector.pending = undefined;
+      if (next) {
+        selector.active = next;
+        next.request = next.cache.load(next.categoryIds);
+        if (next.request) {
+          this.awaitSelector(selector, next.request);
+          return;
+        }
+
+        next.settled = true;
+        try {
+          this.complete(next, true);
+        } finally {
+          this.nextSelectorBatch(selector); // Callbacks may have added to the selector.
+        }
+
+        return;
+      }
+
+      this._selectors.delete(selector);
+      if (!this._current)
+        this.processNext(true);
     }
 
     private enqueue(cache: SubCategoriesCache, owner: Owner, operation: Operation, categoryIds: Iterable<Id64String> = operation.ids): void {
