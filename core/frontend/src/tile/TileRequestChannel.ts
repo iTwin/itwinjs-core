@@ -136,6 +136,11 @@ export class TileRequestChannel {
   private _queueGeneration = 0;
   private _decodingRefills?: Set<TileRequest>;
   private _outstandingLoads = 0; // Includes network requests and responses still being decoded.
+  private _decodingBytes = 0;
+  /** Soft byte budget for in-flight tile content decoding before throttling further dispatches on this channel.
+   * @internal
+   */
+  public maxDecodingBytes = 32 * 1024 * 1024;
   protected _statistics = new TileRequestChannelStatistics();
   /** Callback invoked by recordCompletion. See IModelTileMetadataCacheChannel.
    * @internal
@@ -288,8 +293,37 @@ export class TileRequestChannel {
     this.dispatchPending();
   }
 
+  /** The total raw payload bytes currently being decoded by active `readContent` calls on this channel.
+   * @internal
+   */
+  public get decodingBytes(): number {
+    return this._decodingBytes;
+  }
+
+  /** Track raw payload bytes entering `readContent` so bursts of huge tiles apply backpressure before spiking RAM.
+   * @internal
+   */
+  public beginDecodingBytes(bytes: number): () => void {
+    if (bytes <= 0)
+      return () => { };
+    this._decodingBytes += bytes;
+    let released = false;
+    return () => {
+      if (released)
+        return;
+      released = true;
+      this._decodingBytes = Math.max(0, this._decodingBytes - bytes);
+      if (this._decodingBytes < this.maxDecodingBytes && !this._pending.isEmpty)
+        IModelApp.requestNextAnimation();
+    };
+  }
+
   private dispatchPending(refill?: TileLoadPriority): void {
     while (this._active.size + (this._decodingRefills?.size ?? 0) < this._concurrency) {
+      // Pause new dispatches while active readContent decodes exceed the byte budget.
+      if (this._decodingBytes >= this.maxDecodingBytes)
+        return;
+
       if (undefined !== refill) {
         const next = this._pending.front;
         if (!next || next.tree.loadPriority !== refill)

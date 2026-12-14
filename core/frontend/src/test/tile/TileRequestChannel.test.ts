@@ -1236,4 +1236,34 @@ describe("TileRequestChannel", () => {
       if (t.isActive)
         await t.resolveBoth();
   });
+
+  it("throttles new dispatches when in-flight tile decoding bytes exceed maxDecodingBytes", async () => {
+    const channel = new LoggingChannel(1);
+    channel.maxDecodingBytes = 1024;
+    const tree = new TestTree(imodel, channel);
+    const first = new TestTile(tree, channel, 1);
+    const second = new TestTile(tree, channel, 2);
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [first, second]);
+    await processOnce();
+    expect(first.awaitingRequest).toBe(true);
+
+    // Resolve first tile's network response with a 2048-byte payload (> 1024 byte budget) and hold it in readContent.
+    first.resolveRequest(new Uint8Array(2048));
+    await runMicroTasks();
+    expect(first.awaitingRead).toBe(true);
+    expect(channel.decodingBytes).toBe(2048);
+
+    // Next process() must NOT dispatch second while first is consuming >= maxDecodingBytes.
+    await processOnce();
+    expect(second.requestContentCalled).toBe(false);
+
+    // Finishing first decode releases the byte budget so second dispatches cleanly.
+    first.resolveRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    await processOnce();
+    expect(second.awaitingRequest).toBe(true);
+    await second.resolveBoth();
+  });
 });

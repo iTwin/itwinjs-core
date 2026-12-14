@@ -221,6 +221,14 @@ export class TileRequest {
       return;
     }
 
+    const responseBytes = data instanceof Uint8Array
+      ? data.byteLength
+      : data instanceof ImageSource
+        ? (typeof data.data === "string" ? data.data.length : data.data.byteLength)
+        : data && "data" in data
+          ? (typeof data.data === "string" ? data.data.length : data.data.byteLength)
+          : 0;
+    const releaseDecodingBytes = !content && responseBytes > 0 ? this.channel.beginDecodingBytes(responseBytes) : undefined;
     try {
       const start = Date.now();
       if (!content) {
@@ -237,6 +245,8 @@ export class TileRequest {
     } catch {
       if (!this.discardObsolete())
         this.setFailed();
+    } finally {
+      releaseDecodingBytes?.();
     }
   }
 }
