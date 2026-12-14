@@ -12,6 +12,7 @@ import { Viewport } from "../Viewport";
 import { RenderGraphic } from "./RenderGraphic";
 import { GraphicType } from "../common/render/GraphicType";
 import type { PickableGraphicOptions} from "../common/render/BatchOptions";
+import type { DepthBias, DepthBiasProvider } from "./GraphicBranch";
 import { GraphicAssembler } from "../common/render/GraphicAssembler";
 import { _implementationProhibited } from "../common/internal/Symbols";
 import { GraphicTemplate } from "./GraphicTemplate";
@@ -64,6 +65,12 @@ export interface GraphicBuilderOptions {
    * @note This has no effect for graphics displayed in a 2d view.
    */
   viewIndependentOrigin?: Point3d;
+
+  /** Optional eye-space depth bias applied to the graphic produced by [[GraphicBuilder.finish]] (wraps the graphic
+   * in a [[GraphicBranch]] with `depthBias` when specified).
+   * @beta
+   */
+  depthBias?: number | DepthBias | DepthBiasProvider;
 }
 
 /** Options for creating a [[GraphicBuilder]] to produce a [[RenderGraphic]] to be displayed in a specific [[Viewport]].

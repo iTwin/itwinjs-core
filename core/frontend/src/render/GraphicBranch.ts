@@ -17,7 +17,7 @@ import { RenderGraphic } from "./RenderGraphic";
 import { RenderMemory } from "./RenderMemory";
 import { RenderPlanarClassifier } from "../internal/render/RenderPlanarClassifier";
 import { RenderTextureDrape } from "../internal/render/RenderTextureDrape";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { Geometry, Range3d, Transform, XYAndZ } from "@itwin/core-geometry";
 import { AnimationNodeId } from "../common/internal/render/AnimationNodeId";
 import { GraphicBranchFrustum } from "../internal/render/GraphicBranchFrustum";
 import { IModelDisplayReference } from "../IModelDisplayReference";
@@ -133,6 +133,182 @@ export class GraphicBranch implements Disposable /* , RenderMemory.Consumer */ {
   }
 }
 
+/** Configures eye-space depth biasing for graphics within a [[GraphicBranch]], shifting fragment depth
+ * along the view ray toward the camera (positive) or away from it (negative) without altering
+ * screen-space XY projection. Works with both logarithmic and linear depth buffers.
+ * @beta
+ */
+export interface DepthBias {
+  /** View-adaptive eye-space offset in screen pixels at each fragment's depth (positive pulls closer to the camera).
+   * Scales automatically with zoom level and perspective distance, making it well suited for contours, decals,
+   * and lane markings drawn over LOD-decimated tile meshes.
+   */
+  readonly pixels: number;
+  /** Optional maximum magnitude of the eye-space bias in meters (default: unbounded).
+   * Caps the pixel-scaled bias when zoomed far out so biased graphics (e.g., terrain contours or road markings)
+   * do not pull in front of elevated structures such as buildings or bridges.
+   */
+  readonly maxMeters?: number;
+  /** Optional slope-scale factor (analogous to OpenGL's `glPolygonOffset` factor, default: 0).
+   * Adds `slopeScale * max(|dFdx(eyeDepth)|, |dFdy(eyeDepth)|)` in the fragment shader so oblique/grazing
+   * surfaces receive extra bias proportional to view-ray foreshortening without over-biasing head-on geometry.
+   */
+  readonly slopeScale?: number;
+  /** Optional world-space preferred front-side direction (e.g., `Vector3d.unitZ()` for upward-facing terrains
+   * and roadways). When specified, the bias pulls toward the camera when viewing from the front side of `direction`
+   * and reverses (pushes away from the camera) when viewing from the back side — preventing contours, decals, and
+   * annotations from bleeding through the underside of 0-thickness single-sheet surfaces without adding any XY drift.
+   */
+  readonly direction?: XYAndZ;
+}
+
+/** Live frustum metrics supplied to a [[DepthBiasProvider]] at draw time (reused per frame with zero allocations).
+ * @beta
+ */
+export interface DepthBiasContext {
+  /** World-space camera +Z axis (unit vector pointing from target toward the camera). */
+  readonly viewZ: Readonly<XYAndZ>;
+  /** True if the active frustum is perspective; false if orthographic. */
+  readonly isPerspective: boolean;
+  /** Approximate size of one screen pixel in meters at `worldPoint` (or the frustum center if omitted). */
+  getPixelSizeAtPoint(worldPoint?: XYAndZ): number;
+}
+
+/** Callback evaluated at draw time (at most once per branch per frame) to compute view-dependent [[DepthBias]]
+ * without requiring cached [[GraphicBranch]]es or decorations to be rebuilt on zoom/orbit.
+ * @beta
+ */
+export type DepthBiasProvider = (context: DepthBiasContext) => DepthBias | undefined;
+
+/** Options for [[DepthBias.createAdaptive]].
+ * @beta
+ */
+export interface AdaptiveDepthBiasOptions {
+  /** Base pixel bias at head-on viewing angle (default: `4.0`). */
+  readonly basePixels?: number;
+  /** Optional world-space reference point (or callback returning a clamped point) for sampling pixel size.
+   * When omitted, samples at the frustum center.
+   */
+  readonly referencePoint?: XYAndZ | ((context: DepthBiasContext) => XYAndZ | undefined);
+  /** Minimum eye-space bias cap in meters when zoomed close (default: `0.35`). */
+  readonly minMeters?: number;
+  /** Maximum eye-space bias cap in meters when zoomed far out (default: `1.75`). */
+  readonly maxMeters?: number;
+  /** Maximum pixel bias after oblique/zoom scaling (default: `12.0`). */
+  readonly maxPixels?: number;
+  /** Maximum slope-scale factor at grazing viewing angles (default: `2.5`). */
+  readonly maxSlopeScale?: number;
+  /** Minimum slope-scale factor at head-on viewing angles (default: `0.5`). */
+  readonly minSlopeScale?: number;
+  /** Extra additive pixel margin (useful for annotations anchored on biased contours, default: `0`). */
+  readonly extraPixels?: number;
+  /** Optional world-space preferred front-side direction (e.g., `Vector3d.unitZ()`). */
+  readonly direction?: XYAndZ;
+}
+
+/** Options for [[DepthBias.fromChordTolerance]].
+ * @beta
+ */
+export interface TileDepthBiasOptions {
+  /** Maximum geometric chord/decimation error of the underlying surface tile in meters
+   * (for an iTwin.js [[Tile]], `tile.radius / tile.maximumSize`).
+   */
+  readonly chordTolerance: number;
+  /** Approximate size of one screen pixel in meters at the tile's closest point to the camera
+   * (e.g., `TileDrawArgs.getPixelSizeInMetersAtClosestPoint(tile)` or `Viewport.getPixelSizeAtPoint(center)`).
+   */
+  readonly pixelSize: number;
+  /** Optional maximum eye-space bias cap in meters (defaults to `clamp(chordTolerance * 3, 0.35, 1.75)`). */
+  readonly maxMeters?: number;
+  /** Optional slope-scale factor for grazing surfaces (default: `1.0`). */
+  readonly slopeScale?: number;
+  /** Optional world-space preferred front-side direction (e.g., `Vector3d.unitZ()`). */
+  readonly direction?: XYAndZ;
+}
+
+/** Factory helpers for constructing view-adaptive [[DepthBiasProvider]]s and tile-calibrated [[DepthBias]] values.
+ * @beta
+ */
+export namespace DepthBias {
+  /** Computes a static [[DepthBias]] calibrated to a tile's geometric `chordTolerance` and current `pixelSize`.
+   * Intended for tile trees (e.g., custom contour/marking tile trees) and persisted elements where each tile
+   * already knows its LOD chord tolerance, avoiding any per-frame callback.
+   */
+  export function fromChordTolerance(options: TileDepthBiasOptions): DepthBias {
+    const chordPixels = options.pixelSize > 1.0e-6 ? (options.chordTolerance / options.pixelSize) : 0;
+    const pixels = Geometry.clamp(chordPixels * 1.5 + 2.0, 2.0, 12.0);
+    const maxMeters = options.maxMeters ?? Geometry.clamp(options.chordTolerance * 3.0, 0.35, 1.75);
+    return {
+      pixels,
+      maxMeters,
+      slopeScale: options.slopeScale ?? 1.0,
+      direction: options.direction,
+    };
+  }
+
+  /** Convenience wrapper over [[fromChordTolerance]] for an iTwin.js [[Tile]] (`chordTolerance = tile.radius / tile.maximumSize`). */
+  export function fromTile(
+    tile: { readonly radius: number, readonly maximumSize: number },
+    pixelSize: number,
+    options?: Omit<TileDepthBiasOptions, "chordTolerance" | "pixelSize">,
+  ): DepthBias {
+    const chordTolerance = tile.maximumSize > 0 ? tile.radius / tile.maximumSize : 0;
+    return fromChordTolerance({ ...options, chordTolerance, pixelSize });
+  }
+
+  /** Creates a reusable [[DepthBiasProvider]] that adapts `pixels`, `slopeScale`, and `maxMeters` per frame
+   * based on live pixel size and camera obliqueness, keeping cached [[GraphicBranch]]es static across zoom/orbit.
+   * @note Reuses a single internal result object across invocations to avoid per-frame allocations.
+   */
+  export function createAdaptive(options?: AdaptiveDepthBiasOptions): DepthBiasProvider {
+    const basePixels = options?.basePixels ?? 4.0;
+    const minMeters = options?.minMeters ?? 0.35;
+    const maxMeters = options?.maxMeters ?? 1.75;
+    const maxPixels = options?.maxPixels ?? 12.0;
+    const minSlopeScale = options?.minSlopeScale ?? 0.5;
+    const maxSlopeScale = options?.maxSlopeScale ?? 2.5;
+    const extraPixels = options?.extraPixels ?? 0.0;
+    const direction = options?.direction;
+    const refPointOpt = options?.referencePoint;
+    let dirLen = 0;
+    if (direction) {
+      const lenSq = direction.x * direction.x + direction.y * direction.y + direction.z * direction.z;
+      if (lenSq > 1.0e-12)
+        dirLen = Math.sqrt(lenSq);
+    }
+
+    // Reused mutable result to avoid per-frame allocations in the hot render loop.
+    const result: { pixels: number, maxMeters: number, slopeScale: number, direction?: XYAndZ } = {
+      pixels: basePixels,
+      maxMeters,
+      slopeScale: minSlopeScale,
+      direction,
+    };
+
+    return (ctx: DepthBiasContext): DepthBias => {
+      const refPt = typeof refPointOpt === "function" ? refPointOpt(ctx) : refPointOpt;
+      const pixelSize = Math.max(1.0e-4, ctx.getPixelSizeAtPoint(refPt));
+      const vz = ctx.viewZ;
+      const cosTilt = dirLen > 0 && direction
+        ? Math.abs((vz.x * direction.x + vz.y * direction.y + vz.z * direction.z) / dirLen)
+        : Math.abs(vz.z);
+      const tiltFactor = 1.0 / Math.max(0.45, cosTilt);
+
+      const closeZoomExtra = pixelSize < 0.06 ? Geometry.clamp(Math.log2(0.06 / pixelSize) * 0.75, 0, 2.5) : 0;
+      const farZoomExtra = pixelSize > 0.15 ? Geometry.clamp(Math.log2(pixelSize / 0.15) * 0.5, 0, 2.0) : 0;
+      const pixels = Geometry.clamp(basePixels * tiltFactor + closeZoomExtra + farZoomExtra + extraPixels, 2.0, maxPixels);
+      const slopeScale = Geometry.clamp((1.0 - cosTilt) * maxSlopeScale, minSlopeScale, maxSlopeScale);
+      const cap = Geometry.clamp(Math.max(minMeters, pixelSize * pixels * 1.25), minMeters, maxMeters);
+
+      result.pixels = pixels;
+      result.maxMeters = cap;
+      result.slopeScale = slopeScale;
+      result.direction = direction;
+      return result;
+    };
+  }
+}
+
 /** Options passed to [[RenderSystem.createGraphicBranch]].
  * @public
  * @extensions
@@ -179,6 +355,12 @@ export interface GraphicBranchOptions {
    * No [ClipStyle.insideColor]($common), [ClipStyle.outsideColor]($common), or [ClipStyle.intersectionStyle]($common) will be applied.
    */
   disableClipStyle?: true;
+  /** Optional eye-space depth bias applied to all graphics in this branch (positive values pull closer to the camera
+   * without shifting screen-space XY coordinates). Accepts a number in screen pixels, a static [[DepthBias]],
+   * or a [[DepthBiasProvider]] callback (such as [[DepthBias.createAdaptive]]) evaluated once per branch per frame.
+   * @beta
+   */
+  depthBias?: number | DepthBias | DepthBiasProvider;
   /** @internal */
   contours?: ContourDisplay;
 }

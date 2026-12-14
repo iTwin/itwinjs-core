@@ -38,8 +38,13 @@ export class PrimitiveBuilder extends GraphicBuilder {
 
   public override finish(): RenderGraphic {
     const template = this.toTemplate(false);
-    const graphic = this.system.createGraphicFromTemplate({ template });
-    return graphic ?? this.system.createGraphicList([]);
+    let graphic = this.system.createGraphicFromTemplate({ template }) ?? this.system.createGraphicList([]);
+    if (undefined !== this._options.depthBias) {
+      const branch = new GraphicBranch(true);
+      branch.add(graphic);
+      graphic = this.system.createGraphicBranch(branch, Transform.createIdentity(), { depthBias: this._options.depthBias });
+    }
+    return graphic;
   }
 
   public override finishTemplate(): GraphicTemplate {

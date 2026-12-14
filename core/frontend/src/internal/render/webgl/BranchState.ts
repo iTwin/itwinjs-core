@@ -12,6 +12,7 @@ import {
   BatchType, ContourDisplay, FeatureAppearance, FeatureAppearanceProvider, GeometryClass, HiddenLine, RealityModelDisplaySettings, RenderMode, ViewFlags,
 } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
+import { DepthBias, DepthBiasProvider } from "../../../render/GraphicBranch";
 import { ClipVolume } from "./ClipVolume";
 import { Branch } from "./Graphic";
 import { PlanarClassifier } from "./PlanarClassifier";
@@ -55,6 +56,7 @@ export interface BranchStateOptions {
    * No [ClipStyle.insideColor]($common), [ClipStyle.outsideColor]($common), or [ClipStyle.intersectionStyle]($common) will be applied.
    */
   disableClipStyle?: true;
+  readonly depthBias?: DepthBias | DepthBiasProvider;
   contourLine?: ContourDisplay;
 }
 
@@ -85,6 +87,7 @@ export class BranchState {
   public get inSectionDrawingAttachment() { return this._opts.inSectionDrawingAttachment; }
   public get groupNodeId() { return this._opts.groupNodeId; }
   public get disableClipStyle() { return this._opts.disableClipStyle; }
+  public get depthBias() { return this._opts.depthBias; }
   public get contourLine() { return this._opts.contourLine; }
 
   public get symbologyOverrides() {
@@ -146,6 +149,7 @@ export class BranchState {
       inSectionDrawingAttachment: branch.inSectionDrawingAttachment ?? prev.inSectionDrawingAttachment,
       groupNodeId: branch.branch.groupNodeId ?? prev.groupNodeId,
       disableClipStyle: branch.disableClipStyle ?? prev.disableClipStyle,
+      depthBias: branch.depthBias ?? prev.depthBias,
       contourLine: branch.contourLine ?? (branchIModelRef?.isSpatial() ? branchIModelRef.activeContours : prev.contourLine),
     });
   }

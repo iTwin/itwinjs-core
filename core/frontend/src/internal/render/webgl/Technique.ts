@@ -29,7 +29,7 @@ import { createEdgeBuilder, EdgeBuilderType } from "./glsl/Edge";
 import { createEVSMProgram } from "./glsl/EVSMFromDepth";
 import { addFeatureId, addFeatureSymbology, addRenderOrder, addUniformFeatureSymbology, FeatureSymbologyOptions, mixFeatureColor } from "./glsl/FeatureSymbology";
 import { addFragColorWithPreMultipliedAlpha, addPickBufferOutputs } from "./glsl/Fragment";
-import { addLogDepth } from "./glsl/LogarithmicDepthBuffer";
+import { addLinearDepthBias, addLogDepth } from "./glsl/LogarithmicDepthBuffer";
 import { addUnlitMonochrome } from "./glsl/Monochrome";
 import createPlanarGridProgram from "./glsl/PlanarGrid";
 import { createPointCloudBuilder, createPointCloudHiliter } from "./glsl/PointCloud";
@@ -183,6 +183,8 @@ export abstract class VariedTechnique implements Technique {
       assert(!builder.frag.requiresEarlyZWorkaround);
       if (System.instance.fragDepthDoesNotDisableEarlyZ)
         builder.frag.requiresEarlyZWorkaround = -1 !== this._earlyZFlags.findIndex((x) => x.equals(flags));
+    } else {
+      addLinearDepthBias(builder);
     }
 
     const index = this.getShaderIndex(flags);

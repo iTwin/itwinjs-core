@@ -10,7 +10,7 @@ import { IModelApp } from "../../../IModelApp";
 import { ViewRect } from "../../../common/ViewRect";
 import { createEmptyRenderPlan } from "../../../internal/render/RenderPlan";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
-import { GraphicBranch } from "../../../render/GraphicBranch";
+import { DepthBias, GraphicBranch } from "../../../render/GraphicBranch";
 import { Scene } from "../../../render/Scene";
 import { Branch } from "../../../internal/render/webgl/Graphic";
 import { Target } from "../../../internal/render/webgl/Target";
@@ -227,5 +227,75 @@ describe("BranchState", () => {
     } finally {
       dispose(target);
     }
+  });
+
+  it("propagates and inherits depthBias across nested branches", () => {
+    const target = makeTarget();
+    try {
+      expect(target.currentBranch.depthBias).toBeUndefined();
+
+      const outer = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { depthBias: { pixels: 3, maxMeters: 1.5, slopeScale: 2, direction: { x: 0, y: 0, z: 1 } } }) as Branch;
+      const inherited = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity) as Branch;
+      const overridden = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { depthBias: 4 }) as Branch;
+
+      target.pushBranch(outer);
+      expect(target.currentBranch.depthBias).toEqual({ pixels: 3, maxMeters: 1.5, slopeScale: 2, direction: { x: 0, y: 0, z: 1 } });
+
+      target.pushBranch(inherited);
+      expect(target.currentBranch.depthBias).toEqual({ pixels: 3, maxMeters: 1.5, slopeScale: 2, direction: { x: 0, y: 0, z: 1 } });
+      target.popBranch();
+
+      target.pushBranch(overridden);
+      expect(target.currentBranch.depthBias).toEqual({ pixels: 4 });
+      target.popBranch();
+
+      const provider = DepthBias.createAdaptive({ basePixels: 4, minMeters: 0.35, maxMeters: 1.5, direction: { x: 0, y: 0, z: 1 } });
+      const adaptive = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { depthBias: provider }) as Branch;
+      target.pushBranch(adaptive);
+      expect(target.currentBranch.depthBias).toBe(provider);
+      target.popBranch();
+
+      target.popBranch();
+      expect(target.currentBranch.depthBias).toBeUndefined();
+    } finally {
+      dispose(target);
+    }
+  });
+
+  it("DepthBias.createAdaptive adapts pixels, slopeScale, and maxMeters to zoom and tilt", () => {
+    const provider = DepthBias.createAdaptive({ basePixels: 4, minMeters: 0.35, maxMeters: 1.75, direction: { x: 0, y: 0, z: 1 } });
+
+    const topDownMed = { ...provider({ viewZ: { x: 0, y: 0, z: 1 }, isPerspective: true, getPixelSizeAtPoint: () => 0.1 })! };
+    expect(topDownMed.pixels).toBe(4);
+    expect(topDownMed.slopeScale).toBe(0.5);
+    expect(topDownMed.maxMeters).toBeGreaterThanOrEqual(0.35);
+    expect(topDownMed.maxMeters).toBeLessThanOrEqual(1.75);
+    expect(topDownMed.direction).toEqual({ x: 0, y: 0, z: 1 });
+
+    const obliqueClose = { ...provider({ viewZ: { x: 0, y: -0.8944, z: 0.4472 }, isPerspective: true, getPixelSizeAtPoint: () => 0.02 })! };
+    expect(obliqueClose.pixels).toBeGreaterThan(topDownMed.pixels);
+    expect(obliqueClose.slopeScale).toBeGreaterThan(topDownMed.slopeScale!);
+    expect(obliqueClose.maxMeters).toBe(0.35);
+
+    const farZoom = { ...provider({ viewZ: { x: 0, y: 0, z: 1 }, isPerspective: true, getPixelSizeAtPoint: () => 0.8 })! };
+    expect(farZoom.maxMeters).toBe(1.75);
+  });
+
+  it("DepthBias.fromChordTolerance and DepthBias.fromTile calibrate bias to tile LOD chord error", () => {
+    const fineTile = DepthBias.fromTile({ radius: 10.24, maximumSize: 512 }, 0.015, { direction: { x: 0, y: 0, z: 1 } });
+    // chordTolerance = 0.02m, chordPixels = 1.333 -> pixels ~= 4.0, maxMeters clamped to min 0.35
+    expect(fineTile.pixels).toBeCloseTo(4.0, 1);
+    expect(fineTile.maxMeters).toBe(0.35);
+    expect(fineTile.slopeScale).toBe(1.0);
+    expect(fineTile.direction).toEqual({ x: 0, y: 0, z: 1 });
+
+    // Coarser parent tile temporarily shown while higher-LOD children stream in (chordTol = 0.40m, pixelSize = 0.10m)
+    const coarseParent = DepthBias.fromChordTolerance({ chordTolerance: 0.40, pixelSize: 0.10 });
+    expect(coarseParent.pixels).toBeCloseTo(8.0, 1);
+    expect(coarseParent.maxMeters).toBeCloseTo(1.2, 2);
+
+    // Very coarse far-zoom tile caps maxMeters at 1.75m
+    const veryCoarse = DepthBias.fromChordTolerance({ chordTolerance: 2.0, pixelSize: 1.5 });
+    expect(veryCoarse.maxMeters).toBe(1.75);
   });
 });

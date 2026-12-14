@@ -6,9 +6,18 @@
 import * as fs from "fs";
 import * as nock from "nock";
 import * as path from "path";
-import { _nativeDb, CloudSqlite, IModelDb, IModelHost, IModelJsFs, NativeHost, SnapshotDb, StandaloneDb, ViewStore, withEditTxn } from "@itwin/core-backend";
-import { IModelConnectionProps, IModelNotFoundResponse, IModelRpcProps, RpcInterface, RpcManager } from "@itwin/core-common";
-import { AzuriteUsers, TestRpcInterface } from "../common/RpcInterfaces";
+import {
+  _nativeDb, CategorySelector, CloudSqlite, DisplayStyle3d, GenericSchema, IModelDb, IModelHost, IModelJsFs, ModelSelector, NativeHost,
+  PhysicalModel, PhysicalObject, PhysicalPartition, SnapshotDb, SpatialCategory, SpatialViewDefinition, StandaloneDb,
+  SubjectOwnsPartitionElements, ViewStore, withEditTxn,
+} from "@itwin/core-backend";
+import {
+  Code, ColorDef, GeometryParams, GeometryStreamBuilder, IModel, IModelConnectionProps, IModelNotFoundResponse, IModelRpcProps,
+  PhysicalElementProps, RenderMode, RpcInterface, RpcManager, SubCategoryAppearance,
+} from "@itwin/core-common";
+import { Range3d, YawPitchRollAngles } from "@itwin/core-geometry";
+import { AzuriteUsers, DepthBiasSnapshotInfo, TestRpcInterface } from "../common/RpcInterfaces";
+import { createCurvedHillSolidPrimitive, createRoadwayPolyface, CURVED_HILL_RANGE, ROADWAY_RANGE } from "../common/DepthBiasGeometry";
 import { AzuriteTest } from "./AzuriteTest";
 import { OpenMode, ProcessDetector } from "@itwin/core-bentley";
 
@@ -96,6 +105,88 @@ export class TestRpcImpl extends RpcInterface implements TestRpcInterface {
     } else {
       fs.writeFileSync(filePath, content);
     }
+  }
+
+  public async writeTestBinaryFile(filePath: string, base64Content: string): Promise<void> {
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(filePath, Buffer.from(base64Content, "base64"));
+  }
+
+  public async createDepthBiasSnapshot(kind: "curvedSurface" | "roadway"): Promise<DepthBiasSnapshotInfo> {
+    GenericSchema.registerSchema();
+    const outDir = path.resolve(__dirname, "../../test-output/depth-bias");
+    fs.mkdirSync(outDir, { recursive: true });
+    const filePath = path.join(outDir, `depth-bias-${kind}.bim`);
+    if (fs.existsSync(filePath))
+      fs.unlinkSync(filePath);
+
+    const isCurved = kind === "curvedSurface";
+    const range: Range3d = isCurved ? CURVED_HILL_RANGE.clone() : ROADWAY_RANGE.clone();
+    const db = SnapshotDb.createEmpty(filePath, {
+      rootSubject: { name: `DepthBias_${kind}` },
+      projectExtents: range.toJSON(),
+    });
+
+    let modelId = "";
+    let categoryId = "";
+    let viewId = "";
+    try {
+      withEditTxn(db, (txn) => {
+        const partitionId = txn.insertElement({
+          classFullName: PhysicalPartition.classFullName,
+          model: IModel.repositoryModelId,
+          parent: new SubjectOwnsPartitionElements(IModel.rootSubjectId),
+          code: PhysicalPartition.createCode(db, IModel.rootSubjectId, `DepthBiasModel_${kind}`),
+        });
+        modelId = txn.insertModel(db.models.createModel({
+          classFullName: PhysicalModel.classFullName,
+          modeledElement: { id: partitionId },
+        }).toJSON());
+
+        const surfaceColor = isCurved ? ColorDef.from(78, 118, 92) : ColorDef.from(58, 62, 68);
+        categoryId = SpatialCategory.insert(txn, IModel.dictionaryId, `DepthBiasCat_${kind}`, new SubCategoryAppearance({ color: surfaceColor.toJSON() }));
+
+        const geomBuilder = new GeometryStreamBuilder();
+        const geomParams = new GeometryParams(categoryId);
+        geomParams.lineColor = surfaceColor;
+        geomParams.fillColor = surfaceColor;
+        geomBuilder.appendGeometryParamsChange(geomParams);
+        if (isCurved)
+          geomBuilder.appendGeometry(createCurvedHillSolidPrimitive());
+        else
+          geomBuilder.appendGeometry(createRoadwayPolyface());
+
+        const elemProps: PhysicalElementProps = {
+          classFullName: PhysicalObject.classFullName,
+          model: modelId,
+          category: categoryId,
+          code: Code.createEmpty(),
+          placement: { origin: { x: 0, y: 0, z: 0 }, angles: YawPitchRollAngles.createDegrees(0, 0, 0).toJSON() },
+          geom: geomBuilder.geometryStream,
+        };
+        txn.insertElement(elemProps);
+
+        const modelSelectorId = ModelSelector.insert(txn, IModel.dictionaryId, `ModelSelector_${kind}`, [modelId]);
+        const categorySelectorId = CategorySelector.insert(txn, IModel.dictionaryId, `CategorySelector_${kind}`, [categoryId]);
+        const displayStyleId = DisplayStyle3d.insert(txn, IModel.dictionaryId, `DisplayStyle_${kind}`, {
+          backgroundColor: (isCurved ? ColorDef.from(24, 30, 38) : ColorDef.from(115, 140, 118)).toJSON(),
+          viewflags: {
+            renderMode: RenderMode.SmoothShade,
+            visEdges: false,
+            noSourceLights: false,
+            noCameraLights: false,
+            acs: false,
+            grid: false,
+          },
+        });
+        viewId = SpatialViewDefinition.insertWithCamera(txn, IModel.dictionaryId, `View_${kind}`, modelSelectorId, categorySelectorId, displayStyleId, range);
+      });
+    } finally {
+      db.close();
+    }
+
+    return { filePath, modelId, categoryId, viewId, range: range.toJSON() };
   }
 }
 

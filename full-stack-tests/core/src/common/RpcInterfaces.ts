@@ -2,12 +2,21 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { AccessToken, GuidString } from "@itwin/core-bentley";
+import { AccessToken, GuidString, Id64String } from "@itwin/core-bentley";
+import { Range3dProps } from "@itwin/core-geometry";
 import {
   DevToolsRpcInterface, IModelConnectionProps, IModelReadRpcInterface, IModelRpcProps, IModelTileRpcInterface, RpcInterface, RpcManager,
   SnapshotIModelRpcInterface,
 } from "@itwin/core-common";
 import { ECSchemaRpcInterface } from "@itwin/ecschema-rpcinterface-common";
+
+export interface DepthBiasSnapshotInfo {
+  readonly filePath: string;
+  readonly modelId: Id64String;
+  readonly categoryId: Id64String;
+  readonly viewId: Id64String;
+  readonly range: Range3dProps;
+}
 
 export interface AzuriteUsers {
   admin: AccessToken;
@@ -50,6 +59,12 @@ export abstract class TestRpcInterface extends RpcInterface {
     return this.forward(arguments);
   }
   public async writeTestOutputFile(_filePath: string, _content: string, _appendToFile: boolean = false): Promise<void> {
+    return this.forward(arguments);
+  }
+  public async writeTestBinaryFile(_filePath: string, _base64Content: string): Promise<void> {
+    return this.forward(arguments);
+  }
+  public async createDepthBiasSnapshot(_kind: "curvedSurface" | "roadway"): Promise<DepthBiasSnapshotInfo> {
     return this.forward(arguments);
   }
 }

@@ -10,7 +10,7 @@ import { assert, dispose, Id64String } from "@itwin/core-bentley";
 import { ContourDisplay, ElementAlignedBox3d, FeatureAppearanceProvider, RenderFeatureTable, ThematicDisplayMode, ViewFlags } from "@itwin/core-common";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
-import { GraphicBranch, GraphicBranchOptions } from "../../../render/GraphicBranch";
+import { DepthBias, DepthBiasProvider, GraphicBranch, GraphicBranchOptions } from "../../../render/GraphicBranch";
 import { GraphicList, RenderGraphic } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { ClipVolume } from "./ClipVolume";
@@ -349,6 +349,7 @@ export class Branch extends Graphic {
   public readonly viewAttachmentId?: Id64String;
   public readonly inSectionDrawingAttachment?: boolean;
   public disableClipStyle?: true;
+  public readonly depthBias?: DepthBias | DepthBiasProvider;
   public iModelRef?: IModelDisplayReference;
   public contourLine?: ContourDisplay;
   /** Deprecated GraphicBranchOptions.iModel / transformFromIModel passthrough; resolved to an IModelDisplayReference
@@ -379,6 +380,12 @@ export class Branch extends Graphic {
     this.viewAttachmentId = opts.viewAttachmentId;
     this.inSectionDrawingAttachment = opts.inSectionDrawingAttachment;
     this.disableClipStyle = opts.disableClipStyle;
+    if (typeof opts.depthBias === "number")
+      this.depthBias = opts.depthBias !== 0 ? { pixels: opts.depthBias } : undefined;
+    else if (typeof opts.depthBias === "function")
+      this.depthBias = opts.depthBias;
+    else if (opts.depthBias && (opts.depthBias.pixels !== 0 || (opts.depthBias.slopeScale ?? 0) !== 0))
+      this.depthBias = opts.depthBias;
     this.contourLine = opts.contours;
 
     if (opts.hline)

@@ -7,13 +7,15 @@
  */
 
 import { assert, expectDefined } from "@itwin/core-bentley";
-import { ClipVector, Matrix3d, Matrix4d, Point3d, Transform, XYZ } from "@itwin/core-geometry";
+import { ClipVector, Matrix3d, Matrix4d, Point3d, Transform, XYAndZ, XYZ } from "@itwin/core-geometry";
 import { ClipStyle, ContourDisplay, HiddenLine, ViewFlags } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
+import { DepthBias, DepthBiasContext, DepthBiasProvider } from "../../../render/GraphicBranch";
 import { BranchState } from "./BranchState";
 import { BranchStack } from "./BranchStack";
 import { BatchState } from "./BatchState";
 import { CachedGeometry } from "./CachedGeometry";
+import { FrustumUniformType } from "./FrustumUniforms";
 import { Branch } from "./Graphic";
 import { UniformHandle } from "./UniformHandle";
 import { Matrix3, Matrix4 } from "./Matrix";
@@ -63,6 +65,13 @@ export class BranchUniforms {
   private readonly _mvp32 = new Matrix4();
   private readonly _m32 = new Matrix4();
   private readonly _v32 = new Matrix3();
+  private readonly _depthBias32 = new Float32Array(4);
+  private _cachedBiasSpec?: DepthBias | DepthBiasProvider;
+  private _cachedBiasFrustumKey = -1;
+  private _cachedBiasViewRectKey = -1;
+  private _cachedBiasIs3d = false;
+  private readonly _scratchViewZ = { x: 0, y: 0, z: 1 };
+  private readonly _depthBiasContext: DepthBiasContext;
 
   // Working state
   private readonly _scratchTransform = Transform.createIdentity();
@@ -80,6 +89,30 @@ export class BranchUniforms {
       () => target.uniforms.frustum.viewMatrix,
       () => this._viewClipEnabled && this.top.viewFlags.clipVolume,
     );
+    const scratchViewZ = this._scratchViewZ;
+    this._depthBiasContext = {
+      viewZ: scratchViewZ,
+      get isPerspective(): boolean {
+        return target.uniforms.frustum.type === FrustumUniformType.Perspective;
+      },
+      getPixelSizeAtPoint: (worldPoint?: XYAndZ): number => {
+        const frustum = target.uniforms.frustum;
+        const vpWidth = target.uniforms.viewRect.width;
+        const planes = frustum.planes;
+        const planeWidth = planes[3] - planes[2];
+        if (vpWidth <= 0 || planeWidth <= 0)
+          return 1.0;
+        if (frustum.type === FrustumUniformType.Perspective && frustum.nearPlane > 0) {
+          const pt = worldPoint ?? frustum.planFrustum.getCenter();
+          const vm = frustum.viewMatrix;
+          const rot = vm.matrix;
+          const eyeZ = rot.at(2, 0) * pt.x + rot.at(2, 1) * pt.y + rot.at(2, 2) * pt.z + vm.origin.z;
+          const eyeDepth = Math.max(frustum.nearPlane, -eyeZ);
+          return eyeDepth * (planeWidth / (frustum.nearPlane * vpWidth));
+        }
+        return planeWidth / vpWidth;
+      },
+    };
   }
 
   public createBatchState(): BatchState {
@@ -177,6 +210,89 @@ export class BranchUniforms {
   public bindWorldToViewNTransform(uniform: UniformHandle, geom: CachedGeometry, isViewCoords: boolean) {
     if (this.update(uniform, geom, isViewCoords))
       uniform.setMatrix3(this._v32);
+  }
+
+  public bindDepthBias(uniform: UniformHandle): void {
+    const spec = this.top.depthBias;
+    const frustum = this._target.uniforms.frustum;
+    const viewRect = this._target.uniforms.viewRect;
+    const is3d = !frustum.is2d && this.top.is3d;
+
+    // Cache resolved vec4 per (spec, frustum, viewRect, is3d) so multi-primitive branches invoke
+    // DepthBiasProvider callbacks at most once per frame.
+    if (
+      spec === this._cachedBiasSpec &&
+      frustum.syncKey === this._cachedBiasFrustumKey &&
+      viewRect.syncKey === this._cachedBiasViewRectKey &&
+      is3d === this._cachedBiasIs3d
+    ) {
+      uniform.setUniform4fv(this._depthBias32);
+      return;
+    }
+
+    this._cachedBiasSpec = spec;
+    this._cachedBiasFrustumKey = frustum.syncKey;
+    this._cachedBiasViewRectKey = viewRect.syncKey;
+    this._cachedBiasIs3d = is3d;
+
+    let bias: DepthBias | undefined;
+    if (is3d && undefined !== spec) {
+      if (typeof spec === "function") {
+        const rot = frustum.viewMatrix.matrix;
+        this._scratchViewZ.x = rot.at(2, 0);
+        this._scratchViewZ.y = rot.at(2, 1);
+        this._scratchViewZ.z = rot.at(2, 2);
+        bias = spec(this._depthBiasContext);
+      } else {
+        bias = spec;
+      }
+    }
+
+    if (!bias) {
+      this._depthBias32[0] = 0.0;
+      this._depthBias32[1] = 0.0;
+      this._depthBias32[2] = 0.0;
+      this._depthBias32[3] = 0.0;
+    } else {
+      let dirScale = 1.0;
+      const dir = bias.direction;
+      if (dir) {
+        const lenSq = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
+        if (lenSq > 1.0e-12) {
+          const rot = frustum.viewMatrix.matrix;
+          const dirEyeZ = (rot.at(2, 0) * dir.x + rot.at(2, 1) * dir.y + rot.at(2, 2) * dir.z) / Math.sqrt(lenSq);
+          // Smoothly transition sign within +-1 deg of the horizon while preserving full bias at oblique angles.
+          dirScale = Math.max(-1.0, Math.min(1.0, dirEyeZ * 50.0));
+        }
+      }
+
+      const pixels = bias.pixels * dirScale;
+      const slopeScale = (bias.slopeScale ?? 0.0) * dirScale;
+      // Encode active+uncapped as a huge positive limit (1e20) so the shader uses a single uniform fast-path branch
+      // (`u_depthBias.z > 0.0`) and a branchless `clamp(bias, -u_depthBias.z, u_depthBias.z)`.
+      const maxMeters = bias.maxMeters !== undefined && bias.maxMeters > 0 ? bias.maxMeters : 1.0e20;
+      const vpWidth = viewRect.width;
+      const planes = frustum.planes; // [top, bottom, left, right]
+      const planeWidth = planes[3] - planes[2];
+      if (pixels !== 0.0 && vpWidth > 0 && planeWidth > 0) {
+        if (frustum.type === FrustumUniformType.Perspective && frustum.nearPlane > 0) {
+          // Perspective: meters-per-pixel at eye depth d is d * (nearWidth / (near * vpWidth)).
+          this._depthBias32[0] = 0.0;
+          this._depthBias32[1] = pixels * planeWidth / (frustum.nearPlane * vpWidth);
+        } else {
+          // Orthographic: meters-per-pixel is constant across the frustum.
+          this._depthBias32[0] = pixels * (planeWidth / vpWidth);
+          this._depthBias32[1] = 0.0;
+        }
+      } else {
+        this._depthBias32[0] = 0.0;
+        this._depthBias32[1] = 0.0;
+      }
+      this._depthBias32[2] = (pixels !== 0.0 || slopeScale !== 0.0) ? maxMeters : 0.0;
+      this._depthBias32[3] = slopeScale;
+    }
+
+    uniform.setUniform4fv(this._depthBias32);
   }
 
   private update(uniform: UniformHandle, geometry: CachedGeometry, isViewCoords: boolean): boolean {
