@@ -7,7 +7,7 @@ import { deepStrictEqual } from "node:assert/strict";
 import { BeDuration } from "@itwin/core-bentley";
 import { IpcListener, IpcSocket } from "@itwin/core-common";
 import { ElectronRpcProtocol } from "../../common/ElectronRpcProtocol";
-import { ElectronIpcTransport, FrontendIpcTransport } from "../../common/ElectronIpcTransport";
+import { BackendIpcTransport, ElectronIpcTransport, FrontendIpcTransport } from "../../common/ElectronIpcTransport";
 import type { TestSuite } from "./ElectronBackendTests";
 
 const OBJECTS_CHANNEL = "itwin.rpc.objects";
@@ -22,6 +22,10 @@ export const electronIpcTransportTestSuite: TestSuite = {
     {
       title: "Deliver a small binary response in one message, keeping large and multipart responses split.",
       func: testBinaryResponses,
+    },
+    {
+      title: "Combine ready inline responses per sender in bounded microtask envelopes and complete unchunked messages directly.",
+      func: testBatchedInlineResponses,
     },
   ],
 };
@@ -110,4 +114,77 @@ async function testLateResponseAfterShutdown() {
   }
 
   deepStrictEqual(rejections, []);
+}
+
+async function testBatchedInlineResponses() {
+  const listeners = new Map<string, IpcListener>();
+  const socket: IpcSocket = {
+    send: () => undefined,
+    addListener: (channel, listener) => {
+      listeners.set(channel, listener);
+      return () => listeners.delete(channel);
+    },
+    removeListener: (channel) => listeners.delete(channel),
+  };
+
+  const sentA: Array<{ channel: string, payload: any }> = [];
+  const sentB: Array<{ channel: string, payload: any }> = [];
+  const senderA = { send: (channel: string, payload: any) => sentA.push({ channel, payload }) };
+  const senderB = { send: (channel: string, payload: any) => sentB.push({ channel, payload }) };
+
+  const backend = new BackendIpcTransport({ ipcSocket: socket } as unknown as ElectronRpcProtocol);
+  const makeResp = (id: string, byte: number) => ({
+    id,
+    interfaceName: "test",
+    result: { objects: "", data: [new Uint8Array([byte])] },
+    rawResult: { shouldNotLeak: true } as unknown,
+    status: 200,
+  });
+
+  // Queue 3 responses to senderA and 1 to senderB in the same turn.
+  for (let i = 0; i < 3; ++i) {
+    const r = makeResp(`a-${i}`, i + 1);
+    const raw = r.rawResult;
+    r.rawResult = undefined;
+    backend.sendResponse(r, { sender: senderA });
+    r.rawResult = raw;
+  }
+  const rb = makeResp("b-0", 9);
+  rb.rawResult = undefined;
+  backend.sendResponse(rb, { sender: senderB });
+
+  // Wait one microtask flush.
+  await Promise.resolve();
+  deepStrictEqual(sentA.length, 1);
+  deepStrictEqual(Array.isArray(sentA[0].payload), true);
+  deepStrictEqual(sentA[0].payload.length, 3);
+  deepStrictEqual(sentA[0].payload[0].rawResult, undefined);
+
+  // Single response to senderB is sent directly (not wrapped in an array).
+  deepStrictEqual(sentB.length, 1);
+  deepStrictEqual(Array.isArray(sentB[0].payload), false);
+  deepStrictEqual(sentB[0].payload.id, "b-0");
+
+  // Feed the batched array into FrontendIpcTransport and verify all 3 requests resolve directly without _partials entries.
+  const frontListeners = new Map<string, IpcListener>();
+  const frontSocket: IpcSocket = {
+    send: () => undefined,
+    addListener: (channel, listener) => {
+      frontListeners.set(channel, listener);
+      return () => frontListeners.delete(channel);
+    },
+    removeListener: (channel) => frontListeners.delete(channel),
+  };
+  const resolved: string[] = [];
+  const requests = new Map<string, { notifyResponse: (r: any) => void }>();
+  for (let i = 0; i < 3; ++i)
+    requests.set(`a-${i}`, { notifyResponse: (r) => resolved.push(r.id) });
+
+  const frontend = new FrontendIpcTransport({ ipcSocket: frontSocket, requests } as unknown as ElectronRpcProtocol);
+  frontListeners.get(OBJECTS_CHANNEL)!(new Event("ipc"), structuredClone(sentA[0].payload));
+  deepStrictEqual(resolved, ["a-0", "a-1", "a-2"]);
+  deepStrictEqual((frontend as any)._partials.size, 0);
+
+  backend.cleanup();
+  frontend.cleanup();
 }

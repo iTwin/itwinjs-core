@@ -13,6 +13,9 @@ import { ElectronRpcProtocol } from "./ElectronRpcProtocol.js";
 
 const OBJECTS_CHANNEL = iTwinChannel("rpc.objects");
 const DATA_CHANNEL = iTwinChannel("rpc.data");
+const INLINE_PAYLOAD_LIMIT = 64 * 1024;
+const MAX_BATCH_MESSAGES = 16;
+const MAX_BATCH_BYTES = 256 * 1024;
 
 interface PartialPayload { id: string, index: number, data: Uint8Array }
 
@@ -67,28 +70,45 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
   }
 
   private _setupObjectsChannel() {
-    const removeListener = this.protocol.ipcSocket.addListener(OBJECTS_CHANNEL, async (evt: any, message: TIn) => {
-      const pending = this._partials.get(message.id);
-      if (pending && !Array.isArray(pending)) {
-        throw new IModelError(BentleyStatus.ERROR, `Message already received for id "${message.id}".`);
-      }
-
-      const partial = { message, received: 0 };
-      this._partials.set(message.id, partial);
-      const value = this._extractValue(partial.message);
-
-      if (pending && Array.isArray(pending)) {
-        for (const chunk of pending) {
-          ++partial.received;
-          value.data[chunk.index] = chunk.data;
-        }
-      }
-
-      if (partial.received === (value.chunks || 0)) {
-        this.handleComplete(message.id, evt);
+    const removeListener = this.protocol.ipcSocket.addListener(OBJECTS_CHANNEL, async (evt: any, payload: TIn | TIn[]) => {
+      if (Array.isArray(payload)) {
+        for (const message of payload)
+          this._handleObjectsMessage(evt, message);
+      } else {
+        this._handleObjectsMessage(evt, payload);
       }
     });
     this._removeListeners.push(removeListener);
+  }
+
+  private _handleObjectsMessage(evt: any, message: TIn) {
+    const pending = this._partials.get(message.id);
+    if (pending && !Array.isArray(pending)) {
+      throw new IModelError(BentleyStatus.ERROR, `Message already received for id "${message.id}".`);
+    }
+
+    const value = this._extractValue(message);
+    if (!pending && !(value.chunks || 0) && this.handleDirectMessage(message, evt))
+      return;
+
+    const partial = { message, received: 0 };
+    this._partials.set(message.id, partial);
+
+    if (pending && Array.isArray(pending)) {
+      for (const chunk of pending) {
+        ++partial.received;
+        value.data[chunk.index] = chunk.data;
+      }
+    }
+
+    if (partial.received === (value.chunks || 0)) {
+      this.handleComplete(message.id, evt);
+    }
+  }
+
+  /** Subclasses may override to process complete unchunked messages without inserting into `_partials`. */
+  protected handleDirectMessage(_message: TIn, _evt: any): boolean {
+    return false;
   }
 
   private _extractValue(t: IpcTransportMessage): RpcSerializedValue {
@@ -106,8 +126,11 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
   private _send(message: IpcTransportMessage, value: RpcSerializedValue, evt?: any) {
     const chunks = value.data;
     // Receivers already accept inline data when no chunks are pending. Bound the entire backing store, not just the view.
-    if (message.result && !value.chunks && chunks.length === 1 && chunks[0].buffer.byteLength + 2 * value.objects.length <= 64 * 1024)
-      return this.performSend(OBJECTS_CHANNEL, message, evt);
+    if (message.result && !value.chunks && chunks.length === 1) {
+      const byteSize = chunks[0].buffer.byteLength + 2 * value.objects.length;
+      if (byteSize <= INLINE_PAYLOAD_LIMIT)
+        return this.sendInlineResponse(message, byteSize, evt);
+    }
 
     if (chunks.length) {
       value.chunks = chunks.length;
@@ -120,6 +143,10 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
       const chunk: PartialPayload = { id: message.id, index, data: chunks[index] };
       this.performSend(DATA_CHANNEL, chunk, evt);
     }
+  }
+
+  protected sendInlineResponse(message: IpcTransportMessage, _byteSize: number, evt: any) {
+    this.performSend(OBJECTS_CHANNEL, message, evt);
   }
 
   protected performSend(channel: string, message: any, evt: any) {
@@ -159,9 +186,16 @@ export class FrontendIpcTransport extends ElectronIpcTransport<RpcRequestFulfill
     RpcPushChannel.setup(pushTransport);
   }
 
-  protected async handleComplete(id: string) {
-    const message = this.loadMessage(id);
+  protected override handleDirectMessage(message: RpcRequestFulfillment): boolean {
+    this._dispatchResponse(message);
+    return true;
+  }
 
+  protected async handleComplete(id: string) {
+    this._dispatchResponse(this.loadMessage(id));
+  }
+
+  private _dispatchResponse(message: RpcRequestFulfillment) {
     if (this._pushTransport && this._pushTransport.consume(message)) {
       return;
     }
@@ -179,15 +213,23 @@ export class FrontendIpcTransport extends ElectronIpcTransport<RpcRequestFulfill
 /** @internal */
 export class BackendIpcTransport extends ElectronIpcTransport<SerializedRpcRequest, RpcRequestFulfillment> {
   private _browserWindow: any;
+  private readonly _inlineBatches = new Map<any, { messages: RpcRequestFulfillment[], bytes: number, scheduled: boolean }>();
 
   protected override setupPush() {
     RpcPushConnection.for = (channel, client) => new ElectronPushConnection(channel, client, this);
     RpcPushChannel.enabled = true;
   }
 
-  protected async handleComplete(id: string, evt: any) {
-    const message = this.loadMessage(id);
+  protected override handleDirectMessage(message: SerializedRpcRequest, evt: any): boolean {
+    void this._fulfillRequest(message, evt);
+    return true;
+  }
 
+  protected async handleComplete(id: string, evt: any) {
+    await this._fulfillRequest(this.loadMessage(id), evt);
+  }
+
+  private async _fulfillRequest(message: SerializedRpcRequest, evt: any) {
     let response: RpcRequestFulfillment;
     try {
       const protocol = this._protocol;
@@ -200,6 +242,48 @@ export class BackendIpcTransport extends ElectronIpcTransport<SerializedRpcReque
     response.rawResult = undefined; // Otherwise, it will be serialized in IPC layer and large responses will then crash the app
     this.sendResponse(response, evt);
     response.rawResult = raw;
+  }
+
+  protected override sendInlineResponse(message: IpcTransportMessage, byteSize: number, evt: any) {
+    const sender = evt?.sender;
+    if (!sender) {
+      this.performSend(OBJECTS_CHANNEL, message, evt);
+      return;
+    }
+
+    let batch = this._inlineBatches.get(sender);
+    if (!batch) {
+      batch = { messages: [], bytes: 0, scheduled: false };
+      this._inlineBatches.set(sender, batch);
+    }
+
+    // Shallow-copy with rawResult omitted so restoring response.rawResult after sendResponse never leaks into deferred sends.
+    batch.messages.push({ ...(message as RpcRequestFulfillment), rawResult: undefined });
+    batch.bytes += byteSize;
+
+    if (batch.messages.length >= MAX_BATCH_MESSAGES || batch.bytes >= MAX_BATCH_BYTES) {
+      this._flushInlineBatch(sender);
+    } else if (!batch.scheduled) {
+      batch.scheduled = true;
+      queueMicrotask(() => this._flushInlineBatch(sender));
+    }
+  }
+
+  private _flushInlineBatch(sender: any) {
+    const batch = this._inlineBatches.get(sender);
+    if (!batch)
+      return;
+
+    this._inlineBatches.delete(sender);
+    if (0 === batch.messages.length || sender.isDestroyed?.())
+      return;
+
+    sender.send(OBJECTS_CHANNEL, 1 === batch.messages.length ? batch.messages[0] : batch.messages);
+  }
+
+  public override cleanup() {
+    this._inlineBatches.clear();
+    super.cleanup();
   }
 
   protected override performSend(channel: string, message: any, evt: any) {
