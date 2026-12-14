@@ -10,6 +10,7 @@ import {
 } from "@itwin/core-frontend";
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { DisplayTestApp } from "./App";
+import { createWebMcpNavigationTools } from "./WebMcpNavigation";
 
 export type WebMcpErrorCode =
   | "UNSUPPORTED"
@@ -215,7 +216,7 @@ export function resolveViewport(viewportId?: number): ScreenViewport {
   return vp;
 }
 
-function renderModeName(mode: RenderMode): string {
+export function renderModeName(mode: RenderMode): string {
   switch (mode) {
     case RenderMode.Wireframe: return "wireframe";
     case RenderMode.HiddenLine: return "hiddenLine";
@@ -700,6 +701,7 @@ export function createWebMcpToolDefinitions(lifecycleSignal?: AbortSignal): WebM
         });
       },
     },
+    ...createWebMcpNavigationTools(lifecycleSignal),
   ];
 }
 
