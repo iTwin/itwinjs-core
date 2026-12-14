@@ -8,30 +8,75 @@ import { expectNotNull } from "@itwin/core-bentley";
 
 let purifier: typeof DOMPurify | undefined;
 
-const forbiddenTooltipTags = [
-  "style",
-  "img",
-  "picture",
-  "source",
-  "video",
-  "audio",
-  "track",
-  "map",
-  "area",
-  "form",
-  "input",
-  "button",
-  "select",
-  "textarea",
-  "option",
-  "optgroup",
-  "fieldset",
-  "datalist",
-  "output",
-  "dialog",
+const allowedTooltipTags = [
+  "abbr",
+  "b",
+  "bdi",
+  "bdo",
+  "blockquote",
+  "br",
+  "caption",
+  "cite",
+  "code",
+  "col",
+  "colgroup",
+  "dd",
+  "del",
+  "dfn",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "i",
+  "ins",
+  "kbd",
+  "li",
+  "mark",
+  "ol",
+  "p",
+  "pre",
+  "q",
+  "s",
+  "samp",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+  "wbr",
 ];
 
-const forbiddenTooltipAttrs = ["style", "background", "src", "srcset", "poster", "action", "formaction", "ping"];
+const allowedTooltipAttrs = [
+  "abbr",
+  "align",
+  "colspan",
+  "datetime",
+  "dir",
+  "headers",
+  "lang",
+  "rowspan",
+  "scope",
+  "span",
+  "valign",
+];
 
 function getPurifier(): typeof DOMPurify {
   // The DOM may be installed after this module loads, as in Node-based tests.
@@ -52,15 +97,17 @@ export function sanitizeHtml(html: string): DocumentFragment {
   }) ?? document.createDocumentFragment();
 }
 
-/** Sanitizes formatted tooltip HTML, additionally excluding external media/resource elements, resource-loading attributes, and form controls.
+/** Sanitizes tooltip HTML using a static-formatting tag and attribute allowlist (excluding scripts, inline styles,
+ * external media/resources, links, disclosure widgets, focus attributes, and form controls).
  * @internal
  */
 export function sanitizeTooltipHtml(html: string): DocumentFragment {
   return getPurifier().sanitize(html, {
     /* eslint-disable @typescript-eslint/naming-convention -- DOMPurify defines these option names. */
-    USE_PROFILES: { html: true },
-    FORBID_TAGS: forbiddenTooltipTags,
-    FORBID_ATTR: forbiddenTooltipAttrs,
+    ALLOWED_TAGS: allowedTooltipTags,
+    ALLOWED_ATTR: allowedTooltipAttrs,
+    ALLOW_ARIA_ATTR: false,
+    ALLOW_DATA_ATTR: false,
     RETURN_DOM_FRAGMENT: true,
     /* eslint-enable @typescript-eslint/naming-convention */
   }) ?? document.createDocumentFragment();

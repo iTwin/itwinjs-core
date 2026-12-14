@@ -108,13 +108,14 @@ describe("IModelApp", () => {
 
   it("sanitizes element tooltips after localization and preserves formatting and escaped labels", () => {
     const localized = vi.spyOn(IModelApp.localization, "getLocalizedKeys")
-      .mockReturnValueOnce('<strong style="color: red">Element</strong>: &lt;em&gt;label&lt;/em&gt;<img src="https://example.org/beacon.png"><form action="https://example.org"><input></form>')
+      .mockReturnValueOnce('<strong style="color: red" onclick="window.__elemXss = true">Element</strong>: &lt;em&gt;label&lt;/em&gt;<a href="https://example.org" tabindex="0">Link</a><details><summary>More</summary></details><img src="https://example.org/beacon.png"><form action="https://example.org"><input></form>')
       .mockReturnValueOnce("Model: Example");
     try {
       const tooltip = IModelApp.formatElementToolTip(["elementLabel", "modelLabel"]);
       expect(tooltip.querySelector("strong")?.textContent).toBe("Element");
-      expect(tooltip.querySelector("[style], [src], [action], em, img, form, input")).toBeNull();
-      expect(tooltip.textContent).toBe("Element: <em>label</em>Model: Example");
+      expect(tooltip.querySelector("strong")?.getAttributeNames()).toEqual([]);
+      expect(tooltip.querySelector("[style], [onclick], [href], [tabindex], [src], [action], a, details, summary, em, img, form, input")).toBeNull();
+      expect(tooltip.textContent).toBe("Element: <em>label</em>LinkMoreModel: Example");
       expect(tooltip.querySelectorAll("br")).toHaveLength(2);
     } finally {
       localized.mockRestore();

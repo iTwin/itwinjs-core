@@ -704,7 +704,7 @@ export abstract class MapLayerImageryProvider {
     try {
       let text = await response.text();
       if (text) {
-        // Non-HTML responses (e.g. text/plain or XML/GML) and responses redirected to origins disallowed by
+        // Non-HTML responses (e.g. text/plain or XML/GML) and responses whose final origin is disallowed by
         // the credential policy are escaped as literal text; MapTileTreeReference.getToolTip sanitizes any remaining HTML.
         if (!isHtmlContentType(response.headers.get("Content-Type")) || !this.isCredentialsSharingAllowed(response.url || url))
           text = escapeHtml(text);
