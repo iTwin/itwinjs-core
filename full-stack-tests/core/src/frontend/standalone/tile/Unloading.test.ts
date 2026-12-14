@@ -119,7 +119,7 @@ describe("Tile unloading", async () => {
         expect(children.length).toBe(1);
 
         children = children[0].children!;
-        expect(children, "tile tree did not refine; is the viewport (vpWidth x vpHeight) too small?").not.toBeUndefined();
+        expect(children, "tile tree did not refine or viewport is too small").not.toBeUndefined();
         expect(children.length).toBe(8);
         for (const child of children)
           expect(child.loadStatus).toBe(TileLoadStatus.Ready);
