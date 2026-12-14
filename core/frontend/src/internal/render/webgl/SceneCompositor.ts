@@ -59,8 +59,11 @@ function collectMsBufferStatistics(msBuff: RenderBufferMultiSample | undefined, 
 const textureSlots = [
   "accumulation", "revealage", "color", "featureId", "depthAndOrder", "depthAndOrderHidden", "hilite", "occlusion", "occlusionBlur",
 ] as const;
+const coreMsBufferSlots = [
+  "colorMsBuff", "featureIdMsBuff", "depthAndOrderMsBuff",
+] as const;
 const msBufferSlots = [
-  "colorMsBuff", "featureIdMsBuff", "featureIdMsBuffHidden", "depthAndOrderMsBuff", "depthAndOrderMsBuffHidden", "hiliteMsBuff",
+  ...coreMsBufferSlots, "featureIdMsBuffHidden", "depthAndOrderMsBuffHidden", "hiliteMsBuff",
 ] as const;
 // Classifier attachments are counted with their peers but disposed together after the other buffers.
 const allTextureSlots = [...textureSlots, "volClassBlend"] as const;
@@ -159,15 +162,26 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
     return undefined !== this.hilite;
   }
 
+  public ensureHiliteMs(width: number, height: number, numSamples: number): boolean {
+    if (numSamples <= 1)
+      return true;
+    if (undefined !== this.hiliteMsBuff)
+      return true;
+    this.hiliteMsBuff = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+    return undefined !== this.hiliteMsBuff;
+  }
+
   public enableOcclusion(width: number, height: number, numSamples: number): boolean {
     assert(undefined === this.occlusion && undefined === this.occlusionBlur);
     this.occlusion = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
     this.occlusionBlur = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
     let rVal = undefined !== this.occlusion && undefined !== this.occlusionBlur;
     if (numSamples > 1) {
-      // If multisampling then we need a texture for storing depth and order for hidden edges.
+      // If multisampling then we need hidden-edge textures and MS buffers only while AO is enabled.
       this.depthAndOrderHidden = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
-      rVal = rVal && undefined !== this.depthAndOrderHidden;
+      this.featureIdMsBuffHidden = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+      this.depthAndOrderMsBuffHidden = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+      rVal = rVal && undefined !== this.depthAndOrderHidden && undefined !== this.featureIdMsBuffHidden && undefined !== this.depthAndOrderMsBuffHidden;
     }
     return rVal;
   }
@@ -177,6 +191,8 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
     this.occlusion = dispose(this.occlusion);
     this.occlusionBlur = dispose(this.occlusionBlur);
     this.depthAndOrderHidden = dispose(this.depthAndOrderHidden);
+    this.featureIdMsBuffHidden = dispose(this.featureIdMsBuffHidden);
+    this.depthAndOrderMsBuffHidden = dispose(this.depthAndOrderMsBuffHidden);
   }
 
   public enableVolumeClassifier(width: number, height: number, numSamples: number): boolean {
@@ -196,10 +212,10 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
   }
 
   public enableMultiSampling(width: number, height: number, numSamples: number): boolean {
-    for (const slot of msBufferSlots)
+    for (const slot of coreMsBufferSlots)
       this[slot] = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
 
-    return msBufferSlots.every((slot) => undefined !== this[slot]);
+    return coreMsBufferSlots.every((slot) => undefined !== this[slot]);
   }
 
   public disableMultiSampling(): boolean {
@@ -316,9 +332,7 @@ class FrameBuffers implements WebGLDisposable {
       assert(
         undefined !== textures.colorMsBuff &&
         undefined !== textures.featureIdMsBuff &&
-        undefined !== textures.featureIdMsBuffHidden &&
-        undefined !== textures.depthAndOrderMsBuff &&
-        undefined !== textures.depthAndOrderMsBuffHidden
+        undefined !== textures.depthAndOrderMsBuff
       );
       const colorAndPickMsBuffs = [textures.colorMsBuff, textures.featureIdMsBuff, textures.depthAndOrderMsBuff];
       const colorAndPickFilters = [GL.MultiSampling.Filter.Linear, GL.MultiSampling.Filter.Nearest, GL.MultiSampling.Filter.Nearest];
@@ -1048,6 +1062,8 @@ class Compositor extends SceneCompositor {
         if (!this.ensureHilite() || undefined === this._textures.hilite)
           edlOn = false;
         else {
+          if (useMsBuffers)
+            this._textures.ensureHiliteMs(this._width, this._height, this._antialiasSamples);
           // create fbo on fly if not present, or has changed (from MS)
           // ###TODO consider not drawing point clouds to MS buffers, at least if EDL, it isn't worth the overhead.
           //         would have to blit depth before draw, use depth for draw, then run shader to copy depth back to MSAA
