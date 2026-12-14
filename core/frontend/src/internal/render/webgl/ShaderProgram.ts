@@ -293,7 +293,7 @@ export class ShaderProgram implements WebGLDisposable {
     for (const uniform of this._graphicUniforms)
       uniform.bind(params);
 
-    params.geometry.draw();
+    params.geometry.draw(params.target.useLogZ);
   }
 
   public addProgramUniform(name: string, binding: BindProgramUniform) {

@@ -52,7 +52,7 @@ const fwidth2d =  `\nvec2 screenSpaceDeriv(vec2 screenXY) { return fwidth(screen
 
 const defaultTransparency = new PlanarGridTransparency();
 /** @internal */
-export default function createPlanarGridProgram(context: WebGL2RenderingContext): ShaderProgram {
+export default function createPlanarGridProgram(context: WebGL2RenderingContext, useLogZ = System.instance.supportsLogZBuffer): ShaderProgram {
   const builder = new ProgramBuilder(AttributeMap.findAttributeMap(TechniqueId.PlanarGrid, false));
   const vert = builder.vert;
   const frag = builder.frag;
@@ -63,7 +63,7 @@ export default function createPlanarGridProgram(context: WebGL2RenderingContext)
   addTranslucency(builder);
   frag.addFunction(fwidth2d);
 
-  if (System.instance.supportsLogZBuffer)
+  if (useLogZ)
     addLogDepth(builder);
 
   frag.addFunction(drawGridLine);

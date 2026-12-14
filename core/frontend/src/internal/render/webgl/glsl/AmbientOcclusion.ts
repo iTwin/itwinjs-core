@@ -198,15 +198,11 @@ const unfinalizeLinearDepthDB = `
   }
 `;
 
-function _shouldUseDB() {
-  return System.instance.supportsLogZBuffer;
-}
-
 /** @internal */
-export function createAmbientOcclusionProgram(context: WebGL2RenderingContext): ShaderProgram {
+export function createAmbientOcclusionProgram(context: WebGL2RenderingContext, useLogZ = System.instance.supportsLogZBuffer): ShaderProgram {
   const builder = createViewportQuadBuilder(true);
   const frag = builder.frag;
-  const shouldUseDB = _shouldUseDB();
+  const shouldUseDB = useLogZ;
 
   addWindowToTexCoords(frag);
   frag.addFunction(decodeDepthRgb);

@@ -256,7 +256,7 @@ const computePositionPostlude = `
   return u_proj * pos;
 `;
 
-function createCommon(isInstanced: IsInstanced, animated: IsAnimated, shadowable: IsShadowable, isHiliter: boolean, positionType: PositionType): ProgramBuilder {
+function createCommon(isInstanced: IsInstanced, animated: IsAnimated, shadowable: IsShadowable, isHiliter: boolean, positionType: PositionType, useLogZ = System.instance.supportsLogZBuffer): ProgramBuilder {
   const instanced = IsInstanced.Yes === isInstanced;
   const attrMap = AttributeMap.findAttributeMap(TechniqueId.Surface, instanced);
   const builder = new ProgramBuilder(attrMap, { positionType, instanced });
@@ -272,7 +272,7 @@ function createCommon(isInstanced: IsInstanced, animated: IsAnimated, shadowable
   addModelViewMatrix(vert);
 
   let computePosition = computePositionPrelude;
-  if (!isHiliter || System.instance.supportsLogZBuffer) {
+  if (!isHiliter || useLogZ) {
     addFrustum(builder);
     addRenderOrder(builder.vert);
     addRenderOrderConstants(builder.vert);
@@ -289,8 +289,8 @@ function createCommon(isInstanced: IsInstanced, animated: IsAnimated, shadowable
 }
 
 /** @internal */
-export function createSurfaceHiliter(instanced: IsInstanced, classified: IsClassified, posType: PositionType): ProgramBuilder {
-  const builder = createCommon(instanced, IsAnimated.No, IsShadowable.No, true, posType);
+export function createSurfaceHiliter(instanced: IsInstanced, classified: IsClassified, posType: PositionType, useLogZ = System.instance.supportsLogZBuffer): ProgramBuilder {
+  const builder = createCommon(instanced, IsAnimated.No, IsShadowable.No, true, posType, useLogZ);
 
   addSurfaceFlags(builder, true, false);
   addTexture(builder, IsAnimated.No, IsThematic.No, false, true, false);

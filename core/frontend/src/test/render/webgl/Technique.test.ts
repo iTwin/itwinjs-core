@@ -15,7 +15,9 @@ import { Target } from "../../../internal/render/webgl/Target";
 import { TechniqueId } from "../../../internal/render/webgl/TechniqueId";
 import { EDLCalcFullGeometry, IndexedGeometryParams, ViewportQuadGeometry } from "../../../internal/render/webgl/CachedGeometry";
 import { expectDefined, Logger, LogLevel } from "@itwin/core-bentley";
-import { EmptyLocalization } from "@itwin/core-common";
+import { EmptyLocalization, Frustum } from "@itwin/core-common";
+import { FrustumUniforms } from "../../../internal/render/webgl/FrustumUniforms";
+import { ViewingSpace } from "../../../ViewingSpace";
 
 function createPurpleQuadBuilder(): ProgramBuilder {
   const builder = new ProgramBuilder(AttributeMap.findAttributeMap(undefined, false));
@@ -161,17 +163,77 @@ describe("Techniques", () => {
     expect(`${pointCloud.getShader(flags).description}-Clip`).toBe(clipped.description);
   });
 
-  it("compiles all basic and clipped variants in order even after a failure", () => {
+  it("compiles all basic, clipped, and LogZ variants in order even after a failure", () => {
     using techniques = Techniques.create(System.instance.context);
     const pointCloud = techniques.getTechnique(TechniqueId.PointCloud);
     const count = pointCloud.getShaderCount();
+    const supportsLogZ = System.instance.supportsLogZBuffer;
     using compile = vi.spyOn(ShaderProgram.prototype, "compile").mockReturnValue(CompileStatus.Success).mockReturnValueOnce(CompileStatus.Failure);
     expect(pointCloud.compileShaders()).toBe(false);
-    expect(compile).toHaveBeenCalledTimes(2 * count);
+    expect(compile).toHaveBeenCalledTimes((supportsLogZ ? 4 : 2) * count);
     for (let i = 0; i < count; i++) {
       const basic = pointCloud.getShaderByIndex(i);
       expect(compile.mock.contexts[i]).toBe(basic);
       expect(compile.mock.contexts[i + count]).toHaveProperty("description", `${basic.description}-Clip`);
+      if (supportsLogZ) {
+        expect(compile.mock.contexts[i + 2 * count]).toHaveProperty("description", `${basic.description}-LogZ`);
+        expect(compile.mock.contexts[i + 3 * count]).toHaveProperty("description", `${basic.description}-Clip-LogZ`);
+      }
+    }
+  });
+
+  it("enables LogZ shaders only when frustum depth ratio requires logarithmic depth", () => {
+    const uniforms = new FrustumUniforms();
+    const box = new Frustum();
+
+    // 2D and orthographic 3D views have linear hardware depth and never need LogZ.
+    uniforms.changeFrustum(box, 1.0, false);
+    expect(uniforms.needsLogZ).toBe(false);
+    uniforms.changeFrustum(box, 1.0, true);
+    expect(uniforms.needsLogZ).toBe(false);
+
+    // Perspective view with modest far/near ratio (near/far = 0.01 >= nearScaleNonLog24) keeps Early-Z.
+    const modestFraction = 0.01;
+    expect(modestFraction).toBeGreaterThanOrEqual(ViewingSpace.nearScaleNonLog24);
+    uniforms.changeFrustum(box, modestFraction, true);
+    expect(uniforms.needsLogZ).toBe(false);
+
+    // Perspective view with extreme far/near ratio (near/far = 1e-5 < nearScaleNonLog24) enables LogZ.
+    const extremeFraction = 1e-5;
+    expect(extremeFraction).toBeLessThan(ViewingSpace.nearScaleNonLog24);
+    uniforms.changeFrustum(box, extremeFraction, true);
+    expect(uniforms.needsLogZ).toBe(true);
+
+    // Verify Surface, PlanarGrid, and AmbientOcclusion select non-LogZ vs LogZ programs cleanly.
+    const surface = System.instance.techniques.getTechnique(TechniqueId.Surface);
+    const flags = new TechniqueFlags();
+    flags.useLogZ = false;
+    const nonLogZSurface = surface.getShader(flags);
+    expect(nonLogZSurface.fragSource.includes("gl_FragDepth")).toBe(false);
+    expect(nonLogZSurface.compile()).toBe(CompileStatus.Success);
+
+    if (System.instance.supportsLogZBuffer) {
+      flags.useLogZ = true;
+      const logZSurface = surface.getShader(flags);
+      expect(logZSurface).not.toBe(nonLogZSurface);
+      expect(logZSurface.fragSource.includes("gl_FragDepth")).toBe(true);
+      expect(logZSurface.compile()).toBe(CompileStatus.Success);
+
+      const grid = System.instance.techniques.getTechnique(TechniqueId.PlanarGrid);
+      flags.useLogZ = false;
+      const nonLogZGrid = grid.getShader(flags);
+      expect(nonLogZGrid.fragSource.includes("gl_FragDepth")).toBe(false);
+      flags.useLogZ = true;
+      const logZGrid = grid.getShader(flags);
+      expect(logZGrid.fragSource.includes("gl_FragDepth")).toBe(true);
+
+      const ao = System.instance.techniques.getTechnique(TechniqueId.AmbientOcclusion);
+      flags.useLogZ = false;
+      const nonLogZAo = ao.getShader(flags);
+      expect(nonLogZAo.fragSource.includes("u_depthBuffer")).toBe(false);
+      flags.useLogZ = true;
+      const logZAo = ao.getShader(flags);
+      expect(logZAo.fragSource.includes("u_depthBuffer")).toBe(true);
     }
   });
 

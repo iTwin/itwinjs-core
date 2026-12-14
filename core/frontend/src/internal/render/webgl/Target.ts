@@ -517,6 +517,11 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     this.uniforms.frustum.changeFrustum(newFrustum, newFraction, is3d);
   }
 
+  /** True when this target's current frustum should render using a logarithmic depth buffer. */
+  public get useLogZ(): boolean {
+    return System.instance.supportsLogZBuffer && this.uniforms.frustum.needsLogZ;
+  }
+
   public changeRenderPlan(plan: RenderPlan): void {
     this.plan = plan;
 

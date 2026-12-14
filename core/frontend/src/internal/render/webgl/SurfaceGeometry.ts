@@ -147,11 +147,11 @@ export class SurfaceGeometry extends MeshGeometry {
   public override get asEdge() { return undefined; }
   public override get asSilhouette() { return undefined; }
 
-  protected _draw(numInstances: number, instanceBuffersContainer?: BuffersContainer): void {
+  protected _draw(numInstances: number, instanceBuffersContainer?: BuffersContainer, useLogZ?: boolean): void {
     const system = System.instance;
 
-    // If we can't write depth in the fragment shader, use polygonOffset to force blanking regions to draw behind.
-    const offset = RenderOrder.BlankingRegion === this.renderOrder && !system.supportsLogZBuffer;
+    // If we aren't writing depth in the fragment shader, use polygonOffset to force blanking regions to draw behind.
+    const offset = RenderOrder.BlankingRegion === this.renderOrder && !(useLogZ ?? system.supportsLogZBuffer);
     if (offset) {
       system.context.enable(GL.POLYGON_OFFSET_FILL);
       system.context.polygonOffset(1.0, 1.0);

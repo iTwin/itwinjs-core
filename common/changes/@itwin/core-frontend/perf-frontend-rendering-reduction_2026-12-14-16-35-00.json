@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Use logarithmic depth shaders only when the view frustum depth ratio requires them, preserving hardware early-Z culling on orthographic and normal-range perspective views.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

@@ -101,7 +101,7 @@ export abstract class CachedGeometry implements WebGLDisposable, RenderMemory.Co
   /** Returns the scale of this geometry's quantization parameters. */
   public abstract get qScale(): Float32Array;
   // Draws this geometry
-  public abstract draw(): void;
+  public abstract draw(useLogZ?: boolean): void;
 
   public abstract [Symbol.dispose](): void;
 
@@ -230,9 +230,9 @@ export abstract class LUTGeometry extends CachedGeometry {
   public override get asLUT() { return this; }
   public override get viewIndependentOrigin() { return this._viewIndependentOrigin; }
 
-  protected abstract _draw(_numInstances: number, _instanceBuffersContainer?: BuffersContainer): void;
-  public draw(): void { this._draw(0); }
-  public drawInstanced(numInstances: number, instanceBuffersContainer: BuffersContainer): void { this._draw(numInstances, instanceBuffersContainer); }
+  protected abstract _draw(_numInstances: number, _instanceBuffersContainer?: BuffersContainer, _useLogZ?: boolean): void;
+  public draw(useLogZ?: boolean): void { this._draw(0, undefined, useLogZ); }
+  public drawInstanced(numInstances: number, instanceBuffersContainer: BuffersContainer, useLogZ?: boolean): void { this._draw(numInstances, instanceBuffersContainer, useLogZ); }
 
   // Override this if your color varies based on the target
   public getColor(_target: Target): ColorInfo { return this.lut.colorInfo; }

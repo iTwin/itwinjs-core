@@ -9,6 +9,7 @@
 import { expectDefined } from "@itwin/core-bentley";
 import { InverseMatrixState, Matrix4d, Point3d, Transform, Vector3d } from "@itwin/core-geometry";
 import { Frustum, Npc } from "@itwin/core-common";
+import { ViewingSpace } from "../../../ViewingSpace";
 import { UniformHandle } from "./UniformHandle";
 import { IModelFrameLifecycle } from "./IModelFrameLifecycle";
 import { Matrix4 } from "./Matrix";
@@ -54,6 +55,7 @@ export class FrustumUniforms {
   private readonly _frustumData: Float32Array = new Float32Array(3);
   public readonly projectionMatrix32 = new Matrix4();
   private readonly _logZData = new Float32Array(2);
+  private _needsLogZ = false;
   private readonly _viewUpVector32 = new Float32Array(3);
 
   // SyncTarget
@@ -95,6 +97,12 @@ export class FrustumUniforms {
 
   // uniform vec2 u_logZ where x = 1/near and y = log(far/near)
   public get logZ(): Float32Array { return this._logZData; }
+
+  /** True when the current frustum requires a logarithmic depth buffer to maintain 24-bit depth precision.
+   * Orthographic/2D views have linear hardware depth, and perspective views with near/far >= ViewingSpace.nearScaleNonLog24
+   * preserve precision without writing gl_FragDepth (keeping hardware early-Z active).
+   */
+  public get needsLogZ(): boolean { return this._needsLogZ; }
 
   public changeFrustum(newFrustum: Frustum, newFraction: number, is3d: boolean): void {
     if (newFraction === this._planFraction && is3d !== this.is2d && newFrustum.equals(this.planFrustum))
@@ -204,6 +212,8 @@ export class FrustumUniforms {
     // If nearPlane is zero, we don't have a camera (or got very unlucky); in that case shader will compute linear depth.
     this._logZData[0] = 0 !== nearPlane ? 1 / nearPlane : 0;
     this._logZData[1] = 0 !== nearPlane ? Math.log(farPlane / nearPlane) : farPlane;
+    this._needsLogZ = FrustumUniformType.Perspective === type && nearPlane > 0 && farPlane > 0
+      && (nearPlane / farPlane) < ViewingSpace.nearScaleNonLog24;
   }
 }
 

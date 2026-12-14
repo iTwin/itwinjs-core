@@ -39,19 +39,23 @@ function containsWorkaround(program: ShaderProgram): boolean {
   return -1 !== program.fragSource.indexOf(workaround);
 }
 
+function containsFragDepth(program: ShaderProgram): boolean {
+  return -1 !== program.fragSource.indexOf("gl_FragDepth");
+}
+
 describe("Early Z driver bug workaround", () => {
   afterAll(async () => {
     await IModelApp.shutdown();
   });
 
-  it("applies to shaders lacking discard statements when buggy driver is detected", async () => {
-    // Figure out which shaders the workaround should apply to.
+  it("applies only to LogZ shaders writing gl_FragDepth without discard when buggy driver is detected", async () => {
+    // Figure out which LogZ shaders the workaround should apply to.
     await TestSystem.startIModelApp(false);
     const indicesOfShadersLackingDiscard: number[] = [];
     let index = 0;
     TestSystem.instance.techniques.forEachVariedProgram((program: ShaderProgram) => {
       expect(containsWorkaround(program)).toBe(false);
-      if (!containsDiscardStatement(program))
+      if (containsFragDepth(program) && !containsDiscardStatement(program))
         indicesOfShadersLackingDiscard.push(index);
 
       ++index;
@@ -59,18 +63,27 @@ describe("Early Z driver bug workaround", () => {
 
     expect(indicesOfShadersLackingDiscard.length).not.toEqual(0);
 
-    // Now simulate the bug and confirm (1) workaround applied *only* to shaders that require it and (2) those shaders compile cleanly.
+    // Now simulate the bug and confirm (1) workaround applied *only* to LogZ shaders that require it,
+    // (2) non-LogZ shaders do not write gl_FragDepth or need the workaround, and (3) workaround shaders compile cleanly.
     await IModelApp.shutdown();
     await TestSystem.startIModelApp(true);
     const surface = TestSystem.instance.techniques.getTechnique(TechniqueId.Surface);
     const flags = TechniqueFlags.fromDescription("Opaque-Hilite-Overrides-Clip");
+    expect(containsFragDepth(surface.getShader(flags))).toBe(false);
     expect(containsWorkaround(surface.getShader(flags))).toBe(false);
     flags.numClipPlanes = 0;
+    expect(containsFragDepth(surface.getShader(flags))).toBe(false);
+    expect(containsWorkaround(surface.getShader(flags))).toBe(false);
+    flags.useLogZ = true;
+    expect(containsFragDepth(surface.getShader(flags))).toBe(true);
     expect(containsWorkaround(surface.getShader(flags))).toBe(true);
+    flags.numClipPlanes = 1;
+    expect(containsWorkaround(surface.getShader(flags))).toBe(false);
 
     index = 0;
     TestSystem.instance.techniques.forEachVariedProgram((program: ShaderProgram) => {
-      expect(containsDiscardStatement(program)).toBe(true);
+      if (containsFragDepth(program))
+        expect(containsDiscardStatement(program)).toBe(true);
       const needsWorkaround = -1 !== indicesOfShadersLackingDiscard.indexOf(index);
       expect(containsWorkaround(program)).toEqual(needsWorkaround);
       if (needsWorkaround)

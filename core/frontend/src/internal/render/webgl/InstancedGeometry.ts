@@ -426,8 +426,8 @@ export class InstancedGeometry extends CachedGeometry {
     return false;
   }
 
-  public draw() {
-    this._repr.drawInstanced(this._buffers.numInstances, this._buffersContainer);
+  public draw(useLogZ?: boolean) {
+    this._repr.drawInstanced(this._buffers.numInstances, this._buffersContainer, useLogZ);
   }
 
   public override computeRange(output?: Range3d): Range3d {

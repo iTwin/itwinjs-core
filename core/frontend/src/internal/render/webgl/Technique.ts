@@ -99,6 +99,61 @@ function numFeatureVariants(numBaseShaders: number) {
 const numHiliteVariants = 2; // instanced and non-instanced.
 const featureModes = [FeatureMode.None, FeatureMode.Pick, FeatureMode.Overrides];
 const scratchTechniqueFlags = new TechniqueFlags();
+const logZDefaultFlags = (() => {
+  const flags = new TechniqueFlags();
+  flags.useLogZ = true;
+  return flags;
+})();
+
+/** A technique that lazily builds a non-LogZ program and, when supported, a LogZ program. */
+class LogZTechnique implements Technique {
+  private readonly _supportsLogZ = System.instance.supportsLogZBuffer;
+  private _basicProgram?: ShaderProgram;
+  private _logZProgram?: ShaderProgram;
+  private _disposed = false;
+
+  public constructor(
+    private readonly _gl: WebGL2RenderingContext,
+    private readonly _createProgram: (gl: WebGL2RenderingContext, useLogZ: boolean) => ShaderProgram,
+  ) { }
+
+  private getBasic(): ShaderProgram {
+    assert(!this._disposed);
+    return this._basicProgram ??= this._createProgram(this._gl, false);
+  }
+
+  private getLogZ(): ShaderProgram {
+    assert(!this._disposed && this._supportsLogZ);
+    return this._logZProgram ??= this._createProgram(this._gl, true);
+  }
+
+  public getShader(flags: TechniqueFlags): ShaderProgram {
+    return flags.useLogZ && this._supportsLogZ ? this.getLogZ() : this.getBasic();
+  }
+
+  public getShaderByIndex(index: number): ShaderProgram {
+    return 1 === index && this._supportsLogZ ? this.getLogZ() : this.getBasic();
+  }
+
+  public getShaderCount(): number {
+    return this._disposed ? 0 : (this._supportsLogZ ? 2 : 1);
+  }
+
+  public compileShaders(): boolean {
+    let allCompiled = this.getBasic().compile() === CompileStatus.Success;
+    if (this._supportsLogZ && this.getLogZ().compile() !== CompileStatus.Success)
+      allCompiled = false;
+    return allCompiled;
+  }
+
+  public get isDisposed(): boolean { return this._disposed; }
+
+  public [Symbol.dispose](): void {
+    this._basicProgram = dispose(this._basicProgram);
+    this._logZProgram = dispose(this._logZProgram);
+    this._disposed = true;
+  }
+}
 
 /** Register canonical flags by index, but build each program only on its first use. Draw flags
  * can include irrelevant options or alias a different feature mode, so never build from them.
@@ -107,15 +162,22 @@ abstract class MultipleTechnique implements Technique {
   private readonly _canonicalFlags: TechniqueFlags[];
   private readonly _basicPrograms: Array<ShaderProgram | undefined> = [];
   private readonly _clippingPrograms?: Array<ShaderProgram | undefined>;
+  private readonly _logZBasicPrograms?: Array<ShaderProgram | undefined>;
+  private readonly _logZClippingPrograms?: Array<ShaderProgram | undefined>;
 
-  protected constructor(protected readonly gl: WebGL2RenderingContext, numPrograms: number, supportsClipping: boolean) {
+  protected constructor(protected readonly gl: WebGL2RenderingContext, numPrograms: number, supportsClipping: boolean, private readonly _supportsLogZ = false) {
     this._canonicalFlags = new Array<TechniqueFlags>(numPrograms);
     if (supportsClipping)
       this._clippingPrograms = [];
+    if (_supportsLogZ) {
+      this._logZBasicPrograms = [];
+      if (supportsClipping)
+        this._logZClippingPrograms = [];
+    }
   }
 
   protected abstract computeShaderIndex(flags: TechniqueFlags): number;
-  protected abstract buildProgram(flags: TechniqueFlags, clipped: boolean): ShaderProgram;
+  protected abstract buildProgram(flags: TechniqueFlags, clipped: boolean, useLogZ: boolean): ShaderProgram;
 
   private getShaderIndex(flags: TechniqueFlags) {
     assert(!flags.isHilite || (!flags.isTranslucent && (flags.isClassified === IsClassified.Yes || flags.hasFeatures)), "invalid technique flags");
@@ -135,18 +197,22 @@ abstract class MultipleTechnique implements Technique {
     assert(missing === -1, `Shader index ${missing} is undefined in ${this.constructor.name}`);
   }
 
-  private getProgram(index: number, programs: Array<ShaderProgram | undefined>): ShaderProgram {
-    return programs[index] ??= this.buildProgram(expectDefined(this._canonicalFlags[index]), programs === this._clippingPrograms);
+  private getProgram(index: number, programs: Array<ShaderProgram | undefined>, clipped: boolean, useLogZ: boolean): ShaderProgram {
+    return programs[index] ??= this.buildProgram(expectDefined(this._canonicalFlags[index]), clipped, useLogZ);
   }
 
   public getShader(flags: TechniqueFlags): ShaderProgram {
-    const programs = flags.hasClip && this._clippingPrograms ? this._clippingPrograms : this._basicPrograms;
-    return this.getProgram(this.getShaderIndex(flags), programs);
+    const clipped = flags.hasClip && undefined !== this._clippingPrograms;
+    const useLogZ = flags.useLogZ && this._supportsLogZ;
+    const programs = useLogZ
+      ? (clipped ? expectDefined(this._logZClippingPrograms) : expectDefined(this._logZBasicPrograms))
+      : (clipped ? expectDefined(this._clippingPrograms) : this._basicPrograms);
+    return this.getProgram(this.getShaderIndex(flags), programs, clipped, useLogZ);
   }
 
-  // Indexed access for idle compilation ignores clipping shaders.
+  // Indexed access for idle compilation warms the non-LogZ basic shaders.
   public getShaderByIndex(index: number): ShaderProgram {
-    return this.getProgram(index, this._basicPrograms);
+    return this.getProgram(index, this._basicPrograms, false, false);
   }
 
   public getShaderCount(): number { return this._canonicalFlags.length; }
@@ -157,7 +223,17 @@ abstract class MultipleTechnique implements Technique {
 
     if (this._clippingPrograms) {
       for (let i = 0; i < this._canonicalFlags.length; i++)
-        func(this.getProgram(i, this._clippingPrograms));
+        func(this.getProgram(i, this._clippingPrograms, true, false));
+    }
+
+    if (this._logZBasicPrograms) {
+      for (let i = 0; i < this._canonicalFlags.length; i++)
+        func(this.getProgram(i, this._logZBasicPrograms, false, true));
+    }
+
+    if (this._logZClippingPrograms) {
+      for (let i = 0; i < this._canonicalFlags.length; i++)
+        func(this.getProgram(i, this._logZClippingPrograms, true, true));
     }
   }
 
@@ -174,15 +250,12 @@ abstract class MultipleTechnique implements Technique {
   public get isDisposed(): boolean { return this._canonicalFlags.length === 0; }
 
   public [Symbol.dispose](): void {
-    for (const program of this._basicPrograms)
-      program?.[Symbol.dispose]();
-
-    this._basicPrograms.length = 0;
-    if (this._clippingPrograms) {
-      for (const program of this._clippingPrograms)
+    for (const programs of [this._basicPrograms, this._clippingPrograms, this._logZBasicPrograms, this._logZClippingPrograms]) {
+      if (!programs)
+        continue;
+      for (const program of programs)
         program?.[Symbol.dispose]();
-
-      this._clippingPrograms.length = 0;
+      programs.length = 0;
     }
 
     this._canonicalFlags.length = 0;
@@ -193,11 +266,10 @@ abstract class MultipleTechnique implements Technique {
  * @internal
  */
 export abstract class VariedTechnique extends MultipleTechnique {
-  private readonly _useLogZ = System.instance.supportsLogZBuffer;
   private readonly _workaroundForHilite: boolean;
 
   protected constructor(gl: WebGL2RenderingContext, numPrograms: number, hiliteWritesDepthWithoutDiscard = false) {
-    super(gl, numPrograms, true);
+    super(gl, numPrograms, true, System.instance.supportsLogZBuffer);
     // Buggy Intel HD 620/630 drivers incorrectly apply early-Z to shaders writing depth without a discard.
     this._workaroundForHilite = hiliteWritesDepthWithoutDiscard && !!System.instance.fragDepthDoesNotDisableEarlyZ;
   }
@@ -208,12 +280,12 @@ export abstract class VariedTechnique extends MultipleTechnique {
   }
 
   protected abstract get _debugDescription(): string;
-  protected abstract createBuilder(flags: TechniqueFlags): ProgramBuilder;
+  protected abstract createBuilder(flags: TechniqueFlags, useLogZ?: boolean): ProgramBuilder;
 
-  protected buildProgram(flags: TechniqueFlags, clipped: boolean): ShaderProgram {
-    const builder = this.createBuilder(flags);
-    builder.setDebugDescription(`${this._debugDescription}: ${flags.buildDescription()}${clipped ? "-Clip" : ""}`);
-    if (this._useLogZ) {
+  protected buildProgram(flags: TechniqueFlags, clipped: boolean, useLogZ: boolean): ShaderProgram {
+    const builder = this.createBuilder(flags, useLogZ);
+    builder.setDebugDescription(`${this._debugDescription}: ${flags.buildDescription()}${clipped ? "-Clip" : ""}${useLogZ ? "-LogZ" : ""}`);
+    if (useLogZ) {
       addLogDepth(builder);
       // Clipping always includes a discard, even for hilite shaders.
       builder.frag.requiresEarlyZWorkaround = !clipped && flags.isHilite && this._workaroundForHilite;
@@ -332,9 +404,9 @@ class SurfaceTechnique extends VariedTechnique {
 
   protected get _debugDescription() { return "Surface"; }
 
-  protected createBuilder(flags: TechniqueFlags): ProgramBuilder {
+  protected createBuilder(flags: TechniqueFlags, useLogZ = false): ProgramBuilder {
     if (flags.isHilite)
-      return createSurfaceHiliter(flags.isInstanced, flags.isClassified, flags.positionType);
+      return createSurfaceHiliter(flags.isInstanced, flags.isClassified, flags.positionType, useLogZ);
 
     const builder = createSurfaceBuilder(flags);
     if (flags.isClassified && flags.isTranslucent)
@@ -797,7 +869,7 @@ export class Techniques implements WebGLDisposable {
   /** Draw a single primitive. Usually used for special-purpose rendering techniques. */
   public draw(params: DrawParams): void {
     const tech = this.getTechnique(params.geometry.techniqueId);
-    const program = tech.getShader(TechniqueFlags.defaults);
+    const program = tech.getShader(params.target.useLogZ ? logZDefaultFlags : TechniqueFlags.defaults);
 
     using executor = new ShaderProgramExecutor(params.target, params.renderPass, program);
     assert(executor.isValid);
@@ -894,7 +966,7 @@ export class Techniques implements WebGLDisposable {
     this._list[TechniqueId.SkyBox] = new SingularTechnique(createSkyBoxProgram(gl));
     this._list[TechniqueId.SkySphereGradient] = new SkySphereTechnique(gl, true);
     this._list[TechniqueId.SkySphereTexture] = new SkySphereTechnique(gl, false);
-    this._list[TechniqueId.AmbientOcclusion] = new SingularTechnique(createAmbientOcclusionProgram(gl));
+    this._list[TechniqueId.AmbientOcclusion] = new LogZTechnique(gl, createAmbientOcclusionProgram);
     this._list[TechniqueId.Blur] = new SingularTechnique(createBlurProgram(gl, BlurType.NoTest));
     this._list[TechniqueId.BlurTestOrder] = new SingularTechnique(createBlurProgram(gl, BlurType.TestOrder));
     this._list[TechniqueId.CombineTextures] = new SingularTechnique(createCombineTexturesProgram(gl));
@@ -906,7 +978,7 @@ export class Techniques implements WebGLDisposable {
     this._list[TechniqueId.PointString] = new PolylineOrPointStringTechnique(gl, "PointString");
     this._list[TechniqueId.PointCloud] = new PointCloudTechnique(gl);
     this._list[TechniqueId.RealityMesh] = new RealityMeshTechnique(gl);
-    this._list[TechniqueId.PlanarGrid] = new SingularTechnique(createPlanarGridProgram(gl));
+    this._list[TechniqueId.PlanarGrid] = new LogZTechnique(gl, createPlanarGridProgram);
     this._list[TechniqueId.EDLCalcBasic] = new SingularTechnique(createEDLCalcBasicProgram(gl));
     this._list[TechniqueId.EDLCalcFull] = new SingularTechnique(createEDLCalcFullProgram(gl));
     this._list[TechniqueId.EDLFilter] = new SingularTechnique(createEDLFilterProgram(gl));
