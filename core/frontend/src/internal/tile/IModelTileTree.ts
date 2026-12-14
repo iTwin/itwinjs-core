@@ -21,8 +21,35 @@ import { GraphicBranch } from "../../render/GraphicBranch";
 import { dynamicBatchSupport } from "../render/DynamicBatchSupport";
 import {
   acquireImdlDecoder, DynamicIModelTile, ImdlDecoder, IModelTile, IModelTileParams, iModelTileParamsFromJSON, LayerTileTreeHandler, MapLayerTreeSetting, Tile,
-  TileContent, TileDrawArgs, TileLoadPriority, TileParams, TileRequest, TileRequestChannel, TileTree, TileTreeParams
+  TileContent, TileDrawArgs, TileLoadPriority, TileParams, TileRequest, TileRequestChannel, TileTree, TileTreeParams, TileVisibility,
 } from "../../tile/internal";
+
+function collectReadyStaticTiles(tile: Tile, selected: Tile[], args: TileDrawArgs): void {
+  if (TileVisibility.OutsideFrustum === tile.computeVisibility(args))
+    return;
+
+  const kids = tile.children;
+  if (kids && kids.length > 0) {
+    const start = selected.length;
+    let allVisibleKidsReady = true;
+    for (const kid of kids) {
+      if (TileVisibility.OutsideFrustum === kid.computeVisibility(args))
+        continue;
+      const before = selected.length;
+      collectReadyStaticTiles(kid, selected, args);
+      if (selected.length === before && !kid.isEmpty && kid.isDisplayable)
+        allVisibleKidsReady = false;
+    }
+    if (selected.length > start && (allVisibleKidsReady || !tile.hasGraphics))
+      return;
+    selected.length = start;
+  }
+
+  if (tile.hasGraphics) {
+    selected.push(tile);
+    args.markUsed(tile);
+  }
+}
 
 export interface IModelTileTreeOptions {
   readonly allowInstancing: boolean;
@@ -449,9 +476,34 @@ export class IModelTileTree extends TileTree {
 
   public draw(args: TileDrawArgs): void {
     const tiles = this.selectTiles(args);
+    this.drawSelectedTiles(args, tiles);
+  }
+
+  /** Draw tiles already selected by [[selectTiles]] without running selection twice.
+   * @internal
+   */
+  public drawSelectedTiles(args: TileDrawArgs, tiles: Tile[]): void {
     this._rootTile.draw(args, tiles, this._numStaticTilesSelected);
     if (args.shouldCollectClassifierGraphics)
       this._layerHandler.collectClassifierGraphics(args, tiles);
+  }
+
+  /** Draw only already-loaded static tiles from this tree without enqueuing any tile requests.
+   * Used as a fallback while a replacement [[IModelTileTree]] and its static tiles are loading.
+   * @internal
+   */
+  public drawReadyStaticTiles(args: TileDrawArgs): void {
+    if (this.isDisposed)
+      return;
+
+    const tiles: Tile[] = [];
+    collectReadyStaticTiles(this._rootTile.staticBranch, tiles, args);
+    if (0 === tiles.length)
+      return;
+
+    for (const tile of tiles)
+      tile.drawGraphics(args);
+    args.drawGraphics();
   }
 
   public prune(): void {

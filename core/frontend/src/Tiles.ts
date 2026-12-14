@@ -13,6 +13,8 @@ import { TileTree, TileTreeLoadStatus, TileTreeOwner, TileTreeSupplier } from ".
 
 class TreeOwner implements TileTreeOwner {
   private _tileTree?: TileTree;
+  private _previousTileTree?: TileTree;
+  private _loadGeneration = 0;
   private _loadStatus: TileTreeLoadStatus = TileTreeLoadStatus.NotLoaded;
   private readonly _supplier: TileTreeSupplier;
   private readonly _iModel: IModelConnection;
@@ -20,6 +22,7 @@ class TreeOwner implements TileTreeOwner {
   public readonly id: any;
 
   public get tileTree(): TileTree | undefined { return this._tileTree; }
+  public get previousTileTree(): TileTree | undefined { return this._previousTileTree; }
   public get loadStatus(): TileTreeLoadStatus { return this._loadStatus; }
   public get iModel(): IModelConnection { return this._iModel; }
 
@@ -39,11 +42,37 @@ class TreeOwner implements TileTreeOwner {
     return this.tileTree;
   }
 
+  /** Soft-invalidate: retain the current loaded TileTree as a read-only fallback until replacement tiles are ready. */
+  public invalidate(): void {
+    IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this);
+    if (this._tileTree && !this._tileTree.isDisposed) {
+      this.retirePreviousTileTree();
+      this._previousTileTree = this._tileTree;
+      this._tileTree = undefined;
+    } else if (this._tileTree) {
+      IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this._tileTree);
+      this._tileTree = dispose(this._tileTree);
+    }
+
+    ++this._loadGeneration;
+    this._loadStatus = TileTreeLoadStatus.NotLoaded;
+  }
+
+  public retirePreviousTileTree(): void {
+    if (!this._previousTileTree)
+      return;
+
+    IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this._previousTileTree);
+    this._previousTileTree = dispose(this._previousTileTree);
+  }
+
   public [Symbol.dispose](): void {
+    ++this._loadGeneration;
     IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this);
     if (this._tileTree)
       IModelApp.tileAdmin.releaseRetriesWhenOnline(this._iModel, this._tileTree);
 
+    this.retirePreviousTileTree();
     this._tileTree = dispose(this._tileTree);
     this._loadStatus = TileTreeLoadStatus.NotLoaded;
   }
@@ -53,6 +82,7 @@ class TreeOwner implements TileTreeOwner {
       return;
 
     this._loadStatus = TileTreeLoadStatus.Loading;
+    const generation = this._loadGeneration;
     const tileAdmin = IModelApp.tileAdmin;
     const reconnectCountAtStart = tileAdmin.reconnectCount;
     let tree: TileTree | undefined;
@@ -66,19 +96,25 @@ class TreeOwner implements TileTreeOwner {
       newStatus = supplierFailed ? TileTreeLoadStatus.NotFound : TileTreeLoadStatus.NotLoaded;
     }
 
-    if (TileTreeLoadStatus.Loading === this._loadStatus) {
-      const retriesWhenOnline = supplierFailed && true === this._supplier.retriesLoadWhenOnline;
-      // The browser reconnected while the supplier was loading, so load the tree once more.
-      if (retriesWhenOnline && !tileAdmin.isOffline && tileAdmin.reconnectCount !== reconnectCountAtStart)
-        newStatus = TileTreeLoadStatus.NotLoaded;
-
-      this._tileTree = tree;
-      this._loadStatus = newStatus;
-      if (retriesWhenOnline && tileAdmin.isOffline)
-        tileAdmin.retryWhenOnline(this._iModel, this, () => this.resetNotFound());
-
-      tileAdmin.onTileTreeLoad.raiseEvent(this);
+    if (generation !== this._loadGeneration || TileTreeLoadStatus.Loading !== this._loadStatus) {
+      dispose(tree);
+      return;
     }
+
+    const retriesWhenOnline = supplierFailed && true === this._supplier.retriesLoadWhenOnline;
+    // The browser reconnected while the supplier was loading, so load the tree once more.
+    if (retriesWhenOnline && !tileAdmin.isOffline && tileAdmin.reconnectCount !== reconnectCountAtStart)
+      newStatus = TileTreeLoadStatus.NotLoaded;
+
+    this._tileTree = tree;
+    this._loadStatus = newStatus;
+    if (TileTreeLoadStatus.NotFound === newStatus)
+      this.retirePreviousTileTree();
+
+    if (retriesWhenOnline && tileAdmin.isOffline)
+      tileAdmin.retryWhenOnline(this._iModel, this, () => this.resetNotFound());
+
+    tileAdmin.onTileTreeLoad.raiseEvent(this);
   }
 
   private resetNotFound(): void {
@@ -259,6 +295,11 @@ export class Tiles implements Iterable<{ supplier: TileTreeSupplier, id: any, ow
     for (const entry of this._treesBySupplier) {
       const dict = entry[1];
       dict.forEach((_treeId, owner) => {
+        const prev = owner.previousTileTree;
+        if (undefined !== prev && prev.lastSelectedTime.milliseconds < olderThan.milliseconds)
+          if (undefined === exclude || !exclude.has(prev))
+            owner.retirePreviousTileTree();
+
         const tree = owner.tileTree;
         if (undefined !== tree && tree.lastSelectedTime.milliseconds < olderThan.milliseconds)
           if (undefined === exclude || !exclude.has(tree))
@@ -266,4 +307,23 @@ export class Tiles implements Iterable<{ supplier: TileTreeSupplier, id: any, ow
       });
     }
   }
+}
+
+/** @internal */
+export function invalidateTileTreeOwner(owner: TileTreeOwner): void {
+  if (owner instanceof TreeOwner)
+    owner.invalidate();
+  else
+    owner[Symbol.dispose]();
+}
+
+/** @internal */
+export function getPreviousTileTree(owner: TileTreeOwner): TileTree | undefined {
+  return owner instanceof TreeOwner ? owner.previousTileTree : undefined;
+}
+
+/** @internal */
+export function retirePreviousTileTree(owner: TileTreeOwner): void {
+  if (owner instanceof TreeOwner)
+    owner.retirePreviousTileTree();
 }

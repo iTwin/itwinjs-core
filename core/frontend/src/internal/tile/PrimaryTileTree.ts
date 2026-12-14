@@ -18,6 +18,7 @@ import {
 import { Point3d, Range3d, StringifiedClipVector, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../IModelApp";
 import { IModelConnection } from "../../IModelConnection";
+import { getPreviousTileTree, invalidateTileTreeOwner, retirePreviousTileTree } from "../../Tiles";
 import { GeometricModel3dState, GeometricModelState } from "../../ModelState";
 import { formatAnimationBranchId } from "../../internal/render/AnimationBranchState";
 import { AnimationNodeId } from "../../common/internal/render/AnimationNodeId";
@@ -149,8 +150,7 @@ class PrimaryTreeSupplier implements TileTreeSupplier {
 const primaryTreeSupplier = new PrimaryTreeSupplier();
 
 /** Find all extant tile trees associated with the specified model Ids and dispose of them.
- * This is used by BriefcaseConnection when a GraphicalEditingScope is exited or after a change to the models' geometry guids
- * is committed, undone, redone, or merged.
+ * This is used by BriefcaseConnection when models are deleted.
  */
 export function disposeTileTreesForGeometricModels(modelIds: Set<Id64String>, iModel: IModelConnection): void {
   const trees = iModel.tiles.getTreeOwnersForSupplier(primaryTreeSupplier);
@@ -159,6 +159,19 @@ export function disposeTileTreesForGeometricModels(modelIds: Set<Id64String>, iM
     assert(undefined !== id.modelId);
     if (modelIds.has(id.modelId))
       kvp.owner[Symbol.dispose]();
+  }
+}
+
+/** Soft-invalidate extant tile trees for modified geometric models, retaining previous trees as read-only fallbacks
+ * until replacement static tiles finish loading (prevents unchanged elements from flashing blank on scope exit or edits).
+ */
+export function invalidateTileTreesForGeometricModels(modelIds: Set<Id64String>, iModel: IModelConnection): void {
+  const trees = iModel.tiles.getTreeOwnersForSupplier(primaryTreeSupplier);
+  for (const kvp of trees) {
+    const id = kvp.id as PrimaryTreeId;
+    assert(undefined !== id.modelId);
+    if (modelIds.has(id.modelId))
+      invalidateTileTreeOwner(kvp.owner);
   }
 }
 
@@ -268,6 +281,9 @@ class PrimaryTreeReference extends TileTreeReference {
 
   public override discloseTileTrees(trees: DisclosedTileTreeSet): void {
     super.discloseTileTrees(trees);
+    const prev = getPreviousTileTree(this._owner);
+    if (prev)
+      trees.add(prev);
     this._layerRefHandler.discloseTileTrees(trees);
   }
 
@@ -363,15 +379,65 @@ class PrimaryTreeReference extends TileTreeReference {
     return displayTf.premultiply ? displayTf.transform.multiplyTransformTransform(baseTf) : baseTf.multiplyTransformTransform(displayTf.transform);
   }
 
+  private createDrawArgsForTree(tree: TileTree, context: SceneContext): TileDrawArgs {
+    const args = new TileDrawArgs({
+      context,
+      tree,
+      now: BeTimePoint.now(),
+      location: this.computeTransform(tree),
+      viewFlagOverrides: this.getViewFlagOverrides(tree),
+      clipVolume: this.getClipVolume(tree),
+      parentsAndChildrenExclusive: tree.parentsAndChildrenExclusive,
+      symbologyOverrides: this.getSymbologyOverrides(tree, context),
+      symbologyOverridesSource: this.getSymbologyOverridesSource(tree, context),
+      appearanceProvider: this.getAppearanceProvider(tree),
+      hiddenLineSettings: this.getHiddenLineSettings(tree),
+      animationTransformNodeId: this.getAnimationTransformNodeId(),
+      groupNodeId: this.getGroupNodeId(tree),
+    });
+    args.intersectionClip = this._sectionClip;
+    return args;
+  }
+
   public override addToScene(context: SceneContext): void {
     // initializeLayers resolves the current tree owner too. Only pre-load before attaching listeners.
-    if ((!this._owner.tileTree && !this.treeOwner.load()) || !this._layerRefHandler.initializeLayers(context))
+    const loaded = this._owner.tileTree ?? this.treeOwner.load();
+    const prev = getPreviousTileTree(this._owner);
+
+    if (!loaded) {
+      // Replacement TileTree metadata is still loading: draw already-ready static tiles from the previous tree without enqueueing requests.
+      if (prev && !prev.isDisposed && prev instanceof IModelTileTree)
+        prev.drawReadyStaticTiles(this.createDrawArgsForTree(prev, context));
+      return;
+    }
+
+    if (!this._layerRefHandler.initializeLayers(context))
       return;
 
     const tree = this._owner.tileTree;
     if (tree instanceof PrimaryTileTree && this.constructor === PrimaryTreeReference && this.iModelRef === context.viewport.primaryIModelRef
       && this.iModelRef.isSpatial() && this.iModelRef.viewedModels.size >= 16 && !this.iModelRef.modelDisplayTransformProvider && tree.skipOutsideView(context))
       return;
+
+    if (prev && !prev.isDisposed && prev instanceof IModelTileTree && tree instanceof IModelTileTree) {
+      const args = this.createDrawArgs(context);
+      if (!args)
+        return;
+
+      const missingBefore = context.missingTiles.size;
+      const tiles = tree.selectTiles(args);
+      if (context.missingTiles.size > missingBefore) {
+        // Replacement static tiles are still loading: keep previous ready static tiles on screen.
+        prev.drawReadyStaticTiles(this.createDrawArgsForTree(prev, context));
+      } else {
+        retirePreviousTileTree(this._owner);
+        tree.drawSelectedTiles(args, tiles);
+      }
+      return;
+    }
+
+    if (prev)
+      retirePreviousTileTree(this._owner);
 
     super.addToScene(context);
   }

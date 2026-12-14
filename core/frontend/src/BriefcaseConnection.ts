@@ -17,7 +17,7 @@ import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
 import { GeometryChangeEvent } from "./internal/GeometryChangeEvent";
 import { IpcApp } from "./IpcApp";
-import { disposeTileTreesForGeometricModels } from "./tile/internal";
+import { disposeTileTreesForGeometricModels, invalidateTileTreesForGeometricModels } from "./tile/internal";
 import { Viewport } from "./Viewport";
 
 /**
@@ -174,14 +174,22 @@ class ModelChangeMonitor {
         model.geometryGuid = guid;
     }
 
+    const modifiedModelIds = new Set<string>();
     const modelIds = new Set<string>(this._modelIdToGuid.keys());
+    for (const id of this._modelIdToGuid.keys()) {
+      if (!this._deletedModels.has(id))
+        modifiedModelIds.add(id);
+    }
     for (const deleted of this._deletedModels) {
       modelIds.add(deleted);
       models.unload(deleted);
     }
 
     this.invalidateScenes(modelIds);
-    disposeTileTreesForGeometricModels(modelIds, this._briefcase);
+    if (this._deletedModels.size > 0)
+      disposeTileTreesForGeometricModels(this._deletedModels, this._briefcase);
+    if (modifiedModelIds.size > 0)
+      invalidateTileTreesForGeometricModels(modifiedModelIds, this._briefcase);
 
     this._briefcase.onBufferedModelChanges.raiseEvent(modelIds);
 
