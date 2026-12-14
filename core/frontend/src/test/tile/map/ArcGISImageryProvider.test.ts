@@ -4,11 +4,12 @@
 *--------------------------------------------------------------------------------------------*/
 
 /* eslint-disable @typescript-eslint/no-deprecated -- unsavedQueryParams must keep working until it is removed. */
-import { ImageMapLayerSettings } from "@itwin/core-common";
+import { EmptyLocalization, ImageMapLayerSettings } from "@itwin/core-common";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArcGisErrorCode, ArcGISImageryProvider, MapLayerAccessClient, MapLayerImageryProviderStatus } from "../../../tile/internal";
 import { indexedArrayFromUrlParams } from "./MapLayerTestUtilities";
 import { headersIncludeAuthMethod } from "../../../request/utils";
+import { IModelApp } from "../../../IModelApp";
 
 const sampleSource = { formatId: "ArcGIS", url: "https://sub.service.com/service", name: "Test" };
 
@@ -96,6 +97,29 @@ describe("ArcGISImageryProvider", () => {
     urlObj = fetchStub.mock.calls[1][0];
     // eslint-disable-next-line @typescript-eslint/no-base-to-string
     expect(urlObj.toString()).toEqual(`${testUrl}&${saved.toString()}&${unsaved.toString()}`);
+  });
+
+  it("should not inject custom parameters into a request to another origin unless it is trusted", async () => {
+    await IModelApp.startup({ localization: new EmptyLocalization() });
+    try {
+      const settings = ImageMapLayerSettings.fromJSON(sampleSource);
+      settings.unsavedQueryParams = { unsavedKey: "unsavedValue" };
+      settings.queryParams = { savedKey: "savedValue" };
+      const provider = new TestArcGISProvider(settings, true);
+      const fetchStub = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response());
+      const requestedUrl = (index: number) => new URL(fetchStub.mock.calls[index][0] as string);
+
+      const otherOriginUrl = "https://other.example.net/arcgis/rest/services/Sample/MapServer?testParam=test";
+      await provider.fetch(new URL(otherOriginUrl), { method: "GET" });
+      expect(requestedUrl(0).toString()).toEqual(otherOriginUrl);
+
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://other.example.net"];
+      await provider.fetch(new URL(otherOriginUrl), { method: "GET" });
+      expect(requestedUrl(1).searchParams.get("savedKey")).toEqual("savedValue");
+      expect(requestedUrl(1).searchParams.get("unsavedKey")).toEqual("unsavedValue");
+    } finally {
+      await IModelApp.shutdown();
+    }
   });
 
   it("headersIncludeAuthMethod", async () => {
