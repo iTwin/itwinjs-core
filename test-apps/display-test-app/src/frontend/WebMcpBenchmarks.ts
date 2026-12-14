@@ -96,7 +96,7 @@ export function summarizeSamples(samples: readonly number[]): SampleSummary {
 
 export async function measureViewportFrames(
   vp: ScreenViewport,
-  opts: { frames: number; warmupFrames: number; timeoutMs: number; signal?: AbortSignal },
+  opts: { frames: number; warmupFrames: number; timeoutMs: number; signal?: AbortSignal; onFrame?: (wallMs: number, stats: Readonly<FrameStats>) => void },
 ): Promise<FrameMeasurementResult> {
   const { frames, warmupFrames, timeoutMs, signal } = opts;
   const wallSamples: number[] = [];
@@ -114,7 +114,7 @@ export async function measureViewportFrames(
   const prevContinuous = vp.continuousRendering;
   const startWall = performance.now();
   let seenFrames = 0;
-  let lastFrameAt: number | undefined;
+  let lastFrameAt = startWall;
 
   const buildResult = (status: FrameMeasurementResult["status"]): FrameMeasurementResult => {
     const elapsedMs = round3(performance.now() - startWall);
@@ -182,9 +182,10 @@ export async function measureViewportFrames(
           lastFrameAt = now;
           return;
         }
-        if (undefined !== lastFrameAt)
-          wallSamples.push(now - lastFrameAt);
+        const wallMs = now - lastFrameAt;
         lastFrameAt = now;
+        wallSamples.push(wallMs);
+        opts.onFrame?.(wallMs, stats);
 
         totalFrameSamples.push(stats.totalFrameTime);
         totalSceneSamples.push(stats.totalSceneTime);
@@ -308,7 +309,25 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
         const tileBefore = { ...IModelApp.tileAdmin.statistics };
         const benchStart = performance.now();
 
-        let primaryMeasurement: FrameMeasurementResult | undefined;
+        // Pool raw frames, not step means: a slow transition must contribute to the workload p95.
+        const wall: number[] = [];
+        const cpu: number[] = [];
+        const frame: number[] = [];
+        const scene: number[] = [];
+        let status: FrameMeasurementResult["status"] = "completed";
+        const measure = async (count: number, warmup: number) => {
+          const result = await measureViewportFrames(vp, {
+            frames: count, warmupFrames: warmup, timeoutMs, signal: lifecycleSignal,
+            onFrame: (wallMs, stats) => {
+              wall.push(wallMs);
+              cpu.push(stats.totalFrameTime + stats.totalSceneTime);
+              frame.push(stats.totalFrameTime);
+              scene.push(stats.totalSceneTime);
+            },
+          });
+          status = result.status;
+          return result;
+        };
         let details: Record<string, unknown> = {};
 
         try {
@@ -316,8 +335,7 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
 
           switch (workload) {
             case "steady_frames": {
-              primaryMeasurement = await measureViewportFrames(vp, { frames, warmupFrames, timeoutMs, signal: lifecycleSignal });
-              details = { measurement: primaryMeasurement };
+              details = { measurement: await measure(frames, warmupFrames) };
               break;
             }
             case "camera_orbit": {
@@ -333,19 +351,16 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
               const baseAngle = Math.atan2(offsetY, offsetX);
               const perStepFrames = Math.max(1, Math.min(frames, 10));
               const stepResults: Array<{ step: number; angleDeg: number; fps: number; cpuMeanMs: number; wallP50Ms: number }> = [];
-              const aggWall: number[] = [];
-              const aggCpu: number[] = [];
-              const aggFrame: number[] = [];
-              const aggScene: number[] = [];
 
               for (let i = 0; i < steps; ++i) {
                 const angle = baseAngle + ((2 * Math.PI * (i + 1)) / steps);
                 const eye = new Point3d(target.x + radius * Math.cos(angle), target.y + radius * Math.sin(angle), startEye.z);
-                const status = view3d.lookAt({ eyePoint: eye, targetPoint: target, upVector: new Vector3d(0, 0, 1) });
-                if (ViewStatus.Success === status)
-                  vp.synchWithView({ animateFrustumChange: false });
+                const viewStatus = view3d.lookAt({ eyePoint: eye, targetPoint: target, upVector: new Vector3d(0, 0, 1) });
+                if (ViewStatus.Success !== viewStatus)
+                  throw new WebMcpError("UNSUPPORTED_VIEW", "Cannot position the camera for the orbit benchmark.");
+                vp.synchWithView({ animateFrustumChange: false });
 
-                const m = await measureViewportFrames(vp, { frames: perStepFrames, warmupFrames: 0, timeoutMs, signal: lifecycleSignal });
+                const m = await measure(perStepFrames, 0);
                 stepResults.push({
                   step: i,
                   angleDeg: round3(((i + 1) * 360) / steps),
@@ -353,41 +368,9 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
                   cpuMeanMs: m.totalCpuMs.mean,
                   wallP50Ms: m.wallFrameMs.p50,
                 });
-                if (m.wallFrameMs.count > 0)
-                  aggWall.push(m.wallFrameMs.mean);
-                if (m.totalCpuMs.count > 0)
-                  aggCpu.push(m.totalCpuMs.mean);
-                if (m.totalFrameTimeMs.count > 0)
-                  aggFrame.push(m.totalFrameTimeMs.mean);
-                if (m.totalSceneTimeMs.count > 0)
-                  aggScene.push(m.totalSceneTimeMs.mean);
                 if ("completed" !== m.status)
                   break;
               }
-
-              const wallSummary = summarizeSamples(aggWall);
-              primaryMeasurement = {
-                viewportId: vp.viewportId,
-                framesRequested: steps * perStepFrames,
-                framesMeasured: stepResults.length * perStepFrames,
-                warmupFrames: 0,
-                status: stepResults.length === steps ? "completed" : "timeout",
-                elapsedMs: round3(performance.now() - benchStart),
-                fps: wallSummary.mean > 0 ? round3(1000 / wallSummary.mean) : 0,
-                wallFrameMs: wallSummary,
-                totalCpuMs: summarizeSamples(aggCpu),
-                totalFrameTimeMs: summarizeSamples(aggFrame),
-                totalSceneTimeMs: summarizeSamples(aggScene),
-                breakdown: {
-                  opaqueMs: summarizeSamples([]),
-                  translucentMs: summarizeSamples([]),
-                  overlaysMs: summarizeSamples([]),
-                  shadowsMs: summarizeSamples([]),
-                  createChangeSceneMs: summarizeSamples([]),
-                  setupViewMs: summarizeSamples([]),
-                  validateRenderPlanMs: summarizeSamples([]),
-                },
-              };
               details = { steps: stepResults };
               break;
             }
@@ -399,51 +382,20 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
                 { name: "smoothShade", mode: RenderMode.SmoothShade },
               ];
               const byMode: Record<string, FrameMeasurementResult> = {};
-              const aggWall: number[] = [];
-              const aggCpu: number[] = [];
-              const aggFrame: number[] = [];
-              const aggScene: number[] = [];
-
               for (const entry of modes) {
                 vp.viewFlags = savedViewFlags.withRenderMode(entry.mode);
                 await waitForSceneBounded(vp, Math.min(timeoutMs, 30_000), lifecycleSignal);
-                const m = await measureViewportFrames(vp, { frames, warmupFrames, timeoutMs, signal: lifecycleSignal });
-                byMode[entry.name] = m;
-                if (m.wallFrameMs.count > 0)
-                  aggWall.push(m.wallFrameMs.mean);
-                if (m.totalCpuMs.count > 0)
-                  aggCpu.push(m.totalCpuMs.mean);
-                if (m.totalFrameTimeMs.count > 0)
-                  aggFrame.push(m.totalFrameTimeMs.mean);
-                if (m.totalSceneTimeMs.count > 0)
-                  aggScene.push(m.totalSceneTimeMs.mean);
+                const result = await measure(frames, warmupFrames);
+                byMode[entry.name] = result;
+                if ("completed" !== result.status)
+                  break;
               }
-
-              const wallSummary = summarizeSamples(aggWall);
-              primaryMeasurement = {
-                viewportId: vp.viewportId,
-                framesRequested: frames * modes.length,
-                framesMeasured: Object.values(byMode).reduce((sum, m) => sum + m.framesMeasured, 0),
-                warmupFrames,
-                status: Object.values(byMode).every((m) => "completed" === m.status) ? "completed" : "timeout",
-                elapsedMs: round3(performance.now() - benchStart),
-                fps: wallSummary.mean > 0 ? round3(1000 / wallSummary.mean) : 0,
-                wallFrameMs: wallSummary,
-                totalCpuMs: summarizeSamples(aggCpu),
-                totalFrameTimeMs: summarizeSamples(aggFrame),
-                totalSceneTimeMs: summarizeSamples(aggScene),
-                breakdown: byMode.smoothShade.breakdown,
-              };
               details = { modes: byMode };
               break;
             }
             case "highlight_sweep": {
               const ids = requestedIds ?? await querySampleElementIds(vp, 256);
               const perStepFrames = Math.max(1, Math.min(frames, 10));
-              const aggWall: number[] = [];
-              const aggCpu: number[] = [];
-              const aggFrame: number[] = [];
-              const aggScene: number[] = [];
               let completedSteps = 0;
 
               for (let i = 0; i < steps; ++i) {
@@ -454,43 +406,11 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
                 } else {
                   vp.iModel.hilited.elements.clear();
                 }
-                const m = await measureViewportFrames(vp, { frames: perStepFrames, warmupFrames: 0, timeoutMs, signal: lifecycleSignal });
-                if (m.wallFrameMs.count > 0)
-                  aggWall.push(m.wallFrameMs.mean);
-                if (m.totalCpuMs.count > 0)
-                  aggCpu.push(m.totalCpuMs.mean);
-                if (m.totalFrameTimeMs.count > 0)
-                  aggFrame.push(m.totalFrameTimeMs.mean);
-                if (m.totalSceneTimeMs.count > 0)
-                  aggScene.push(m.totalSceneTimeMs.mean);
+                const m = await measure(perStepFrames, 0);
                 if ("completed" !== m.status)
                   break;
                 ++completedSteps;
               }
-
-              const wallSummary = summarizeSamples(aggWall);
-              primaryMeasurement = {
-                viewportId: vp.viewportId,
-                framesRequested: steps * perStepFrames,
-                framesMeasured: completedSteps * perStepFrames,
-                warmupFrames: 0,
-                status: completedSteps === steps ? "completed" : "timeout",
-                elapsedMs: round3(performance.now() - benchStart),
-                fps: wallSummary.mean > 0 ? round3(1000 / wallSummary.mean) : 0,
-                wallFrameMs: wallSummary,
-                totalCpuMs: summarizeSamples(aggCpu),
-                totalFrameTimeMs: summarizeSamples(aggFrame),
-                totalSceneTimeMs: summarizeSamples(aggScene),
-                breakdown: {
-                  opaqueMs: summarizeSamples([]),
-                  translucentMs: summarizeSamples([]),
-                  overlaysMs: summarizeSamples([]),
-                  shadowsMs: summarizeSamples([]),
-                  createChangeSceneMs: summarizeSamples([]),
-                  setupViewMs: summarizeSamples([]),
-                  validateRenderPlanMs: summarizeSamples([]),
-                },
-              };
               details = { elementCount: ids.length, completedSteps, steps };
               break;
             }
@@ -508,6 +428,8 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
         const tileAfter = { ...IModelApp.tileAdmin.statistics };
         const gpu = collectViewportGpuBytes(vp);
         const totalElapsedMs = round3(performance.now() - benchStart);
+        const wallSummary = summarizeSamples(wall);
+        const cpuSummary = summarizeSamples(cpu);
         const tileDelta = {
           completedRequestsDelta: (tileAfter.totalCompletedRequests ?? 0) - (tileBefore.totalCompletedRequests ?? 0),
           canceledRequestsDelta: (tileAfter.numCanceled ?? 0) - (tileBefore.numCanceled ?? 0),
@@ -522,15 +444,15 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
           viewportId: vp.viewportId,
           viewportSize: { width: vp.viewRect.width, height: vp.viewRect.height },
           elapsedMs: totalElapsedMs,
-          status: primaryMeasurement?.status ?? "completed",
+          status,
           metrics: {
-            fps: primaryMeasurement?.fps ?? 0,
-            wallFrameP50Ms: primaryMeasurement?.wallFrameMs.p50 ?? 0,
-            wallFrameP95Ms: primaryMeasurement?.wallFrameMs.p95 ?? 0,
-            cpuMeanMs: primaryMeasurement?.totalCpuMs.mean ?? 0,
-            cpuP95Ms: primaryMeasurement?.totalCpuMs.p95 ?? 0,
-            sceneMeanMs: primaryMeasurement?.totalSceneTimeMs.mean ?? 0,
-            frameMeanMs: primaryMeasurement?.totalFrameTimeMs.mean ?? 0,
+            fps: wallSummary.mean > 0 ? round3(1000 / wallSummary.mean) : 0,
+            wallFrameP50Ms: wallSummary.p50,
+            wallFrameP95Ms: wallSummary.p95,
+            cpuMeanMs: cpuSummary.mean,
+            cpuP95Ms: cpuSummary.p95,
+            sceneMeanMs: summarizeSamples(scene).mean,
+            frameMeanMs: summarizeSamples(frame).mean,
             gpuMemoryBytes: gpu.totalBytes,
             gpuBuffersBytes: gpu.buffersBytes,
             tileCompletedDelta: tileDelta.completedRequestsDelta,

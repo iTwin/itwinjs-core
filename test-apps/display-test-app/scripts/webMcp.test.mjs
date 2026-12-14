@@ -296,10 +296,12 @@ function createHarness(opts = {}) {
   let saveCalls = 0;
   let transformCalls = 0;
   const basicManipulationIpc = {
-    async insertGeometricElement(props) {
-      const id = `0x${(nextElemId++).toString(16)}`;
-      insertedElements.set(id, { ...props, origin: props.placement.origin.clone() });
-      return id;
+    async insertGeometricElements(elements) {
+      return elements.map((props) => {
+        const id = `0x${(nextElemId++).toString(16)}`;
+        insertedElements.set(id, { ...props, origin: props.placement.origin.clone() });
+        return id;
+      });
     },
     async saveChanges() { ++saveCalls; },
     async updateProjectExtents() {},
@@ -497,7 +499,7 @@ function makeViewport(id, overrides = {}) {
             validateRenderPlanTime: 0.2,
             decorationsTime: 0.1,
             onBeforeRenderTime: 0.1,
-            totalFrameTime: 4.5,
+            totalFrameTime: overrides.frameTime?.(frameSeq) ?? 4.5,
             opaqueTime: 3.0,
             onRenderOpaqueTime: 0,
             translucentTime: 0.5,
@@ -855,6 +857,18 @@ test("dta_measure_frames collects FrameStats and restores continuousRendering", 
   assert.ok(res.fps > 0);
   assert.equal(vp.continuousRendering, false);
   assert.equal(vp.onFrameStats.numberOfListeners, 0);
+});
+
+test("zero-warmup samples include the first frame and orbit p95 includes slow transitions", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true, frameTime: (i) => i % 3 === 1 ? 34.5 : 4.5 });
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const run = h.getTool("dta_run_benchmark");
+  const steady = JSON.parse(await run.execute({ workload: "steady_frames", frames: 3, warmupFrames: 0 }));
+  assert.equal(steady.details.measurement.wallFrameMs.count, 3);
+  const orbit = JSON.parse(await run.execute({ workload: "camera_orbit", frames: 3, steps: 3, warmupFrames: 0 }));
+  assert.equal(orbit.metrics.cpuMeanMs, 16);
+  assert.equal(orbit.metrics.cpuP95Ms, 36);
 });
 
 test("dta_run_benchmark runs all four workloads and restores view state", async () => {

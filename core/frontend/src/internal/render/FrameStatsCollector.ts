@@ -62,16 +62,6 @@ export class FrameStatsCollector {
 
   public constructor(onFrameStatsReady?: OnFrameStatsReadyEvent) { this._onFrameStatsReady = onFrameStatsReady; }
 
-  private _begin(entry: keyof FrameStats) {
-    const prevSpan = this._frameStats[entry];
-    this._frameStats[entry] = Date.now() - prevSpan;
-  }
-
-  private _end(entry: keyof FrameStats) {
-    const beginTime = this._frameStats[entry];
-    this._frameStats[entry] = Date.now() - beginTime;
-  }
-
   public beginFrame() {
     this._shouldRecordFrame = undefined !== this._onFrameStatsReady && this._onFrameStatsReady.numberOfListeners > 0;
   }
@@ -90,11 +80,11 @@ export class FrameStatsCollector {
 
   public beginTime(entry: keyof FrameStats) {
     if (this._shouldRecordFrame)
-      this._begin(entry);
+      this._frameStats[entry] = performance.now() - this._frameStats[entry]; // Carry forward previous spans.
   }
 
   public endTime(entry: keyof FrameStats) {
     if (this._shouldRecordFrame)
-      this._end(entry);
+      this._frameStats[entry] = performance.now() - this._frameStats[entry];
   }
 }

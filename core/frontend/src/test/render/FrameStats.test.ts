@@ -2,7 +2,9 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { BeEvent } from "@itwin/core-bentley";
+import { FrameStatsCollector, OnFrameStatsReadyEvent } from "../../internal/render/FrameStatsCollector";
 import { IModelApp } from "../../IModelApp";
 import { IModelConnection } from "../../IModelConnection";
 import { createBlankConnection } from "../createBlankConnection";
@@ -32,6 +34,26 @@ describe("FrameStats", () => {
 
     callback(vp);
   }
+
+  it("accumulates fractional milliseconds across spans and skips timing without listeners", () => {
+    const event: OnFrameStatsReadyEvent = new BeEvent();
+    const collector = new FrameStatsCollector(event);
+    using now = vi.spyOn(performance, "now").mockReturnValueOnce(10).mockReturnValueOnce(10.25).mockReturnValueOnce(11).mockReturnValueOnce(11.5);
+    collector.beginFrame();
+    collector.beginTime("opaqueTime");
+    collector.endTime("opaqueTime");
+    collector.endFrame(true);
+    expect(now).not.toHaveBeenCalled();
+    let elapsed = 0;
+    event.addListener((stats) => { elapsed = stats.opaqueTime; });
+    collector.beginFrame();
+    for (let i = 0; i < 2; ++i) {
+      collector.beginTime("opaqueTime");
+      collector.endTime("opaqueTime");
+    }
+    collector.endFrame(true);
+    expect(elapsed).toBe(0.75);
+  });
 
   it("should receive frame statistics from render loop when enabled", async () => {
     testViewport(20, 20, (vp) => {

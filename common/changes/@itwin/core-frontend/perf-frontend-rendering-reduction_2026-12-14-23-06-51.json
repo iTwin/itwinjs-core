@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Measure sub-millisecond CPU spans using the monotonic performance clock.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

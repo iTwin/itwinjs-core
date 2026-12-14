@@ -169,6 +169,10 @@ Measured live in Electron 45 DTA after commits `88d4c65398..f91f6d4bc7`:
 
 ## 4. Reproducing & Comparing Runs
 
+Use the same harness on both builds. The current harness includes the first frame when warmup is zero and computes percentiles from individual frames across steps, not from step averages. The frontend now records fractional milliseconds. Recollect baselines before comparing these metrics with the historical tables above.
+
+Keep the model, camera, device-pixel dimensions, native binary and display refresh rate fixed. Run both A→B and B→A. Report CPU time and wall time separately; neither measures GPU completion. Check pixels and feature IDs in a separate run so synchronous readback does not distort frame timings.
+
 ```bash
 cd test-apps/display-test-app
 
@@ -186,4 +190,6 @@ node scripts/webmcp-driver.mjs benchmark steady_frames --port 9223 --frames 60 -
 node scripts/webmcp-driver.mjs compare /tmp/baseline.json /tmp/candidate.json --threshold 5
 ```
 
-For editing benchmarks, copy a standalone BIM into `/tmp` and add `IMJS_READ_WRITE=1 IMJS_ALLOWED_CHANNELS=shared IMJS_ENABLE_WEBMCP_EDITING=1`, then invoke `dta_edit_scope`, `dta_edit_seed_elements`, `dta_edit_move_elements`, `dta_measure_frames`, and `dta_gpu_memory` through `scripts/webmcp-driver.mjs`.
+For editing benchmarks, use a disposable standalone BIM in `/tmp`. Before timing, ensure the project extents contain the **entire move**, not just the seed grid. The seed tool expands the extents only to fit the initial grid. Verify the final element IDs and picks with `dta_edit_verify_elements` at a camera distance where the line outlines intersect the pick aperture. A completed scene wait alone does not establish visibility.
+
+Add `IMJS_READ_WRITE=1 IMJS_ALLOWED_CHANNELS=shared IMJS_ENABLE_WEBMCP_EDITING=1`, then invoke `dta_edit_scope`, `dta_edit_seed_elements`, `dta_edit_move_elements`, `dta_measure_frames`, and `dta_gpu_memory` through `scripts/webmcp-driver.mjs`.
