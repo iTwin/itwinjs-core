@@ -920,8 +920,8 @@ describe("GraphicalEditingScope", () => {
             try {
               await saveBriefcaseChanges(db);
               await vi.waitFor(() => expect(requests).toHaveBeenCalledOnce());
+              // Stale graphic is retained until the replacement loads (no flicker).
               const expected = new Set([seed, ...ids]);
-              expected.delete(moved);
               expect(new Set(readUniqueElements(vp))).toEqual(expected);
               vp.queryVisibleFeatures({ source: "tiles" }, (features) => {
                 expect(new Set(Array.from(features, (feature) => feature.elementId))).toEqual(expected);

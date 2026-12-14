@@ -100,18 +100,40 @@ class ElementBlocks {
     }
   }
 
-  public select(children: ElementTile[], selected: Tile[], args: TileDrawArgs, unclipped: boolean): void {
+  public select(children: ElementTile[], selected: Tile[], args: TileDrawArgs, unclipped: boolean, pending?: Set<ElementTile>): boolean {
     for (const block of this._blocks)
       if (!block.range.isNull)
         block.visibility = classifyRange(block.range, args);
 
+    let anyPendingUnsettled = false;
     for (let i = 0; i < children.length; ++i) {
       const visibility = this._blocks[this._membership[i]].visibility;
-      if (visibility !== FrustumPlanes.Containment.Outside)
-        children[i].selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside);
+      if (visibility !== FrustumPlanes.Containment.Outside) {
+        const child = children[i];
+        const settled = child.selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside, pending?.has(child) ?? false);
+        if (!settled)
+          anyPendingUnsettled = true;
+      }
     }
+    return anyPendingUnsettled;
   }
 }
+
+interface PendingBatch {
+  /** ElementTiles modified or inserted in this batch whose fresh graphics are staged until commit. */
+  pendingElements: Set<ElementTile>;
+  /** Static element Ids (first-edited or deleted in a mixed txn) kept visible until commit. */
+  pendingHide: Id64.Uint32Set;
+  /** Loaded dynamic graphics from deleted elements in a mixed delete+insert/update txn kept visible until commit. */
+  pendingDeletedGraphics: GraphicsTile[];
+  /** Timestamp of the first uncommitted edit in this batch (caps total staleness across rapid edits). */
+  firstEditMs: number;
+  /** Deadline after which we force-commit so a stalled request cannot hold stale graphics indefinitely. */
+  deadlineMs: number;
+}
+
+const pendingBatchTimeoutMs = 1500;
+const pendingBatchMaxStalenessMs = 15_000;
 
 /** The root tile. Each of its children represent a newly-inserted or modified element. */
 class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
@@ -124,6 +146,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   private readonly _elements: ElementTiles;
   private _hasUnknownRange = false;
   private _blocks?: ElementBlocks;
+  private _pendingBatch?: PendingBatch;
 
   private get _imodelRoot() { return this.parent as RootIModelTile; }
 
@@ -160,7 +183,13 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   }
 
   public get hiddenElements(): Id64Array {
-    return this._hiddenElements.toId64Array();
+    if (!this._pendingBatch || this._pendingBatch.pendingHide.isEmpty)
+      return this._hiddenElements.toId64Array();
+
+    const combined = new Id64.Uint32Set();
+    combined.addIds(this._hiddenElements.toId64Array());
+    combined.addIds(this._pendingBatch.pendingHide.toId64Array());
+    return combined.toId64Array();
   }
 
   public get dynamicElements(): Id64Array {
@@ -197,28 +226,108 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       || (previous.high.z === high.z && next.high.z < high.z);
   }
 
+  private ensurePendingBatch(now: number): PendingBatch {
+    if (this._pendingBatch) {
+      this._pendingBatch.deadlineMs = Math.min(now + pendingBatchTimeoutMs, this._pendingBatch.firstEditMs + pendingBatchMaxStalenessMs);
+      return this._pendingBatch;
+    }
+
+    return this._pendingBatch = {
+      pendingElements: new Set<ElementTile>(),
+      pendingHide: new Id64.Uint32Set(),
+      pendingDeletedGraphics: [],
+      firstEditMs: now,
+      deadlineMs: now + pendingBatchTimeoutMs,
+    };
+  }
+
+  private commitPendingBatch(forReplacement = true, keepUnsettledStale = false): void {
+    const batch = this._pendingBatch;
+    if (!batch)
+      return;
+
+    this._pendingBatch = undefined;
+    if (!batch.pendingHide.isEmpty) {
+      for (const id of batch.pendingHide.toId64Array())
+        this._hiddenElements.addId(id);
+    }
+
+    for (const deletedGraphic of batch.pendingDeletedGraphics)
+      deletedGraphic[Symbol.dispose]();
+    batch.pendingDeletedGraphics.length = 0;
+
+    if (!keepUnsettledStale) {
+      for (const elem of batch.pendingElements)
+        elem.disposeStaleChild(forReplacement);
+    }
+    batch.pendingElements.clear();
+  }
+
+  public override [Symbol.dispose](): void {
+    this.commitPendingBatch(false);
+    super[Symbol.dispose]();
+  }
+
   public handleGeometryChanges(changes: Iterable<ElementGeometryChange>): void {
     assert(undefined !== this.children);
     this._blocks = undefined;
-    let rebuildRange = false;
-    for (const change of changes) {
-      if (change.type !== DbOpcode.Insert)
-        this._hiddenElements.addId(change.id);
+    const changeList = Array.isArray(changes) ? changes : Array.from(changes);
+    if (0 === changeList.length)
+      return;
 
+    let hasInsertsOrUpdates = false;
+    for (const change of changeList) {
+      if (change.type !== DbOpcode.Delete) {
+        hasInsertsOrUpdates = true;
+        break;
+      }
+    }
+
+    const batch = hasInsertsOrUpdates ? this.ensurePendingBatch(Date.now()) : this._pendingBatch;
+    let rebuildRange = false;
+
+    for (const change of changeList) {
       const tile = this._elements.findEquivalent((t: ElementTile) => compareStrings(t.contentId, change.id));
       if (change.type === DbOpcode.Delete) {
-        if (tile) {
-          tile[Symbol.dispose]();
-          this._elements.remove(tile);
-          rebuildRange = true;
+        if (hasInsertsOrUpdates && batch) {
+          // Mixed delete+insert/update transaction: retain existing static or dynamic graphic until replacements settle.
+          if (!this._hiddenElements.hasId(change.id))
+            batch.pendingHide.addId(change.id);
+          if (tile) {
+            batch.pendingElements.delete(tile);
+            const retained = tile.detachBestLoadedChild();
+            if (retained)
+              batch.pendingDeletedGraphics.push(retained);
+            tile[Symbol.dispose]();
+            this._elements.remove(tile);
+            rebuildRange = true;
+          }
+        } else {
+          // Pure delete: hide and dispose immediately.
+          this._hiddenElements.addId(change.id);
+          batch?.pendingHide.deleteId(change.id);
+          if (tile) {
+            batch?.pendingElements.delete(tile);
+            tile[Symbol.dispose]();
+            this._elements.remove(tile);
+            rebuildRange = true;
+          }
         }
       } else {
+        assert(undefined !== batch);
         const range = change.range.isNull ? change.range.clone() : this.transformToTree.multiplyRange(change.range);
         if (tile) {
           rebuildRange ||= this.mayShrink(tile.range, range);
-          tile.update(range);
+          // Retain loaded graphic as stale fallback until the batch commits.
+          tile.update(range, true);
+          batch.pendingElements.add(tile);
         } else {
-          this._elements.insert(new ElementTile(this, change.id, range));
+          // First edit of a static element: defer hiding the static graphic until the replacement graphic settles.
+          if (change.type !== DbOpcode.Insert && !this._hiddenElements.hasId(change.id))
+            batch.pendingHide.addId(change.id);
+          const created = new ElementTile(this, change.id, range);
+          this._elements.insert(created);
+          batch.pendingElements.add(created);
         }
 
         if (!rebuildRange)
@@ -231,6 +340,13 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       this.range.setNull();
       for (const element of this._elements)
         this.extendRange(element.range);
+    }
+
+    if (batch && batch === this._pendingBatch) {
+      // Scale deadline modestly for bulk transactions (~0.25 ms/elem, capped at 15 s) so healthy 10k-30k edits
+      // commit atomically without dropping into unbatched progressive draws mid-flight.
+      const budgetMs = Math.min(pendingBatchMaxStalenessMs, Math.max(pendingBatchTimeoutMs, Math.ceil(batch.pendingElements.size * 0.25)));
+      batch.deadlineMs = Math.min(Date.now() + budgetMs, batch.firstEditMs + pendingBatchMaxStalenessMs);
     }
 
     this._imodelRoot.updateDynamicRange(this);
@@ -258,31 +374,62 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
   public get hasPendingSelection(): boolean { return this._hasPendingSelection; }
 
-  public selectTiles(selected: Tile[], args: TileDrawArgs): void {
-    const missingBefore = args.context.missingTiles.size;
+  private selectElementChildren(selected: Tile[], args: TileDrawArgs, pending?: Set<ElementTile>): boolean {
     const children = this._elementChildren;
     let allVisible = false;
     // The aggregate box changes with edits; the root's original bounding sphere does not.
     if (children.length >= 16 && !this._hasUnknownRange) {
       const containment = classifyRange(this.range, args);
-      if (containment === FrustumPlanes.Containment.Outside) {
-        this._hasPendingSelection = false;
-        return;
-      }
+      if (containment === FrustumPlanes.Containment.Outside)
+        return false;
 
       const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
       if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
         this._blocks ??= new ElementBlocks(children);
-        this._blocks.select(children, selected, args, unclipped);
-        this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
-        return;
+        return this._blocks.select(children, selected, args, unclipped, pending);
       }
 
       allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
     }
 
-    for (const child of children)
-      child.selectTiles(selected, args, allVisible);
+    let anyPendingUnsettled = false;
+    for (const child of children) {
+      const settled = child.selectTiles(selected, args, allVisible, pending?.has(child) ?? false);
+      if (!settled)
+        anyPendingUnsettled = true;
+    }
+    return anyPendingUnsettled;
+  }
+
+  public selectTiles(selected: Tile[], args: TileDrawArgs): void {
+    const missingBefore = args.context.missingTiles.size;
+    const batch = this._pendingBatch;
+
+    if (!batch) {
+      this.selectElementChildren(selected, args);
+      this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
+      return;
+    }
+
+    const selectedStart = selected.length;
+    const anyPendingUnsettled = this.selectElementChildren(selected, args, batch.pendingElements);
+
+    if (!anyPendingUnsettled || Date.now() >= batch.deadlineMs) {
+      // Atomic commit: reveal all fresh replacement graphics together on this exact frame.
+      // On a timeout commit, keep stale graphics for any still-loading elements until their own tile settles.
+      this.commitPendingBatch(true, anyPendingUnsettled);
+      selected.length = selectedStart;
+      this.selectElementChildren(selected, args);
+    } else {
+      // Keep graphics from deleted elements in a mixed delete+insert transaction visible until commit.
+      for (const deletedGraphic of batch.pendingDeletedGraphics) {
+        if (deletedGraphic.hasGraphics) {
+          selected.push(deletedGraphic);
+          args.markUsed(deletedGraphic);
+        }
+      }
+    }
+
     this._hasPendingSelection = args.context.missingTiles.size > missingBefore;
   }
 
@@ -299,6 +446,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
  */
 class ElementTile extends Tile {
   public readonly absolutePositionThreshold: number;
+  private _staleChild?: GraphicsTile;
 
   public constructor(parent: RootTile, elementId: Id64String, range: Range3d) {
     super({
@@ -350,10 +498,52 @@ class ElementTile extends Tile {
     children.sort((x, y) => y.toleranceLog10 - x.toleranceLog10);
   }
 
-  public selectTiles(selected: Tile[], args: TileDrawArgs, knownVisible: boolean): void {
+  public override [Symbol.dispose](): void {
+    this.disposeStaleChild(false);
+    super[Symbol.dispose]();
+  }
+
+  public disposeStaleChild(forReplacement: boolean): void {
+    const stale = this._staleChild;
+    if (!stale)
+      return;
+
+    this._staleChild = undefined;
+    if (forReplacement) {
+      const graphic = stale.produceGraphics();
+      if (graphic)
+        dynamicBatchSupport.get(IModelApp.renderSystem)?.beginUpdate(graphic);
+    }
+    stale[Symbol.dispose]();
+  }
+
+  public detachBestLoadedChild(): GraphicsTile | undefined {
+    const children = this.children as GraphicsTile[] | undefined;
+    let best: GraphicsTile | undefined;
+    let bestIdx = -1;
+    if (children) {
+      for (let i = 0; i < children.length; ++i) {
+        if (children[i].hasGraphics) {
+          best = children[i];
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0)
+        children.splice(bestIdx, 1);
+    }
+
+    if (best)
+      return best;
+
+    const stale = this._staleChild;
+    this._staleChild = undefined;
+    return stale?.hasGraphics ? stale : undefined;
+  }
+
+  public selectTiles(selected: Tile[], args: TileDrawArgs, knownVisible: boolean, staged = false): boolean {
     assert(undefined !== this.children);
     if (!knownVisible && this.isRegionCulled(args))
-      return;
+      return true;
 
     args.markUsed(this);
 
@@ -395,19 +585,38 @@ class ElementTile extends Tile {
       children.push(exactMatch = new GraphicsTile(this, toleranceLog10));
     }
 
-    if (!exactMatch.isReady) {
+    const settled = exactMatch.isReady || exactMatch.isNotFound;
+    if (!exactMatch.isReady)
       args.insertMissing(exactMatch);
-      if (closestMatch) {
-        selected.push(closestMatch);
-        args.markUsed(closestMatch);
+
+    if (staged) {
+      // While the transaction batch is pending, display the retained stale graphic instead of popping in fresh ones piecemeal.
+      const fallback = this._staleChild?.hasGraphics ? this._staleChild : undefined;
+      if (fallback) {
+        selected.push(fallback);
+        args.markUsed(fallback);
+      }
+      return settled;
+    }
+
+    if (settled && this._staleChild)
+      this.disposeStaleChild(exactMatch.hasGraphics);
+
+    if (!exactMatch.isReady) {
+      const fallback = closestMatch ?? (this._staleChild?.hasGraphics ? this._staleChild : undefined);
+      if (fallback) {
+        selected.push(fallback);
+        args.markUsed(fallback);
       }
     } else if (exactMatch.hasGraphics) {
       selected.push(exactMatch);
       args.markUsed(exactMatch);
     }
+
+    return settled;
   }
 
-  public update(range: Range3d): void {
+  public update(range: Range3d, retainStale = false): void {
     range.clone(this.range);
     const center = this.range.low.interpolate(0.5, this.range.high);
     const radius = 0.5 * this.range.low.distance(this.range.high);
@@ -415,12 +624,32 @@ class ElementTile extends Tile {
 
     // Only a replacement, not pruning or deletion, can reuse a slot in a shared batch.
     assert(undefined !== this.children);
-    for (const child of this.children) {
+    const children = this.children as GraphicsTile[];
+    let nextStale: GraphicsTile | undefined;
+    if (retainStale) {
+      // Keep the highest-detail (last) loaded graphic as stale fallback until the batch commits.
+      for (let i = children.length - 1; i >= 0; --i) {
+        if (children[i].hasGraphics) {
+          nextStale = children[i];
+          break;
+        }
+      }
+    }
+
+    if (nextStale)
+      this.disposeStaleChild(false);
+
+    for (const child of children) {
+      if (child === nextStale)
+        continue;
       const graphic = child.produceGraphics();
       if (graphic)
         dynamicBatchSupport.get(IModelApp.renderSystem)?.beginUpdate(graphic);
       child[Symbol.dispose]();
     }
+
+    if (nextStale)
+      this._staleChild = nextStale;
 
     this.children.length = 0;
   }
