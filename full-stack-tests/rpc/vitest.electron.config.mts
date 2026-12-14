@@ -6,12 +6,12 @@
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { electron } from "@itwin/vitest-browser-bridge/electron-provider";
-import { defineConfig } from "vitest/config";
+import { defineProject } from "vitest/config";
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const isDebug = process.env.VITEST_RPC_DEBUG === "1";
 
-export default defineConfig({
+export default defineProject({
   define: { "process.env.VITEST_RPC_ENVIRONMENT": JSON.stringify("electron") },
   resolve: {
     alias: {
@@ -35,6 +35,7 @@ export default defineConfig({
     },
   },
   test: {
+    name: "electron",
     dir: "src/frontend",
     include: ["**/*.test.ts"],
     exclude: ["**/Mobile.test.ts", "**/Routing.test.ts", "**/security.test.ts"],
@@ -43,10 +44,6 @@ export default defineConfig({
     testTimeout: isDebug ? 0 : 120000,
     hookTimeout: isDebug ? 0 : 120000,
     fileParallelism: false,
-    reporters: [
-      "default",
-      ["junit", { outputFile: "lib/test/electron_junit_results.xml" }],
-    ],
     browser: {
       enabled: true,
       provider: electron({

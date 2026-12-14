@@ -237,4 +237,50 @@ describe("BatchedSpatialTileTreeReferences", () => {
       linkedIModel.closeSync();
     }
   });
+
+  it("shows models added to a detached blank view once it is attached, when the tileset is already cached", async () => {
+    const iModel = BlankConnection.create({
+      name: "warm",
+      location: Cartographic.fromDegrees({ longitude: 0, latitude: 0, height: 0 }),
+      extents: new Range3d(0, 0, 0, 1, 1, 1),
+    });
+    sinon.stub(window, "fetch").callsFake(async () => new Response(JSON.stringify(createTileset([["0x1", unitExtents]])), { headers: { "Content-Type": "application/json" } }));
+
+    try {
+      SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
+      initializeFrontendTiles({ computeSpatialTilesetBaseUrl: async () => new URL("https://tiles.test/warm/") });
+      const createBlank = () => SpatialViewState.createBlank(iModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+      const getBatchedRef = async (target: SpatialViewState): Promise<BatchedTileTreeReference> => {
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const ref = Array.from(target.iModelRefs.primary.tileTreeRefs).find((r): r is BatchedTileTreeReference => r instanceof BatchedTileTreeReference);
+          if (ref)
+            return ref;
+
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 10));
+        }
+
+        throw new Error("Batched tile reference did not load");
+      };
+
+      // Warm the connection's tileset spec so that the next view creates its batched references - with an empty selector - synchronously.
+      await getBatchedRef(createBlank());
+      const view = createBlank();
+      view.modelSelector.models.add("0x1");
+
+      using viewport = OffScreenViewport.create({ view, viewRect: new ViewRect(0, 0, 32, 32) });
+      expect(viewport.view).to.equal(view);
+      const batchedRef = await getBatchedRef(view);
+      const source = { getAppearance: () => FeatureAppearance.defaults } as unknown as FeatureAppearanceSource;
+      const appearance = batchedRef.getFeatureAppearance(source, 0, 0, 0, 0, GeometryClass.Primary, 1, 0, BatchType.Primary, 0);
+      expect(appearance).not.to.be.undefined;
+
+      const fit = new Range3d();
+      batchedRef.unionFitRange(fit);
+      expect(fit.isNull).to.be.false;
+    } finally {
+      sinon.restore();
+      SpatialTileTreeReferences.create = createDefaultSpatialTileTreeReferences;
+      iModel.closeSync();
+    }
+  });
 });
