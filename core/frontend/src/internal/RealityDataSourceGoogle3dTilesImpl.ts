@@ -86,15 +86,9 @@ export class RealityDataSourceGoogle3dTilesImpl implements RealityDataSource {
   }
 
   protected setBaseUrl(url: string): void {
-    const urlParts = url.split("/");
     const newUrl = new URL(url);
     this._searchParams = newUrl.searchParams;
-    urlParts.pop();
-    if (urlParts.length === 0 || newUrl.origin === "null") {
-      this._baseUrl = "";
-    } else {
-      this._baseUrl = newUrl.origin;
-    }
+    this._baseUrl = newUrl.origin === "null" ? "" : newUrl.origin;
   }
 
   /**
