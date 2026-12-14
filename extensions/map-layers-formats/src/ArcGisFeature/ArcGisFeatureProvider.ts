@@ -580,8 +580,6 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
 
       let requestCount = 0;
       let loggedRefinementLimit = false;
-      let minSubEnvelopeWidth: number | undefined;
-      let minSubEnvelopeHeight: number | undefined;
 
       const logCannotRefine = () => {
         if (!loggedRefinementLimit) {
@@ -596,14 +594,9 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
         if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0)
           return undefined;
 
-        if (minSubEnvelopeWidth === undefined || minSubEnvelopeHeight === undefined) {
-          minSubEnvelopeWidth = width / this.tileSize;
-          minSubEnvelopeHeight = height / this.tileSize;
-        }
-
         const dx = width * 0.5;
         const dy = height * 0.5;
-        if (dx < minSubEnvelopeWidth || dy < minSubEnvelopeHeight)
+        if (dx <= 0 || dy <= 0)
           return undefined;
 
         const spatialReference = envelope.spatialReference ?? { wkid: 102100, latestWkid: 3857 };
