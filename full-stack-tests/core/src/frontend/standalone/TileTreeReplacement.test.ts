@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "vitest";
-import { Guid, Id64String, OpenMode, ProcessDetector } from "@itwin/core-bentley";
+import { Guid, Id64String, OpenMode } from "@itwin/core-bentley";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, SpatialViewState, StandardViewId, ViewRect } from "@itwin/core-frontend";
 import {
@@ -14,9 +14,6 @@ import { TestUtility } from "../TestUtility";
 import { readUniqueElements, ScreenTestViewport, testOnScreenViewport } from "../TestViewport";
 
 describe("Tile tree replacement", () => {
-  if (!ProcessDetector.isElectronAppFrontend)
-    return;
-
   const viewSize = 300;
   const spacing = 1;
   let imodel: BriefcaseConnection;
