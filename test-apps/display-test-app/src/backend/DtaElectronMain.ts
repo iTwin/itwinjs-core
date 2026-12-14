@@ -3,10 +3,12 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import * as path from "node:path";
+import * as http from "node:http";
 import { app } from "electron";
+import * as express from "express";
 import { promises as fs } from "node:fs";
 import { assert, Id64String } from "@itwin/core-bentley";
-import { ElectronHost } from "@itwin/core-electron/main";
+import { ElectronHost, ElectronHostOptions } from "@itwin/core-electron/main";
 import { CreateSectionDrawingViewArgs, CreateSectionDrawingViewResult, dtaChannel, DtaIpcInterface } from "../common/DtaIpcInterface";
 import { getRpcInterfaces, initializeDtaBackend, loadBackendConfig } from "./Backend";
 import { IpcHandler } from "@itwin/core-backend";
@@ -102,6 +104,27 @@ class DtaHandler extends IpcHandler implements DtaIpcInterface {
   }
 }
 
+async function startWebMcpLoopbackServer(webResourcesPath: string): Promise<{ url: string; close: () => void }> {
+  const staticApp = express();
+  staticApp.use((_req, res, next) => {
+    res.setHeader("Origin-Agent-Cluster", "?1");
+    next();
+  });
+  staticApp.use(express.static(webResourcesPath));
+
+  const server = http.createServer(staticApp);
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const addr = server.address();
+  assert(null !== addr && "object" === typeof addr);
+  return {
+    url: `http://127.0.0.1:${addr.port}/index.html`,
+    close: () => server.close(),
+  };
+}
+
 /**
  * This is the function that gets called when we start display-test-app via `electron DtaElectronMain.js` from the command line.
  * It runs in the Electron main process and hosts the iTwin.js backend (IModelHost) code. It starts the render (frontend) process
@@ -117,12 +140,36 @@ const dtaElectronMain = async () => {
   if (authServerAllowlist)
     app.commandLine.appendSwitch("auth-server-whitelist", authServerAllowlist);
 
-  const opts = {
-    webResourcesPath: path.join(__dirname, "..", "..", "lib"),
+  // Opt in to Chromium's WebMCP page API in the renderer when IMJS_ENABLE_WEBMCP is set.
+  // Must be set before the Electron app is ready.
+  const enableWebMcp = true === getConfig().enableWebMcp;
+  if (enableWebMcp) {
+    const existing = app.commandLine.getSwitchValue("enable-features");
+    const features = new Set((existing ? existing.split(",") : []).filter(Boolean));
+    features.add("WebMCP");
+    features.add("WebMCPTesting");
+    app.commandLine.appendSwitch("enable-features", Array.from(features).join(","));
+  }
+
+  const webResourcesPath = path.join(__dirname, "..", "..", "lib");
+  const developmentServer = process.env.NODE_ENV === "development";
+  let frontendURL: string | undefined;
+
+  // Chromium blocks document.modelContext on custom schemes where document.domain is enabled
+  // (electron://). Serve built assets over an isolated loopback origin with Origin-Agent-Cluster.
+  if (enableWebMcp && !developmentServer) {
+    const loopback = await startWebMcpLoopbackServer(webResourcesPath);
+    frontendURL = loopback.url;
+    app.on("will-quit", () => loopback.close());
+  }
+
+  const opts: ElectronHostOptions = {
+    webResourcesPath,
+    frontendURL,
     iconName: "display-test-app.ico",
     rpcInterfaces: getRpcInterfaces(),
     ipcHandlers: [DtaHandler],
-    developmentServer: process.env.NODE_ENV === "development",
+    developmentServer,
   };
 
   await initializeDtaBackend(opts);

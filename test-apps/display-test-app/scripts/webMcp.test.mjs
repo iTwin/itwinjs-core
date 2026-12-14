@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { compareBenchmarkReports, formatComparisonMarkdown } from "./webmcp-driver.mjs";
 
 const appRoot = new URL("../", import.meta.url);
 
@@ -258,28 +259,36 @@ function createHarness(opts = {}) {
   };
 
   const moduleCache = new Map();
-  const baseGlobals = {
-    document: {
-      modelContext,
-      createElement(tag) {
-        if (tag === "canvas") {
-          return {
-            width: 0,
-            height: 0,
-            getContext() { return { drawImage() {} }; },
-            toDataURL() { return "data:image/png;base64,iVBORw0KGgo="; },
-          };
-        }
-        throw new Error(`Unexpected createElement(${tag})`);
-      },
+  const docObj = {
+    createElement(tag) {
+      if (tag === "canvas") {
+        return {
+          width: 0,
+          height: 0,
+          getContext() { return { drawImage() {} }; },
+          toDataURL() { return "data:image/png;base64,iVBORw0KGgo="; },
+        };
+      }
+      throw new Error(`Unexpected createElement(${tag})`);
     },
+  };
+  if (opts.throwOnModelContext) {
+    Object.defineProperty(docObj, "modelContext", {
+      get() { throw new Error("SecurityError: document.modelContext cannot be used when document.domain is enabled."); },
+    });
+  } else {
+    docObj.modelContext = modelContext;
+  }
+
+  const baseGlobals = {
+    document: docObj,
     window: windowObj,
     AbortController,
     URLSearchParams,
     setTimeout,
     clearTimeout,
     performance,
-    console: { warn: (msg) => warnings.push(String(msg)) },
+    console: { warn: (msg) => warnings.push(String(msg)), error: () => {} },
   };
 
   const insertedElements = new Map();
@@ -560,12 +569,18 @@ test("WebMCP is disabled by default and opts in via config or query param", asyn
   assert.equal(await h3.mod.registerWebMcpTools({}), undefined);
 });
 
-test("WebMCP degrades cleanly when document.modelContext is absent", async () => {
+test("WebMCP degrades cleanly when document.modelContext is absent or throws SecurityError", async () => {
   const h = createHarness({ hasModelContext: false });
   const reg = await h.mod.registerWebMcpTools({ enableWebMcp: true });
   assert.equal(reg, undefined);
   assert.equal(h.warnings.length, 1);
   assert.match(h.warnings[0], /document\.modelContext/);
+
+  const hSec = createHarness({ throwOnModelContext: true });
+  const regSec = await hSec.mod.registerWebMcpTools({ enableWebMcp: true });
+  assert.equal(regSec, undefined);
+  assert.equal(hSec.warnings.length, 1);
+  assert.match(hSec.warnings[0], /SecurityError/);
 });
 
 test("WebMCP cleans up registrations on shutdown, unload, and partial failure", async () => {
@@ -967,4 +982,50 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
 
   const exited = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "exit" }));
   assert.equal(exited.inEditingScope, false);
+});
+
+test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {
+  const baseline = {
+    schemaVersion: 1,
+    workload: "steady_frames",
+    iModelName: "JoesHouse.bim",
+    metrics: {
+      fps: 60,
+      wallFrameP50Ms: 16.6,
+      wallFrameP95Ms: 18.0,
+      cpuMeanMs: 5.0,
+      cpuP95Ms: 6.0,
+      sceneMeanMs: 1.0,
+      frameMeanMs: 4.0,
+      gpuMemoryBytes: 1_000_000,
+      tileCompletedDelta: 0,
+    },
+  };
+
+  const withinThreshold = {
+    ...baseline,
+    metrics: { ...baseline.metrics, fps: 58.5, cpuMeanMs: 5.2, gpuMemoryBytes: 1_040_000 },
+  };
+  const passRes = compareBenchmarkReports(baseline, withinThreshold, { thresholdPct: 5 });
+  assert.equal(passRes.passed, true);
+  assert.equal(passRes.regressions.length, 0);
+
+  const regressed = {
+    ...baseline,
+    metrics: { ...baseline.metrics, fps: 50, cpuMeanMs: 6.5, gpuMemoryBytes: 850_000 },
+  };
+  const failRes = compareBenchmarkReports(baseline, regressed, { thresholdPct: 5 });
+  assert.equal(failRes.passed, false);
+  assert.deepEqual(failRes.regressions.map((r) => r.key), ["fps", "cpuMeanMs"]);
+  const gpuRow = failRes.rows.find((r) => r.key === "gpuMemoryBytes");
+  assert.equal(gpuRow.status, "improved");
+
+  const md = formatComparisonMarkdown(failRes);
+  assert.match(md, /FAIL \(2 regression\(s\) > 5%\)/);
+  assert.match(md, /\| FPS \(fps\)/);
+
+  assert.throws(
+    () => compareBenchmarkReports(baseline, { ...baseline, workload: "camera_orbit" }),
+    /Workload mismatch/,
+  );
 });

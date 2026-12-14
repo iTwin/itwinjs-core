@@ -77,6 +77,7 @@ export interface SceneWaitResult {
 
 interface DocumentWithModelContext {
   modelContext?: WebMcpModelContext;
+  dtaWebMcpLastError?: { tool: string; message: string };
 }
 
 const DEFAULT_SCENE_TIMEOUT_MS = 30_000;
@@ -722,7 +723,15 @@ export async function registerWebMcpTools(configuration: DtaConfiguration): Prom
   if (!isWebMcpEnabled(configuration))
     return undefined;
 
-  const api = (typeof document !== "undefined" ? (document as unknown as DocumentWithModelContext).modelContext : undefined);
+  let api: WebMcpModelContext | undefined;
+  try {
+    api = (typeof document !== "undefined" ? (document as unknown as DocumentWithModelContext).modelContext : undefined);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`DTA WebMCP enabled, but accessing document.modelContext failed: ${message}`); // eslint-disable-line no-console
+    return undefined;
+  }
+
   if (!api || "function" !== typeof api.registerTool) {
     console.warn("DTA WebMCP enabled, but document.modelContext.registerTool is unavailable in this host."); // eslint-disable-line no-console
     return undefined;
@@ -736,7 +745,22 @@ export async function registerWebMcpTools(configuration: DtaConfiguration): Prom
 
   try {
     for (const tool of tools) {
-      await api.registerTool(tool, { signal: controller.signal });
+      const wrappedTool: WebMcpToolDefinition = {
+        ...tool,
+        execute: async (args) => {
+          const doc = document as unknown as DocumentWithModelContext;
+          doc.dtaWebMcpLastError = undefined;
+          try {
+            return await tool.execute(args);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            doc.dtaWebMcpLastError = { tool: tool.name, message };
+            console.error(`[DTA WebMCP] ${tool.name} failed: ${message}`); // eslint-disable-line no-console
+            throw err;
+          }
+        },
+      };
+      await api.registerTool(wrappedTool, { signal: controller.signal });
       registeredNames.push(tool.name);
     }
   } catch (err) {
