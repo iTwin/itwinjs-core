@@ -11066,8 +11066,7 @@ export namespace SubCategoriesCache {
         }): void;
         pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void;
     }
-    // (undocumented)
-    export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
+    export type QueueFunc = (anySubCategoriesLoaded: boolean, loadedCategoryIds?: Id64Set) => void;
     // (undocumented)
     export class Request {
         constructor(categoryIds: Set<string>, imodel: IModelConnection, maxCategoriesPerQuery?: number);

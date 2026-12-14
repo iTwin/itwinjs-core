@@ -119,7 +119,7 @@ describe("SubCategoriesCache", () => {
 
     expect(querySubCategories).toHaveBeenCalledTimes(1);
     expect([...CompressedId64Set.iterable(querySubCategories.mock.calls[0][0])]).toEqual(["0x1"]);
-    expect(reloaded).toHaveBeenCalledWith(true);
+    expect(reloaded).toHaveBeenCalledWith(true, new Set(["0x1"]));
     queue[Symbol.dispose]();
   });
 
@@ -544,6 +544,25 @@ describe("SubCategoriesCache", () => {
     expect([...cache.getSubCategories("0x1")!]).toEqual(["0x12"]);
   });
 
+  it("does not drain or advance the queue while a canceled selector's callback is running", async () => {
+    const cache = new SubCategoriesCache({ isClosed: false, querySubCategories: async () => [] } as unknown as IModelConnection);
+    using queue = new SubCategoriesCache.Queue();
+    const drained = vi.fn();
+    queue.onDrained.addListener(drained);
+    const other = vi.fn();
+    let duringCallback: { drained: boolean, other: boolean } | undefined;
+    queue.pushSelector(cache, "0x1", () => {
+      queue.push(cache, "0x1", other, { owner: "B" }); // Blocked behind the selector's cache.
+      queue.cancel("A");
+      duringCallback = { drained: drained.mock.calls.length > 0, other: other.mock.calls.length > 0 };
+    }, "A");
+    await waitForPromises();
+    expect(duringCallback).toEqual({ drained: false, other: false });
+    expect(other).toHaveBeenCalledOnce();
+    expect(drained).toHaveBeenCalledOnce();
+    expect(queue.isEmpty).toBe(true);
+  });
+
   it("batches additions to a selector whose load is in flight without delaying other selectors", async () => {
     const gate = createDeferred<SubCategoryResultRow[]>();
     const rows = (ids: string) => [...CompressedId64Set.iterable(ids)].map((parentId) => ({ parentId, id: `${parentId}1`, appearance: {} }));
@@ -600,8 +619,8 @@ describe("SubCategoriesCache", () => {
     expect(cache.getSubCategories("0x1")).toBeUndefined();
     expect(cache.getSubCategoryAppearance("0x11")).toBeUndefined();
     expect(cache.getSubCategories("0x2")?.has("0x21")).toBe(true);
-    expect(partial).toHaveBeenCalledExactlyOnceWith(true);
-    expect(valid).toHaveBeenCalledExactlyOnceWith(true);
+    expect(partial).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x2"]));
+    expect(valid).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x3"]));
     expect(await cache.load("0x1")?.promise).toBe(true);
     expect(cache.getSubCategories("0x1")?.has("0x11")).toBe(true);
   });
@@ -635,7 +654,7 @@ describe("SubCategoriesCache", () => {
     primaryResult.resolve([{ parentId: "0x1", id: "0x2", appearance: {} }]);
     await waitForPromises();
 
-    expect(primaryLoaded).toHaveBeenCalledExactlyOnceWith(true);
+    expect(primaryLoaded).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x1"]));
     expect(primaryQuery).toHaveBeenCalledTimes(1);
 
     // The pending linked requests were batched and dispatched through the linked cache.
@@ -650,7 +669,7 @@ describe("SubCategoriesCache", () => {
     await waitForPromises();
 
     expect(linkedLoaded).toHaveBeenCalledTimes(2);
-    expect(linkedLoaded).toHaveBeenCalledWith(true);
+    expect(linkedLoaded).toHaveBeenCalledWith(true, new Set(["0x5"]));
 
     // Each connection's subcategories reside in its own cache.
     expect(primaryCache.getSubCategories("0x1")?.has("0x2")).toBe(true);
@@ -686,7 +705,7 @@ describe("SubCategoriesCache", () => {
     expect(queue.isEmpty).toBe(false);
     remaining.resolve([{ parentId: "0x2", id: "0x20", appearance: {} }]);
     await waitForPromises();
-    expect(secondLoaded).toHaveBeenCalledExactlyOnceWith(true);
+    expect(secondLoaded).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x2"]));
     expect(canceledQuery).toHaveBeenCalledOnce();
     expect(queue.isEmpty).toBe(true);
   });
@@ -707,7 +726,7 @@ describe("SubCategoriesCache", () => {
     expect(queue.isEmpty).toBe(false);
     secondResult.resolve([{ parentId: "0x2", id: "0x20", appearance: {} }]);
     await waitForPromises();
-    expect(secondLoaded).toHaveBeenCalledExactlyOnceWith(true);
+    expect(secondLoaded).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x2"]));
     expect(queue.isEmpty).toBe(true);
   });
 
@@ -729,9 +748,9 @@ describe("SubCategoriesCache", () => {
     gate.resolve([]);
     await waitForPromises();
     expect(query).toHaveBeenCalledTimes(2);
-    expect(cached).toHaveBeenCalledExactlyOnceWith(false);
-    expect(missing).toHaveBeenCalledExactlyOnceWith(true);
-    expect(overlapping).toHaveBeenCalledExactlyOnceWith(true);
+    expect(cached).toHaveBeenCalledExactlyOnceWith(false, undefined);
+    expect(missing).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x3"]));
+    expect(overlapping).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x3"]));
   });
 
   it("reports a previously cached ID if it is invalidated and fetched before callback dispatch", async () => {
@@ -746,7 +765,7 @@ describe("SubCategoriesCache", () => {
     cache.clear();
     gate.resolve([]);
     await waitForPromises();
-    expect(refreshed).toHaveBeenCalledExactlyOnceWith(true);
+    expect(refreshed).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x2"]));
   });
 
   it("lets a selector pass unrelated work without reordering explicit callbacks", async () => {
@@ -786,7 +805,7 @@ describe("SubCategoriesCache", () => {
       throw new Error("callback failed");
     }, "A")).toThrow("callback failed");
     await waitForPromises();
-    expect(loaded).toHaveBeenCalledExactlyOnceWith(true);
+    expect(loaded).toHaveBeenCalledExactlyOnceWith(true, new Set(["0x2"]));
     expect(drained).toHaveBeenCalledOnce();
     expect(queue.isEmpty).toBe(true);
   });

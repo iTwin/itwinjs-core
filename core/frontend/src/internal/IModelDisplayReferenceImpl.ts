@@ -100,7 +100,7 @@ export function changeCategoryDisplay(ref: IModelDisplayReference, args: ChangeC
 
   const cache = ref.iModel.subcategories;
   let toEnable = args.enableAllSubCategories ? categories : undefined;
-  ref.parent.subcategories.push(cache, categories, (anySubCategoriesLoaded) => {
+  ref.parent.subcategories.push(cache, categories, (anySubCategoriesLoaded, loaded) => {
     if (toEnable) {
       const missing = cache.getMissing(toEnable);
       for (const catId of toEnable) {
@@ -114,9 +114,9 @@ export function changeCategoryDisplay(ref: IModelDisplayReference, args: ChangeC
       toEnable = missing; // Replaying a completed category could undo a newer visibility edit.
     }
 
-    if (anySubCategoriesLoaded) {
+    if (anySubCategoriesLoaded && loaded) {
       ref.viewedCategories.onChanged.raiseEvent();
-      notifyCategoriesLoaded(ref, categories);
+      notifyCategoriesLoaded(ref, loaded);
     }
   }, { owner: ref.guid, retainOnRetry: args.enableAllSubCategories });
 }
@@ -231,9 +231,9 @@ export function scheduleViewedCategoriesLoad(ref: IModelDisplayReference): void 
 
     const missing = cache.getMissing(ref.viewedCategories);
     if (missing) {
-      ref.parent.subcategories.pushSelector(cache, missing, (anyLoaded) => {
-        if (anyLoaded)
-          notifyCategoriesLoaded(ref, missing);
+      ref.parent.subcategories.pushSelector(cache, missing, (anyLoaded, loadedIds) => {
+        if (anyLoaded && loadedIds)
+          notifyCategoriesLoaded(ref, loadedIds);
         else
           ref.invalidateSymbologyOverrides();
       }, ref.guid);
@@ -373,10 +373,10 @@ export function listenForSubCategoryChanges(ref: IModelDisplayReference): () => 
     for (const { categoryId } of ref.perModelCategoryVisibility)
       categoryIds.add(categoryId);
 
-    ref.parent.subcategories.push(ref.iModel.subcategories, categoryIds, (anySubCategoriesLoaded) => {
-      if (anySubCategoriesLoaded) {
+    ref.parent.subcategories.push(ref.iModel.subcategories, categoryIds, (_anySubCategoriesLoaded, loaded) => {
+      if (loaded) {
         // Cached symbology overrides bake in subcategory visibility and priority - rebuild them from the reloaded cache.
-        notifyCategoriesLoaded(ref, categoryIds);
+        notifyCategoriesLoaded(ref, loaded);
       }
     }, { owner: ref.guid });
   });

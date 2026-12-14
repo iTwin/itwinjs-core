@@ -588,6 +588,24 @@ describe("Viewed content loading", () => {
     }
   });
 
+  it("does not report a pre-loaded category as newly loaded alongside a category an earlier selector load published", async () => {
+    using vp = openBlankViewport();
+    const db = vp.iModel;
+    const ref = vp.iModelRefs.primary;
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    vi.spyOn(db, "isClosed", "get").mockReturnValue(false);
+    const query = vi.spyOn(db, "querySubCategories").mockResolvedValue([{ parentId: "0x2", id: "0x21", appearance: {} }]);
+    db.subcategories.add("0x1", "0x11", new SubCategoryAppearance(), true);
+    const loaded = vi.fn();
+    ref.onViewedCategoriesLoaded.addListener(loaded);
+    ref.viewedCategories.add("0x2");
+    await Promise.resolve(); // The selector's load for 0x2 is in flight.
+    ref.changeCategoryDisplay({ categories: ["0x1", "0x2"], display: true });
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    expect(loaded).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   it("publishes a category added by a coalesced selector edit if its in-flight load completes before the scheduled load runs", async () => {
     using vp = openBlankViewport();
     const db = vp.iModel;
@@ -822,11 +840,15 @@ describe("Viewed content loading", () => {
           await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
           vi.spyOn(ref.iModel, "isClosed", "get").mockReturnValue(false);
           const query = vi.spyOn(ref.iModel, "querySubCategories").mockRejectedValueOnce(new Error("query failed")).mockResolvedValue([{ id: "0xac", parentId: "0xab", appearance: { invisible: true } }]);
+          const published: boolean[] = [];
+          ref.onViewedCategoriesLoaded.addListener(() => published.push(ref.isSubCategoryVisible("0xac")));
           ref.changeCategoryDisplay({ categories: ["0xab"], display: true, enableAllSubCategories: true });
           await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
           expect(query).toHaveBeenCalledTimes(2);
           expect(ref.iModel.subcategories.getSubCategoryAppearance("0xac")?.invisible).toBe(true);
           expect(ref.isSubCategoryVisible("0xac")).toBe(true);
+          // The retried operation enables the subcategory before the selector's load event is raised.
+          expect(published).toEqual([true]);
         } finally {
           other.closeSync();
         }

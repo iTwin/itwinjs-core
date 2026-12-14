@@ -1018,11 +1018,11 @@ export namespace IModelConnection {
       let active = modelLoadRequests.get(this);
       if (!active)
         modelLoadRequests.set(this, active = new Map());
-      const waits: Promise<void>[] = [];
+      const waits = new Set<Promise<void>>();
       for (const id of notLoaded) {
         const request = active.get(id);
         if (request) {
-          waits.push(request.promise);
+          waits.add(request.promise);
           notLoaded.delete(id);
         }
       }
@@ -1034,7 +1034,7 @@ export namespace IModelConnection {
         for (const id of notLoaded)
           active.set(id, request);
         void this.fetchModels(notLoaded, request).finally(finish);
-        waits.push(batch);
+        waits.add(batch);
       }
 
       return { promise: Promise.all(waits).then(() => undefined), batch };

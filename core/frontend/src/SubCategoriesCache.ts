@@ -24,7 +24,7 @@ export interface SubCategoriesRequest {
 
 /** A request for some categories, shared by every caller that needs any of them while it is in flight. */
 interface SharedRequest {
-  readonly promise: Promise<boolean>;
+  readonly promise: Promise<void>;
   readonly cancel: () => void;
   subscribers: number;
 }
@@ -146,13 +146,16 @@ export class SubCategoriesCache {
     if (unrequested)
       shared.add(this.dispatch(unrequested));
 
-    for (const request of shared)
+    const settled: Array<Promise<void>> = [];
+    for (const request of shared) {
       ++request.subscribers;
+      settled.push(request.promise);
+    }
 
     const generation = this._invalidationGeneration;
     let canceled = false;
     // A shared request may also cover categories this caller didn't ask for, so judge success by this caller's categories alone.
-    const promise = Promise.all(Array.from(shared, async (request) => request.promise)).then(() =>
+    const promise = Promise.all(settled).then(() =>
       !canceled && !this._imodel.isClosed && generation === this._invalidationGeneration && undefined === this.getMissing(missing));
     return {
       missingCategoryIds: missing,
@@ -186,7 +189,8 @@ export class SubCategoriesCache {
       promise: request.dispatch().then((result?: SubCategoriesCache.Result) => {
         release();
         const completed = undefined !== result && !request.wasCanceled && generation === this._invalidationGeneration;
-        return completed && this.processResults(result, categoryIds); // Never mark failed or malformed categories fresh.
+        if (completed)
+          this.processResults(result, categoryIds); // Never mark failed or malformed categories fresh.
       }),
     };
 
@@ -271,7 +275,7 @@ export class SubCategoriesCache {
     return { appearances, invalid };
   }
 
-  private processResults(result: SubCategoriesCache.Result, refreshedCategoryIds: Id64Set, override: boolean = true): boolean {
+  private processResults(result: SubCategoriesCache.Result, refreshedCategoryIds: Id64Set, override: boolean = true): void {
     const { appearances, invalid } = SubCategoriesCache.decode(result);
     const previousSubCategoryIds = new Map<Id64String, Id64Set>();
     const published: Id64String[] = [];
@@ -301,8 +305,6 @@ export class SubCategoriesCache {
 
     if (published.length > 0)
       this._onLoaded.raiseEvent(published);
-
-    return !invalid;
   }
 
   /** Exposed strictly for tests.
@@ -449,7 +451,8 @@ export namespace SubCategoriesCache {
     }
   }
 
-  export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
+  /** Invoked once an operation's categories have been loaded. `loadedCategoryIds` holds the categories that needed data and now have it, if any. */
+  export type QueueFunc = (anySubCategoriesLoaded: boolean, loadedCategoryIds?: Id64Set) => void;
   /** Identity used to cancel related loads independently of the cache used for fetching. @internal */
   export type Owner = SubCategoriesCache | string;
 
@@ -477,18 +480,22 @@ export namespace SubCategoriesCache {
     return { notify, ids, missing: cache.getMissing(ids), retry };
   }
 
-  /** Whether any of the operation's categories that needed data - when submitted or when its entry was dispatched - now have it. */
-  function anyLoaded(cache: SubCategoriesCache, operation: Operation, requested?: Id64Set): boolean {
+  /** The operation's categories that needed data - when submitted or when its entry was dispatched - and now have it. */
+  function loadedCategories(cache: SubCategoriesCache, operation: Operation, requested?: Id64Set): Id64Set | undefined {
     let candidates: Id64Set | undefined;
     for (const id of operation.ids)
       if (operation.missing?.has(id) || requested?.has(id))
         (candidates ??= new Set()).add(id);
 
     if (!candidates)
-      return false;
+      return undefined;
 
     const missing = cache.getMissing(candidates);
-    return !missing || missing.size < candidates.size;
+    if (missing)
+      for (const id of missing)
+        candidates.delete(id);
+
+    return candidates.size > 0 ? candidates : undefined;
   }
 
   /** A selector's load in flight, and the batch of later additions that waits for it to settle. */
@@ -579,8 +586,12 @@ export namespace SubCategoriesCache {
       let canceled = pending !== this._next.length;
       for (const selector of this._selectors) {
         if (selector.owner === owner) {
-          this._selectors.delete(selector);
           this.cancelEntry(selector.active);
+          selector.pending = undefined;
+          if (selector.active.settled)
+            continue; // Its callbacks are running; the selector is released once they return.
+
+          this._selectors.delete(selector);
           canceled = true;
         }
       }
@@ -689,11 +700,12 @@ export namespace SubCategoriesCache {
     /** Notify an entry's operations, resubmitting failed operations marked for retry. */
     private complete(entry: Entry, completed: boolean): void {
       const requested = entry.request?.missingCategoryIds;
+      const retries = new Map<Entry, Operation[]>();
       for (const operation of entry.operations) {
-        const loaded = anyLoaded(entry.cache, operation, requested);
+        const loaded = loadedCategories(entry.cache, operation, requested);
         const missing = !completed && operation.retry ? entry.cache.getMissing(operation.ids) : undefined;
         if (completed || loaded || (operation.retry && !missing)) {
-          operation.notify(loaded);
+          operation.notify(undefined !== loaded, loaded);
           if (entry.canceled)
             return; // The callback canceled this entry's owner.
         }
@@ -701,9 +713,35 @@ export namespace SubCategoriesCache {
         if (missing) {
           operation.retry = false;
           operation.missing = missing;
-          this.enqueue(entry.cache, entry.owner, operation, missing);
+          const retry = this.retryEntry(entry.cache, entry.owner, missing);
+          const operations = retries.get(retry);
+          if (operations)
+            operations.push(operation);
+          else
+            retries.set(retry, [operation]);
         }
       }
+
+      // A retried operation precedes later operations awaiting the same categories, so they observe its effects.
+      for (const [retry, operations] of retries)
+        retry.operations.unshift(...operations);
+    }
+
+    /** The first queued entry that will load the categories through the same cache and owner, or a new entry at the end of the queue. */
+    private retryEntry(cache: SubCategoriesCache, owner: Owner, categoryIds: Id64Set): Entry {
+      const matches = (entry: Entry) => entry.cache === cache && entry.owner === owner;
+      const covering = this._next.find((entry) => matches(entry) && [...categoryIds].every((id) => entry.categoryIds.has(id)));
+      if (covering)
+        return covering;
+
+      let last = this._next.at(-1);
+      if (!last || !matches(last))
+        this._next.push(last = { cache, owner, categoryIds: new Set(), operations: [] });
+
+      for (const id of categoryIds)
+        last.categoryIds.add(id);
+
+      return last;
     }
 
     private processNext(raiseDrained: boolean): void {
