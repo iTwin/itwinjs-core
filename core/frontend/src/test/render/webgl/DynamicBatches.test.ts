@@ -4,17 +4,21 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ColorDef, EmptyLocalization, Feature, FeatureIndexType, FeatureTable, LinePixels, PackedFeatureTable, PolylineTypeFlags, QParams3d } from "@itwin/core-common";
+import { ColorDef, EmptyLocalization, Feature, FeatureIndexType, FeatureTable, FillFlags, LinePixels, PackedFeatureTable, PolylineTypeFlags, QParams3d, RenderMaterialParams } from "@itwin/core-common";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../../IModelApp";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
+import { allocateIndexedEdges, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
+import { MeshParams } from "../../../common/internal/render/MeshParams";
 import { PolylineParams } from "../../../common/internal/render/PolylineParams";
+import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
 import { GraphicBranch } from "../../../render/GraphicBranch";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { groupDynamicGraphics, wrapDynamicGraphic } from "../../../internal/render/webgl/DynamicBatches";
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
+import { Material } from "../../../internal/render/webgl/Material";
 import { System } from "../../../internal/render/webgl/System";
 
 function makeLineMember(index: number): RenderGraphic {
@@ -160,6 +164,96 @@ describe("DynamicBatches scaling", () => {
       expect(entries[1]).toBe(branches[3]);
     } finally {
       for (const m of geoMembers)
+        m[Symbol.dispose]();
+    }
+  });
+
+  it("batches meshes with indexed edges and uniform opaque materials", () => {
+    const makeMeshMember = (index: number, material?: Material, withIndexedEdges = true): RenderGraphic => {
+      const elemId = `0x${(0x300 + index).toString(16)}`;
+      const range = Range3d.createXYZXYZ(index, 0, 0, index + 1, 1, 0);
+      const vdata = new Uint8Array(3 * 20);
+      const imdlVertices: ImdlModel.VertexTable = {
+        data: vdata,
+        usesUnquantizedPositions: true,
+        qparams: QParams3d.fromRange(range),
+        width: 15,
+        height: 1,
+        hasTranslucency: false,
+        uniformColor: ColorDef.blue,
+        featureIndexType: FeatureIndexType.Uniform,
+        uniformFeatureID: 0,
+        numVertices: 3,
+        numRgbaPerVertex: 5,
+      };
+      const surfIndices = new VertexIndices(new Uint8Array(9));
+      surfIndices.setNthIndex(0, 0);
+      surfIndices.setNthIndex(1, 1);
+      surfIndices.setNthIndex(2, 2);
+      const indexed = withIndexedEdges ? allocateIndexedEdges(2, 1, System.instance.maxTextureSize) : undefined;
+      if (indexed) {
+        setIndexedEdge(indexed.edges, 0, 0, 1);
+        setIndexedEdge(indexed.edges, 1, 1, 2);
+        setIndexedEdge(indexed.edges, 0, 2, 0, 0x01020304);
+      }
+      const meshParams: MeshParams = {
+        vertices: { ...toVertexTable(imdlVertices), data: vdata.slice() },
+        isPlanar: true,
+        surface: {
+          type: SurfaceType.Lit,
+          fillFlags: FillFlags.None,
+          hasBakedLighting: false,
+          indices: surfIndices,
+          material: material ? { isAtlas: false, material } : undefined,
+        },
+        edges: indexed ? { weight: 1, linePixels: LinePixels.Solid, indexed } : undefined,
+      };
+      const geom = System.instance.createMeshGeometry(meshParams);
+      expect(geom).toBeDefined();
+      const graphic = System.instance.createRenderGraphic(geom);
+      expect(graphic).toBeDefined();
+      const ft = new FeatureTable(1, "0x10");
+      ft.insertWithIndex(new Feature(elemId, "0x20"), 0);
+      const batch = new Batch(graphic, PackedFeatureTable.pack(ft), range, { tileId: `${elemId}_1` });
+      const doc: ImdlModel.Document = {
+        featureTable: { numFeatures: 1, multiModel: false, modelId: "0x10", count: 1, maxFeaturesPerSubCategory: 1, data: new Uint8Array() } as unknown as ImdlModel.FeatureTable,
+        nodes: [{
+          primitives: [{
+            type: "mesh",
+            params: {
+              vertices: imdlVertices,
+              isPlanar: true,
+              surface: {
+                type: SurfaceType.Lit,
+                fillFlags: FillFlags.None,
+                hasBakedLighting: false,
+                indices: surfIndices.data,
+                material: material ? { isAtlas: false, material: "mat" } : undefined,
+              },
+              edges: indexed ? { weight: 1, linePixels: LinePixels.Solid, indexed: { indices: indexed.indices.data, edges: indexed.edges } } : undefined,
+            },
+          }],
+        }],
+        binaryData: new Uint8Array(),
+      };
+      return wrapDynamicGraphic(batch, doc, System.instance);
+    };
+
+    const matA = new Material(RenderMaterialParams.fromColors({ diffuseColor: ColorDef.fromTbgr(0x204060) }));
+    const matB = new Material(RenderMaterialParams.fromColors({ diffuseColor: ColorDef.fromTbgr(0x604020) }));
+    const meshes = [
+      makeMeshMember(0, matA, true),
+      makeMeshMember(1, matA, true),
+      makeMeshMember(2, matA, true),
+      makeMeshMember(3, matB, true),
+    ];
+    try {
+      const entries = [...meshes];
+      groupDynamicGraphics(entries, 0, true);
+      expect(entries.length).toBe(2);
+      expect(entries[1]).toBe(meshes[3]);
+    } finally {
+      for (const m of meshes)
         m[Symbol.dispose]();
     }
   });

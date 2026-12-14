@@ -7,9 +7,10 @@ import { Feature, FeatureIndexType, FeatureTable, LinePixels, ModelFeature, Pack
 import { Range3d, Transform, XYZ } from "@itwin/core-geometry";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
+import { allocateIndexedEdges, EdgeParams, IndexedEdgeParams, SegmentEdgeParams, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
 import { MeshParams } from "../../../common/internal/render/MeshParams";
 import { PolylineParams } from "../../../common/internal/render/PolylineParams";
-import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
+import { SurfaceRenderMaterial, SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
 import { computeDimensions } from "../../../common/internal/render/VertexTable";
 import { GraphicBranch } from "../../../render/GraphicBranch";
@@ -59,9 +60,20 @@ function rebaseUnquantizedPositions(data: Uint8Array, numVertices: number, dx: n
   }
 }
 
+function edgeByteSize(edges: EdgeParams | undefined): number {
+  if (!edges)
+    return 0;
+  let bytes = 0;
+  if (edges.segments)
+    bytes += edges.segments.indices.data.length + edges.segments.endPointAndQuadIndices.length;
+  if (edges.indexed)
+    bytes += edges.indexed.indices.data.length + edges.indexed.edges.data.length;
+  return bytes;
+}
+
 function memberByteSize(params: Params): number {
   const count = ("surface" in params ? params.surface : params.polyline).indices.length;
-  return params.vertices.data.length + ("surface" in params ? 3 : 10) * count;
+  return params.vertices.data.length + ("surface" in params ? 3 * count + edgeByteSize(params.edges) : 10 * count);
 }
 
 function writeFeatureIndex(data: Uint8Array, offset: number, featureIndex: number): void {
@@ -84,8 +96,63 @@ function createBatch(system: RenderSystem, params: Params, features: RenderFeatu
   return new Batch(graphic, features, range, { tileId });
 }
 
+function copyEdges(source: ImdlModel.EdgeParams, numVertices: number): EdgeParams | undefined {
+  if (source.silhouettes || source.polylines)
+    return undefined;
+
+  let segments: SegmentEdgeParams | undefined;
+  if (source.segments) {
+    const segCount = source.segments.indices.length / 3;
+    if (!segCount || segCount % 6 !== 0 || source.segments.endPointAndQuadIndices.length !== segCount * 4)
+      return undefined;
+    const segIndices = new VertexIndices(source.segments.indices.slice());
+    const endAndQuad = source.segments.endPointAndQuadIndices.slice();
+    for (let i = 0; i < segCount; ++i) {
+      const p0 = segIndices.decodeIndex(i);
+      const p1 = endAndQuad[i * 4] | (endAndQuad[i * 4 + 1] << 8) | (endAndQuad[i * 4 + 2] << 16);
+      if (p0 >= numVertices || p1 >= numVertices)
+        return undefined;
+    }
+    segments = { indices: segIndices, endPointAndQuadIndices: endAndQuad };
+  }
+
+  let indexed: IndexedEdgeParams | undefined;
+  if (source.indexed) {
+    const { indices: idxBytes, edges } = source.indexed;
+    const numEdges = idxBytes.length / 18; // 6 indices * 3 bytes per edge quad
+    if (!numEdges || idxBytes.length % 18 !== 0 || edges.numSegments > numEdges)
+      return undefined;
+    const numSilhouettes = numEdges - edges.numSegments;
+    const minBytes = edges.numSegments * 6 + (numSilhouettes > 0 ? edges.silhouettePadding + numSilhouettes * 10 : 0);
+    if (edges.data.length < minBytes)
+      return undefined;
+    const data = edges.data.slice();
+    for (let k = 0; k < edges.numSegments; ++k) {
+      const off = k * 6;
+      const p0 = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16);
+      const p1 = data[off + 3] | (data[off + 4] << 8) | (data[off + 5] << 16);
+      if (p0 >= numVertices || p1 >= numVertices)
+        return undefined;
+    }
+    const silBase = edges.numSegments * 6 + edges.silhouettePadding;
+    for (let k = 0; k < numSilhouettes; ++k) {
+      const off = silBase + k * 10;
+      const p0 = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16);
+      const p1 = data[off + 3] | (data[off + 4] << 8) | (data[off + 5] << 16);
+      if (p0 >= numVertices || p1 >= numVertices)
+        return undefined;
+    }
+    indexed = { indices: new VertexIndices(idxBytes.slice()), edges: { ...edges, data } };
+  }
+
+  if (!segments && !indexed)
+    return undefined;
+
+  return { weight: source.weight, linePixels: source.linePixels, segments, indexed };
+}
+
 // Copy only supported vertex and index data, not views into the entire iMdl buffer.
-function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams): Params | undefined {
+function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams, resolvedMaterial?: SurfaceRenderMaterial): Params | undefined {
   const v = source.vertices;
   if (!v.usesUnquantizedPositions || v.numVertices < 2 || v.numRgbaPerVertex !== 5 || v.width !== v.numVertices * 5 || v.height !== 1
     || v.data.length !== v.numVertices * vertexStride || v.hasTranslucency || undefined === v.uniformColor || v.uvParams
@@ -94,7 +161,7 @@ function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams): Pa
 
   const bytes = "surface" in source ? source.surface.indices : source.polyline.indices;
   const count = bytes.length / 3;
-  if (!count || count % 3 !== 0 || v.data.length + ("surface" in source ? 3 : 10) * count > maxMemberBytes)
+  if (!count || count % 3 !== 0)
     return undefined;
 
   // The first three alpha bytes of each unquantized vertex must encode local feature zero.
@@ -110,11 +177,26 @@ function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams): Pa
   const vertices = { ...toVertexTable(v), data: v.data.slice() };
   if ("surface" in source) {
     const { type, fillFlags, hasBakedLighting, material, textureMapping } = source.surface;
-    if (source.edges || source.auxChannels || material || textureMapping || hasBakedLighting || (type !== SurfaceType.Lit && type !== SurfaceType.Unlit))
+    if (source.auxChannels || textureMapping || hasBakedLighting || (type !== SurfaceType.Lit && type !== SurfaceType.Unlit))
+      return undefined;
+    if (material && !resolvedMaterial)
       return undefined;
 
-    return { vertices, isPlanar: source.isPlanar, surface: { type, fillFlags, hasBakedLighting, indices } };
+    const edges = source.edges ? copyEdges(source.edges, v.numVertices) : undefined;
+    if (source.edges && !edges)
+      return undefined;
+
+    const meshParams: MeshParams = {
+      vertices,
+      isPlanar: source.isPlanar,
+      edges,
+      surface: { type, fillFlags, hasBakedLighting, indices, material: resolvedMaterial },
+    };
+    return memberByteSize(meshParams) <= maxMemberBytes ? meshParams : undefined;
   }
+
+  if (v.data.length + 10 * count > maxMemberBytes)
+    return undefined;
 
   const { polyline } = source;
   if (source.type !== PolylineTypeFlags.Normal || source.linePixels !== LinePixels.Solid || source.hasCumulativeDistances
@@ -149,7 +231,17 @@ export function wrapDynamicGraphic(graphic: RenderGraphic, document: ImdlModel.D
   if (!graphic.tileId.startsWith(`${feature.elementId}_`) || feature.modelId !== graphic.featureTable.batchModelId)
     return graphic;
 
-  const params = copyParams(primitive.params);
+  let resolvedMaterial: SurfaceRenderMaterial | undefined;
+  if (primitive.type === "mesh" && primitive.params.surface.material) {
+    if (primitive.params.surface.material.isAtlas || !(graphic.graphic instanceof MeshGraphic))
+      return graphic;
+    const matInfo = graphic.graphic.meshData.materialInfo;
+    if (!matInfo || matInfo.isAtlas || matInfo.hasTranslucency)
+      return graphic;
+    resolvedMaterial = { isAtlas: false, material: matInfo };
+  }
+
+  const params = copyParams(primitive.params, resolvedMaterial);
   return params ? new Member(system, graphic, graphic.tileId, params) : graphic;
 }
 
@@ -188,8 +280,22 @@ class Member extends Graphic {
     if (this.features.batchModelId !== other.features.batchModelId || a.isPlanar !== b.isPlanar || a.vertices.uniformColor?.tbgr !== b.vertices.uniformColor?.tbgr)
       return false;
 
-    if ("surface" in a)
-      return "surface" in b && a.surface.type === b.surface.type && a.surface.fillFlags === b.surface.fillFlags;
+    if ("surface" in a) {
+      if (!("surface" in b) || a.surface.type !== b.surface.type || a.surface.fillFlags !== b.surface.fillFlags)
+        return false;
+      const matA = a.surface.material && !a.surface.material.isAtlas ? a.surface.material.material : undefined;
+      const matB = b.surface.material && !b.surface.material.isAtlas ? b.surface.material.material : undefined;
+      if (matA !== matB)
+        return false;
+      const ea = a.edges;
+      const eb = b.edges;
+      if (Boolean(ea) !== Boolean(eb))
+        return false;
+      if (ea && eb)
+        return ea.weight === eb.weight && ea.linePixels === eb.linePixels
+          && Boolean(ea.segments) === Boolean(eb.segments) && Boolean(ea.indexed) === Boolean(eb.indexed);
+      return true;
+    }
 
     return "polyline" in b && a.weight === b.weight;
   }
@@ -434,6 +540,88 @@ class Group extends GraphicsArray {
   }
 }
 
+function mergeMeshEdges(members: Member[], maxTextureSize: number): EdgeParams | undefined {
+  const firstParams = members[0].params;
+  if (!("surface" in firstParams) || !firstParams.edges)
+    return undefined;
+
+  const firstEdges = firstParams.edges;
+  let mergedSegments: SegmentEdgeParams | undefined;
+  if (firstEdges.segments) {
+    let totalSegIndices = 0;
+    for (const m of members) {
+      const seg = "surface" in m.params ? m.params.edges?.segments : undefined;
+      if (!seg)
+        return undefined;
+      totalSegIndices += seg.indices.length;
+    }
+    const indices = new VertexIndices(new Uint8Array(totalSegIndices * 3));
+    const endPointAndQuadIndices = new Uint8Array(totalSegIndices * 4);
+    let vertexOffset = 0;
+    let dstIndex = 0;
+    for (const m of members) {
+      if (!("surface" in m.params) || !m.params.edges?.segments)
+        return undefined;
+      const seg = m.params.edges.segments;
+      for (let j = 0; j < seg.indices.length; ++j, ++dstIndex) {
+        indices.setNthIndex(dstIndex, vertexOffset + seg.indices.decodeIndex(j));
+        const srcOff = j * 4;
+        const p1 = seg.endPointAndQuadIndices[srcOff] | (seg.endPointAndQuadIndices[srcOff + 1] << 8) | (seg.endPointAndQuadIndices[srcOff + 2] << 16);
+        VertexIndices.encodeIndex(vertexOffset + p1, endPointAndQuadIndices, dstIndex * 4);
+        endPointAndQuadIndices[dstIndex * 4 + 3] = seg.endPointAndQuadIndices[srcOff + 3];
+      }
+      vertexOffset += m.params.vertices.numVertices;
+    }
+    mergedSegments = { indices, endPointAndQuadIndices };
+  }
+
+  let mergedIndexed: IndexedEdgeParams | undefined;
+  if (firstEdges.indexed) {
+    let totalSegments = 0;
+    let totalSilhouettes = 0;
+    for (const m of members) {
+      const idx = "surface" in m.params ? m.params.edges?.indexed : undefined;
+      if (!idx)
+        return undefined;
+      const numEdges = idx.indices.data.length / 18;
+      totalSegments += idx.edges.numSegments;
+      totalSilhouettes += numEdges - idx.edges.numSegments;
+    }
+    mergedIndexed = allocateIndexedEdges(totalSegments, totalSilhouettes, maxTextureSize);
+    if (mergedIndexed.edges.height > maxTextureSize)
+      return undefined;
+    let vertexOffset = 0;
+    let segCursor = 0;
+    let silCursor = 0;
+    for (const m of members) {
+      if (!("surface" in m.params) || !m.params.edges?.indexed)
+        return undefined;
+      const idx = m.params.edges.indexed;
+      const src = idx.edges;
+      const srcData = src.data;
+      const numEdges = idx.indices.data.length / 18;
+      const numSil = numEdges - src.numSegments;
+      for (let k = 0; k < src.numSegments; ++k) {
+        const off = k * 6;
+        const p0 = srcData[off] | (srcData[off + 1] << 8) | (srcData[off + 2] << 16);
+        const p1 = srcData[off + 3] | (srcData[off + 4] << 8) | (srcData[off + 5] << 16);
+        setIndexedEdge(mergedIndexed.edges, segCursor++, vertexOffset + p0, vertexOffset + p1);
+      }
+      const silBase = src.numSegments * 6 + src.silhouettePadding;
+      for (let k = 0; k < numSil; ++k) {
+        const off = silBase + k * 10;
+        const p0 = srcData[off] | (srcData[off + 1] << 8) | (srcData[off + 2] << 16);
+        const p1 = srcData[off + 3] | (srcData[off + 4] << 8) | (srcData[off + 5] << 16);
+        const normals = srcData[off + 6] | (srcData[off + 7] << 8) | (srcData[off + 8] << 16) | (srcData[off + 9] << 24);
+        setIndexedEdge(mergedIndexed.edges, silCursor++, vertexOffset + p0, vertexOffset + p1, normals);
+      }
+      vertexOffset += m.params.vertices.numVertices;
+    }
+  }
+
+  return { weight: firstEdges.weight, linePixels: firstEdges.linePixels, segments: mergedSegments, indexed: mergedIndexed };
+}
+
 function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group | undefined {
   const first = members[0];
   const table = new FeatureTable(members.length, first.features.batchModelId);
@@ -495,12 +683,16 @@ function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group
   const mergedVertices = { ...first.params.vertices, data, width, height, numVertices, qparams: QParams3d.fromRange(range),
     featureIndexType: FeatureIndexType.NonUniform, uniformFeatureID: undefined };
   let combined: Params;
-  if ("surface" in first.params)
-    combined = { ...first.params, vertices: mergedVertices, surface: { ...first.params.surface, indices } };
-  else if (previous && next)
+  if ("surface" in first.params) {
+    const edges = first.params.edges ? mergeMeshEdges(members, first.system.maxTextureSize) : undefined;
+    if (first.params.edges && !edges)
+      return undefined;
+    combined = { ...first.params, vertices: mergedVertices, edges, surface: { ...first.params.surface, indices } };
+  } else if (previous && next) {
     combined = { ...first.params, vertices: mergedVertices, polyline: { indices, prevIndices: previous, nextIndicesAndParams: next } };
-  else
+  } else {
     return undefined;
+  }
 
   const batch = createBatch(first.system, combined, PackedFeatureTable.pack(table), range);
   if (!batch)
