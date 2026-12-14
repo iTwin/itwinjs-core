@@ -158,6 +158,7 @@ export class ArcGisTokenGenerator {
 
 // @internal (undocumented)
 export class ArcGisTokenManager {
+    static clearLegacyTokens(): void;
     // (undocumented)
     static getOAuth2Token(key: string): ArcGisOAuth2Token | undefined;
     // (undocumented)

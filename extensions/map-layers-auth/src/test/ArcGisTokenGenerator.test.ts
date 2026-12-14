@@ -65,12 +65,13 @@ describe("ArcGisTokenGenerator", () => {
   });
 
   it("should reject tokenServicesUrl with embedded userinfo or missing '//' authority", async () => {
-    const invalidTokenUrls = [
-      "https://user:pass@dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken",
-      "https:dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken",
+    const invalidTokenUrls: Array<{ url: string, trustedTokenServiceOrigins?: string[] }> = [
+      { url: "https://user:pass@dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken" },
+      { url: "https:dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken" },
+      { url: "https://user:pass@portal.adtl.com/portal/sharing/rest/generateToken", trustedTokenServiceOrigins: ["https://portal.adtl.com"] },
     ];
 
-    for (const invalidTokenUrl of invalidTokenUrls) {
+    for (const { url: invalidTokenUrl, trustedTokenServiceOrigins } of invalidTokenUrls) {
       ArcGisTokenGenerator.clearTokenServiceUrlCache();
       const fetchStub = sandbox.stub(globalThis, "fetch").callsFake(async (input) => {
         const urlStr = getRequestUrl(input);
@@ -88,6 +89,7 @@ describe("ArcGisTokenGenerator", () => {
       const result = await generator.generate(sampleServiceUrl, "gis.operator", "SecretPass!", {
         client: ArcGisTokenClientType.referer,
         referer: "https://viewer.customer.example",
+        trustedTokenServiceOrigins,
       });
       expect(result).to.be.undefined;
       expect(fetchStub.callCount).to.equal(2);
@@ -210,8 +212,8 @@ describe("ArcGisTokenGenerator", () => {
       expect(allowedToken?.token).to.equal("federated-enterprise-token");
       expect(postCalls).to.equal(1);
 
-      // Clearing trusted origins re-evaluates policy even when _tokenServiceUrlCache already holds the URL
-      (ArcGisTokenManager as any)._cache.clear();
+      // Clearing trusted origins discards the cached token and re-evaluates policy,
+      // even when _tokenServiceUrlCache already holds the URL
       accessClient.trustedTokenServiceOrigins = [];
       const reblockedToken = await accessClient.getAccessToken({
         mapLayerUrl: new URL(federatedServiceUrl),
@@ -220,6 +222,11 @@ describe("ArcGisTokenGenerator", () => {
       });
       expect(reblockedToken).to.be.undefined;
       expect(postCalls).to.equal(1);
+
+      // Re-initializing without the option does not keep an earlier list
+      accessClient.trustedTokenServiceOrigins = ["https://portal.adtl.com"];
+      accessClient.initialize({ redirectUri: "https://test.com/oauth-redirect", clientIds: {} });
+      expect(accessClient.trustedTokenServiceOrigins).to.be.undefined;
     } finally {
       delete (globalThis as any).location;
     }

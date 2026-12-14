@@ -47,6 +47,11 @@ export class ArcGisTokenManager {
     return undefined;
   }
 
+  /** Discards every cached legacy (username/password) token. */
+  public static clearLegacyTokens(): void {
+    ArcGisTokenManager._cache.clear();
+  }
+
   public static invalidateToken(token: MapLayerAccessToken): boolean {
 
     for (const [key, value] of ArcGisTokenManager._cache) {

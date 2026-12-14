@@ -102,7 +102,13 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   }
 
   public set trustedTokenServiceOrigins(origins: readonly string[] | undefined) {
-    this._trustedTokenServiceOrigins = ArcGisAccessClient.normalizeTrustedOrigins(origins);
+    const normalized = ArcGisAccessClient.normalizeTrustedOrigins(origins);
+    const previous = this._trustedTokenServiceOrigins ?? [];
+    const changed = previous.length !== (normalized?.length ?? 0) || previous.some((origin) => !normalized?.includes(origin));
+    this._trustedTokenServiceOrigins = normalized;
+    // Tokens obtained under the previous list must not outlive it.
+    if (changed)
+      ArcGisTokenManager.clearLegacyTokens();
   }
 
   public initialize(oAuthConfig?: ArcGisOAuthConfig): boolean {
@@ -110,9 +116,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       this._redirectUri = oAuthConfig.redirectUri;
       this._expiration = oAuthConfig.tokenExpiration;
       this._clientIds = oAuthConfig.clientIds;
-      if (oAuthConfig.trustedTokenServiceOrigins !== undefined) {
-        this.trustedTokenServiceOrigins = oAuthConfig.trustedTokenServiceOrigins;
-      }
+      this.trustedTokenServiceOrigins = oAuthConfig.trustedTokenServiceOrigins;
 
       this.initOauthCallbackFunction();
     }
@@ -158,7 +162,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   public unInitialize() {
     this._redirectUri = undefined;
     this._expiration = undefined;
-    this._trustedTokenServiceOrigins = undefined;
+    this.trustedTokenServiceOrigins = undefined;
     ArcGisTokenGenerator.clearTokenServiceUrlCache();
     (globalThis as any).arcGisOAuth2Callback = undefined;
   }
