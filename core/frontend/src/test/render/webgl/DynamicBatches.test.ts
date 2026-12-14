@@ -16,12 +16,12 @@ import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
 import { GraphicBranch } from "../../../render/GraphicBranch";
 import { RenderGraphic } from "../../../render/RenderGraphic";
-import { groupDynamicGraphics, wrapDynamicGraphic } from "../../../internal/render/webgl/DynamicBatches";
+import { beginDynamicUpdate, groupDynamicGraphics, wrapDynamicGraphic } from "../../../internal/render/webgl/DynamicBatches";
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
 import { Material } from "../../../internal/render/webgl/Material";
 import { System } from "../../../internal/render/webgl/System";
 
-function makeLineMember(index: number): RenderGraphic {
+function makeLineMember(index: number, lod = 0): RenderGraphic {
   const elemId = `0x${(0x100 + index).toString(16)}`;
   const modelId = "0x20";
   const range = Range3d.createXYZXYZ(index * 2, 0, 0, index * 2 + 1, 1, 0);
@@ -80,7 +80,7 @@ function makeLineMember(index: number): RenderGraphic {
   const ft = new FeatureTable(1, modelId);
   ft.insertWithIndex(new Feature(elemId, "0x30"), 0);
   const packed = PackedFeatureTable.pack(ft);
-  const tileId = `${elemId}_0`;
+  const tileId = `${elemId}_${lod}`;
   const batch = new Batch(graphic, packed, range, { tileId });
   const doc = {
     nodes: [{ primitives: [{ type: "polyline", params: imdlParams }] }],
@@ -97,6 +97,45 @@ describe("DynamicBatches scaling", () => {
 
   afterAll(async () => {
     await IModelApp.shutdown();
+  });
+
+  it("submits only the selected LOD when a single element changes tolerance", () => {
+    const members = Array.from({ length: 5 }, (_, i) => makeLineMember(i));
+    const finer = makeLineMember(2, -1);
+    try {
+      const initial = [...members];
+      groupDynamicGraphics(initial, 0, true);
+      expect(initial.length).toBe(1);
+      const next = [...members];
+      next[2] = finer;
+      groupDynamicGraphics(next, 0, true);
+      const submitted: string[] = [];
+      const commands = { addBatch: (b: Batch) => submitted.push(...(b.featureTileIds ?? [b.tileId!])) };
+      for (const g of next)
+        (g as unknown as { addCommands(c: typeof commands): void }).addCommands(commands);
+      expect(submitted.sort()).toEqual(["0x100_0", "0x101_0", "0x102_-1", "0x103_0", "0x104_0"]);
+    } finally {
+      for (const m of [...members, finer])
+        m[Symbol.dispose]();
+    }
+  });
+
+  it("does not penalize surviving members when an edit cannot be patched in a partial view", () => {
+    const members = Array.from({ length: 10 }, (_, i) => makeLineMember(i));
+    try {
+      for (let i = 0; i < 4; ++i) {
+        const full = [...members];
+        groupDynamicGraphics(full, 0, true);
+        expect(full).toHaveLength(1);
+        beginDynamicUpdate(members[5]);
+        members[5][Symbol.dispose]();
+        members[5] = makeLineMember(5);
+        groupDynamicGraphics(members.slice(0, 2), 0, false);
+      }
+    } finally {
+      for (const member of members)
+        member[Symbol.dispose]();
+    }
   });
 
   it("merges >256 compatible elements into a single group with 24-bit feature indices and re-merges after edits", () => {

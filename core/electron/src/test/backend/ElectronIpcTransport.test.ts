@@ -181,9 +181,22 @@ async function testBatchedInlineResponses() {
     requests.set(`a-${i}`, { notifyResponse: (r) => resolved.push(r.id) });
 
   const frontend = new FrontendIpcTransport({ ipcSocket: frontSocket, requests } as unknown as ElectronRpcProtocol);
-  frontListeners.get(OBJECTS_CHANNEL)!(new Event("ipc"), structuredClone(sentA[0].payload));
+  const envelope = structuredClone(sentA[0].payload);
+  envelope.splice(1, 0, { id: "malformed" });
+  frontListeners.get(OBJECTS_CHANNEL)!(new Event("ipc"), envelope);
   deepStrictEqual(resolved, ["a-0", "a-1", "a-2"]);
   deepStrictEqual((frontend as any)._partials.size, 0);
+
+  const delivered: string[] = [];
+  const sender = { send: (_channel: string, message: { id: string }) => {
+    if (Array.isArray(message) || message.id === "bad")
+      throw new Error("Cannot clone response");
+    delivered.push(message.id);
+  } };
+  for (const id of ["bad", "good"])
+    backend.sendResponse({ ...makeResp(id, 1), rawResult: undefined }, { sender });
+  await Promise.resolve();
+  deepStrictEqual(delivered, ["good"]);
 
   backend.cleanup();
   frontend.cleanup();

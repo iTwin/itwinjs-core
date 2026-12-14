@@ -244,7 +244,10 @@ export async function requestLocalTileContent(tokenProps: IModelRpcProps, treeId
   if (IModelHost.usingExternalTileCache)
     return undefined;
 
-  const db = IModelDb.findByKey(tokenProps.key);
+  const db = IModelDb.tryFindByKey(tokenProps.key);
+  if (!db)
+    return undefined; // Let RPC resolve a remote or evicted iModel.
+
   const tile = await db.tiles.requestTileContent(treeId, contentId);
   return tile.content;
 }

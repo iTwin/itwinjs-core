@@ -573,6 +573,25 @@ describe("TileRequestChannel", () => {
     expect(channel.numPending).toBe(0);
   });
 
+  it("refills other channels while the dynamic queue is draining", async () => {
+    const dynamic = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    dynamic.concurrency = 1;
+    const other = new LoggingChannel(1);
+    const edits = new TestTree(imodel, dynamic, TileLoadPriority.Dynamic);
+    const tree = new TestTree(imodel, other);
+    const [a, b] = [0, 1].map((i) => new TestTile(edits, dynamic, i));
+    const [first, second] = [0, 1].map((i) => new TestTile(tree, other, i));
+    requestTiles(mockViewport(imodel), [a, b, first, second]);
+    await processOnce();
+    await first.resolveBoth();
+    await processOnce();
+    expect(dynamic.numPending).toBe(1);
+    expect(second.awaitingRequest).toBe(true);
+    await second.resolveBoth();
+    await a.resolveBoth();
+    await b.resolveBoth();
+  });
+
   it("skips superseded and abandoned elements when a request slot opens", async () => {
     const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
     channel.concurrency = 1;

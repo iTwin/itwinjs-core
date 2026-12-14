@@ -242,7 +242,7 @@ export function wrapDynamicGraphic(graphic: RenderGraphic, document: ImdlModel.D
   }
 
   const params = copyParams(primitive.params, resolvedMaterial);
-  return params ? new Member(system, graphic, graphic.tileId, params) : graphic;
+  return params ? new Member(system, graphic, graphic.tileId, feature.elementId, params) : graphic;
 }
 
 // Each tile owns its member for its entire lifetime. Only its GPU representation changes.
@@ -255,7 +255,7 @@ class Member extends Graphic {
   private _mismatches = 0;
   private _batch?: Batch;
 
-  public constructor(public readonly system: RenderSystem, batch: Batch, public readonly tileId: string, public readonly params: Params) {
+  public constructor(public readonly system: RenderSystem, batch: Batch, public readonly tileId: string, public readonly elementId: string, public readonly params: Params) {
     super();
     this.features = batch.featureTable;
     this.range = batch.range;
@@ -438,7 +438,7 @@ class Group extends GraphicsArray {
   /** Match either the full group (including in-place replacement for a single pending slot)
    * or a partial-frustum subset of an intact group without dissolving/rebuilding it.
    */
-  public match(entries: RenderGraphic[], start: number, complete: boolean): number {
+  public match(entries: RenderGraphic[], start: number, complete: boolean, selected: Map<string, RenderGraphic>): number {
     if (!this._batch)
       return 0;
 
@@ -459,6 +459,14 @@ class Group extends GraphicsArray {
           return 0;
         ++memberIdx;
         ++matched;
+      }
+      // Hardware clipping cannot suppress a cached LOD of an element still visible at another tolerance.
+      if (matched < numMembers) {
+        for (const member of this.members) {
+          const current = selected.get(member.elementId);
+          if (current && current !== member)
+            return 0;
+        }
       }
       return matched;
     }
@@ -515,9 +523,10 @@ class Group extends GraphicsArray {
   }
 
   public disposeMismatch(): void {
-    // Different viewports can select conflicting subsets. Stop re-merging after repeated mismatches to prevent thrashing.
-    for (const member of this.members)
-      member.onMismatchDissolve();
+    // Failed in-place edits are not evidence of conflicting viewport selections.
+    if (!this._patch)
+      for (const member of this.members)
+        member.onMismatchDissolve();
     this[Symbol.dispose]();
   }
 
@@ -737,8 +746,12 @@ function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group
 }
 
 // The iMdl reader wraps relative-to-center graphics in an owning translation branch.
+function unwrap(entry: RenderGraphic): RenderGraphic {
+  return entry instanceof Branch && entry.branch.entries.length === 1 ? entry.branch.entries[0] : entry;
+}
+
 function memberOf(entry: RenderGraphic): Member | undefined {
-  const graphic = entry instanceof Branch && entry.branch.entries.length === 1 ? entry.branch.entries[0] : entry;
+  const graphic = unwrap(entry);
   return graphic instanceof Member ? graphic : undefined;
 }
 
@@ -772,6 +785,15 @@ function canSharePlacement(first: RenderGraphic, other: RenderGraphic): boolean 
  * @internal
  */
 export function groupDynamicGraphics(entries: RenderGraphic[], start: number, complete: boolean): void {
+  const selected = new Map<string, RenderGraphic>();
+  for (let i = start; i < entries.length; ++i) {
+    const graphic = unwrap(entries[i]);
+    if (graphic instanceof Member)
+      selected.set(graphic.elementId, graphic);
+    else if (graphic instanceof Batch && graphic.tileId)
+      selected.set(graphic.tileId.split("_", 1)[0], graphic);
+  }
+
   let dst = start;
   const emittedGroups = new Set<Group>();
   for (let i = start; i < entries.length;) {
@@ -791,7 +813,7 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
         if (neighbour?.pending?.tileId === first.tileId)
           group = neighbour;
       }
-      let count = group?.match(entries, i, complete);
+      let count = group?.match(entries, i, complete, selected);
       if (group && !count) {
         group.disposeMismatch();
         group = undefined;

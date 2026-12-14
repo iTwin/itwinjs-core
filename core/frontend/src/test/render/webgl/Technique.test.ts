@@ -12,6 +12,8 @@ import { FragmentShaderComponent, ProgramBuilder, VariableType, VertexShaderComp
 import { SingularTechnique, Techniques } from "../../../internal/render/webgl/Technique";
 import { System } from "../../../internal/render/webgl/System";
 import { Target } from "../../../internal/render/webgl/Target";
+import { RenderCommands } from "../../../internal/render/webgl/RenderCommands";
+import { RenderPass } from "../../../internal/render/webgl/RenderFlags";
 import { TechniqueId } from "../../../internal/render/webgl/TechniqueId";
 import { EDLCalcFullGeometry, IndexedGeometryParams, ViewportQuadGeometry } from "../../../internal/render/webgl/CachedGeometry";
 import { expectDefined, Logger, LogLevel } from "@itwin/core-bentley";
@@ -180,6 +182,17 @@ describe("Techniques", () => {
         expect(compile.mock.contexts[i + 3 * count]).toHaveProperty("description", `${basic.description}-Clip-LogZ`);
       }
     }
+  });
+
+  it("preserves logarithmic depth for perspective point clouds sharing the scene depth buffer", () => {
+    using target = expectDefined(createTarget());
+    target.changeFrustum(new Frustum(), 0.01, true);
+    expect(target.useLogZ).toBe(false);
+    using pointClouds = vi.spyOn(RenderCommands.prototype, "hasCommands").mockImplementation((pass) => pass === RenderPass.PointClouds);
+    expect(target.useLogZ).toBe(System.instance.supportsLogZBuffer);
+    target.changeFrustum(new Frustum(), 1, true);
+    expect(target.useLogZ).toBe(false);
+    expect(pointClouds).toHaveBeenCalledTimes(System.instance.supportsLogZBuffer ? 1 : 0);
   });
 
   it("enables LogZ shaders only when frustum depth ratio requires logarithmic depth", () => {

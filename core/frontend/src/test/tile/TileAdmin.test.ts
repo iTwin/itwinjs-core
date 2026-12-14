@@ -4,6 +4,9 @@
 *--------------------------------------------------------------------------------------------*/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Point3d, Range3d, Transform, Vector3d } from "@itwin/core-geometry";
+import { IModelStatus } from "@itwin/core-bentley";
+import { IModelError, IModelTileRpcInterface, RpcOperation, TileContentSource } from "@itwin/core-common";
+import { IpcApp } from "../../IpcApp";
 import { IModelConnection } from "../../IModelConnection";
 import { IModelApp } from "../../IModelApp";
 import { SpatialViewState } from "../../SpatialViewState";
@@ -16,6 +19,28 @@ import { createBlankConnection } from "../createBlankConnection";
 import { CesiumAccessClient, CesiumAssetEndpoint } from "../../CesiumAccessClient";
 
 describe("TileAdmin", () => {
+  it("falls back to RPC for older IPC handlers but propagates real tile errors", async () => {
+    const admin = new TileAdmin(false, undefined);
+    const content = new Uint8Array([1]);
+    const client = { generateTileContent: vi.fn().mockResolvedValue(TileContentSource.Backend), retrieveTileContent: vi.fn().mockResolvedValue(content) };
+    const requestTileContent = vi.fn().mockRejectedValueOnce(new IModelError(IModelStatus.NoContent, "not implemented for this tile"))
+      .mockRejectedValueOnce(new IModelError(IModelStatus.FunctionNotFound, "Method not found on IpcHandler"));
+    using _lookup = vi.spyOn(RpcOperation, "lookup").mockReturnValue({ policy: {} } as RpcOperation);
+    using _rpc = vi.spyOn(IModelTileRpcInterface, "getClient").mockReturnValue(client as unknown as IModelTileRpcInterface);
+    using _ipc = vi.spyOn(IpcApp, "appFunctionIpc", "get").mockReturnValue({ requestTileContent } as unknown as typeof IpcApp.appFunctionIpc);
+    using _valid = vi.spyOn(IpcApp, "isValid", "get").mockReturnValue(true);
+    const tile = { contentId: "tile", iModelTree: { id: "tree", iModel: { getRpcProps: () => ({ key: "local" }) } } } as Parameters<TileAdmin["generateTileContent"]>[0];
+    try {
+      await expect(admin.generateTileContent(tile)).rejects.toMatchObject({ errorNumber: IModelStatus.NoContent });
+      await expect(admin.generateTileContent(tile)).resolves.toBe(content);
+      await expect(admin.generateTileContent(tile)).resolves.toBe(content);
+      expect(requestTileContent).toHaveBeenCalledTimes(2);
+      expect(client.generateTileContent).toHaveBeenCalledTimes(2);
+    } finally {
+      admin.onShutDown();
+    }
+  });
+
   describe("memory limit configuration", () => {
     function expectLimits(admin: TileAdmin, limit: GpuMemoryLimit, maxBytes: number | undefined): void {
       expect(admin.gpuMemoryLimit).toEqual(limit);

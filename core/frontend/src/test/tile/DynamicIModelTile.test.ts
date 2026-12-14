@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DbOpcode, Id64 } from "@itwin/core-bentley";
-import { BatchType, EmptyLocalization, FeatureAppearance, FeatureAppearanceSource, FrustumPlanes, GeometryClass } from "@itwin/core-common";
+import { BatchType, EmptyLocalization, FeatureAppearance, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass } from "@itwin/core-common";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../IModelApp";
 import { DynamicIModelTile } from "../../internal/tile/DynamicIModelTile";
@@ -71,6 +71,33 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
 
   afterAll(async () => {
     await IModelApp.shutdown();
+  });
+
+  it("hides the original static elements after the deadline when all new positions are offscreen", () => {
+    const changes = Array.from({ length: 16 }, (_, i) => ({
+      id: `0x${(16 + i).toString(16)}`, type: DbOpcode.Update as const,
+      range: Range3d.createXYZXYZ(100 + i, 0, 0, 101 + i, 1, 1),
+    }));
+    const root = DynamicIModelTile.create(createFakeRootParent(), changes, 10_000);
+    const { args, missing } = createFakeArgs();
+    const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(-10, -10, -10, 10, 10, 10)));
+    const clock = vi.spyOn(Date, "now");
+    try {
+      root.selectTiles([], Object.assign(args, { frustumPlanes }));
+      expect(isHiddenInStatic(root, "0x10")).toBe(true);
+      const other = createFakeArgs();
+      root.selectTiles([], other.args);
+      expect(other.missing.size).toBe(16);
+      expect(isHiddenInStatic(root, "0x10")).toBe(false);
+
+      clock.mockReturnValue(Date.now() + 16_000);
+      root.selectTiles([], args);
+      expect(missing.size).toBe(0);
+      expect(isHiddenInStatic(root, "0x10")).toBe(true);
+    } finally {
+      clock.mockRestore();
+      root[Symbol.dispose]();
+    }
   });
 
   it("defers hiding static element on first edit and reveals multi-element transactions atomically", () => {

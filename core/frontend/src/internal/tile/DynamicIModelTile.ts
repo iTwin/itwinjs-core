@@ -197,7 +197,12 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   }
 
   public get appearanceProvider(): FeatureAppearanceProvider {
-    return this;
+    // Only this viewport culled the new positions. Other viewports may still need the old graphics.
+    const hide = this._culledPendingHide;
+    if (!hide)
+      return this;
+
+    return { getFeatureAppearance: (source, lo, hi, ...args) => hide.has(lo, hi) ? undefined : this.getFeatureAppearance(source, lo, hi, ...args) };
   }
 
   public getFeatureAppearance(source: FeatureAppearanceSource, elemLo: number, elemHi: number, subcatLo: number, subcatHi: number, geomClass: GeometryClass, modelLo: number, modelHi: number, type: BatchType, animationNodeId: number): FeatureAppearance | undefined {
@@ -371,6 +376,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   }
 
   private _hasPendingSelection = false;
+  private _culledPendingHide?: Id64.Uint32Set;
 
   public get hasPendingSelection(): boolean { return this._hasPendingSelection; }
 
@@ -399,12 +405,17 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   public selectTiles(selected: Tile[], args: TileDrawArgs): void {
     // The aggregate box changes with edits; the root's original bounding sphere does not.
     const containment = this._elementChildren.length >= 16 && !this._hasUnknownRange ? classifyRange(this.range, args) : undefined;
+    const batch = this._pendingBatch;
+    this._culledPendingHide = undefined;
     if (containment === FrustumPlanes.Containment.Outside) {
+      if (batch && Date.now() >= batch.deadlineMs)
+        this.commitPendingBatch(true, true);
+      else if (batch && !batch.pendingHide.isEmpty)
+        this._culledPendingHide = batch.pendingHide;
       this._hasPendingSelection = false;
       return;
     }
 
-    const batch = this._pendingBatch;
     if (!batch) {
       this._hasPendingSelection = this.selectElementChildren(selected, args, containment);
       return;

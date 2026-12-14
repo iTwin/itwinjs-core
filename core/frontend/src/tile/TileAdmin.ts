@@ -809,7 +809,7 @@ export class TileAdmin {
           return direct;
       } catch (err) {
         // Fall back to two-step RPC if an older IPC backend lacks requestTileContent; propagate genuine tile/db errors.
-        if (err instanceof Error && /no handler|not a function|not implemented/i.test(err.message))
+        if (err instanceof Error && ("errorNumber" in err ? err.errorNumber === IModelStatus.FunctionNotFound : /no handler|not a function|not implemented/i.test(err.message)))
           this._useIpcTileContent = false;
         else
           throw err;
@@ -962,7 +962,9 @@ export class TileAdmin {
     // While elementGraphicsRpc is draining a large dynamic batch and no user changed its requested tile set,
     // avoid tearing down and re-appending all K pending requests on every rAF; dropActiveRequest refills slots directly.
     if (!this._requestsDirty && this.channels.elementGraphicsRpc.numPending > 0) {
-      this.channels.elementGraphicsRpc.dispatchAvailable();
+      for (const channel of this.channels)
+        if (channel.numPending > 0)
+          channel.dispatchAvailable();
       return;
     }
 

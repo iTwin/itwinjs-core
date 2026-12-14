@@ -444,15 +444,14 @@ class FrameBuffers implements WebGLDisposable {
   public enableMultiSampling(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer, boundColor: TextureHandle): boolean {
     this.opaqueColor = dispose(this.opaqueColor);
     this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    let rVal = this.initPotentialMSFbos(textures, depth, depthMS, boundColor);
-
+    this.edlDrawCol = dispose(this.edlDrawCol);
     this.opaqueAll = dispose(this.opaqueAll);
     this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    rVal = this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
-    return rVal;
+    return this.initPotentialMSFbos(textures, depth, depthMS, boundColor) && this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
   }
 
   public disableMultiSampling(textures: Textures, depth: DepthBuffer, boundColor: TextureHandle): boolean {
+    this.edlDrawCol = dispose(this.edlDrawCol);
     this.opaqueAll = dispose(this.opaqueAll);
     this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
     if (!this.initPotentialMSMRTFbos(textures, depth, undefined, boundColor))
@@ -1059,11 +1058,10 @@ class Compositor extends SceneCompositor {
       pcs = pc.pcs;
       let edlOn = pcs?.edlMode !== "off" && is3d;
       if (edlOn) {
-        if (!this.ensureHilite() || undefined === this._textures.hilite)
+        if (!this.ensureHilite() || undefined === this._textures.hilite ||
+          (useMsBuffers && !this._textures.ensureHiliteMs(this._width, this._height, this._antialiasSamples)))
           edlOn = false;
         else {
-          if (useMsBuffers)
-            this._textures.ensureHiliteMs(this._width, this._height, this._antialiasSamples);
           // create fbo on fly if not present, or has changed (from MS)
           // ###TODO consider not drawing point clouds to MS buffers, at least if EDL, it isn't worth the overhead.
           //         would have to blit depth before draw, use depth for draw, then run shader to copy depth back to MSAA

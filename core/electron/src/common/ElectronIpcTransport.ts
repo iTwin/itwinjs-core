@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { BentleyError, BentleyStatus, ProcessDetector } from "@itwin/core-bentley";
+import { BentleyError, BentleyStatus, Logger, ProcessDetector } from "@itwin/core-bentley";
 import {
   IModelError, iTwinChannel, RpcPushChannel, RpcPushConnection, RpcRequestFulfillment, RpcSerializedValue, SerializedRpcRequest,
 } from "@itwin/core-common";
@@ -72,8 +72,13 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
   private _setupObjectsChannel() {
     const removeListener = this.protocol.ipcSocket.addListener(OBJECTS_CHANNEL, async (evt: any, payload: TIn | TIn[]) => {
       if (Array.isArray(payload)) {
-        for (const message of payload)
-          this._handleObjectsMessage(evt, message);
+        for (const message of payload) {
+          try {
+            this._handleObjectsMessage(evt, message);
+          } catch (err) {
+            Logger.logError("ElectronIpcTransport", BentleyError.getErrorMessage(err));
+          }
+        }
       } else {
         this._handleObjectsMessage(evt, payload);
       }
@@ -278,7 +283,23 @@ export class BackendIpcTransport extends ElectronIpcTransport<SerializedRpcReque
     if (0 === batch.messages.length || sender.isDestroyed?.())
       return;
 
-    sender.send(OBJECTS_CHANNEL, 1 === batch.messages.length ? batch.messages[0] : batch.messages);
+    try {
+      sender.send(OBJECTS_CHANNEL, 1 === batch.messages.length ? batch.messages[0] : batch.messages);
+    } catch (err) {
+      if (sender.isDestroyed?.())
+        return;
+      Logger.logError("ElectronIpcTransport", BentleyError.getErrorMessage(err));
+      // One uncloneable response must not strand unrelated requests in the same envelope.
+      if (batch.messages.length > 1) {
+        for (const message of batch.messages) {
+          try {
+            sender.send(OBJECTS_CHANNEL, message);
+          } catch (sendError) {
+            Logger.logError("ElectronIpcTransport", BentleyError.getErrorMessage(sendError));
+          }
+        }
+      }
+    }
   }
 
   public override cleanup() {
