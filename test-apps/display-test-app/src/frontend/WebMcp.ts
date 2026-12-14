@@ -10,6 +10,7 @@ import {
 } from "@itwin/core-frontend";
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { DisplayTestApp } from "./App";
+import { createWebMcpBenchmarkTools } from "./WebMcpBenchmarks";
 import { createWebMcpNavigationTools } from "./WebMcpNavigation";
 
 export type WebMcpErrorCode =
@@ -702,6 +703,7 @@ export function createWebMcpToolDefinitions(lifecycleSignal?: AbortSignal): WebM
       },
     },
     ...createWebMcpNavigationTools(lifecycleSignal),
+    ...createWebMcpBenchmarkTools(lifecycleSignal),
   ];
 }
 

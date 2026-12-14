@@ -130,6 +130,7 @@ function makeHiliteIdSet() {
     addIds(ids) { for (const id of ids) set.add(id); },
     deleteIds(ids) { for (const id of ids) set.delete(id); },
     clear() { set.clear(); },
+    toId64Array() { return Array.from(set); },
     toArray() { return Array.from(set); },
   };
 }
@@ -158,7 +159,7 @@ function createHarness(opts = {}) {
     numActiveRequests: 0,
     numPendingRequests: 0,
     totalCompletedRequests: 42,
-    totalCancelledRequests: 1,
+    numCanceled: 1,
     totalFailedRequests: 0,
   };
 
@@ -268,7 +269,7 @@ function createHarness(opts = {}) {
         if (id === "@itwin/core-common")
           return { RenderMode: MockRenderMode };
         if (id === "@itwin/core-geometry")
-          return { Angle: MockAngle, Point3d: MockPoint3d, Vector3d: MockVector3d };
+          return { Angle: MockAngle, Geometry: { hypotenuseXY: (x, y) => Math.sqrt(x * x + y * y) }, Point3d: MockPoint3d, Vector3d: MockVector3d };
         if (id === "@itwin/core-frontend") {
           return {
             IModelApp,
@@ -320,6 +321,11 @@ function makeViewport(id, overrides = {}) {
     isReadonly: true,
     name: "JoesHouse.bim",
     hilited,
+    async *createQueryReader() {
+      yield ["0x101"];
+      yield ["0x102"];
+      yield ["0x103"];
+    },
     views: {
       async getViewList({ wantPrivate }) {
         const list = [{ id: "0x10", name: "Main", class: "BisCore:SpatialViewDefinition" }];
@@ -346,6 +352,11 @@ function makeViewport(id, overrides = {}) {
   let eye = new MockPoint3d(0, 0, 10);
   let target = new MockPoint3d(0, 0, 0);
   let lensAngle = MockAngle.createDegrees(50);
+  const frameStatsListeners = new Set();
+  let frameTimer;
+  let continuousRendering = false;
+  let frameSeq = 0;
+
   const vp = {
     viewportId: id,
     view: {
@@ -373,11 +384,51 @@ function makeViewport(id, overrides = {}) {
       setStandardRotation(id) {
         this.lastStandardRotation = id;
       },
+      clone() { return this; },
     },
     viewFlags: makeViewFlags(),
     viewRect,
     isCameraOn: true,
-    continuousRendering: false,
+    get continuousRendering() { return continuousRendering; },
+    set continuousRendering(val) {
+      continuousRendering = val;
+      if (val && !frameTimer && overrides.autoEmitFrames) {
+        frameTimer = setInterval(() => {
+          ++frameSeq;
+          const stats = {
+            frameId: frameSeq,
+            totalSceneTime: 1.5,
+            animationTime: 0,
+            setupViewTime: 0.3,
+            createChangeSceneTime: 0.4,
+            validateRenderPlanTime: 0.2,
+            decorationsTime: 0.1,
+            onBeforeRenderTime: 0.1,
+            totalFrameTime: 4.5,
+            opaqueTime: 3.0,
+            onRenderOpaqueTime: 0,
+            translucentTime: 0.5,
+            overlaysTime: 0.2,
+            shadowsTime: 0.3,
+            classifiersTime: 0,
+            screenspaceEffectsTime: 0.2,
+            backgroundTime: 0.3,
+          };
+          for (const fn of Array.from(frameStatsListeners))
+            fn(stats);
+        }, 2);
+      } else if (!val && frameTimer) {
+        clearInterval(frameTimer);
+        frameTimer = undefined;
+      }
+    },
+    onFrameStats: {
+      addListener(fn) {
+        frameStatsListeners.add(fn);
+        return () => frameStatsListeners.delete(fn);
+      },
+      get numberOfListeners() { return frameStatsListeners.size; },
+    },
     iModel,
     areAllTileTreesLoaded: true,
     numRequestedTiles: 0,
@@ -689,4 +740,41 @@ test("dta_set_render_mode, dta_set_highlight, and dta_capture_image work end-to-
   assert.equal(img.mimeType, "image/png");
   assert.ok(img.byteLength > 0);
   assert.ok(img.dataUrl.startsWith("data:image/png;base64,"));
+});
+
+test("dta_measure_frames collects FrameStats and restores continuousRendering", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true });
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+
+  const res = JSON.parse(await h.getTool("dta_measure_frames").execute({ frames: 5, warmupFrames: 2, timeoutMs: 2000 }));
+  assert.equal(res.status, "completed");
+  assert.equal(res.framesMeasured, 5);
+  assert.equal(res.totalCpuMs.mean, 6);
+  assert.equal(res.totalFrameTimeMs.p50, 4.5);
+  assert.equal(res.totalSceneTimeMs.p95, 1.5);
+  assert.ok(res.fps > 0);
+  assert.equal(vp.continuousRendering, false);
+  assert.equal(vp.onFrameStats.numberOfListeners, 0);
+});
+
+test("dta_run_benchmark runs all four workloads and restores view state", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true });
+  vp.iModel.hilited.elements.addIds(["0x999"]);
+  const origRenderMode = vp.viewFlags.renderMode;
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_run_benchmark");
+
+  for (const workload of ["steady_frames", "camera_orbit", "render_modes", "highlight_sweep"]) {
+    const res = JSON.parse(await tool.execute({ workload, frames: 3, warmupFrames: 1, steps: 3, timeoutMs: 3000 }));
+    assert.equal(res.schemaVersion, 1);
+    assert.equal(res.workload, workload);
+    assert.equal(res.status, "completed");
+    assert.equal(res.metrics.cpuMeanMs, 6);
+    assert.ok(res.metrics.gpuMemoryBytes > 0);
+    assert.equal(vp.viewFlags.renderMode, origRenderMode);
+    assert.deepEqual(vp.iModel.hilited.elements.toId64Array(), ["0x999"]);
+    assert.equal(vp.continuousRendering, false);
+  }
 });
