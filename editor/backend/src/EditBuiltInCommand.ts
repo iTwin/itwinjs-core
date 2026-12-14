@@ -6,10 +6,10 @@
  * @module Editing
  */
 
-import { CompressedId64Set, DbResult, Id64String, IModelStatus } from "@itwin/core-bentley";
-import { Matrix3d, Matrix3dProps, Point3d, Range3d, Range3dProps, Transform, TransformProps } from "@itwin/core-geometry";
+import { CompressedId64Set, DbResult, Id64Set, Id64String, IModelStatus } from "@itwin/core-bentley";
+import { Angle, Matrix3d, Matrix3dProps, Point2d, Point3d, Range2d, Range3d, Range3dProps, Transform, TransformProps, YawPitchRollAngles } from "@itwin/core-geometry";
 import { GeometricElement, IModelDb } from "@itwin/core-backend";
-import { BRepEntity, EcefLocationProps, ElementGeometry, ElementGeometryBuilderParams, ElementGeometryFunction, ElementGeometryInfo, ElementGeometryRequest, FilePropertyProps, GeometricElementProps, GeometryPartProps, IModelError } from "@itwin/core-common";
+import { BRepEntity, EcefLocationProps, ElementGeometry, ElementGeometryBuilderParams, ElementGeometryFunction, ElementGeometryInfo, ElementGeometryRequest, FilePropertyProps, GeometricElementProps, GeometryPartProps, IModelError, Placement, Placement2d, Placement3d } from "@itwin/core-common";
 import { BasicManipulationCommandIpc, editorBuiltInCmdIds, FlatBufferGeometryFilter } from "@itwin/editor-common";
 import { EditCommand } from "./EditCommand";
 
@@ -42,22 +42,93 @@ export class BasicManipulationCommand extends EditCommand implements BasicManipu
     return IModelStatus.Success;
   }
 
+  private updatePlacements(idSet: Id64Set, apply: (placement: Placement) => void): void {
+    if (0 === idSet.size)
+      return;
+
+    const remaining = new Set<Id64String>(idSet);
+    const updates: Array<{ id: Id64String, placement: Placement }> = [];
+
+    // Bulk-read 3D placements via a single prepared ECSQL query instead of per-element getElement() + toJSON().
+    const sql3d = "SELECT ECInstanceId, Origin.X, Origin.Y, Origin.Z, Yaw, Pitch, Roll, BBoxLow.X, BBoxLow.Y, BBoxLow.Z, BBoxHigh.X, BBoxHigh.Y, BBoxHigh.Z FROM bis.GeometricElement3d WHERE InVirtualSet(:ids, ECInstanceId)";
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    this.iModel.withPreparedStatement(sql3d, (stmt) => {
+      stmt.bindIdSet("ids", Array.from(remaining));
+      while (DbResult.BE_SQLITE_ROW === stmt.step()) {
+        const id = stmt.getValue(0).getId();
+        remaining.delete(id);
+        if (stmt.getValue(1).isNull || stmt.getValue(7).isNull)
+          continue;
+
+        const placement = new Placement3d(
+          new Point3d(stmt.getValue(1).getDouble(), stmt.getValue(2).getDouble(), stmt.getValue(3).getDouble()),
+          YawPitchRollAngles.createDegrees(
+            stmt.getValue(4).isNull ? 0 : stmt.getValue(4).getDouble(),
+            stmt.getValue(5).isNull ? 0 : stmt.getValue(5).getDouble(),
+            stmt.getValue(6).isNull ? 0 : stmt.getValue(6).getDouble(),
+          ),
+          Range3d.createXYZXYZ(
+            stmt.getValue(7).getDouble(), stmt.getValue(8).getDouble(), stmt.getValue(9).getDouble(),
+            stmt.getValue(10).getDouble(), stmt.getValue(11).getDouble(), stmt.getValue(12).getDouble(),
+          ),
+        );
+        if (!placement.isValid)
+          continue;
+
+        apply(placement);
+        updates.push({ id, placement });
+      }
+    });
+
+    // If any IDs weren't 3D geometric elements, check 2D geometric elements.
+    if (remaining.size > 0) {
+      const sql2d = "SELECT ECInstanceId, Origin.X, Origin.Y, Rotation, BBoxLow.X, BBoxLow.Y, BBoxHigh.X, BBoxHigh.Y FROM bis.GeometricElement2d WHERE InVirtualSet(:ids, ECInstanceId)";
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      this.iModel.withPreparedStatement(sql2d, (stmt) => {
+        stmt.bindIdSet("ids", Array.from(remaining));
+        while (DbResult.BE_SQLITE_ROW === stmt.step()) {
+          const id = stmt.getValue(0).getId();
+          remaining.delete(id);
+          if (stmt.getValue(1).isNull || stmt.getValue(4).isNull)
+            continue;
+
+          const placement = new Placement2d(
+            new Point2d(stmt.getValue(1).getDouble(), stmt.getValue(2).getDouble()),
+            Angle.createDegrees(stmt.getValue(3).isNull ? 0 : stmt.getValue(3).getDouble()),
+            Range2d.createXYXY(
+              stmt.getValue(4).getDouble(), stmt.getValue(5).getDouble(),
+              stmt.getValue(6).getDouble(), stmt.getValue(7).getDouble(),
+            ),
+          );
+          if (!placement.isValid)
+            continue;
+
+          apply(placement);
+          updates.push({ id, placement });
+        }
+      });
+    }
+
+    // Preserve existing error/fallback semantics for any remaining IDs (nonexistent or non-geometric).
+    for (const id of remaining) {
+      const element = this.iModel.elements.getElement<GeometricElement>(id);
+      if (!element.placement.isValid)
+        continue;
+      apply(element.placement);
+      updates.push({ id, placement: element.placement });
+    }
+
+    for (const update of updates)
+      this.txn.updateElement(update);
+  }
+
   public async transformPlacement(ids: CompressedId64Set, transProps: TransformProps): Promise<IModelStatus> {
     const idSet = CompressedId64Set.decompressSet(ids);
     await this.iModel.locks.acquireLocks({ exclusive: idSet });
     this.beginEditing();
 
     const transform = Transform.fromJSON(transProps);
-
-    for (const id of idSet) {
-      const element = this.iModel.elements.getElement<GeometricElement>(id);
-
-      if (!element.placement.isValid)
-        continue; // Ignore assembly parents w/o geometry, etc...
-
-      element.placement.multiplyTransform(transform);
-      this.txn.updateElement(element.toJSON());
-    }
+    this.updatePlacements(idSet, (placement) => placement.multiplyTransform(transform));
 
     return IModelStatus.Success;
   }
@@ -68,19 +139,11 @@ export class BasicManipulationCommand extends EditCommand implements BasicManipu
     this.beginEditing();
 
     const matrix = Matrix3d.fromJSON(matrixProps);
-
-    for (const id of idSet) {
-      const element = this.iModel.elements.getElement<GeometricElement>(id);
-
-      if (!element.placement.isValid)
-        continue; // Ignore assembly parents w/o geometry, etc...
-
-      const fixedPoint = aboutCenter ? element.placement.calculateRange().center : Point3d.createFrom(element.placement.origin);
+    this.updatePlacements(idSet, (placement) => {
+      const fixedPoint = aboutCenter ? placement.calculateRange().center : Point3d.createFrom(placement.origin);
       const transform = Transform.createFixedPointAndMatrix(fixedPoint, matrix);
-
-      element.placement.multiplyTransform(transform);
-      this.txn.updateElement(element.toJSON());
-    }
+      placement.multiplyTransform(transform);
+    });
 
     return IModelStatus.Success;
   }

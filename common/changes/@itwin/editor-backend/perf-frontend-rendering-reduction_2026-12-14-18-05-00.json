@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Bulk-read element placements and send partial placement-only updates in BasicManipulationCommand.transformPlacement and rotatePlacement.",
+      "type": "none",
+      "packageName": "@itwin/editor-backend"
+    }
+  ],
+  "packageName": "@itwin/editor-backend",
+  "email": "aruniverse@users.noreply.github.com"
+}
