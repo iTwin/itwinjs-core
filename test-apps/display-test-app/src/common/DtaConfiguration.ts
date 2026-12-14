@@ -37,6 +37,7 @@ export interface DtaBooleanConfiguration {
   noImdlWorker?: boolean; // if true, parse iMdl content on main thread instead of web worker (easier to debug).
   googleMapsUi?: boolean; // if set, a Google Maps toolbar icon will be displayed in the UI
   disablePolyfaceDecimation?: boolean; // controls TileAdmin.Options.disablePolyfaceDecimation
+  enableWebMcp?: boolean; // default false; opt in to registering DTA WebMCP tools on document.modelContext
 }
 
 export interface DtaStringConfiguration {
@@ -155,6 +156,10 @@ export const getConfig = (): DtaConfiguration => {
 
   if (undefined !== process.env.IMJS_DISABLE_POLYFACE_DECIMATION)
     configuration.disablePolyfaceDecimation = true;
+
+  const enableWebMcpVar = process.env.IMJS_ENABLE_WEBMCP;
+  if (undefined !== enableWebMcpVar && "" !== enableWebMcpVar && "0" !== enableWebMcpVar && "false" !== enableWebMcpVar.toLowerCase())
+    configuration.enableWebMcp = true;
 
   if (undefined !== process.env.IMJS_DISABLE_UNIFORM_ERRORS)
     configuration.errorOnMissingUniform = false;

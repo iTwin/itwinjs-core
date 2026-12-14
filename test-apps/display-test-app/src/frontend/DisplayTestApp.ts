@@ -20,6 +20,7 @@ import { signIn } from "./signIn";
 import { Surface } from "./Surface";
 import { setTitle } from "./Title";
 import { showStatus } from "./Utils";
+import { registerWebMcpTools } from "./WebMcp";
 import { Dock } from "./Window";
 import { attachCesiumTileset, createCesiumRenderSystem, createCesiumViewManager } from "@itwin/cesium-renderer";
 
@@ -333,6 +334,8 @@ const dtaFrontendMain = async () => {
 
     if (configuration.startupMacro)
       await IModelApp.tools.parseAndRun(`dta macro ${configuration.startupMacro}`);
+
+    await registerWebMcpTools(configuration);
   } catch (reason) {
     alert(reason);
     return;
