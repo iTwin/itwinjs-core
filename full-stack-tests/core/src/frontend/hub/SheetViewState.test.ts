@@ -10,7 +10,7 @@ import { TestUtility } from "../TestUtility";
 import { coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, saveBriefcaseChanges } from "../Editing";
 import * as path from "path";
 import { Point2d, Point3d, Range2d } from "@itwin/core-geometry";
-import { CompressedId64Set, Id64String, OpenMode } from "@itwin/core-bentley";
+import { CompressedId64Set, Id64String, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { ViewAttachmentProps } from "@itwin/core-common";
 
 describe("SheetViewState (#integration)", () => {
@@ -178,7 +178,8 @@ describe("SheetViewState (#integration)", () => {
 describe("SheetViewState", () => {
   let iModel: BriefcaseConnection;
   let sheetViewId: Id64String;
-  const filePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/sheetViewTest.bim");
+  // The backend deletes and recreates this file for each test, so Chrome and Electron must not share it when run concurrently.
+  const filePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, `core/backend/lib/cjs/test/assets/sheetViewTest-${ProcessDetector.isElectronAppFrontend ? "electron" : "chrome"}.bim`);
 
   beforeAll(async () => {
     await TestUtility.startFrontend(undefined, undefined, true);
