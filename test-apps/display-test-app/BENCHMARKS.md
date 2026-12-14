@@ -118,7 +118,44 @@ Four targeted `core/frontend` fixes addressed the scaling cliffs and flicker com
 
 ---
 
-## 3. Reproducing & Comparing Runs
+## 3. Matched Head-to-Head vs `origin/master` (`b659791f1f8` vs `662cfaac84e`)
+
+Run in an isolated temporary worktree of `origin/master` (`b659791f1f8`, identical code to `ada2b423147` minus the version bump) using the exact same Electron 45 binary, native binary, Apple Silicon machine, 2x Retina display, and DTA WebMCP harness (copied into the master worktree without modifying any SDK package).
+
+### Authoring (`editing.bim`, Electron DTA 2x Retina)
+
+| Elements | Metric | `origin/master` | `HEAD` (`662cfaac84e`) | Gain |
+| ---: | --- | ---: | ---: | ---: |
+| **256** | `sceneWait` p50 | 155.8 ms | **24.0 ms** | **6.5× faster** |
+| | `saveToFrame` p50 | 164.4 ms | **32.9 ms** | **5.0× faster** |
+| | Total move p50 | 191.9 ms | **57.6 ms** | **3.3× faster** |
+| | In-scope CPU/frame | 0.92 ms | **0.36 ms** | **2.6× less CPU** |
+| **1,000** | `sceneWait` p50 | 604.4 ms | **88.1 ms** | **6.9× faster** |
+| | `saveToFrame` p50 | 629.2 ms | **112.1 ms** | **5.6× faster** |
+| | Total move p50 | 731.4 ms | **199.3 ms** | **3.7× faster** |
+| | In-scope CPU/frame | 2.80 ms | **0.32 ms** | **8.8× less CPU** |
+| **5,000** | `sceneWait` p50 | 7,193.2 ms | **306.4 ms** | **23.5× faster** |
+| | `saveToFrame` p50 | 7,310.1 ms | **436.6 ms** | **16.7× faster** |
+| | Total move p50 | 8,189.3 ms | **1,304.3 ms** | **6.3× faster** |
+| | In-scope FPS (`cpuMean`) | 47.7 FPS (20.76 ms) | **120.4 FPS (0.36 ms)** | **2.5× FPS / 58× less CPU** |
+| **10,000** | `transform` p50 | 1,913.0 ms | **1,618.9 ms** | **−15.4%** |
+| | `sceneWait` p50 | 24,378.6 ms | **672.3 ms** | **36.3× faster** |
+| | `saveToFrame` p50 | 24,219.4 ms | **931.9 ms** | **26.0× faster** |
+| | Total move p50 | 26,045.9 ms | **2,479.4 ms** | **10.5× faster** |
+| | In-scope FPS (`cpuMean`) | 21.5 FPS (46.44 ms) | **120.1 FPS (0.44 ms)** | **5.6× FPS / 106× less CPU** |
+| **Scope exit (#721)** | Pick hits / 5 over 9 rAFs | `[3, 3, 5, 5, 5, 5, 5, 5, 5]` | **`[5, 5, 5, 5, 5, 5, 5, 5, 5]`** | **Zero dropouts** |
+
+### Read-Only (`House_Model2.bim`, 28 MB, Electron DTA 2x Retina)
+
+| Workload | `origin/master` | `HEAD` (`662cfaac84e`) | Gain |
+| --- | ---: | ---: | ---: |
+| `camera_orbit` FPS (`2552×1284`) | 61.0–75.5 FPS | **118.8–121.3 FPS** | **1.6–2.0× FPS** |
+| `highlight_sweep` FPS (`cpuMean`) | 72.9–79.8 FPS (5.25–19.7 ms) | **114.7–125.9 FPS (3.0–15.8 ms)** | **1.5–1.7× FPS / −43% CPU** |
+| Deep zoomed brick wall | 26.8 FPS (354 ms max wheel stall) | **120.1 FPS (58 ms max wheel stall)** | **4.5× FPS / 6.1× smaller stall** |
+
+---
+
+## 4. Reproducing & Comparing Runs
 
 ```bash
 cd test-apps/display-test-app
