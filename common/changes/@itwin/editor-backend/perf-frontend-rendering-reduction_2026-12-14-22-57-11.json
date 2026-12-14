@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Read selected placements by element ID and avoid recomputing rotations during translations.",
+      "type": "none",
+      "packageName": "@itwin/editor-backend"
+    }
+  ],
+  "packageName": "@itwin/editor-backend",
+  "email": "aruniverse@users.noreply.github.com"
+}

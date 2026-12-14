@@ -49,63 +49,41 @@ export class BasicManipulationCommand extends EditCommand implements BasicManipu
     const remaining = new Set<Id64String>(idSet);
     const updates: Array<{ id: Id64String, placement: Placement }> = [];
 
-    // Bulk-read 3D placements via a single prepared ECSQL query instead of per-element getElement() + toJSON().
-    const sql3d = "SELECT ECInstanceId, Origin.X, Origin.Y, Origin.Z, Yaw, Pitch, Roll, BBoxLow.X, BBoxLow.Y, BBoxLow.Z, BBoxHigh.X, BBoxHigh.Y, BBoxHigh.Z FROM bis.GeometricElement3d WHERE InVirtualSet(:ids, ECInstanceId)";
-    // eslint-disable-next-line @typescript-eslint/no-deprecated
-    this.iModel.withPreparedStatement(sql3d, (stmt) => {
-      stmt.bindIdSet("ids", Array.from(remaining));
-      while (DbResult.BE_SQLITE_ROW === stmt.step()) {
-        const id = stmt.getValue(0).getId();
-        remaining.delete(id);
-        if (stmt.getValue(1).isNull || stmt.getValue(7).isNull)
-          continue;
+    // Drive primary-key lookups from the selection instead of scanning the entire model.
+    for (const is3d of [true, false]) {
+      if (!remaining.size)
+        break;
 
-        const placement = new Placement3d(
-          new Point3d(stmt.getValue(1).getDouble(), stmt.getValue(2).getDouble(), stmt.getValue(3).getDouble()),
-          YawPitchRollAngles.createDegrees(
-            stmt.getValue(4).isNull ? 0 : stmt.getValue(4).getDouble(),
-            stmt.getValue(5).isNull ? 0 : stmt.getValue(5).getDouble(),
-            stmt.getValue(6).isNull ? 0 : stmt.getValue(6).getDouble(),
-          ),
-          Range3d.createXYZXYZ(
-            stmt.getValue(7).getDouble(), stmt.getValue(8).getDouble(), stmt.getValue(9).getDouble(),
-            stmt.getValue(10).getDouble(), stmt.getValue(11).getDouble(), stmt.getValue(12).getDouble(),
-          ),
-        );
-        if (!placement.isValid)
-          continue;
-
-        apply(placement);
-        updates.push({ id, placement });
-      }
-    });
-
-    // If any IDs weren't 3D geometric elements, check 2D geometric elements.
-    if (remaining.size > 0) {
-      const sql2d = "SELECT ECInstanceId, Origin.X, Origin.Y, Rotation, BBoxLow.X, BBoxLow.Y, BBoxHigh.X, BBoxHigh.Y FROM bis.GeometricElement2d WHERE InVirtualSet(:ids, ECInstanceId)";
+      const sql = is3d
+        ? "SELECT g.ECInstanceId, g.Origin, g.BBoxLow, g.BBoxHigh, g.Yaw, g.Pitch, g.Roll FROM IdSet(:ids) p CROSS JOIN bis.GeometricElement3d g WHERE g.ECInstanceId = p.id"
+        : "SELECT g.ECInstanceId, g.Origin, g.BBoxLow, g.BBoxHigh, g.Rotation FROM IdSet(:ids) p CROSS JOIN bis.GeometricElement2d g WHERE g.ECInstanceId = p.id";
       // eslint-disable-next-line @typescript-eslint/no-deprecated
-      this.iModel.withPreparedStatement(sql2d, (stmt) => {
+      this.iModel.withPreparedStatement(sql, (stmt) => {
         stmt.bindIdSet("ids", Array.from(remaining));
-        while (DbResult.BE_SQLITE_ROW === stmt.step()) {
+        const degrees = (index: number) => {
+          const value = stmt.getValue(index);
+          return value.isNull ? 0 : value.getDouble();
+        };
+        let status: DbResult;
+        while (DbResult.BE_SQLITE_ROW === (status = stmt.step())) {
           const id = stmt.getValue(0).getId();
           remaining.delete(id);
-          if (stmt.getValue(1).isNull || stmt.getValue(4).isNull)
+          const origin = stmt.getValue(1);
+          const low = stmt.getValue(2);
+          const high = stmt.getValue(3);
+          if (origin.isNull || low.isNull || high.isNull)
             continue;
 
-          const placement = new Placement2d(
-            new Point2d(stmt.getValue(1).getDouble(), stmt.getValue(2).getDouble()),
-            Angle.createDegrees(stmt.getValue(3).isNull ? 0 : stmt.getValue(3).getDouble()),
-            Range2d.createXYXY(
-              stmt.getValue(4).getDouble(), stmt.getValue(5).getDouble(),
-              stmt.getValue(6).getDouble(), stmt.getValue(7).getDouble(),
-            ),
-          );
-          if (!placement.isValid)
-            continue;
-
-          apply(placement);
-          updates.push({ id, placement });
+          const placement = is3d
+            ? new Placement3d(Point3d.createFrom(origin.getXYAndZ()), YawPitchRollAngles.createDegrees(degrees(4), degrees(5), degrees(6)), Range3d.create(low.getXYAndZ(), high.getXYAndZ()))
+            : new Placement2d(Point2d.createFrom(origin.getXAndY()), Angle.createDegrees(degrees(4)), Range2d.createFrom({ low: low.getXAndY(), high: high.getXAndY() }));
+          if (placement.isValid) {
+            apply(placement);
+            updates.push({ id, placement });
+          }
         }
+        if (status !== DbResult.BE_SQLITE_DONE)
+          throw new IModelError(status, "Failed to read element placements");
       });
     }
 
@@ -128,7 +106,17 @@ export class BasicManipulationCommand extends EditCommand implements BasicManipu
     this.beginEditing();
 
     const transform = Transform.fromJSON(transProps);
-    this.updatePlacements(idSet, (placement) => placement.multiplyTransform(transform));
+    if (transform.matrix.isExactEqual(Matrix3d.identity)) {
+      // A translation does not require reconstructing and decomposing each element's rotation.
+      this.updatePlacements(idSet, (placement) => {
+        placement.origin.x += transform.origin.x;
+        placement.origin.y += transform.origin.y;
+        if (placement instanceof Placement3d)
+          placement.origin.z += transform.origin.z;
+      });
+    } else {
+      this.updatePlacements(idSet, (placement) => placement.multiplyTransform(transform));
+    }
 
     return IModelStatus.Success;
   }
