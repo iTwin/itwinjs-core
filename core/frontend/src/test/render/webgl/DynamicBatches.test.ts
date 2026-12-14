@@ -5,15 +5,16 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ColorDef, EmptyLocalization, Feature, FeatureIndexType, FeatureTable, LinePixels, PackedFeatureTable, PolylineTypeFlags, QParams3d } from "@itwin/core-common";
-import { Range3d } from "@itwin/core-geometry";
+import { Range3d, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../../IModelApp";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
 import { PolylineParams } from "../../../common/internal/render/PolylineParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
+import { GraphicBranch } from "../../../render/GraphicBranch";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { groupDynamicGraphics, wrapDynamicGraphic } from "../../../internal/render/webgl/DynamicBatches";
-import { Batch } from "../../../internal/render/webgl/Graphic";
+import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
 import { System } from "../../../internal/render/webgl/System";
 
 function makeLineMember(index: number): RenderGraphic {
@@ -113,41 +114,52 @@ describe("DynamicBatches scaling", () => {
     }
   });
 
-  it("merges variable-size runs and bounds repeated viewport-subset mismatches without infinite thrashing", () => {
+  it("keeps groups intact across partial-frustum subsets and rebases nearby pure-translation rtcCenter branches", () => {
     const members = Array.from({ length: 5 }, (_, i) => makeLineMember(i));
     try {
-      // Variable-size run (<32) merges cleanly.
+      // Variable-size run (<32) merges cleanly into 1 group.
       const full = [...members];
       groupDynamicGraphics(full, 0, true);
       expect(full.length).toBe(1);
+      const groupObj = full[0];
 
-      // Non-overlapping subset [0,1,2] vs full [0..4] self-partitions into two stable groups ([0,1,2] and [3,4]).
-      const subset = members.slice(0, 3);
-      groupDynamicGraphics(subset, 0, true);
-      expect(subset.length).toBe(1);
-      const fullPartitioned = [...members];
-      groupDynamicGraphics(fullPartitioned, 0, true);
-      expect(fullPartitioned.length).toBe(2);
+      // Partial-frustum contiguous subset [0,1,2] and non-contiguous subset [0,2,4] reuse the EXACT same Group without dissolving!
+      const sub1 = [members[0], members[1], members[2]];
+      groupDynamicGraphics(sub1, 0, true);
+      expect(sub1.length).toBe(1);
+      expect(sub1[0]).toBe(groupObj);
 
-      // Conflicting subsets sharing only a single element ([0,1] vs [1,2]) hit maxMismatchDissolves and stop thrashing.
-      const m2 = Array.from({ length: 3 }, (_, i) => makeLineMember(10 + i));
-      try {
-        for (let round = 0; round < 5; ++round) {
-          const left = [m2[0], m2[1]];
-          groupDynamicGraphics(left, 0, true);
-          const right = [m2[1], m2[2]];
-          groupDynamicGraphics(right, 0, true);
-        }
-
-        const finalLeft = [m2[0], m2[1]];
-        groupDynamicGraphics(finalLeft, 0, true);
-        expect(finalLeft.length).toBe(2);
-      } finally {
-        for (const m of m2)
-          m[Symbol.dispose]();
-      }
+      const sub2 = [members[0], members[2], members[4]];
+      groupDynamicGraphics(sub2, 0, true);
+      expect(sub2.length).toBe(1);
+      expect(sub2[0]).toBe(groupObj);
     } finally {
       for (const m of members)
+        m[Symbol.dispose]();
+    }
+
+    // Georeferenced pure-translation rtcCenter branches within 5 km rebase into 1 Branch; >5 km stays separate.
+    const geoMembers = Array.from({ length: 4 }, (_, i) => makeLineMember(50 + i));
+    const origins = [
+      [20_000_000, 5_000_000, 0],
+      [20_000_010, 5_000_005, 0],
+      [20_000_050, 5_000_020, 0],
+      [20_010_000, 5_000_000, 0], // 10 km away -> exceeds maxRebaseDistance
+    ];
+    const branches = geoMembers.map((m, i) => {
+      const gb = new GraphicBranch();
+      gb.add(m);
+      return System.instance.createBranch(gb, Transform.createTranslationXYZ(origins[i][0], origins[i][1], origins[i][2]));
+    });
+    try {
+      const entries = [...branches];
+      groupDynamicGraphics(entries, 0, true);
+      expect(entries.length).toBe(2);
+      expect(entries[0]).toBeInstanceOf(Branch);
+      expect((entries[0] as Branch).localToWorldTransform.origin.x).toBe(20_000_000);
+      expect(entries[1]).toBe(branches[3]);
+    } finally {
+      for (const m of geoMembers)
         m[Symbol.dispose]();
     }
   });

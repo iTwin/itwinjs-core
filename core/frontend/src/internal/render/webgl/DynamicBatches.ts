@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { dispose } from "@itwin/core-bentley";
 import { Feature, FeatureIndexType, FeatureTable, LinePixels, ModelFeature, PackedFeatureTable, PolylineTypeFlags, QParams3d, RenderFeatureTable } from "@itwin/core-common";
-import { Range3d } from "@itwin/core-geometry";
+import { Range3d, Transform, XYZ } from "@itwin/core-geometry";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
 import { MeshParams } from "../../../common/internal/render/MeshParams";
@@ -29,9 +29,35 @@ import { RenderPass } from "./RenderFlags";
 const maxGroupSize = 2048;
 const maxMemberBytes = 64 * 1024;
 const maxGroupBytes = 2 * 1024 * 1024;
+const maxRebaseDistance = 5_000;
 const maxMismatchDissolves = 3;
 const vertexStride = 5 * 4;
+const scratchFloatBuf = new ArrayBuffer(4);
+const scratchU32 = new Uint32Array(scratchFloatBuf);
+const scratchF32 = new Float32Array(scratchFloatBuf);
 type Params = PolylineParams | MeshParams;
+
+function rebaseUnquantizedPositions(data: Uint8Array, numVertices: number, dx: number, dy: number, dz: number): void {
+  if (0 === dx && 0 === dy && 0 === dz)
+    return;
+
+  for (let v = 0; v < numVertices; ++v) {
+    const base = v * vertexStride;
+    for (let c = 0; c < 3; ++c) {
+      const delta = 0 === c ? dx : (1 === c ? dy : dz);
+      if (0 === delta)
+        continue;
+
+      scratchU32[0] = data[base + c] | (data[base + 4 + c] << 8) | (data[base + 8 + c] << 16) | (data[base + 12 + c] << 24);
+      scratchF32[0] += delta;
+      const u = scratchU32[0];
+      data[base + c] = u & 0xff;
+      data[base + 4 + c] = (u >>> 8) & 0xff;
+      data[base + 8 + c] = (u >>> 16) & 0xff;
+      data[base + 12 + c] = (u >>> 24) & 0xff;
+    }
+  }
+}
 
 function memberByteSize(params: Params): number {
   const count = ("surface" in params ? params.surface : params.polyline).indices.length;
@@ -217,9 +243,13 @@ export function beginDynamicUpdate(graphic: RenderGraphic): void {
 
 class Group extends GraphicsArray {
   private _patch?: { geometry: LUTGeometry, firstTexel: number, index: number };
+  public readonly placement?: Transform;
+  public readonly rebased: boolean;
 
-  public constructor(public readonly members: Member[], private _batch: Batch | undefined) {
+  public constructor(public readonly members: Member[], private _batch: Batch | undefined, placement?: Transform, rebased = false) {
     super(members);
+    this.placement = placement?.clone();
+    this.rebased = rebased;
     for (const member of members)
       member.join(this);
   }
@@ -296,8 +326,34 @@ class Group extends GraphicsArray {
     return true;
   }
 
-  /** The selected run must still be contiguous and in its original order, except for the pending slot. */
+  /** Match either the full group (including in-place replacement for a single pending slot)
+   * or a partial-frustum subset of an intact group without dissolving/rebuilding it.
+   */
   public match(entries: RenderGraphic[], start: number, complete: boolean): number {
+    if (!this._batch)
+      return 0;
+
+    // Fast path for partial-frustum / multi-viewport subset views of an intact group:
+    // keep the shared GPU batch intact and let WebGL clip offscreen members in hardware.
+    if (!this._patch) {
+      let matched = 0;
+      let memberIdx = 0;
+      const numMembers = this.members.length;
+      while (start + matched < entries.length) {
+        const entry = entries[start + matched];
+        const m = memberOf(entry);
+        if (!m || m.group !== this || !this.compatiblePlacement(entry))
+          break;
+        while (memberIdx < numMembers && this.members[memberIdx] !== m)
+          ++memberIdx;
+        if (memberIdx >= numMembers)
+          return 0;
+        ++memberIdx;
+        ++matched;
+      }
+      return matched;
+    }
+
     const first = entries[start];
     let count = 0;
     let replacement: Member | undefined;
@@ -316,6 +372,20 @@ class Group extends GraphicsArray {
       ++count;
     }
     return replacement && !this.replace(replacement) ? 0 : count;
+  }
+
+  private compatiblePlacement(entry: RenderGraphic): boolean {
+    if (!this.placement)
+      return !(entry instanceof Branch);
+    if (!(entry instanceof Branch))
+      return false;
+    if (!this.rebased)
+      return entry.localToWorldTransform.origin.isExactEqual(this.placement.origin)
+        && entry.localToWorldTransform.matrix.isExactEqual(this.placement.matrix);
+    return entry.localToWorldTransform.matrix.isIdentity
+      && Math.abs(entry.localToWorldTransform.origin.x - this.placement.origin.x) < maxRebaseDistance
+      && Math.abs(entry.localToWorldTransform.origin.y - this.placement.origin.y) < maxRebaseDistance
+      && Math.abs(entry.localToWorldTransform.origin.z - this.placement.origin.z) < maxRebaseDistance;
   }
 
   public override get isDisposed() { return !this._batch; }
@@ -364,10 +434,12 @@ class Group extends GraphicsArray {
   }
 }
 
-function merge(members: Member[]): Group | undefined {
+function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group | undefined {
   const first = members[0];
   const table = new FeatureTable(members.length, first.features.batchModelId);
   const range = Range3d.createNull();
+  const baseOrigin = origins ? placement?.origin : undefined;
+  let rebased = false;
   let numVertices = 0;
   let numIndices = 0;
   for (const { params } of members) {
@@ -388,12 +460,25 @@ function merge(members: Member[]): Group | undefined {
   for (const [i, member] of members.entries()) {
     member.features.getFeature(0, feature);
     table.insertWithIndex(new Feature(feature.elementId, feature.subCategoryId, feature.geometryClass), i);
-    range.extendRange(member.range);
+    const origin = origins?.[i];
+    const dx = baseOrigin && origin ? origin.x - baseOrigin.x : 0;
+    const dy = baseOrigin && origin ? origin.y - baseOrigin.y : 0;
+    const dz = baseOrigin && origin ? origin.z - baseOrigin.z : 0;
+    if (0 !== dx || 0 !== dy || 0 !== dz) {
+      rebased = true;
+      range.extendXYZ(member.range.low.x + dx, member.range.low.y + dy, member.range.low.z + dz);
+      range.extendXYZ(member.range.high.x + dx, member.range.high.y + dy, member.range.high.z + dz);
+    } else {
+      range.extendRange(member.range);
+    }
     const { params } = member;
     const { vertices } = params;
-    data.set(vertices.data, vertexOffset * vertexStride);
+    const byteStart = vertexOffset * vertexStride;
+    data.set(vertices.data, byteStart);
+    if (0 !== dx || 0 !== dy || 0 !== dz)
+      rebaseUnquantizedPositions(data.subarray(byteStart, byteStart + vertices.data.length), vertices.numVertices, dx, dy, dz);
     for (let j = 0; j < vertices.numVertices; ++j)
-      writeFeatureIndex(data, (vertexOffset + j) * vertexStride, i);
+      writeFeatureIndex(data, byteStart + j * vertexStride, i);
 
     const src = "surface" in params ? params.surface : params.polyline;
     for (let j = 0; j < src.indices.length; ++j, ++index) {
@@ -422,7 +507,7 @@ function merge(members: Member[]): Group | undefined {
     return undefined;
 
   batch.featureTileIds = members.map((member) => member.tileId);
-  return new Group(members, batch);
+  return new Group(members, batch, placement, rebased);
 }
 
 // The iMdl reader wraps relative-to-center graphics in an owning translation branch.
@@ -440,16 +525,40 @@ function samePlacement(first: RenderGraphic, other: RenderGraphic): boolean {
     && first.localToWorldTransform.matrix.isExactEqual(other.localToWorldTransform.matrix);
 }
 
+function canSharePlacement(first: RenderGraphic, other: RenderGraphic): boolean {
+  if (samePlacement(first, other))
+    return true;
+
+  // Pure-translation rtcCenter branches within maxRebaseDistance can share a single branch origin cleanly in float32.
+  if (!(first instanceof Branch) || !(other instanceof Branch))
+    return false;
+  if (!first.localToWorldTransform.matrix.isIdentity || !other.localToWorldTransform.matrix.isIdentity)
+    return false;
+
+  const a = first.localToWorldTransform.origin;
+  const b = other.localToWorldTransform.origin;
+  return Math.abs(b.x - a.x) < maxRebaseDistance
+    && Math.abs(b.y - a.y) < maxRebaseDistance
+    && Math.abs(b.z - a.z) < maxRebaseDistance;
+}
+
 /** Replace consecutive compatible graphics in a non-owning dynamic scene branch, never in the tile selection.
  * @internal
  */
 export function groupDynamicGraphics(entries: RenderGraphic[], start: number, complete: boolean): void {
   let dst = start;
+  const emittedGroups = new Set<Group>();
   for (let i = start; i < entries.length;) {
     const entry = entries[i];
     const first = memberOf(entry);
     if (first) {
       let group = first.group;
+      if (group && emittedGroups.has(group)) {
+        // Non-contiguous subset of an already-emitted group (due to partial frustum culling): skip duplicate emission.
+        ++i;
+        continue;
+      }
+
       if (!group && first.canJoin) {
         // If the first member was replaced, the next member still owns the old group.
         const neighbour = memberOf(entries[i + 1])?.group;
@@ -463,30 +572,38 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
       }
 
       // Don't combine out-of-order arrivals that a subsequent response would immediately split.
-      if (!group && complete && first.canJoin && i + minGroupSize <= entries.length && samePlacement(entry, entries[i + 1])) {
+      if (!group && complete && first.canJoin && i + minGroupSize <= entries.length && canSharePlacement(entry, entries[i + 1])) {
         const members = [first];
+        const origins = entry instanceof Branch && entry.localToWorldTransform.matrix.isIdentity
+          ? [entry.localToWorldTransform.origin]
+          : undefined;
         let totalBytes = first.byteSize;
         const limit = Math.min(entries.length, i + maxGroupSize);
         for (let j = i + 1; j < limit; ++j) {
-          const member = memberOf(entries[j]);
-          if (!member || member.group || !member.canJoin || !samePlacement(entry, entries[j]) || !first.compatibleWith(member))
+          const nextEntry = entries[j];
+          const member = memberOf(nextEntry);
+          if (!member || member.group || !member.canJoin || !canSharePlacement(entry, nextEntry) || !first.compatibleWith(member))
             break;
           if (totalBytes + member.byteSize > maxGroupBytes)
             break;
           totalBytes += member.byteSize;
           members.push(member);
+          if (origins && nextEntry instanceof Branch)
+            origins.push(nextEntry.localToWorldTransform.origin);
         }
         if (members.length >= minGroupSize) {
-          group = merge(members);
+          const placement = entry instanceof Branch ? entry.localToWorldTransform : undefined;
+          group = merge(members, placement, origins);
           count = group ? members.length : 0;
         }
       }
 
       if (group && count) {
-        if (entry instanceof Branch) {
+        emittedGroups.add(group);
+        if (group.placement) {
           const branch = new GraphicBranch();
           branch.add(group);
-          entries[dst++] = first.system.createBranch(branch, entry.localToWorldTransform);
+          entries[dst++] = first.system.createBranch(branch, group.placement);
         } else {
           entries[dst++] = group;
         }
