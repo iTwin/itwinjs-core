@@ -46,6 +46,8 @@ export class ElectronRpcRequest extends RpcRequest {
 
   /** @internal */
   public notifyResponse(fulfillment: RpcRequestFulfillment) {
+    if (fulfillment.result.data.length > 0)
+      fulfillment.result.ownedData = true;
     this._fulfillment = fulfillment;
     this._res(fulfillment.status);
   }

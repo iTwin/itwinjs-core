@@ -41,6 +41,8 @@ export interface RpcSerializedValue {
   data: Uint8Array[];
   chunks?: number;
   stream?: BackendReadable;
+  /** When true, full-buffer Uint8Array entries in `data` are exclusively owned by this transport response and can be returned without copying once. */
+  ownedData?: boolean;
 }
 
 /** @internal */
@@ -85,9 +87,12 @@ export class RpcMarshaling {
       if (error instanceof SyntaxError)
         throw new IModelError(BentleyStatus.ERROR, `Invalid JSON: "${value.objects}"`);
       throw error;
+    } finally {
+      if (value.ownedData)
+        value.ownedData = false;
+      marshalingTarget = undefined as any;
+      chunkThreshold = 0;
     }
-    marshalingTarget = undefined as any;
-    chunkThreshold = 0;
 
     return result;
   }
@@ -161,7 +166,10 @@ class WireFormat {
     if (value.chunks === 0) {
       return new Uint8Array();
     } else if (value.chunks === 1) {
-      return new Uint8Array(marshalingTarget.data[value.index]);
+      const chunk = marshalingTarget.data[value.index];
+      if (marshalingTarget.ownedData && chunk instanceof Uint8Array && !isBuffer(chunk) && chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength)
+        return chunk;
+      return new Uint8Array(chunk);
     } else {
       const buffer = new ArrayBuffer(value.size);
       const view = new Uint8Array(buffer);

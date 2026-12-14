@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-common",
+      "comment": "Avoid copying owned single-chunk binary Uint8Array payloads in RpcMarshaling.unmarshalBinary",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-common"
+}

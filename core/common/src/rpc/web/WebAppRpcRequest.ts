@@ -213,7 +213,9 @@ export class WebAppRpcRequest extends RpcRequest {
   private async loadBinary(response: Response) {
     const value = new Uint8Array(await response.arrayBuffer());
     const objects = JSON.stringify(MarshalingBinaryMarker.createDefault());
-    return RpcSerializedValue.create(objects, [value]);
+    const serialized = RpcSerializedValue.create(objects, [value]);
+    serialized.ownedData = true;
+    return serialized;
   }
 
   private async loadMultipart(response: Response, contentType: string) {
