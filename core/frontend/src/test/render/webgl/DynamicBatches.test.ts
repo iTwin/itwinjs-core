@@ -180,7 +180,7 @@ describe("DynamicBatches scaling", () => {
         width: 15,
         height: 1,
         hasTranslucency: false,
-        uniformColor: ColorDef.blue,
+        uniformColor: ColorDef.blue.tbgr,
         featureIndexType: FeatureIndexType.Uniform,
         uniformFeatureID: 0,
         numVertices: 3,
@@ -210,8 +210,12 @@ describe("DynamicBatches scaling", () => {
       };
       const geom = System.instance.createMeshGeometry(meshParams);
       expect(geom).toBeDefined();
+      if (!geom)
+        throw new Error("expected mesh geometry");
       const graphic = System.instance.createRenderGraphic(geom);
       expect(graphic).toBeDefined();
+      if (!graphic)
+        throw new Error("expected render graphic");
       const ft = new FeatureTable(1, "0x10");
       ft.insertWithIndex(new Feature(elemId, "0x20"), 0);
       const batch = new Batch(graphic, PackedFeatureTable.pack(ft), range, { tileId: `${elemId}_1` });
@@ -234,13 +238,19 @@ describe("DynamicBatches scaling", () => {
             },
           }],
         }],
+        patterns: new Map(),
+        json: {} as unknown as ImdlModel.Document["json"],
         binaryData: new Uint8Array(),
       };
       return wrapDynamicGraphic(batch, doc, System.instance);
     };
 
-    const matA = new Material(RenderMaterialParams.fromColors({ diffuseColor: ColorDef.fromTbgr(0x204060) }));
-    const matB = new Material(RenderMaterialParams.fromColors({ diffuseColor: ColorDef.fromTbgr(0x604020) }));
+    const paramsA = new RenderMaterialParams("matA");
+    paramsA.diffuseColor = ColorDef.fromTbgr(0x204060);
+    const paramsB = new RenderMaterialParams("matB");
+    paramsB.diffuseColor = ColorDef.fromTbgr(0x604020);
+    const matA = new Material(paramsA);
+    const matB = new Material(paramsB);
     const meshes = [
       makeMeshMember(0, matA, true),
       makeMeshMember(1, matA, true),

@@ -176,7 +176,7 @@ export class TileAdmin {
   private readonly _removeIModelConnectionOnCloseListener: () => void;
   private _totalElided = 0;
   private _rpcInitialized = false;
-  private _defaultGenerateTileContent?: IModelTileRpcInterface["generateTileContent"];
+  private _defaultGenerateTileContent?: unknown;
   private _useIpcTileContent = true;
   private _nextPruneTime: BeTimePoint;
   private _nextPurgeTime: BeTimePoint;
@@ -800,7 +800,7 @@ export class TileAdmin {
     const client = IModelTileRpcInterface.getClient();
 
     // In IPC apps (Electron/Native), request local static tiles in one round trip unless generateTileContent was overridden.
-    if (this._useIpcTileContent && IpcApp.isValid && client.generateTileContent === this._defaultGenerateTileContent) {
+    if (this._useIpcTileContent && IpcApp.isValid && Reflect.get(client, "generateTileContent") === this._defaultGenerateTileContent) {
       try {
         const direct = await IpcApp.appFunctionIpc.requestTileContent(props.tokenProps, props.treeId, props.contentId);
         if (tile.request?.isCanceled)
@@ -1134,7 +1134,7 @@ export class TileAdmin {
       return;
 
     this._rpcInitialized = true;
-    this._defaultGenerateTileContent = IModelTileRpcInterface.getClient().generateTileContent;
+    this._defaultGenerateTileContent = Reflect.get(IModelTileRpcInterface.getClient(), "generateTileContent");
     const retryInterval = this._retryInterval;
     RpcOperation.lookup(IModelTileRpcInterface, "requestTileTreeProps").policy.retryInterval = () => retryInterval;
 
