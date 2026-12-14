@@ -19,11 +19,11 @@ import {
 } from "./WebMcp";
 import { summarizeSamples } from "./WebMcpBenchmarks";
 
-const MAX_SEED_COUNT = 2000;
-const MAX_MOVE_ELEMENTS = 5000;
-const MAX_VERIFY_ELEMENTS = 2000;
+const MAX_SEED_COUNT = 5000;
+const MAX_MOVE_ELEMENTS = 50_000;
+const MAX_VERIFY_ELEMENTS = 5000;
 const MAX_ITERATIONS = 100;
-const MAX_TIMEOUT_MS = 120_000;
+const MAX_TIMEOUT_MS = 300_000;
 const EDIT_SCOPE_ACTIONS = ["status", "enter", "exit"] as const;
 
 function round3(n: number): number {
