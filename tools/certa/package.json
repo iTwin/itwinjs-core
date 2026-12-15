@@ -45,7 +45,7 @@
     "test": "",
     "docs": "",
     "cover": "",
-    "postinstall": "npx playwright install chromium"
+    "postinstall": "playwright install chromium"
   },
   "keywords": [
     "Bentley",

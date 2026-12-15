@@ -6,7 +6,7 @@
     "auth-clients": {
       "@itwin/browser-authorization": "^1.0.1",
       "@itwin/electron-authorization": "^0.24.0",
-      "@itwin/oidc-signin-tool": "^6.2.0",
+      "@itwin/oidc-signin-tool": "^6.2.1",
       "@itwin/service-authorization": "^2.1.3"
     },
     "build": {

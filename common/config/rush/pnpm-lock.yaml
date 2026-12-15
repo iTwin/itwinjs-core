@@ -13,7 +13,7 @@ catalogs:
       specifier: ^0.24.0
       version: 0.24.2
     '@itwin/oidc-signin-tool':
-      specifier: ^6.2.0
+      specifier: ^6.2.1
       version: 6.2.2
     '@itwin/service-authorization':
       specifier: ^2.1.3
