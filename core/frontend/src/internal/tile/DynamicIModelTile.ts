@@ -16,6 +16,8 @@ import {
 import { RenderSystem } from "../../render/RenderSystem";
 import { dynamicBatchSize, dynamicBatchSupport } from "../render/DynamicBatchSupport";
 import { IModelApp } from "../../IModelApp";
+import { Viewport } from "../../Viewport";
+import { ViewingSpace } from "../../ViewingSpace";
 import {
   IModelTileTree, readImdlContent, RootIModelTile, Tile, TileContent, TileDrawArgs, TileParams, TileRequest, TileRequestChannel, TileTree,
 } from "../../tile/internal";
@@ -67,6 +69,21 @@ class ElementTiles extends SortedArray<ElementTile> {
 }
 
 const scratchFrustum = new Frustum();
+const scratchSingleSelected: Tile[] = [];
+
+interface SelectionCache {
+  viewingSpace: ViewingSpace;
+  location: Transform;
+  lodScale: number;
+  selectedByElement: Map<ElementTile, GraphicsTile>;
+  slotByElement: Map<ElementTile, number>;
+  cachedSelected: GraphicsTile[];
+  dirty: Set<ElementTile>;
+  deleted: Set<ElementTile>;
+  unsettled: Set<ElementTile>;
+  listDirty: boolean;
+  removeDisposeListener: () => void;
+}
 
 function classifyRange(range: Range3d, args: TileDrawArgs): FrustumPlanes.Containment {
   const box = Frustum.fromRange(range, scratchFrustum);
@@ -100,7 +117,14 @@ class ElementBlocks {
     }
   }
 
-  public select(children: ElementTile[], selected: Tile[], args: TileDrawArgs, unclipped: boolean, pending?: Set<ElementTile>): boolean {
+  public select(
+    children: ElementTile[],
+    selected: Tile[],
+    args: TileDrawArgs,
+    unclipped: boolean,
+    pending?: Set<ElementTile>,
+    onChild?: (child: ElementTile, tile: GraphicsTile | undefined, settled: boolean) => void,
+  ): boolean {
     for (const block of this._blocks)
       if (!block.range.isNull)
         block.visibility = classifyRange(block.range, args);
@@ -110,9 +134,12 @@ class ElementBlocks {
       const visibility = this._blocks[this._membership[i]].visibility;
       if (visibility !== FrustumPlanes.Containment.Outside) {
         const child = children[i];
+        const prevLen = selected.length;
         const settled = child.selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside, pending?.has(child) ?? false);
         if (!settled)
           anyPendingUnsettled = true;
+        if (onChild)
+          onChild(child, selected.length > prevLen ? selected[prevLen] as GraphicsTile : undefined, settled);
       }
     }
     return anyPendingUnsettled;
@@ -147,6 +174,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   private _hasUnknownRange = false;
   private _blocks?: ElementBlocks;
   private _pendingBatch?: PendingBatch;
+  private readonly _selectionCaches = new Map<Viewport, SelectionCache>();
 
   private get _imodelRoot() { return this.parent as RootIModelTile; }
 
@@ -265,10 +293,31 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       for (const elem of batch.pendingElements)
         elem.disposeStaleChild(forReplacement);
     }
+    if (this._selectionCaches.size > 0) {
+      for (const cache of this._selectionCaches.values()) {
+        for (const elem of batch.pendingElements)
+          cache.dirty.add(elem);
+      }
+    }
     batch.pendingElements.clear();
   }
 
+  private clearSelectionCaches(): void {
+    for (const cache of this._selectionCaches.values())
+      cache.removeDisposeListener();
+    this._selectionCaches.clear();
+  }
+
+  private deleteSelectionCache(vp: Viewport): void {
+    const cache = this._selectionCaches.get(vp);
+    if (cache) {
+      cache.removeDisposeListener();
+      this._selectionCaches.delete(vp);
+    }
+  }
+
   public override [Symbol.dispose](): void {
+    this.clearSelectionCaches();
     this.commitPendingBatch(false);
     super[Symbol.dispose]();
   }
@@ -305,6 +354,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
               batch.pendingDeletedGraphics.push(retained);
             tile[Symbol.dispose]();
             this._elements.remove(tile);
+            this.markElementDeletedInCaches(tile);
             rebuildRange = true;
           }
         } else {
@@ -315,6 +365,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
             batch?.pendingElements.delete(tile);
             tile[Symbol.dispose]();
             this._elements.remove(tile);
+            this.markElementDeletedInCaches(tile);
             rebuildRange = true;
           }
         }
@@ -326,6 +377,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
           // Retain loaded graphic as stale fallback until the batch commits.
           tile.update(range, true);
           batch.pendingElements.add(tile);
+          this.markElementDirtyInCaches(tile);
         } else {
           // First edit of a static element: defer hiding the static graphic until the replacement graphic settles.
           if (change.type !== DbOpcode.Insert && !this._hiddenElements.hasId(change.id))
@@ -333,6 +385,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
           const created = new ElementTile(this, change.id, range);
           this._elements.insert(created);
           batch.pendingElements.add(created);
+          this.markElementDirtyInCaches(created);
         }
 
         if (!rebuildRange)
@@ -380,14 +433,87 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
   public get hasPendingSelection(): boolean { return this._hasPendingSelection; }
 
-  private selectElementChildren(selected: Tile[], args: TileDrawArgs, containment?: FrustumPlanes.Containment, pending?: Set<ElementTile>): boolean {
+  private markElementDirtyInCaches(elem: ElementTile): void {
+    if (0 === this._selectionCaches.size)
+      return;
+    for (const cache of this._selectionCaches.values()) {
+      cache.deleted.delete(elem);
+      cache.dirty.add(elem);
+    }
+  }
+
+  private markElementDeletedInCaches(elem: ElementTile): void {
+    if (0 === this._selectionCaches.size)
+      return;
+    for (const cache of this._selectionCaches.values()) {
+      cache.dirty.delete(elem);
+      cache.unsettled.delete(elem);
+      cache.deleted.add(elem);
+    }
+  }
+
+  private updateCacheEntry(cache: SelectionCache, child: ElementTile, chosen: GraphicsTile | undefined, settled: boolean): void {
+    if (settled)
+      cache.unsettled.delete(child);
+    else
+      cache.unsettled.add(child);
+
+    const prev = cache.selectedByElement.get(child);
+    if (prev === chosen)
+      return;
+
+    if (undefined === chosen) {
+      cache.selectedByElement.delete(child);
+      cache.listDirty = true;
+      return;
+    }
+
+    cache.selectedByElement.set(child, chosen);
+    if (undefined !== prev && !cache.listDirty) {
+      const slot = cache.slotByElement.get(child);
+      if (undefined !== slot) {
+        cache.cachedSelected[slot] = chosen;
+        return;
+      }
+    }
+    cache.listDirty = true;
+  }
+
+  private evaluateSingleForCache(cache: SelectionCache, child: ElementTile, args: TileDrawArgs, knownVisible: boolean, staged: boolean): boolean {
+    scratchSingleSelected.length = 0;
+    const settled = child.selectTiles(scratchSingleSelected, args, knownVisible, staged);
+    const chosen = scratchSingleSelected.length > 0 ? scratchSingleSelected[0] as GraphicsTile : undefined;
+    scratchSingleSelected.length = 0;
+    this.updateCacheEntry(cache, child, chosen, settled);
+    return settled;
+  }
+
+  private rebuildCacheList(cache: SelectionCache): void {
+    const list = cache.cachedSelected;
+    const slots = cache.slotByElement;
+    list.length = 0;
+    slots.clear();
+    for (const [elem, graphic] of cache.selectedByElement) {
+      slots.set(elem, list.length);
+      list.push(graphic);
+    }
+    cache.listDirty = false;
+  }
+
+  private selectElementChildren(
+    selected: Tile[],
+    args: TileDrawArgs,
+    containment?: FrustumPlanes.Containment,
+    pending?: Set<ElementTile>,
+    onChild?: (child: ElementTile, tile: GraphicsTile | undefined, settled: boolean) => void,
+  ): boolean {
     const children = this._elementChildren;
     let allVisible = false;
     if (undefined !== containment) {
       const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
       if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
         this._blocks ??= new ElementBlocks(children);
-        return this._blocks.select(children, selected, args, unclipped, pending);
+        return this._blocks.select(children, selected, args, unclipped, pending, onChild);
       }
 
       allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
@@ -395,11 +521,180 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
     let anyPendingUnsettled = false;
     for (const child of children) {
+      const prevLen = selected.length;
       const settled = child.selectTiles(selected, args, allVisible, pending?.has(child) ?? false);
       if (!settled)
         anyPendingUnsettled = true;
+      if (onChild)
+        onChild(child, selected.length > prevLen ? selected[prevLen] as GraphicsTile : undefined, settled);
     }
     return anyPendingUnsettled;
+  }
+
+  private selectTilesIncremental(selected: Tile[], args: TileDrawArgs, containment: FrustumPlanes.Containment | undefined, vp: Viewport, viewingSpace: ViewingSpace): void {
+    const lodScale = args.context.adjustPixelSizeForLOD(1);
+    const allVisible = containment === FrustumPlanes.Containment.Inside;
+    let batch = this._pendingBatch;
+
+    const existing = this._selectionCaches.get(vp);
+    let activeCache: SelectionCache;
+    const isHit = undefined !== existing
+      && existing.viewingSpace === viewingSpace
+      && existing.lodScale === lodScale
+      && existing.location.origin.isExactEqual(args.location.origin)
+      && existing.location.matrix.isExactEqual(args.location.matrix);
+
+    if (!isHit) {
+      if (existing) {
+        existing.viewingSpace = viewingSpace;
+        args.location.clone(existing.location);
+        existing.lodScale = lodScale;
+        existing.selectedByElement.clear();
+        existing.slotByElement.clear();
+        existing.cachedSelected.length = 0;
+        existing.dirty.clear();
+        existing.deleted.clear();
+        existing.unsettled.clear();
+        existing.listDirty = true;
+        activeCache = existing;
+      } else {
+        const removeDisposeListener = vp.onDisposed?.addOnce(() => {
+          this._selectionCaches.delete(vp);
+        }) ?? (() => {});
+        activeCache = {
+          viewingSpace,
+          location: args.location.clone(),
+          lodScale,
+          selectedByElement: new Map(),
+          slotByElement: new Map(),
+          cachedSelected: [],
+          dirty: new Set(),
+          deleted: new Set(),
+          unsettled: new Set(),
+          listDirty: true,
+          removeDisposeListener,
+        };
+        this._selectionCaches.set(vp, activeCache);
+      }
+
+      scratchSingleSelected.length = 0;
+      const anyUnsettled = this.selectElementChildren(
+        scratchSingleSelected,
+        args,
+        containment,
+        batch?.pendingElements,
+        (child, chosen, settled) => {
+          scratchSingleSelected.length = 0;
+          if (!settled)
+            activeCache.unsettled.add(child);
+          if (chosen)
+            activeCache.selectedByElement.set(child, chosen);
+        },
+      );
+      scratchSingleSelected.length = 0;
+
+      if (batch) {
+        let anyPendingUnsettled = false;
+        if (anyUnsettled) {
+          for (const elem of activeCache.unsettled) {
+            if (batch.pendingElements.has(elem)) {
+              anyPendingUnsettled = true;
+              break;
+            }
+          }
+        }
+        if (!anyPendingUnsettled || Date.now() >= batch.deadlineMs) {
+          this.commitPendingBatch(true, anyPendingUnsettled);
+          batch = undefined;
+          // Re-evaluate only the committed batch elements, not unchanged dynamic elements.
+          for (const elem of activeCache.dirty)
+            this.evaluateSingleForCache(activeCache, elem, args, allVisible, false);
+          activeCache.dirty.clear();
+        }
+      }
+    } else {
+      activeCache = existing;
+      if (activeCache.deleted.size > 0) {
+        for (const elem of activeCache.deleted) {
+          if (activeCache.selectedByElement.delete(elem))
+            activeCache.listDirty = true;
+        }
+        activeCache.deleted.clear();
+      }
+
+      if (activeCache.dirty.size > 0 || activeCache.unsettled.size > 0) {
+        const pending = batch?.pendingElements;
+        // Snapshot unsettled if it overlaps with dirty so deletions during iteration don't skip elements.
+        const toEvaluate: ElementTile[] = [];
+        for (const elem of activeCache.dirty)
+          toEvaluate.push(elem);
+        for (const elem of activeCache.unsettled) {
+          if (!activeCache.dirty.has(elem))
+            toEvaluate.push(elem);
+        }
+        activeCache.dirty.clear();
+
+        for (const elem of toEvaluate)
+          this.evaluateSingleForCache(activeCache, elem, args, allVisible, pending?.has(elem) ?? false);
+      }
+
+      if (batch) {
+        let anyPendingUnsettled = false;
+        for (const elem of activeCache.unsettled) {
+          if (batch.pendingElements.has(elem)) {
+            anyPendingUnsettled = true;
+            break;
+          }
+        }
+        if (!anyPendingUnsettled || Date.now() >= batch.deadlineMs) {
+          this.commitPendingBatch(true, anyPendingUnsettled);
+          batch = undefined;
+          for (const elem of activeCache.dirty)
+            this.evaluateSingleForCache(activeCache, elem, args, allVisible, false);
+          activeCache.dirty.clear();
+        }
+      }
+    }
+
+    if (activeCache.listDirty)
+      this.rebuildCacheList(activeCache);
+
+    // Emit cached tiles; recover transparently if TileAdmin LRU freed a cached GraphicsTile's content.
+    let evicted: ElementTile[] | undefined;
+    const cached = activeCache.cachedSelected;
+    for (const tile of cached) {
+      if (!tile.isReady || !tile.hasGraphics) {
+        const owner = tile.parent;
+        if (owner instanceof ElementTile) {
+          evicted ??= [];
+          evicted.push(owner);
+        }
+      }
+    }
+    if (evicted) {
+      const pending = batch?.pendingElements;
+      for (const elem of evicted)
+        this.evaluateSingleForCache(activeCache, elem, args, allVisible, pending?.has(elem) ?? false);
+      if (activeCache.listDirty)
+        this.rebuildCacheList(activeCache);
+    }
+
+    for (const tile of cached) {
+      selected.push(tile);
+      args.markUsed(tile);
+    }
+
+    if (batch) {
+      for (const deletedGraphic of batch.pendingDeletedGraphics) {
+        if (deletedGraphic.hasGraphics) {
+          selected.push(deletedGraphic);
+          args.markUsed(deletedGraphic);
+        }
+      }
+      this._hasPendingSelection = true;
+    } else {
+      this._hasPendingSelection = activeCache.unsettled.size > 0;
+    }
   }
 
   public selectTiles(selected: Tile[], args: TileDrawArgs): void {
@@ -408,11 +703,20 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     const batch = this._pendingBatch;
     this._culledPendingHide = undefined;
     if (containment === FrustumPlanes.Containment.Outside) {
+      if (args.context?.viewport)
+        this.deleteSelectionCache(args.context.viewport);
       if (batch && Date.now() >= batch.deadlineMs)
         this.commitPendingBatch(true, true);
       else if (batch && !batch.pendingHide.isEmpty)
         this._culledPendingHide = batch.pendingHide;
       this._hasPendingSelection = false;
+      return;
+    }
+
+    const vp = args.context?.viewport;
+    const viewingSpace = args.viewingSpace;
+    if (vp && viewingSpace && args.worldToViewMap === viewingSpace.worldToViewMap && !args.clip && !args.viewClip && !args.intersectionClip) {
+      this.selectTilesIncremental(selected, args, containment, vp, viewingSpace);
       return;
     }
 
@@ -444,8 +748,10 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
   public pruneChildren(olderThan: BeTimePoint): void {
     // Never discard ElementTiles - do discard not-recently-used graphics.
-    for (const child of this._elementChildren)
-      child.pruneChildren(olderThan);
+    for (const child of this._elementChildren) {
+      if (child.pruneChildren(olderThan))
+        this.markElementDirtyInCaches(child);
+    }
   }
 }
 
@@ -490,7 +796,7 @@ class ElementTile extends Tile {
     throw new Error("ElementTile has no content");
   }
 
-  public pruneChildren(olderThan: BeTimePoint): void {
+  public pruneChildren(olderThan: BeTimePoint): boolean {
     const children = this.children as GraphicsTile[];
     assert(undefined !== children);
 
@@ -501,10 +807,12 @@ class ElementTile extends Tile {
       const expired = children.splice(partitionIndex);
       for (const child of expired)
         child[Symbol.dispose]();
+      // Restore ordering.
+      children.sort((x, y) => y.toleranceLog10 - x.toleranceLog10);
+      return true;
     }
 
-    // Restore ordering.
-    children.sort((x, y) => y.toleranceLog10 - x.toleranceLog10);
+    return false;
   }
 
   public override [Symbol.dispose](): void {

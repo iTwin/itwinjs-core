@@ -257,4 +257,131 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
       root[Symbol.dispose]();
     }
   });
+
+  it("re-evaluates only changed elements on stationary-camera edits and invalidates on view changes or LRU eviction", () => {
+    const parent = createFakeRootParent();
+    const count = 64;
+    const changes = Array.from({ length: count }, (_, i) => ({
+      id: `0x${(0x100 + i).toString(16)}`,
+      type: DbOpcode.Insert as const,
+      range: Range3d.createXYZXYZ(i * 2, 0, 0, i * 2 + 1, 1, 1),
+    }));
+    const root = DynamicIModelTile.create(parent, changes, 10_000);
+
+    const makeViewport = () => ({
+      onDisposed: { addOnce: () => () => {} },
+    });
+    const makeViewingSpace = () => ({ worldToViewMap: {} });
+    const makeCachedArgs = (vp: any, viewingSpace: any, pixelSpy: ReturnType<typeof vi.fn>, opts?: { location?: Transform; lodScale?: number }) => {
+      const missing = new Set<Tile>();
+      const lodScale = opts?.lodScale ?? 1;
+      const args = {
+        location: opts?.location ?? Transform.createIdentity(),
+        viewingSpace,
+        worldToViewMap: viewingSpace.worldToViewMap,
+        frustumPlanes: FrustumPlanes.createEmpty(),
+        context: {
+          viewport: vp,
+          missingTiles: missing,
+          adjustPixelSizeForLOD: (px: number) => px * lodScale,
+        },
+        markUsed: () => {},
+        insertMissing: (t: Tile) => missing.add(t),
+        getPixelSizeInMetersAtClosestPoint: pixelSpy,
+      } as unknown as TileDrawArgs;
+      return { args, missing };
+    };
+
+    try {
+      const vpA = makeViewport();
+      const vsA1 = makeViewingSpace();
+      const spyA = vi.fn(() => 0.1);
+
+      // Initial selection evaluates all 64 elements.
+      const r1 = makeCachedArgs(vpA, vsA1, spyA);
+      const s1: Tile[] = [];
+      root.selectTiles(s1, r1.args);
+      expect(spyA).toHaveBeenCalledTimes(count);
+      expect(r1.missing.size).toBe(count);
+
+      for (const t of r1.missing)
+        t.setContent({ graphic: createFakeGraphic(), isLeaf: true });
+
+      // Commit frame: re-evaluates unsettled/committed elements (64 once for unsettled + 64 once on commit, NOT unchanged elements after commit).
+      spyA.mockClear();
+      const r2 = makeCachedArgs(vpA, vsA1, spyA);
+      const s2: Tile[] = [];
+      root.selectTiles(s2, r2.args);
+      expect(s2.length).toBe(count);
+      expect(root.hasPendingSelection).toBe(false);
+
+      // Unchanged stationary frame: 0 element evaluations!
+      spyA.mockClear();
+      const r3 = makeCachedArgs(vpA, vsA1, spyA);
+      const s3: Tile[] = [];
+      root.selectTiles(s3, r3.args);
+      expect(spyA).toHaveBeenCalledTimes(0);
+      expect(s3.length).toBe(count);
+
+      // Edit 1 element in the 64-element scene.
+      root.handleGeometryChanges([{
+        id: "0x105",
+        type: DbOpcode.Update,
+        range: Range3d.createXYZXYZ(10.5, 0, 0, 11.5, 1, 1),
+      }]);
+
+      // Loading frame: only the 1 edited element is re-evaluated!
+      spyA.mockClear();
+      const r4 = makeCachedArgs(vpA, vsA1, spyA);
+      const s4: Tile[] = [];
+      root.selectTiles(s4, r4.args);
+      expect(spyA).toHaveBeenCalledTimes(1);
+      expect(r4.missing.size).toBe(1);
+      expect(s4.length).toBe(count); // Stale graphic retained for 0x105.
+
+      const replacement = Array.from(r4.missing)[0];
+      replacement.setContent({ graphic: createFakeGraphic(), isLeaf: true });
+
+      // Commit frame: only the 1 edited element is re-evaluated (once to settle, once to reveal)!
+      spyA.mockClear();
+      const r5 = makeCachedArgs(vpA, vsA1, spyA);
+      const s5: Tile[] = [];
+      root.selectTiles(s5, r5.args);
+      expect(spyA).toHaveBeenCalledTimes(2);
+      expect(s5.length).toBe(count);
+      expect(s5).toContain(replacement);
+      expect(root.hasPendingSelection).toBe(false);
+
+      // Second viewport with its own ViewingSpace sees the fresh replacement and stays independent.
+      const vpB = makeViewport();
+      const vsB = makeViewingSpace();
+      const spyB = vi.fn(() => 0.1);
+      const rB = makeCachedArgs(vpB, vsB, spyB);
+      const sB: Tile[] = [];
+      root.selectTiles(sB, rB.args);
+      expect(sB).toContain(replacement);
+      expect(sB.length).toBe(count);
+
+      // External LRU eviction of one tile's contents is detected and re-requested automatically.
+      replacement.disposeContents();
+      spyA.mockClear();
+      const r6 = makeCachedArgs(vpA, vsA1, spyA);
+      const s6: Tile[] = [];
+      root.selectTiles(s6, r6.args);
+      expect(spyA).toHaveBeenCalledTimes(1);
+      expect(r6.missing.has(replacement)).toBe(true);
+      replacement.setContent({ graphic: createFakeGraphic(), isLeaf: true });
+
+      // Camera movement (new ViewingSpace) invalidates cache and re-evaluates all 64 elements.
+      const vsA2 = makeViewingSpace();
+      spyA.mockClear();
+      const r7 = makeCachedArgs(vpA, vsA2, spyA);
+      const s7: Tile[] = [];
+      root.selectTiles(s7, r7.args);
+      expect(spyA).toHaveBeenCalledTimes(count);
+      expect(s7.length).toBe(count);
+    } finally {
+      root[Symbol.dispose]();
+    }
+  });
 });
