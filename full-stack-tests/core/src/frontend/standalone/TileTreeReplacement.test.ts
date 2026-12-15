@@ -171,6 +171,32 @@ describe("Tile tree replacement", () => {
     });
   });
 
+  it("keeps the model's elements drawn when a second change arrives while its tile tree reloads", async () => {
+    const lines = await insertLines(4);
+    await withView(lines, async (vp) => {
+      const dy = spacing * 0.25;
+      for (const index of [0, 1]) {
+        const treesReplaced = new Promise<void>((resolve) => imodel.onBufferedModelChanges.addOnce(() => resolve()));
+        await transformElements(imodel, [lines.ids[index]], Transform.createTranslation(new Point3d(0, dy, 0)));
+        await saveBriefcaseChanges(imodel);
+        await treesReplaced;
+        await vp.drawFrame();
+        expect([...readUniqueElements(vp)].sort()).toEqual([...lines.ids].sort());
+
+        // The second change must arrive while the tree is still reloading.
+        if (0 === index)
+          expect(vp.areAllTilesLoaded).toBe(false);
+      }
+
+      const frames = await recordFrames(vp);
+      for (const frame of frames)
+        expect([...frame].sort()).toEqual([...lines.ids].sort());
+
+      expect([0, 1].map((index) => isLineDrawnAt(vp, lines, index, dy))).toEqual([true, true]);
+      expect([0, 1].map((index) => isLineDrawnAt(vp, lines, index, 0))).toEqual([false, false]);
+    });
+  });
+
   it("does not request tiles of the replaced tree", async () => {
     const lines = await insertLines(1);
 
