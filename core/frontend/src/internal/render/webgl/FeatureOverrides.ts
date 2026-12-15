@@ -20,7 +20,7 @@ import { FlashedElem, Hilites, Target } from "./Target";
 import { Texture2DDataUpdater, Texture2DHandle, TextureHandle } from "./Texture";
 import { BatchOptions } from "../../../common/render/BatchOptions";
 import { DisplayParams } from "../../../common/internal/render/DisplayParams";
-import { OvrFlags } from "../../../common/internal/render/OvrFlags";
+import { maxPaperWidths, OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { computeDimensions } from "../../../common/internal/render/VertexTable";
 import { IModelConnection } from "../../../IModelConnection";
 
@@ -57,6 +57,8 @@ export class FeatureOverrides implements WebGLDisposable {
   private _anyOpaque = true;
   private _anyHilited = true;
   private _lutParams = new Float32Array(2);
+  private _paperWidths = new Float32Array(maxPaperWidths * 2);
+  private _numPaperWidths = 0;
   private _uniformSymbologyFlags: EmphasisFlags = EmphasisFlags.None;
   private _cleanup?: FeatureOverridesCleanup;
 
@@ -171,6 +173,8 @@ export class FeatureOverrides implements WebGLDisposable {
     const prevModelId = { lower: -1, upper: -1 };
 
     this._anyOpaque = this._anyTranslucent = this._anyViewIndependentTranslucent = this._anyHilited = false;
+    this._numPaperWidths = 0;
+    this._paperWidths.fill(0);
 
     let nHidden = 0;
     let nOverridden = 0;
@@ -254,7 +258,12 @@ export class FeatureOverrides implements WebGLDisposable {
         flags = this.setTransparency(lineTransp, app.viewDependentTransparency, data, dataIndex + 11, flags);
       }
 
-      if (app.overridesWeight && app.weight) {
+      if (app.paperWidth && ovr.lineWeights) {
+        // The weight byte indexes a per-batch table of (paperWidth, fallbackWeight) pairs; fallbackWeight applies when the view has no paper scale.
+        flags |= OvrFlags.PaperWidth;
+        const fallbackWeight = app.overridesWeight && app.weight ? Math.max(1, Math.min(31, app.weight)) : 0;
+        data.setByteAtIndex(dataIndex + 3, this.addPaperWidth(app.paperWidth, fallbackWeight));
+      } else if (app.overridesWeight && app.weight) {
         flags |= OvrFlags.Weight;
         let weight = app.weight;
         weight = Math.min(31, weight);
@@ -455,6 +464,44 @@ export class FeatureOverrides implements WebGLDisposable {
 
   public bindLUTParams(uniform: UniformHandle): void {
     uniform.setUniform2fv(this._lutParams);
+  }
+
+  /** For tests. */
+  public get paperWidths(): Float32Array { return this._paperWidths.subarray(0, this._numPaperWidths * 2); }
+
+  public bindPaperWidths(uniform: UniformHandle): void {
+    uniform.setUniform4fv(this._paperWidths);
+  }
+
+  /** Returns the index of the (paperWidth, fallbackWeight) pair in the table, adding it if not already present.
+   * If the table is full, returns the index of the entry with the same fallback weight and the closest paper width.
+   */
+  private addPaperWidth(paperWidth: number, fallbackWeight: number): number {
+    const table = this._paperWidths;
+    let closest = 0;
+    let closestDelta = Number.MAX_VALUE;
+    for (let i = 0; i < this._numPaperWidths; i++) {
+      const tableWidth = table[i * 2];
+      if (table[i * 2 + 1] !== fallbackWeight)
+        continue;
+
+      if (tableWidth === Math.fround(paperWidth))
+        return i;
+
+      const delta = Math.abs(expectDefined(tableWidth) - paperWidth);
+      if (delta < closestDelta) {
+        closest = i;
+        closestDelta = delta;
+      }
+    }
+
+    if (this._numPaperWidths >= maxPaperWidths)
+      return closest;
+
+    const index = this._numPaperWidths++;
+    table[index * 2] = paperWidth;
+    table[index * 2 + 1] = fallbackWeight;
+    return index;
   }
 
   public bindLUT(uniform: UniformHandle): void {

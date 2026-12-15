@@ -6,6 +6,12 @@
  * @module WebGL
  */
 
+/** The maximum number of distinct (paperWidth, fallbackWeight) pairs in a batch's paper width table.
+ * The table is supplied to the shaders as an array of vec4, two pairs per vec4.
+ * @see [[OvrFlags.PaperWidth]].
+ */
+export const maxPaperWidths = 32;
+
 /** 16-bit flags indicating what aspects of a feature's symbology are overridden.
  * These are used for FeatureOverrides and InstancedGraphicParams.
  * The flags are interpreted in the vertex shader.
@@ -35,6 +41,8 @@ export const enum OvrFlags { // eslint-disable-line no-restricted-syntax
   InvisibleDuringPick = 1 << 11,
   Visibility = 1 << 12,
   IgnoreMaterial = 1 << 13,
+  /** The line weight byte holds an index into the batch's paper width table rather than a pixel weight. */
+  PaperWidth = 1 << 14,
 
   Rgba = Rgb | Alpha,
 }

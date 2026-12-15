@@ -539,6 +539,11 @@ export abstract class ViewState extends ElementState {
   public abstract isDrawingView(): this is DrawingViewState;
   /** Returns true if this ViewState is-a [[SheetViewState]] */
   public isSheetView(): this is SheetViewState { return false; }
+  /** The number of world units per unit of paper, used to draw [SubCategoryAppearance.paperWidth]($common) at a fixed width on paper regardless of zoom.
+   * Sheet views return 1 and drawing views return the [Drawing.scaleFactor]($backend); other views return undefined, causing pixel weights to be used instead.
+   * @beta
+   */
+  public get paperScale(): number | undefined { return undefined; }
   /** Returns true if [[ViewTool]]s are allowed to operate in three dimensions on this view. */
   public abstract allow3dManipulations(): boolean;
   /** @internal */

@@ -139,6 +139,12 @@ export class BatchUniforms {
       this._overrides.bindLUTParams(uniform);
   }
 
+  public bindPaperWidths(uniform: UniformHandle): void {
+    // Not synced: the table can change when the LUT is rebuilt without the batch changing.
+    if (undefined !== this._overrides)
+      this._overrides.bindPaperWidths(uniform);
+  }
+
   public bindUniformSymbologyFlags(uniform: UniformHandle): void {
     if (sync(this, uniform))
       return;

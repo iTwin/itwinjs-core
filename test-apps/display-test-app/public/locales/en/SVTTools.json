@@ -58,6 +58,9 @@
     "OutputShaders": {
       "keyin": "dta output shaders"
     },
+    "PaperWidth": {
+      "keyin": "dta paper width"
+    },
     "ZoomToSelectedElements": {
       "keyin": "dta zoom selected"
     },

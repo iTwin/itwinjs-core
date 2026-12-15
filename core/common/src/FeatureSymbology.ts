@@ -62,6 +62,10 @@ export interface FeatureAppearanceProps {
   lineRgb?: RgbColorProps | false;
   /** See [[FeatureAppearance.weight]]. */
   weight?: number;
+  /** See [[FeatureAppearance.paperWidth]].
+   * @beta
+   */
+  paperWidth?: number;
   /** See [[FeatureAppearance.transparency]]. */
   transparency?: number;
   /** See [[FeatureAppearance.lineTransparency]]. */
@@ -80,7 +84,7 @@ export interface FeatureAppearanceProps {
 
 function propsMatchDefaults(props: FeatureAppearanceProps): boolean {
   return !props.rgb && !props.lineRgb
-    && undefined === props.weight && undefined === props.linePixels
+    && undefined === props.weight && undefined === props.paperWidth && undefined === props.linePixels
     && undefined === props.transparency && undefined === props.lineTransparency
     && !props.ignoresMaterial && !props.nonLocatable && !props.emphasized;
 }
@@ -170,6 +174,12 @@ export class FeatureAppearance {
   public readonly lineRgb?: RgbColor | false;
   /** The width of lines and edges in pixels as an integer in [1, 31]. */
   public readonly weight?: number;
+  /** The width of lines and edges in paper-space meters. When the view has a paper scale (sheet and drawing views), this takes precedence over [[weight]]; otherwise [[weight]] applies.
+   * A value of zero indicates the paper width is explicitly not overridden, and [[weight]] applies.
+   * @see [[SubCategoryAppearance.paperWidth]].
+   * @beta
+   */
+  public readonly paperWidth?: number;
   /** The transparency in the range [0, 1] where 0 indicates fully opaque and 1 indicates fully transparent.
    * If [[lineTransparency]] is `undefined`, this transparency also applies to linear geometry.
    * @see [[viewDependentTransparency]] for details on how this override interacts with the [DisplayStyle]($backend).
@@ -237,8 +247,9 @@ export class FeatureAppearance {
     const rgb = undefined !== ovr.color ? RgbColor.fromColorDef(ovr.color) : undefined;
     const transparency = ovr.transparency;
     const weight = ovr.weight;
+    const paperWidth = ovr.paperWidth;
     const ignoresMaterial = undefined !== ovr.material && Id64.isValid(ovr.material) ? true : undefined;
-    return this.fromJSON({ rgb, transparency, weight, ignoresMaterial, viewDependentTransparency: true });
+    return this.fromJSON({ rgb, transparency, weight, paperWidth, ignoresMaterial, viewDependentTransparency: true });
   }
 
   /** Returns true if this appearance does not override any aspects of symbology. */
@@ -250,6 +261,8 @@ export class FeatureAppearance {
   public get overridesTransparency(): boolean { return undefined !== this.transparency; }
   public get overridesLinePixels(): boolean { return undefined !== this.linePixels; }
   public get overridesWeight(): boolean { return undefined !== this.weight; }
+  /** @beta */
+  public get overridesPaperWidth(): boolean { return undefined !== this.paperWidth; }
 
   /** Get the color that will be applied to linear geometry, or undefined if not overridden.
    * This is the same as [[rgb]] if [[lineRgb]] is `undefined`.
@@ -266,7 +279,7 @@ export class FeatureAppearance {
   }
 
   public get overridesSymbology(): boolean {
-    return this.overridesRgb || this.overridesTransparency || this.overridesWeight || this.overridesLinePixels || !!this.ignoresMaterial
+    return this.overridesRgb || this.overridesTransparency || this.overridesWeight || this.overridesPaperWidth || this.overridesLinePixels || !!this.ignoresMaterial
       || this.emphasized || this.overridesNonLocatable
       || undefined !== this.getLineRgb() || undefined !== this.getLineTransparency();
   }
@@ -288,6 +301,7 @@ export class FeatureAppearance {
 
     return equalRgb(this.rgb, other.rgb)
       && this.weight === other.weight
+      && this.paperWidth === other.paperWidth
       && equalTransparency(this.transparency, other.transparency)
       && this.linePixels === other.linePixels
       && this.ignoresMaterial === other.ignoresMaterial
@@ -305,6 +319,9 @@ export class FeatureAppearance {
 
     if (undefined !== this.weight)
       props.weight = this.weight;
+
+    if (undefined !== this.paperWidth)
+      props.paperWidth = this.paperWidth;
 
     if (undefined !== this.transparency) {
       props.transparency = this.transparency;
@@ -377,6 +394,8 @@ export class FeatureAppearance {
       props.linePixels = this.linePixels;
     if (undefined === props.weight)
       props.weight = this.weight;
+    if (undefined === props.paperWidth)
+      props.paperWidth = this.paperWidth;
     if (undefined === props.ignoresMaterial && this.ignoresMaterial)
       props.ignoresMaterial = true;
     if (undefined === props.nonLocatable && this.nonLocatable)
@@ -402,6 +421,8 @@ export class FeatureAppearance {
     this.lineTransparency = typeof props.lineTransparency === "number" ? transparencyFromJSON(props.lineTransparency) : (false === props.lineTransparency ? false : undefined);
 
     this.weight = props.weight;
+    if (typeof props.paperWidth === "number")
+      this.paperWidth = Math.max(0, props.paperWidth);
     this.linePixels = props.linePixels;
 
     this.ignoresMaterial = props.ignoresMaterial;
@@ -586,6 +607,10 @@ export class FeatureOverrides implements FeatureAppearanceSource {
   protected readonly _visibleSubCategories = new Id64.Uint32Set();
   /** Display priorities assigned to subcategories, possibly overridden by display style. Only applicable for plan projection models. */
   protected readonly _subCategoryPriorities = new Id64.Uint32Map<number>();
+  /** Paper widths from each subcategory's base [[SubCategoryAppearance.paperWidth]], applied to features whose appearance does not otherwise specify [[FeatureAppearance.paperWidth]].
+   * @internal
+   */
+  protected readonly _subCategoryPaperWidths = new Id64.Uint32Map<number>();
 
   /** Per-model, a set of subcategories whose visibility should be inverted for elements within that model.
    * Populated by Viewport.
@@ -627,6 +652,7 @@ export class FeatureOverrides implements FeatureAppearanceSource {
 
     if (!sameIdMap(this._modelOverrides, other._modelOverrides, equalAppearance) || !sameIdMap(this._elementOverrides, other._elementOverrides, equalAppearance)
       || !sameIdMap(this._subCategoryOverrides, other._subCategoryOverrides, equalAppearance) || !sameIdMap(this._subCategoryPriorities, other._subCategoryPriorities, (a, b) => a === b)
+      || !sameIdMap(this._subCategoryPaperWidths, other._subCategoryPaperWidths, (a, b) => a === b)
       || !sameIdMap(this._modelSubCategoryOverrides, other._modelSubCategoryOverrides, (a, b) => a.equals(b))
       || !sameSet(this.neverDrawnAnimationNodes, other.neverDrawnAnimationNodes) || this.animationNodeOverrides.size !== other.animationNodeOverrides.size)
       return false;
@@ -795,6 +821,12 @@ export class FeatureOverrides implements FeatureAppearanceSource {
     let visible = alwaysDrawn || this.isClassVisible(geomClass);
     if (visible && app.isFullyTransparent)
       visible = false; // don't bother rendering something with full transparency...
+
+    if (visible && undefined === app.paperWidth && 0 < this._subCategoryPaperWidths.size) {
+      const paperWidth = this._subCategoryPaperWidths.get(subcatLo, subcatHi);
+      if (undefined !== paperWidth)
+        app = app.clone({ paperWidth });
+    }
 
     return visible ? app : undefined;
   }

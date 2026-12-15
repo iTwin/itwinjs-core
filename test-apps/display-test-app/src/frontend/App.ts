@@ -72,6 +72,7 @@ import { getConfigurationString } from "./DisplayTestApp";
 import { AddSeequentRealityModel } from "./RealityDataModel";
 import { SchemaFormatsProvider } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcInterface } from '@itwin/ecschema-rpcinterface-common';
+import { PaperWidthTool } from "./PaperWidthTool";
 
 class DisplayTestAppAccuSnap extends AccuSnap {
   private readonly _activeSnaps: SnapMode[] = [SnapMode.NearestKeypoint];
@@ -391,6 +392,7 @@ export class DisplayTestApp {
       OpenIModelTool,
       OpenRealityModelSettingsTool,
       OutputShadersTool,
+      PaperWidthTool,
       PlaceLineStringTool,
       DynamicClassifierTool,
       DynamicClipMaskTool,

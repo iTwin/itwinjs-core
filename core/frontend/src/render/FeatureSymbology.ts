@@ -148,6 +148,8 @@ export namespace FeatureSymbology {
           const idHi = Id64.getUpperUint32(subCategoryId);
           this._visibleSubCategories.add(idLo, idHi);
           this._subCategoryPriorities.set(idLo, idHi, app.priority);
+          if (undefined !== app.paperWidth)
+            this._subCategoryPaperWidths.set(idLo, idHi, app.paperWidth);
         }
       }
 
@@ -206,8 +208,11 @@ export namespace FeatureSymbology {
             this._visibleSubCategories.add(idLo, idHi);
 
             const app = view.iModel.subcategories.getSubCategoryAppearance(subCategoryId);
-            if (undefined !== app)
+            if (undefined !== app) {
               this._subCategoryPriorities.set(idLo, idHi, app.priority);
+              if (undefined !== app.paperWidth)
+                this._subCategoryPaperWidths.set(idLo, idHi, app.paperWidth);
+            }
           }
         }
       }

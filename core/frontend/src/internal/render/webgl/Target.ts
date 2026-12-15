@@ -46,6 +46,7 @@ import { PlanarClassifier } from "./PlanarClassifier";
 import { Primitive } from "./Primitive";
 import { RenderCommands } from "./RenderCommands";
 import { RenderPass } from "./RenderFlags";
+import { FrustumUniformType, Plane } from "./FrustumUniforms";
 import { RenderState } from "./RenderState";
 import { SceneCompositor } from "./SceneCompositor";
 import { freeDrawParams } from "./ScratchDrawParams";
@@ -187,6 +188,19 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public get isReadPixelsInProgress(): boolean { return this._isReadPixelsInProgress; }
   public get readPixelsSelector(): Pixel.Selector { return this._readPixelsSelector; }
   public get drawNonLocatable(): boolean { return this._drawNonLocatable; }
+
+  /** The number of pixels per meter of paper, used to convert [FeatureAppearance.paperWidth]($common) to pixels.
+   * Zero if the view has no paper scale, is a perspective view, or pixels are being read (locate uses pixel weights, consistent with element ranges).
+   */
+  public get pixelsPerPaperMeter(): number {
+    const paperScale = this.plan.paperScale;
+    if (!paperScale || this._isReadPixelsInProgress || FrustumUniformType.Perspective === this.uniforms.frustum.type)
+      return 0;
+
+    const planes = this.uniforms.frustum.planes;
+    const worldWidth = planes[Plane.kRight] - planes[Plane.kLeft];
+    return worldWidth > 0 ? this.viewRect.width / worldWidth * paperScale : 0;
+  }
 
   public get techniques(): Techniques { return this.renderSystem.techniques; }
 

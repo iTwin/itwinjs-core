@@ -135,6 +135,7 @@ describe("FeatureOverrides", () => {
     public constructor() { super(); }
     public get elementOverrides() { return this._elementOverrides; }
     public get modelSubCategoryOverrides() { return this._modelSubCategoryOverrides; }
+    public get subCategoryPaperWidths() { return this._subCategoryPaperWidths; }
   }
 
   it("default constructor works as expected", () => {
@@ -223,6 +224,29 @@ describe("FeatureOverrides", () => {
 
     overrides.override({elementId, appearance: elemApp2});
     assert.isTrue(overrides.getElementOverridesById(elementId)!.equals(elemApp2), "overrides will replace elemApp if replace existing isn't set to false");
+  });
+
+  it("applies subcategory base paper width without suppressing default overrides", () => {
+    const overrides = new Overrides();
+    const subCategoryId = "0x2";
+    overrides.setVisibleSubCategory(subCategoryId);
+    overrides.subCategoryPaperWidths.set(Id64.getLowerUint32(subCategoryId), Id64.getUpperUint32(subCategoryId), 0.0005);
+    overrides.setDefaultOverrides(FeatureAppearance.fromJSON({ transparency: 0.5 }));
+
+    const getAppearance = (elementId: Id64String) => overrides.getFeatureAppearance(new Feature(elementId, subCategoryId), "0x3");
+    let app = getAppearance("0x1")!;
+    expect(app.paperWidth).toEqual(0.0005);
+    expect(app.transparency).toEqual(0.5);
+
+    // An explicit paper width takes precedence over the subcategory's.
+    overrides.override({ elementId: "0x4", appearance: FeatureAppearance.fromJSON({ paperWidth: 0.001, weight: 3 }) });
+    app = getAppearance("0x4")!;
+    expect(app.paperWidth).toEqual(0.001);
+    expect(app.weight).toEqual(3);
+
+    // Zero explicitly opts out of the subcategory's paper width.
+    overrides.override({ elementId: "0x5", appearance: FeatureAppearance.fromJSON({ paperWidth: 0 }) });
+    expect(getAppearance("0x5")!.paperWidth).toEqual(0);
   });
 
   it("setDefaultOverrides works as expected", () => {

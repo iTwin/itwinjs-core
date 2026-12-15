@@ -3590,6 +3590,8 @@ export class FeatureAppearance {
     get overridesLinePixels(): boolean;
     // (undocumented)
     get overridesNonLocatable(): boolean;
+    // @beta (undocumented)
+    get overridesPaperWidth(): boolean;
     // (undocumented)
     get overridesRgb(): boolean;
     // (undocumented)
@@ -3598,6 +3600,8 @@ export class FeatureAppearance {
     get overridesTransparency(): boolean;
     // (undocumented)
     get overridesWeight(): boolean;
+    // @beta
+    readonly paperWidth?: number;
     readonly rgb?: RgbColor;
     // (undocumented)
     toJSON(): FeatureAppearanceProps;
@@ -3614,6 +3618,8 @@ export interface FeatureAppearanceProps {
     lineRgb?: RgbColorProps | false;
     lineTransparency?: number | false;
     nonLocatable?: true;
+    // @beta
+    paperWidth?: number;
     rgb?: RgbColorProps;
     transparency?: number;
     viewDependentTransparency?: true;
@@ -3699,6 +3705,8 @@ export class FeatureOverrides implements FeatureAppearanceSource {
     setNeverDrawnSet(ids: Iterable<Id64String>): void;
     setVisibleSubCategory(id: Id64String): void;
     protected readonly _subCategoryOverrides: Id64.Uint32Map<FeatureAppearance>;
+    // @internal
+    protected readonly _subCategoryPaperWidths: Id64.Uint32Map<number>;
     protected readonly _subCategoryPriorities: Id64.Uint32Map<number>;
     protected readonly _visibleSubCategories: Id64.Uint32Set;
 }
@@ -10216,6 +10224,8 @@ export class SubCategoryAppearance {
     protected readonly _fillTransparency?: number;
     readonly invisible: boolean;
     readonly materialId: Id64String;
+    // @beta
+    readonly paperWidth?: number;
     readonly priority: number;
     readonly styleId: Id64String;
     // @internal (undocumented)
@@ -10237,6 +10247,8 @@ export namespace SubCategoryAppearance {
         fill?: ColorDefProps;
         invisible?: boolean;
         material?: Id64String;
+        // @beta
+        paperWidth?: number;
         priority?: number;
         style?: Id64String;
         transp?: number;
@@ -10255,6 +10267,8 @@ export class SubCategoryOverride {
     readonly invisible?: boolean;
     readonly material?: Id64String;
     override(appearance: SubCategoryAppearance): SubCategoryAppearance;
+    // @beta
+    readonly paperWidth?: number;
     readonly priority?: number;
     // @internal
     readonly style?: Id64String;

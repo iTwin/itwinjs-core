@@ -5,7 +5,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { BeEvent } from "@itwin/core-bentley";
 import { Point2d, Range3d, Transform } from "@itwin/core-geometry";
-import { ColorByName, ColorDef, EmptyLocalization, Feature, FeatureAppearance, FeatureTable, PackedFeatureTable, RenderMode, RgbColor } from "@itwin/core-common";
+import { ColorByName, ColorDef, EmptyLocalization, Feature, FeatureAppearance, FeatureTable, Frustum, PackedFeatureTable, RenderMode, RgbColor } from "@itwin/core-common";
+import { createEmptyRenderPlan } from "../../../internal/render/RenderPlan";
 import { ViewRect } from "../../../common/ViewRect";
 import { IModelApp } from "../../../IModelApp";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
@@ -96,6 +97,52 @@ describe("FeatureOverrides", () => {
   function makeOverrides(source?: FeatureSymbology.Source): FeatureSymbology.Overrides {
     return source ? FeatureSymbology.Overrides.withSource(source) : new FeatureSymbology.Overrides();
   }
+
+  it("encodes paper widths as indices into a per-batch table of paper width and fallback weight", () => {
+    const featureTable = new FeatureTable(100, "0x123");
+    for (let i = 0; i < 4; i++)
+      featureTable.insertWithIndex(new Feature(`0x${i + 1}`, "0x10"), i);
+
+    const batch = createBatch(featureTable);
+    const ovrs = makeOverrides();
+    ovrs.ignoreSubCategory = true;
+    ovrs.override({ elementId: "0x1", appearance: FeatureAppearance.fromJSON({ paperWidth: 0.0005 }) });
+    ovrs.override({ elementId: "0x2", appearance: FeatureAppearance.fromJSON({ paperWidth: 0.001, weight: 4 }) });
+    ovrs.override({ elementId: "0x3", appearance: FeatureAppearance.fromJSON({ paperWidth: 0.0005 }) });
+    ovrs.override({ elementId: "0x4", appearance: FeatureAppearance.fromJSON({ weight: 3 }) });
+
+    const target = makeTarget();
+    target.overrideFeatureSymbology(ovrs);
+    target.pushBatch(batch);
+    const featureOverrides = batch.perTargetData.data[0].featureOverrides.get(undefined)!;
+    target.popBatch();
+
+    const tex = new Texture2DDataUpdater(featureOverrides.lutData!);
+    const expectFeature = (index: number, expectedFlag: OvrFlags, expectedByte: number) => {
+      const flags = tex.getOvrFlagsAtIndex(index * 12);
+      expect(flags & (OvrFlags.Weight | OvrFlags.PaperWidth)).toEqual(expectedFlag);
+      expect(tex.getByteAtIndex(index * 12 + 3)).toEqual(expectedByte);
+    };
+
+    expectFeature(0, OvrFlags.PaperWidth, 0);
+    expectFeature(1, OvrFlags.PaperWidth, 1);
+    expectFeature(2, OvrFlags.PaperWidth, 0);
+    expectFeature(3, OvrFlags.Weight, 3);
+    expect(Array.from(featureOverrides.paperWidths)).toEqual([Math.fround(0.0005), 0, Math.fround(0.001), 4]);
+  });
+
+  it("converts paper widths to pixels only if the view has a paper scale and is not perspective", () => {
+    const target = makeTarget(); // 100 pixels wide
+    const frustum = new Frustum(); // 1 world unit wide
+    target.changeFrustum(frustum, 1, false);
+    expect(target.pixelsPerPaperMeter).toEqual(0);
+
+    target.plan = { ...createEmptyRenderPlan(), paperScale: 2 };
+    expect(target.pixelsPerPaperMeter).toBeCloseTo(200);
+
+    target.changeFrustum(frustum, 0.5, true);
+    expect(target.pixelsPerPaperMeter).toEqual(0);
+  });
 
   function makeSource(): FeatureSymbology.Source {
     return {
