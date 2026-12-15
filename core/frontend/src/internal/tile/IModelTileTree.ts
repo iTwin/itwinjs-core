@@ -156,17 +156,24 @@ class InteractiveState {
 class DynamicState {
   public readonly type = "dynamic";
   public readonly rootTile: DynamicIModelTile;
-  private readonly _dispose: () => void;
+  private _detach?: () => void;
+
+  public detach(): void {
+    this._detach?.();
+    this._detach = undefined;
+  }
 
   public [Symbol.dispose](): void {
-    this._dispose();
+    this.detach();
     this.rootTile[Symbol.dispose]();
   }
 
   public constructor(root: RootTile, elemChanges: Iterable<ElementGeometryChange>, scope: GraphicalEditingScope) {
     this.rootTile = DynamicIModelTile.create(root, elemChanges, scope.dynamicGraphicsAbsolutePositionThreshold);
 
-    const removeEndingListener = scope.onExiting.addOnce((_) => {
+    // Keep the edited scene alive through the exit IPC. The model monitor, registered before
+    // the first edit, detaches trees retained for replacement before this listener runs.
+    const removeEndingListener = scope.onExited.addOnce(() => {
       root.transition(new StaticState(root));
     });
 
@@ -177,7 +184,7 @@ class DynamicState {
         this.rootTile.handleGeometryChanges(elems);
     });
 
-    this._dispose = () => {
+    this._detach = () => {
       removeEndingListener();
       removeGeomListener();
     };
@@ -378,6 +385,15 @@ class RootTile extends Tile {
     if (!tile.contentRange.isNull)
       this._contentRange.extendRange(tile.contentRange);
   }
+}
+
+/** Stop receiving edits without disposing the graphics owned by a replacement fallback.
+ * @internal
+ */
+export function retainEditedTileTree(tree: TileTree): void {
+  const root = tree.rootTile;
+  if (root instanceof RootTile && root.tileState instanceof DynamicState)
+    root.tileState.detach();
 }
 
 /** A TileTree whose contents are derived from geometry stored in a Model in an IModelDb.
@@ -589,7 +605,7 @@ export class IModelTileTree extends TileTree {
       this._layerHandler.collectClassifierGraphics(args, tiles);
   }
 
-  /** Draw only already-loaded static tiles from this tree without enqueuing any tile requests.
+  /** Draw the previous tree's loaded tiles, including the final edits, without requesting old content.
    * Used as a fallback while a replacement [[IModelTileTree]] and its static tiles are loading.
    * @internal
    */
@@ -599,12 +615,15 @@ export class IModelTileTree extends TileTree {
 
     const tiles: Tile[] = [];
     collectReadyStaticTiles(this._rootTile.staticBranch, tiles, args);
-    if (0 === tiles.length)
-      return;
+    const numStatic = tiles.length;
+    const state = this._rootTile.tileState;
+    if (state instanceof DynamicState)
+      state.rootTile.selectReadyTiles(tiles, args);
 
-    for (const tile of tiles)
-      tile.drawGraphics(args);
-    args.drawGraphics();
+    if (tiles.length > 0) {
+      IModelApp.tileAdmin.addTilesForUser(args.context.viewport, tiles, args.readyTiles, args.touchedTiles);
+      this._rootTile.draw(args, tiles, numStatic);
+    }
   }
 
   public prune(): void {

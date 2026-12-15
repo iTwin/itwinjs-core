@@ -11,7 +11,7 @@ import {
 } from "@itwin/core-bentley";
 import { Range3d, Transform, TransformProps } from "@itwin/core-geometry";
 import {
-  BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass, TileFormat,
+  BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearanceProvider, Frustum, FrustumPlanes, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
 import { dynamicBatchSize, dynamicBatchSupport } from "../render/DynamicBatchSupport";
@@ -52,6 +52,9 @@ export abstract class DynamicIModelTile extends Tile {
 
   /** Select tiles for display, requesting content for tiles as necessary. */
   public abstract selectTiles(selected: Tile[], args: TileDrawArgs): void;
+
+  /** Select loaded graphics without requesting new content or advancing a pending edit. */
+  public abstract selectReadyTiles(selected: Tile[], args: TileDrawArgs): void;
 
   /** Discard tiles that have not been used since the specified time point. */
   public abstract pruneChildren(olderThan: BeTimePoint): void;
@@ -156,8 +159,9 @@ const pendingBatchTimeoutMs = 1500;
 const pendingBatchMaxStalenessMs = 15_000;
 
 /** The root tile. Each of its children represent a newly-inserted or modified element. */
-class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
+class RootTile extends DynamicIModelTile {
   private readonly _hiddenElements: Id64.Uint32Set;
+  private _appearanceProvider?: FeatureAppearanceProvider;
   public readonly transformToTree: Transform;
   public readonly iModelTransformJson: TransformProps;
   /** The maximum world-space coordinate magnitude, in meters, at which element graphics use absolute float32 positions.
@@ -220,19 +224,20 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   }
 
   public get appearanceProvider(): FeatureAppearanceProvider {
-    // Only this viewport culled the new positions. Other viewports may still need the old graphics.
-    const hide = this._culledPendingHide;
-    if (!hide)
-      return this;
+    // Provider identity tells the renderer when to refresh the static tile's visibility mask.
+    const pending = this._culledPendingHide;
+    if (!pending && this._appearanceProvider)
+      return this._appearanceProvider;
 
-    return { getFeatureAppearance: (source, lo, hi, ...args) => hide.has(lo, hi) ? undefined : this.getFeatureAppearance(source, lo, hi, ...args) };
-  }
-
-  public getFeatureAppearance(source: FeatureAppearanceSource, elemLo: number, elemHi: number, subcatLo: number, subcatHi: number, geomClass: GeometryClass, modelLo: number, modelHi: number, type: BatchType, animationNodeId: number): FeatureAppearance | undefined {
-    if (this._hiddenElements.has(elemLo, elemHi))
-      return undefined;
-
-    return source.getAppearance(elemLo, elemHi, subcatLo, subcatHi, geomClass, modelLo, modelHi, type, animationNodeId);
+    const hidden = this._hiddenElements;
+    const provider: FeatureAppearanceProvider = {
+      getFeatureAppearance: (source, lo, hi, subLo, subHi, geomClass, modelLo, modelHi, type, node) =>
+        hidden.has(lo, hi) || pending?.has(lo, hi) ? undefined : source.getAppearance(lo, hi, subLo, subHi, geomClass, modelLo, modelHi, type, node),
+    };
+    // A culled edit can still be visible in another viewport.
+    if (!pending)
+      this._appearanceProvider = provider;
+    return provider;
   }
 
   private extendRange(range: Range3d): void {
@@ -276,6 +281,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
     this._pendingBatch = undefined;
     if (!batch.pendingHide.isEmpty) {
+      this._appearanceProvider = undefined;
       for (const id of batch.pendingHide.toId64Array())
         this._hiddenElements.addId(id);
     }
@@ -352,6 +358,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
           }
         } else {
           // Pure delete: hide and dispose immediately.
+          this._appearanceProvider = undefined;
           this._hiddenElements.addId(change.id);
           batch?.pendingHide.deleteId(change.id);
           if (tile) {
@@ -551,15 +558,28 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     }
 
     if (batch) {
-      for (const deletedGraphic of batch.pendingDeletedGraphics) {
-        if (deletedGraphic.hasGraphics) {
-          selected.push(deletedGraphic);
-          args.markUsed(deletedGraphic);
-        }
-      }
+      this.selectPendingDeletes(batch, selected, args);
       this._hasPendingSelection = true;
     } else {
       this._hasPendingSelection = cache.dirty.size > 0;
+    }
+  }
+
+  public selectReadyTiles(selected: Tile[], args: TileDrawArgs): void {
+    const pending = this._pendingBatch;
+    for (const child of this._elementChildren)
+      child.selectReadyTile(selected, args, pending?.pendingElements.has(child) ?? false);
+
+    if (pending)
+      this.selectPendingDeletes(pending, selected, args);
+  }
+
+  private selectPendingDeletes(batch: PendingBatch, selected: Tile[], args: TileDrawArgs): void {
+    for (const tile of batch.pendingDeletedGraphics) {
+      if (tile.hasGraphics) {
+        selected.push(tile);
+        args.markUsed(tile);
+      }
     }
   }
 
@@ -602,12 +622,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       this._hasPendingSelection = this.selectElementChildren(selected, args, containment);
     } else {
       // Keep graphics from deleted elements in a mixed delete+insert transaction visible until commit.
-      for (const deletedGraphic of batch.pendingDeletedGraphics) {
-        if (deletedGraphic.hasGraphics) {
-          selected.push(deletedGraphic);
-          args.markUsed(deletedGraphic);
-        }
-      }
+      this.selectPendingDeletes(batch, selected, args);
       this._hasPendingSelection = anyPendingUnsettled;
     }
   }
@@ -700,27 +715,43 @@ class ElementTile extends Tile {
     stale[Symbol.dispose]();
   }
 
-  public detachBestLoadedChild(): GraphicsTile | undefined {
+  private bestLoadedChild(detach: boolean): GraphicsTile | undefined {
     const children = this.children as GraphicsTile[] | undefined;
-    let best: GraphicsTile | undefined;
-    let bestIdx = -1;
-    if (children) {
-      for (let i = 0; i < children.length; ++i) {
-        if (children[i].hasGraphics) {
-          best = children[i];
-          bestIdx = i;
-        }
-      }
-      if (bestIdx >= 0)
-        children.splice(bestIdx, 1);
-    }
+    if (!children)
+      return undefined;
 
+    // Children are sorted coarsest to finest.
+    for (let i = children.length - 1; i >= 0; --i) {
+      const child = children[i];
+      if (child.hasGraphics) {
+        if (detach)
+          children.splice(i, 1);
+        return child;
+      }
+    }
+    return undefined;
+  }
+
+  public detachBestLoadedChild(): GraphicsTile | undefined {
+    const best = this.bestLoadedChild(true);
     if (best)
       return best;
 
     const stale = this._staleChild;
     this._staleChild = undefined;
     return stale?.hasGraphics ? stale : undefined;
+  }
+
+  public selectReadyTile(selected: Tile[], args: TileDrawArgs, staged: boolean): void {
+    if (this.isRegionCulled(args))
+      return;
+
+    // Never reveal part of a staged transaction while the replacement tree loads.
+    const tile = staged ? this._staleChild : this.bestLoadedChild(false) ?? this._staleChild;
+    if (tile?.hasGraphics) {
+      selected.push(tile);
+      args.markUsed(tile);
+    }
   }
 
   public selectTiles(selected: Tile[], args: TileDrawArgs, knownVisible: boolean, staged = false): boolean {

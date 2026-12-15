@@ -93,6 +93,22 @@ describe("FeatureOverrides", () => {
     expect(ovrs.isDisposed).toBe(true);
   });
 
+  it("refreshes the static visibility mask when replacement graphics become ready without a viewport override change", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const branch = (hidden: boolean) => {
+      const appearanceProvider = { getFeatureAppearance: () => hidden ? undefined : FeatureAppearance.defaults };
+      const graphic = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { appearanceProvider }) as Branch;
+      return BranchState.fromBranch(target.currentBranch, graphic);
+    };
+    const pending = branch(false);
+    const committed = branch(true);
+    expect(batch.getOverrides(vp.iModel, target, pending).allHidden).toBe(false);
+    expect(batch.getOverrides(vp.iModel, target, committed).allHidden).toBe(true);
+    expect(batch.getOverrides(vp.iModel, target, pending).allHidden).toBe(false);
+  });
+
   it("uploads the override table only when the first override appears and reuses it", () => {
     using vp = openBlankViewport();
     using batch = makeBatch();

@@ -112,6 +112,7 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
 
     try {
       // Static element 0x10 stays visible while replacements are pending (no flicker).
+      const pendingProvider = root.appearanceProvider;
       expect(isHiddenInStatic(root, "0x10")).toBe(false);
       // Test helper hiddenElements still reports scheduled hides.
       expect(root.hiddenElements).toContain("0x10");
@@ -131,7 +132,12 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
       const { args: args2 } = createFakeArgs();
       root.selectTiles(sel2, args2);
       expect(sel2.length).toBe(0);
+      expect(root.appearanceProvider).toBe(pendingProvider);
       expect(isHiddenInStatic(root, "0x10")).toBe(false);
+      const fallback = createFakeArgs();
+      root.selectReadyTiles(sel2, fallback.args);
+      expect(sel2).toHaveLength(0);
+      expect(fallback.missing.size).toBe(0);
 
       // Now tileB settles too -> batch commits atomically on this exact frame!
       const graphicB = createFakeGraphic();
@@ -141,6 +147,7 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
       const { args: args3 } = createFakeArgs();
       root.selectTiles(sel3, args3);
       expect(sel3).toEqual([tileA, tileB]);
+      expect(root.appearanceProvider).not.toBe(pendingProvider);
       expect(isHiddenInStatic(root, "0x10")).toBe(true);
     } finally {
       root[Symbol.dispose]();

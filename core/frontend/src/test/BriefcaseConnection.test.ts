@@ -11,7 +11,12 @@ import { ClipMaskXYZRangePlanes, ClipShape, ClipVector, Range3d, Transform } fro
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest } from "../tile/internal";
+import { createPrimaryTileTreeReference, type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest } from "../tile/internal";
+import { PhysicalModelState } from "../ModelState";
+import { SpatialViewState } from "../SpatialViewState";
+import { getPreviousTileTree, retirePreviousTileTree } from "../Tiles";
+import { MockRender } from "../internal/render/MockRender";
+import { GraphicBranch } from "../render/GraphicBranch";
 import { openBlankViewport } from "./openBlankViewport";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
@@ -161,6 +166,63 @@ describe("BriefcaseConnection", () => {
         rootTile: { contentId: "", range, maximumSize: 512, isLeaf: true },
       }, { edges: false, type: BatchType.Primary });
     }
+
+    it("keeps inserted and moved graphics visible through editing scope exit until the replacement tree is ready", async () => {
+      const model = new PhysicalModelState({ id: "0x10", classFullName: "BisCore:PhysicalModel", modeledElement: { id: "0x10" } }, connection);
+      const view = SpatialViewState.createBlank(connection, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+      const ref = createPrimaryTileTreeReference(view.iModelRefs.primary, model);
+      const owner = ref.treeOwner;
+      const tree = createTree(model.id);
+      const { supplier } = [...connection.tiles].find((entry) => entry.owner === owner)!;
+      using _load = vi.spyOn(supplier, "createTileTree").mockResolvedValue(tree);
+      expect(await owner.loadTree()).toBe(tree);
+      tree.staticBranch.setContent({ graphic: new MockRender.Graphic(), isLeaf: true });
+      const scope = await connection.enterEditingScope();
+      const change = { id: model.id, guid: Guid.createValue(), range };
+      scope.notifyGeometryChanged([{ ...change, inserted: inserted("0x1"), updated: inserted("0x2"), deleted: CompressedId64Set.compressIds(["0x3"]) }]);
+      connection.txns.onModelGeometryChanged.raiseEvent([change]);
+
+      using vp = openBlankViewport();
+      const missing = new Set<TileRequest["tile"]>();
+      const graphics = new GraphicBranch();
+      const createGraphicBranch = vi.fn(() => new MockRender.Graphic());
+      const args = {
+        context: { viewport: vp, createGraphicBranch, viewFlags: vp.viewFlags, renderSystem: IModelApp.renderSystem },
+        location: Transform.createIdentity(), frustumPlanes: FrustumPlanes.createEmpty(), graphics,
+        readyTiles: new Set(), touchedTiles: new Set(), markUsed: vi.fn(), markReady: vi.fn(),
+        insertMissing: (tile: TileRequest["tile"]) => missing.add(tile), getPixelSizeInMetersAtClosestPoint: () => 1,
+        processSelectedTiles: vi.fn(), drawGraphics: vi.fn(), addAppearanceProvider: vi.fn(), getPixelSize: () => 1, pixelSizeScaleFactor: 1, tileSizeModifier: 1,
+      } as unknown as TileDrawArgs;
+      const dynamic = tree.rootTile.children![1] as DynamicIModelTile;
+      dynamic.selectTiles([], args);
+      expect(missing.size).toBe(2);
+      const edits = [...missing].map((tile) => {
+        const graphic = new MockRender.Graphic();
+        tile.setContent({ graphic, isLeaf: true });
+        return graphic;
+      });
+      missing.clear();
+      tree.draw(args);
+      expect(graphics.entries[1]).toBe(edits[0]);
+      expect(graphics.entries[2]).toBe(edits[1]);
+      graphics.clear();
+      createGraphicBranch.mockClear();
+
+      const exiting = scope.exit();
+      expect(tree.rootTile.children).toHaveLength(2);
+      await exiting;
+      expect(getPreviousTileTree(owner)).toBe(tree);
+      tree.drawReadyStaticTiles(args);
+      expect(graphics.entries).toHaveLength(3);
+      expect(graphics.entries[1]).toBe(edits[0]);
+      expect(graphics.entries[2]).toBe(edits[1]);
+      expect(createGraphicBranch).toHaveBeenCalledWith(expect.anything(), expect.anything(), { appearanceProvider: dynamic.appearanceProvider });
+      expect(tree.hiddenElements.sort()).toEqual(["0x2", "0x3"]);
+      expect(missing.size).toBe(0);
+      retirePreviousTileTree(owner);
+      expect(tree.isDisposed).toBe(true);
+      expect(dynamic.children).toBeUndefined();
+    });
 
     it("retains an independent spatial scene but refreshes a user of the tree or a custom provider", () => {
       using tree = createTree("0x10");

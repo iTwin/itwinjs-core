@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Keep edited geometry visible while replacement tiles load when exiting a graphical editing scope, and hide superseded geometry as soon as its replacement is ready.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

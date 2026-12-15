@@ -9,6 +9,7 @@
 import { assert, dispose, expectDefined, Id64, Id64String } from "@itwin/core-bentley";
 import { FeatureAppearanceProvider, PackedFeature, RenderFeatureTable } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
+import { BranchState } from "./BranchState";
 import { WebGLDisposable } from "./Disposable";
 import { LineCode } from "./LineCode";
 import { GL } from "./GL";
@@ -49,6 +50,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private _lut?: Texture2DHandle;
   private _lutData?: Uint8Array;
   private _mostRecentSymbologyOverrides?: FeatureSymbology.Overrides;
+  private _branchProvider?: FeatureAppearanceProvider;
   private _lastFlashId?: Id64String;
   private readonly _hiliteSyncObserver: SyncObserver = {};
   private readonly _pickExclusionsSyncObserver: SyncObserver = {};
@@ -436,6 +438,7 @@ export class FeatureOverrides implements WebGLDisposable {
     // Snapshot before invoking the provider so the immediate update sees any changes it makes.
     const flashed = this._flashedElem;
     this._mostRecentSymbologyOverrides = this.target.currentFeatureSymbologyOverrides;
+    this._branchProvider = provider instanceof BranchState ? provider.appearanceProvider : undefined;
     this._lastFlashId = flashed?.id;
     if (forImmediateUpdate) {
       sync(this.target.hiliteSyncTarget, this._hiliteSyncObserver);
@@ -454,12 +457,15 @@ export class FeatureOverrides implements WebGLDisposable {
 
   public update(features: RenderFeatureTable, provider: FeatureAppearanceProvider) {
     const ovrs = this.target.currentFeatureSymbologyOverrides;
-    const ovrsUpdated = ovrs !== this._mostRecentSymbologyOverrides;
+    // Editing can hide static features when their replacements arrive, independently of viewport overrides.
+    const branchProvider = provider instanceof BranchState ? provider.appearanceProvider : undefined;
+    const ovrsUpdated = ovrs !== this._mostRecentSymbologyOverrides || branchProvider !== this._branchProvider;
     const flashed = this._flashedElem;
     const hiliteUpdated = !sync(this.target.hiliteSyncTarget, this._hiliteSyncObserver);
     const pickExcludesUpdated = !sync(this.target.pickExclusionsSyncTarget, this._pickExclusionsSyncObserver);
     if (ovrsUpdated || hiliteUpdated || flashed?.id !== this._lastFlashId || pickExcludesUpdated) {
       this._mostRecentSymbologyOverrides = ovrs;
+      this._branchProvider = branchProvider;
       if (this._lutData) {
         this._update(
           provider,

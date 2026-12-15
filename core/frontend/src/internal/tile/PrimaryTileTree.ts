@@ -27,8 +27,8 @@ import { SceneContext } from "../../ViewContext";
 import { AttachToViewportArgs } from "../../ViewState";
 import {
   DisclosedTileTreeSet,
-  IModelTileTree, IModelTileTreeParams, iModelTileTreeParamsFromJSON, LayerTileTreeReferenceHandler, MapLayerTileTreeReference, RealityModelTileTree, TileDrawArgs, TileGraphicType, TileTree, TileTreeOwner, TileTreeReference,
-  TileTreeSupplier,
+  IModelTileTree, IModelTileTreeParams, iModelTileTreeParamsFromJSON, LayerTileTreeReferenceHandler, MapLayerTileTreeReference, RealityModelTileTree, retainEditedTileTree,
+  TileDrawArgs, TileGraphicType, TileTree, TileTreeOwner, TileTreeReference, TileTreeSupplier,
 } from "../../tile/internal";
 import { composeSourcePlacement } from "./RealityModelTileTree";
 import { _backingView, _getModelClip, _scheduleScriptReference } from "../../common/internal/Symbols";
@@ -170,8 +170,12 @@ export function invalidateTileTreesForGeometricModels(modelIds: Set<Id64String>,
   for (const kvp of trees) {
     const id = kvp.id as PrimaryTreeId;
     assert(undefined !== id.modelId);
-    if (modelIds.has(id.modelId))
+    if (modelIds.has(id.modelId)) {
       invalidateTileTreeOwner(kvp.owner);
+      const previous = getPreviousTileTree(kvp.owner);
+      if (previous)
+        retainEditedTileTree(previous);
+    }
   }
 }
 
@@ -405,7 +409,7 @@ class PrimaryTreeReference extends TileTreeReference {
     const prev = getPreviousTileTree(this._owner);
 
     if (!loaded) {
-      // Replacement TileTree metadata is still loading: draw already-ready static tiles from the previous tree without enqueueing requests.
+      // Keep the last edited scene visible while replacement tree metadata loads.
       if (prev && !prev.isDisposed && prev instanceof IModelTileTree)
         prev.drawReadyStaticTiles(this.createDrawArgsForTree(prev, context));
       return;
@@ -427,7 +431,7 @@ class PrimaryTreeReference extends TileTreeReference {
       const missingBefore = context.missingTiles.size;
       const tiles = tree.selectTiles(args);
       if (context.missingTiles.size > missingBefore) {
-        // Replacement static tiles are still loading: keep previous ready static tiles on screen.
+        // Keep the same fallback until the replacement tiles are ready.
         prev.drawReadyStaticTiles(this.createDrawArgsForTree(prev, context));
       } else {
         retirePreviousTileTree(this._owner);
