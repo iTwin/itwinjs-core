@@ -417,8 +417,13 @@ export class MapTile extends RealityTile {
       for (const child of children)
         childrenRange.extendRange(child.range);
 
-      if (!this.range.containsRange(childrenRange))
+      if (!this.range.containsRange(childrenRange)) {
         this.range.extendRange(childrenRange);
+        this.boundingSphere.init(
+          this.range.low.interpolate(0.5, this.range.high),
+          0.5 * this.range.low.distance(this.range.high),
+        );
+      }
 
       resolve(children);
     };

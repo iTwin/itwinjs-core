@@ -24,6 +24,13 @@ import { resolveIModelDisplayReference } from "../internal/ForeignIModelRef";
 
 const scratchRange = new Range3d();
 const scratchPoint = Point3d.create();
+const scratchCenter = Point3d.create();
+const scratchViewPt = Point3d.create();
+const scratchViewPt2 = Point3d.create();
+const scratchWorldPt1 = Point3d.create();
+const scratchWorldPt2 = Point3d.create();
+const scratchToFront = Vector3d.create();
+const scratchToEye = Vector3d.create();
 const scratchPoint4d = Point4d.create();
 const scratchXRange = Range1d.createNull();
 const scratchYRange = Range1d.createNull();
@@ -119,6 +126,10 @@ export class TileDrawArgs {
   public readonly touchedTiles = new Set<Tile>();
   /** For perspective views, the view-Z of the near plane. */
   private readonly _nearFrontCenter?: Point3d;
+  private readonly _viewZ?: Vector3d;
+  private readonly _cameraEye?: Point3d;
+  private _orthoMap?: Map4d;
+  private _orthoPixelSize?: number;
   /** Overrides applied to the view's [ViewFlags]($common) when drawing the tiles. */
   public get viewFlagOverrides(): ViewFlagOverrides { return this.graphics.viewFlagOverrides; }
   /** If defined, replaces the view's own symbology overrides when drawing the tiles. */
@@ -147,9 +158,8 @@ export class TileDrawArgs {
       return sizeFromProjection;
 
     const radius = this.getTileRadius(tile); // use a sphere to test pixel size. We don't know the orientation of the image within the bounding box.
-    const center = this.getTileCenter(tile);
-
-    const pixelSizeAtPt = this.computePixelSizeInMetersAtClosestPoint(center, radius);
+    const ortho = this.getOrthoPixelSize();
+    const pixelSizeAtPt = undefined !== ortho ? ortho : this.computePixelSizeInMetersAtClosestPoint(this._getTileCenter(tile, scratchCenter), radius);
     return 0 !== pixelSizeAtPt ? this.context.adjustPixelSizeForLOD(radius / pixelSizeAtPt) : 1.0e-3;
   }
 
@@ -181,10 +191,34 @@ export class TileDrawArgs {
     return scratchXRange.isNull ? 1.0E-3 : this.context.adjustPixelSizeForLOD(Math.sqrt(scratchXRange.length() * scratchYRange.length()));
   }
 
+  private getOrthoPixelSize(): number | undefined {
+    const map = this.worldToViewMap;
+    if (map !== this._orthoMap) {
+      this._orthoMap = map;
+      const m0 = map.transform0;
+      const m1 = map.transform1;
+      const w0 = m0.weight();
+      const w1 = m1.weight();
+      if (
+        0 === m0.atIJ(3, 0) && 0 === m0.atIJ(3, 1) && 0 === m0.atIJ(3, 2) && 0 !== w0 &&
+        0 === m1.atIJ(3, 0) && 0 === m1.atIJ(3, 1) && 0 === m1.atIJ(3, 2) && 0 !== w1
+      ) {
+        this._orthoPixelSize = Geometry.hypotenuseXYZ(m1.atIJ(0, 0), m1.atIJ(1, 0), m1.atIJ(2, 0)) / Math.abs(w1);
+      } else {
+        this._orthoPixelSize = undefined;
+      }
+    }
+    return this._orthoPixelSize;
+  }
+
   /** Compute the size in meters of one pixel at the point on the tile's bounding sphere closest to the camera. */
   public getPixelSizeInMetersAtClosestPoint(tile: Tile): number {
+    const ortho = this.getOrthoPixelSize();
+    if (undefined !== ortho)
+      return 0 !== ortho ? this.context.adjustPixelSizeForLOD(ortho) : 1.0e-3;
+
     const radius = this.getTileRadius(tile); // use a sphere to test pixel size. We don't know the orientation of the image within the bounding box.
-    const center = this.getTileCenter(tile);
+    const center = this._getTileCenter(tile, scratchCenter);
 
     const pixelSizeAtPt = this.computePixelSizeInMetersAtClosestPoint(center, radius);
     return 0 !== pixelSizeAtPt ? this.context.adjustPixelSizeForLOD(pixelSizeAtPt) : 1.0e-3;
@@ -194,37 +228,46 @@ export class TileDrawArgs {
    * Device scaling is not applied.
    */
   public computePixelSizeInMetersAtClosestPoint(center: Point3d, radius: number): number {
-    if (this.context.viewport.view.is3d() && this.context.viewport.isCameraOn && this._nearFrontCenter) {
-      const toFront = Vector3d.createStartEnd(center, this._nearFrontCenter);
-      const viewZ = this.context.viewport.rotation.rowZ();
-      // If the sphere overlaps the near front plane just use near front point.  This also handles behind eye conditions.
-      if (viewZ.dotProduct(toFront) < radius) {
-        center = this._nearFrontCenter;
-      } else {
-      // Find point on sphere closest to eye.
-        const toEye = center.unitVectorTo(this.context.viewport.view.camera.eye);
+    const ortho = this.getOrthoPixelSize();
+    if (undefined !== ortho)
+      return ortho;
 
-        if (toEye) {  // Only if tile is not already behind the eye.
-          toEye.scaleInPlace(radius);
-          center.addInPlace(toEye);
+    let pt: Point3d = center;
+    if (this._nearFrontCenter && this._viewZ && this._cameraEye) {
+      const toFront = Vector3d.createStartEnd(center, this._nearFrontCenter, scratchToFront);
+      // If the sphere overlaps the near front plane just use near front point.  This also handles behind eye conditions.
+      if (this._viewZ.dotProduct(toFront) < radius) {
+        pt = this._nearFrontCenter;
+      } else {
+        // Find point on sphere closest to eye without mutating caller-owned center.
+        const toEye = center.unitVectorTo(this._cameraEye, scratchToEye);
+        if (toEye) { // Only if tile is not already behind the eye.
+          scratchCenter.setFrom(center);
+          scratchCenter.addScaledInPlace(toEye, radius);
+          pt = scratchCenter;
         }
       }
     }
 
-    const viewPt = this.worldToViewMap.transform0.multiplyPoint3dQuietNormalize(center);
-    const viewPt2 = new Point3d(viewPt.x + 1.0, viewPt.y, viewPt.z);
-    return this.worldToViewMap.transform1.multiplyPoint3dQuietNormalize(viewPt).distance(this.worldToViewMap.transform1.multiplyPoint3dQuietNormalize(viewPt2));
+    const map = this.worldToViewMap;
+    const viewPt = map.transform0.multiplyPoint3dQuietNormalize(pt, scratchViewPt);
+    scratchViewPt2.set(viewPt.x + 1.0, viewPt.y, viewPt.z);
+    return map.transform1.multiplyPoint3dQuietNormalize(viewPt, scratchWorldPt1).distance(map.transform1.multiplyPoint3dQuietNormalize(scratchViewPt2, scratchWorldPt2));
   }
 
   /** Compute this size of a sphere on screen in pixels */
   public getRangePixelSize(range: Range3d): number {
     const transformedRange = this.location.multiplyRange(range, scratchRange);
-    const center = expectDefined(transformedRange.localXYZToWorld(.5, .5, .5, scratchPoint));
     const radius = transformedRange.diagonal().magnitude();
+    const ortho = this.getOrthoPixelSize();
+    if (undefined !== ortho)
+      return 0 !== ortho ? radius / ortho : 1.0e-3;
 
-    const viewPt = this.worldToViewMap.transform0.multiplyPoint3dQuietNormalize(center);
-    const viewPt2 = new Point3d(viewPt.x + 1.0, viewPt.y, viewPt.z);
-    const pixelSizeAtPt = this.worldToViewMap.transform1.multiplyPoint3dQuietNormalize(viewPt).distance(this.worldToViewMap.transform1.multiplyPoint3dQuietNormalize(viewPt2));
+    const center = expectDefined(transformedRange.localXYZToWorld(.5, .5, .5, scratchPoint));
+    const map = this.worldToViewMap;
+    const viewPt = map.transform0.multiplyPoint3dQuietNormalize(center, scratchViewPt);
+    scratchViewPt2.set(viewPt.x + 1.0, viewPt.y, viewPt.z);
+    const pixelSizeAtPt = map.transform1.multiplyPoint3dQuietNormalize(viewPt, scratchWorldPt1).distance(map.transform1.multiplyPoint3dQuietNormalize(scratchViewPt2, scratchWorldPt2));
     return 0 !== pixelSizeAtPt ? radius / pixelSizeAtPt : 1.0e-3;
   }
 
@@ -306,8 +349,13 @@ export class TileDrawArgs {
     }
 
     this.parentsAndChildrenExclusive = parentsAndChildrenExclusive;
-    if (context.viewport.isCameraOn)
+    if (context.viewport.isCameraOn) {
       this._nearFrontCenter = context.viewport.getFrustum(CoordSystem.World).frontCenter;
+      if (context.viewport.view.is3d()) {
+        this._viewZ = context.viewport.rotation.rowZ();
+        this._cameraEye = context.viewport.view.camera.eye;
+      }
+    }
 
     this.pixelSizeScaleFactor = this.computePixelSizeScaleFactor();
   }
@@ -318,11 +366,21 @@ export class TileDrawArgs {
    */
   public get tileSizeModifier(): number { return this.context.viewport.tileSizeModifier; }
 
+  private _getTileCenter(tile: Tile, result: Point3d): Point3d {
+    return this.location.multiplyPoint3d(tile.center, result);
+  }
+
   /** @internal */
   public getTileCenter(tile: Tile): Point3d { return this.location.multiplyPoint3d(tile.center); }
 
   /** @internal */
   public getTileRadius(tile: Tile): number {
+    if (this.location.matrix.isIdentity && !tile.range.isNull) {
+      if (tile.tree.is2d)
+        return 0.5 * Geometry.hypotenuseXY(tile.range.high.x - tile.range.low.x, tile.range.high.y - tile.range.low.y);
+      return tile.radius;
+    }
+
     let range: Range3d = tile.range.clone(scratchRange);
     if (tile.tree.is2d) {
       // 2d tiles have a fixed Z range of [-1, 1]. Sometimes (e.g., hypermodeling) we draw them within a 3d view. Prevent Z from artificially expanding the radius.
