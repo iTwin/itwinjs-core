@@ -90,6 +90,14 @@ function makeLineMember(index: number, lod = 0): RenderGraphic {
   return wrapDynamicGraphic(batch, doc, System.instance);
 }
 
+function submittedTileIds(graphics: RenderGraphic[]): string[] {
+  const submitted: string[] = [];
+  const commands = { addBatch: (b: Batch) => submitted.push(...(b.featureTileIds ?? [b.tileId!])) };
+  for (const graphic of graphics)
+    (graphic as unknown as { addCommands(c: typeof commands): void }).addCommands(commands);
+  return submitted.sort();
+}
+
 describe("DynamicBatches scaling", () => {
   beforeAll(async () => {
     await IModelApp.startup({ localization: new EmptyLocalization() });
@@ -109,14 +117,26 @@ describe("DynamicBatches scaling", () => {
       const next = [...members];
       next[2] = finer;
       groupDynamicGraphics(next, 0, true);
-      const submitted: string[] = [];
-      const commands = { addBatch: (b: Batch) => submitted.push(...(b.featureTileIds ?? [b.tileId!])) };
-      for (const g of next)
-        (g as unknown as { addCommands(c: typeof commands): void }).addCommands(commands);
-      expect(submitted.sort()).toEqual(["0x100_0", "0x101_0", "0x102_-1", "0x103_0", "0x104_0"]);
+      expect(submittedTileIds(next)).toEqual(["0x100_0", "0x101_0", "0x102_-1", "0x103_0", "0x104_0"]);
     } finally {
       for (const m of [...members, finer])
         m[Symbol.dispose]();
+    }
+  });
+
+  it("detects a conflicting LOD even after an earlier group overwrites the first entry", () => {
+    const coarse = [0, 4, 5, 6, 7].map((i) => makeLineMember(i));
+    const fine = [0, 1, 2, 3].map((i) => makeLineMember(i, -1));
+    try {
+      const initial = [...coarse];
+      groupDynamicGraphics(initial, 0, true);
+      expect(initial).toHaveLength(1);
+      const next = [...fine, ...coarse.slice(1)];
+      groupDynamicGraphics(next, 0, true);
+      expect(submittedTileIds(next)).toEqual(["0x100_-1", "0x101_-1", "0x102_-1", "0x103_-1", "0x104_0", "0x105_0", "0x106_0", "0x107_0"]);
+    } finally {
+      for (const member of [...coarse, ...fine])
+        member[Symbol.dispose]();
     }
   });
 

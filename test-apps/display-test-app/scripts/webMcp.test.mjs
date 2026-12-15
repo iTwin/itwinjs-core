@@ -1093,6 +1093,15 @@ test("dta_edit_move_elements waits for onGeometryChanges before scene completion
   assert.equal(moved.perIteration[0].extraFrames, 1);
   assert.ok(moved.perIteration[0].geometryChangeWaitMs >= 5);
   assert.ok(moved.perIteration[0].firstCorrectFrameMs >= moved.perIteration[0].sceneWaitMs);
+
+  const offscreen = JSON.parse(await h.getTool("dta_edit_move_elements").execute({
+    elementIds: ["0x500"], delta: [vp.viewRect.width, 0, 0], iterations: 1, verifyFrame: true, timeoutMs: 2000,
+  }));
+  assert.equal(offscreen.frameVerification.verifiedIterations, 0);
+  assert.equal(offscreen.frameVerification.failedIterations, 1);
+  assert.equal(offscreen.frameVerification.totalExtraFrames, 0);
+  assert.equal(offscreen.firstCorrectFrameMs.count, 0);
+  assert.equal(offscreen.perIteration[0].firstCorrectFrameMs, undefined);
 });
 
 test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {

@@ -4107,6 +4107,9 @@ export interface GetPixelDataWorldPointArgs {
     y: number;
 }
 
+// @internal (undocumented)
+export function getPreviousTileTree(owner: TileTreeOwner): TileTree | undefined;
+
 // @public
 export function getQuantityTypeKey(type: QuantityTypeArg): QuantityTypeKey;
 
@@ -5714,6 +5717,8 @@ export class IModelTileTree extends TileTree {
     decoder: ImdlDecoder;
     // (undocumented)
     draw(args: TileDrawArgs): void;
+    drawReadyStaticTiles(args: TileDrawArgs): void;
+    drawSelectedTiles(args: TileDrawArgs, tiles: Tile[]): void;
     get dynamicElements(): Id64Array;
     // (undocumented)
     get edgeOptions(): EdgeOptions | false;
@@ -5724,6 +5729,7 @@ export class IModelTileTree extends TileTree {
     get hiddenElements(): Id64Array;
     // (undocumented)
     readonly iModelTileTreeId: IModelTileTreeId;
+    invalidateStaticSelection(): void;
     // (undocumented)
     get is3d(): boolean;
     // (undocumented)
@@ -5904,6 +5910,9 @@ export class IntersectDetail extends SnapDetail {
     // (undocumented)
     readonly otherPrimitive: CurvePrimitive;
 }
+
+// @internal (undocumented)
+export function invalidateTileTreeOwner(owner: TileTreeOwner): void;
 
 // @public
 export class IpcApp {
@@ -9961,6 +9970,9 @@ export type ResolveFunc = () => Promise<any>;
 // @alpha (undocumented)
 export type ResolveManifestFunc = () => Promise<ExtensionManifest>;
 
+// @internal (undocumented)
+export function retirePreviousTileTree(owner: TileTreeOwner): void;
+
 // @public
 export class RotateViewTool extends ViewManip {
     constructor(vp: ScreenViewport, oneShot?: boolean, isDraggingRequired?: boolean);
@@ -11312,6 +11324,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     invalidateHilites(): void;
     // (undocumented)
+    protected invalidatePickCache(): void;
+    // (undocumented)
     invalidateSymbologyOverrides(source: IModelDisplayReference): void;
     // (undocumented)
     get is2d(): boolean;
@@ -11400,6 +11414,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     readonly uniforms: TargetUniforms;
     // (undocumented)
     updateSolarShadows(context: SceneContext | undefined): void;
+    get useLogZ(): boolean;
     // (undocumented)
     vcSupportIntersectingVolumes: boolean;
     // (undocumented)
@@ -12191,6 +12206,8 @@ export class TileRequestChannel {
     // @internal
     append(request: TileRequest): void;
     // @internal
+    beginDecodingBytes(bytes: number): () => void;
+    // @internal
     protected cancel(request: TileRequest): void;
     // @internal
     cancelAndClearAll(): void;
@@ -12199,9 +12216,15 @@ export class TileRequestChannel {
     // @internal
     contentCallback?: (tile: Tile, content: TileContent) => void;
     // @internal
+    get decodingBytes(): number;
+    // @internal
     protected dispatch(request: TileRequest): void;
     // @internal
+    dispatchAvailable(): void;
+    // @internal
     protected dropActiveRequest(request: TileRequest): void;
+    // @internal
+    maxDecodingBytes: number;
     readonly name: string;
     get numActive(): number;
     get numPending(): number;
@@ -14237,7 +14260,7 @@ export abstract class Viewport implements Disposable, TileUser {
     readonly onNeverDrawnChanged: BeEvent<(vp: Viewport) => void>;
     readonly onRender: BeEvent<(vp: Viewport) => void>;
     // @internal
-    onRequestStateChanged(): void;
+    onRequestStateChanged(request?: TileRequest): void;
     readonly onResized: BeEvent<(vp: Viewport) => void>;
     // @beta
     readonly onSceneInvalidated: BeEvent<(vp: Viewport) => void>;
@@ -14290,6 +14313,8 @@ export abstract class Viewport implements Disposable, TileUser {
     get sceneValid(): boolean;
     // @internal (undocumented)
     protected _sceneValid: boolean;
+    // @internal
+    scheduleDynamicSceneInvalidation(): void;
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     scroll(screenDist: XAndY, options?: ViewChangeOptions): void;

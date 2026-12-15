@@ -908,10 +908,16 @@ function canSharePlacement(first: RenderGraphic, other: RenderGraphic): boolean 
  * @internal
  */
 export function groupDynamicGraphics(entries: RenderGraphic[], start: number, complete: boolean): void {
+  const emittedGroups = new Set<Group>();
   let selected: Map<string, RenderGraphic> | undefined;
   const getSelected = (): Map<string, RenderGraphic> => {
     if (!selected) {
       selected = new Map<string, RenderGraphic>();
+      // In-place compaction may already have overwritten members of earlier full groups.
+      for (const group of emittedGroups) {
+        for (const member of group.members)
+          selected.set(member.elementId, member);
+      }
       for (let k = start; k < entries.length; ++k) {
         const graphic = unwrap(entries[k]);
         if (graphic instanceof Member)
@@ -924,7 +930,6 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
   };
 
   let dst = start;
-  const emittedGroups = new Set<Group>();
   for (let i = start; i < entries.length;) {
     const entry = entries[i];
     const first = memberOf(entry);

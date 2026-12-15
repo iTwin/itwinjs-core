@@ -198,7 +198,8 @@ export class IModelTile extends Tile {
   public pruneChildren(olderThan: BeTimePoint): void {
     // A tile's usage marker indicates its the most recent time its *children* were used.
     if (this.usageMarker.isExpired(olderThan)) {
-      this.iModelTree.invalidateStaticSelection();
+      if (this.children)
+        this.iModelTree.invalidateStaticSelection();
       this.disposeChildren();
       return;
     }

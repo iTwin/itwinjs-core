@@ -81,6 +81,25 @@ describe("TileAdmin", () => {
     }
   });
 
+  it("rejects every queued request if the iModel closes before IPC fallback", async () => {
+    const admin = new TileAdmin(false, undefined);
+    const closed = new IModelError(IModelStatus.BadRequest, "iModel is closed");
+    const getRpcProps = vi.fn().mockReturnValueOnce({ key: "local" }).mockImplementation(() => { throw closed; });
+    const iModel = { getRpcProps } as unknown as IModelConnection;
+    const requestElementGraphicsBatch = vi.fn().mockRejectedValue(new IModelError(IModelStatus.FunctionNotFound, "Missing method"));
+    using _lookup = vi.spyOn(RpcOperation, "lookup").mockReturnValue({ policy: {} } as RpcOperation);
+    using _rpc = vi.spyOn(IModelTileRpcInterface, "getClient").mockReturnValue({ requestElementGraphics: vi.fn() } as unknown as IModelTileRpcInterface);
+    using _ipc = vi.spyOn(IpcApp, "appFunctionIpc", "get").mockReturnValue({ requestElementGraphicsBatch } as unknown as typeof IpcApp.appFunctionIpc);
+    using _valid = vi.spyOn(IpcApp, "isValid", "get").mockReturnValue(true);
+    try {
+      const requests = ["0x1", "0x2"].map(async (id) => admin.requestElementGraphics(iModel, { id, elementId: id, toleranceLog10: -2 }));
+      expect(await Promise.allSettled(requests)).toEqual(requests.map(() => ({ status: "rejected", reason: closed })));
+      expect(requestElementGraphicsBatch).toHaveBeenCalledTimes(1);
+    } finally {
+      admin.onShutDown();
+    }
+  });
+
   describe("memory limit configuration", () => {
     function expectLimits(admin: TileAdmin, limit: GpuMemoryLimit, maxBytes: number | undefined): void {
       expect(admin.gpuMemoryLimit).toEqual(limit);

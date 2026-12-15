@@ -160,7 +160,7 @@ describe("Primary tile tree frontend schedules", () => {
         context: {
           viewport: vp,
           missingTiles,
-          hasMissingTiles: false,
+          get hasMissingTiles() { return missingTiles.size > 0; },
           adjustPixelSizeForLOD: (px: number) => px,
         },
         markUsed,
@@ -182,6 +182,13 @@ describe("Primary tile tree frontend schedules", () => {
     const children = parent.iModelChildren ?? [];
     expect(children).toHaveLength(8);
     expect(p1.missingTiles.size).toBe(8);
+
+    // Another reference can already have requested these children in the same scene.
+    // An unchanged missingTiles.size does not mean the fallback parent is settled.
+    tree.selectTiles(p1.args);
+    const retry = makeArgs(vs1);
+    tree.selectTiles(retry.args);
+    expect(retry.missingTiles.size).toBe(8);
 
     // Load all 8 children.
     for (const child of children)
@@ -211,6 +218,10 @@ describe("Primary tile tree frontend schedules", () => {
     const p5 = makeArgs(vs2, 2);
     expect(tree.selectTiles(p5.args)).toEqual([parent]);
     expect(selectSpy).toHaveBeenCalledTimes(1);
+
+    const scaled = makeArgs(vs2, 2);
+    Object.assign(scaled.args, { pixelSizeScaleFactor: 2 });
+    expect(tree.selectTiles(scaled.args)).toEqual(children);
 
     // Re-cache children at modifier=1, then evict one child's contents via LRU -> cache invalidates automatically.
     expect(tree.selectTiles(makeArgs(vs2, 1).args)).toEqual(children);

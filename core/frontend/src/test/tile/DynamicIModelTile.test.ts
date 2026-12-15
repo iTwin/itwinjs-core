@@ -380,6 +380,17 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
       root.selectTiles(s7, r7.args);
       expect(spyA).toHaveBeenCalledTimes(count);
       expect(s7.length).toBe(count);
+
+      // Deleting a selected element must update both caches without reselecting its siblings.
+      root.handleGeometryChanges([{ id: "0x105", type: DbOpcode.Delete }]);
+      for (const args of [r7.args, rB.args]) {
+        const remaining: Tile[] = [];
+        root.selectTiles(remaining, args);
+        expect(remaining).toHaveLength(count - 1);
+        expect(remaining).not.toContain(replacement);
+      }
+      expect(spyA).toHaveBeenCalledTimes(count);
+      expect(spyB).toHaveBeenCalledTimes(count);
     } finally {
       root[Symbol.dispose]();
     }

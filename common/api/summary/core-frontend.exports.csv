@@ -259,6 +259,7 @@ public;function;getImageSourceFormatForMimeType
 public;function;getImageSourceMimeType
 internal;const;_getModelClip
 public;interface;GetPixelDataWorldPointArgs
+internal;function;getPreviousTileTree
 public;function;getQuantityTypeKey
 internal;function;getTileSymbologyOverridesSource
 public;interface;GlobalAlignmentOptions
@@ -369,6 +370,7 @@ public;namespace;InstancedGraphicProps
 beta;interface;InstanceSymbology
 public;class;InteractiveTool
 public;class;IntersectDetail
+internal;function;invalidateTileTreeOwner
 public;class;IpcApp
 public;interface;IpcAppOptions
 beta;class;IpcHandler
@@ -622,6 +624,7 @@ internal;interface;RenderTargetDebugControl
 public;interface;RequestMeshDataArgs
 alpha;type;ResolveFunc
 alpha;type;ResolveManifestFunc
+internal;function;retirePreviousTileTree
 public;class;RotateViewTool
 public;enum;RotationMode
 public;class;RoundOff

@@ -97,6 +97,11 @@ export interface GpuMemoryLimits {
   nonMobile?: GpuMemoryLimit;
 }
 
+interface ElementGraphicsBatch {
+  requests: ElementGraphicsRequestProps[];
+  resolvers: Array<{ resolve: (res: Uint8Array | undefined) => void; reject: (err: unknown) => void }>;
+}
+
 /** Manages [[Tile]]s and [[TileTree]]s on behalf of [[IModelApp]]. Its responsibilities include scheduling requests for tile content via a priority queue;
  * keeping track of and imposing limits upon the amount of GPU memory consumed by tiles; and notifying listeners of tile-related events.
  * @see [[IModelApp.tileAdmin]] to access the instance of the TileAdmin.
@@ -180,10 +185,7 @@ export class TileAdmin {
   private _defaultRequestElementGraphics?: unknown;
   private _useIpcTileContent = true;
   private _useIpcElementGraphicsBatch = true;
-  private _pendingElemGraphicsBatches?: Map<IModelConnection, {
-    requests: ElementGraphicsRequestProps[];
-    resolvers: Array<{ resolve: (res: Uint8Array | undefined) => void; reject: (err: unknown) => void }>;
-  }>;
+  private readonly _pendingElemGraphicsBatches = new Map<IModelConnection, ElementGraphicsBatch>();
   private _nextPruneTime: BeTimePoint;
   private _nextPurgeTime: BeTimePoint;
   private _tileTreePropsRequests: TileTreePropsRequest[] = [];
@@ -720,13 +722,11 @@ export class TileAdmin {
     this._tileUserSetsForRequests.clear();
     this._tileUsagePerUser.clear();
     this._tileTreePropsRequests.length = 0;
-    if (this._pendingElemGraphicsBatches) {
-      for (const batch of this._pendingElemGraphicsBatches.values()) {
-        for (const r of batch.resolvers)
-          r.resolve(undefined);
-      }
-      this._pendingElemGraphicsBatches.clear();
+    for (const batch of this._pendingElemGraphicsBatches.values()) {
+      for (const r of batch.resolvers)
+        r.resolve(undefined);
     }
+    this._pendingElemGraphicsBatches.clear();
     this._lruList[Symbol.dispose]();
   }
 
@@ -864,33 +864,26 @@ export class TileAdmin {
    * @public
    */
   public async requestElementGraphics(iModel: IModelConnection, requestProps: ElementGraphicsRequestProps): Promise<Uint8Array | undefined> {
-    if (true !== requestProps.omitEdges && undefined === requestProps.edgeType)
-      requestProps = { ...requestProps, edgeType: "non-indexed" !== this.edgeOptions.type ? 2 : 1 };
-
-    // For backwards compatibility, these options default to true in the backend. Explicitly set them to false in (newer) frontends if not supplied.
-    if (undefined === requestProps.quantizePositions || undefined === requestProps.useAbsolutePositions) {
-      requestProps = {
+    const defaultEdges = true !== requestProps.omitEdges && undefined === requestProps.edgeType;
+    // The backend defaults these flags to true for older frontends.
+    if (defaultEdges || undefined === requestProps.quantizePositions || undefined === requestProps.useAbsolutePositions) {
+      const props = {
         ...requestProps,
         quantizePositions: requestProps.quantizePositions ?? false,
         useAbsolutePositions: requestProps.useAbsolutePositions ?? false,
       };
+      if (defaultEdges)
+        props.edgeType = "non-indexed" !== this.edgeOptions.type ? 2 : 1;
+      requestProps = props;
     }
 
     this.initializeRpc();
     const intfc = IModelTileRpcInterface.getClient();
-    if (this._useIpcElementGraphicsBatch && IpcApp.isValid && Reflect.get(intfc, "requestElementGraphics") === this._defaultRequestElementGraphics)
-      return this.enqueueElementGraphicsBatch(iModel, requestProps, intfc);
+    if (!this._useIpcElementGraphicsBatch || !IpcApp.isValid || Reflect.get(intfc, "requestElementGraphics") !== this._defaultRequestElementGraphics)
+      return intfc.requestElementGraphics(iModel.getRpcProps(), requestProps);
 
-    return intfc.requestElementGraphics(iModel.getRpcProps(), requestProps);
-  }
-
-  private async enqueueElementGraphicsBatch(
-    iModel: IModelConnection,
-    requestProps: ElementGraphicsRequestProps,
-    intfc: IModelTileRpcInterface,
-  ): Promise<Uint8Array | undefined> {
+    // Coalesce requests for the same connection until the microtask runs or the batch fills.
     const maxBatchSize = 64;
-    this._pendingElemGraphicsBatches ??= new Map();
     let batch = this._pendingElemGraphicsBatches.get(iModel);
     const isNew = undefined === batch;
     if (!batch) {
@@ -909,7 +902,7 @@ export class TileAdmin {
     } else if (isNew) {
       const scheduled = batch;
       queueMicrotask(() => {
-        if (this._pendingElemGraphicsBatches?.get(iModel) === scheduled) {
+        if (this._pendingElemGraphicsBatches.get(iModel) === scheduled) {
           this._pendingElemGraphicsBatches.delete(iModel);
           void this.flushElementGraphicsBatch(iModel, scheduled, intfc);
         }
@@ -921,7 +914,7 @@ export class TileAdmin {
 
   private async flushElementGraphicsBatch(
     iModel: IModelConnection,
-    batch: { requests: ElementGraphicsRequestProps[]; resolvers: Array<{ resolve: (res: Uint8Array | undefined) => void; reject: (err: unknown) => void }> },
+    batch: ElementGraphicsBatch,
     intfc: IModelTileRpcInterface,
   ): Promise<void> {
     if (this._isShutDown) {
@@ -930,18 +923,25 @@ export class TileAdmin {
       return;
     }
 
-    const fallbackToRpc = () => {
-      const rpcProps = iModel.getRpcProps();
-      for (let i = 0; i < batch.requests.length; ++i) {
-        const { resolve, reject } = batch.resolvers[i];
-        intfc.requestElementGraphics(rpcProps, batch.requests[i]).then(resolve, reject);
-      }
-    };
-
     try {
-      const results = await IpcApp.appFunctionIpc.requestElementGraphicsBatch(iModel.getRpcProps(), batch.requests);
-      if (undefined === results || results.length !== batch.requests.length) {
-        fallbackToRpc();
+      let results: Awaited<ReturnType<typeof IpcApp.appFunctionIpc.requestElementGraphicsBatch>>;
+      try {
+        results = await IpcApp.appFunctionIpc.requestElementGraphicsBatch(iModel.getRpcProps(), batch.requests);
+      } catch (err) {
+        // Older IPC backends lack requestElementGraphicsBatch.
+        if (!(err instanceof Error && ("errorNumber" in err ? err.errorNumber === IModelStatus.FunctionNotFound : /no handler|not a function|not implemented/i.test(err.message))))
+          throw err;
+
+        this._useIpcElementGraphicsBatch = false;
+      }
+
+      if (results?.length !== batch.requests.length) {
+        // The iModel may have closed while awaiting IPC. Reject the whole batch if getRpcProps throws.
+        const rpcProps = iModel.getRpcProps();
+        for (let i = 0; i < batch.requests.length; ++i) {
+          const { resolve, reject } = batch.resolvers[i];
+          intfc.requestElementGraphics(rpcProps, batch.requests[i]).then(resolve, reject);
+        }
         return;
       }
 
@@ -954,14 +954,8 @@ export class TileAdmin {
           resolve(item);
       }
     } catch (err) {
-      // Fall back to individual RPC calls if an older IPC backend lacks requestElementGraphicsBatch.
-      if (err instanceof Error && ("errorNumber" in err ? err.errorNumber === IModelStatus.FunctionNotFound : /no handler|not a function|not implemented/i.test(err.message))) {
-        this._useIpcElementGraphicsBatch = false;
-        fallbackToRpc();
-      } else {
-        for (const r of batch.resolvers)
-          r.reject(err);
-      }
+      for (const r of batch.resolvers)
+        r.reject(err);
     }
   }
 

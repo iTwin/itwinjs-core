@@ -69,19 +69,14 @@ class ElementTiles extends SortedArray<ElementTile> {
 }
 
 const scratchFrustum = new Frustum();
-const scratchSingleSelected: Tile[] = [];
 
 interface SelectionCache {
   viewingSpace: ViewingSpace;
   location: Transform;
   lodScale: number;
   selectedByElement: Map<ElementTile, GraphicsTile>;
-  slotByElement: Map<ElementTile, number>;
-  cachedSelected: GraphicsTile[];
+  // An element stays dirty until its requested graphics settle.
   dirty: Set<ElementTile>;
-  deleted: Set<ElementTile>;
-  unsettled: Set<ElementTile>;
-  listDirty: boolean;
   removeDisposeListener: () => void;
 }
 
@@ -123,7 +118,7 @@ class ElementBlocks {
     args: TileDrawArgs,
     unclipped: boolean,
     pending?: Set<ElementTile>,
-    onChild?: (child: ElementTile, tile: GraphicsTile | undefined, settled: boolean) => void,
+    unsettled?: Set<ElementTile>,
   ): boolean {
     for (const block of this._blocks)
       if (!block.range.isNull)
@@ -134,12 +129,10 @@ class ElementBlocks {
       const visibility = this._blocks[this._membership[i]].visibility;
       if (visibility !== FrustumPlanes.Containment.Outside) {
         const child = children[i];
-        const prevLen = selected.length;
-        const settled = child.selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside, pending?.has(child) ?? false);
-        if (!settled)
+        if (!child.selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside, pending?.has(child) ?? false)) {
           anyPendingUnsettled = true;
-        if (onChild)
-          onChild(child, selected.length > prevLen ? selected[prevLen] as GraphicsTile : undefined, settled);
+          unsettled?.add(child);
+        }
       }
     }
     return anyPendingUnsettled;
@@ -295,11 +288,9 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       for (const elem of batch.pendingElements)
         elem.disposeStaleChild(forReplacement);
     }
-    if (this._selectionCaches.size > 0) {
-      for (const cache of this._selectionCaches.values()) {
-        for (const elem of batch.pendingElements)
-          cache.dirty.add(elem);
-      }
+    for (const cache of this._selectionCaches.values()) {
+      for (const elem of batch.pendingElements)
+        cache.dirty.add(elem);
     }
     batch.pendingElements.clear();
   }
@@ -436,70 +427,31 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   public get hasPendingSelection(): boolean { return this._hasPendingSelection; }
 
   private markElementDirtyInCaches(elem: ElementTile): void {
-    if (0 === this._selectionCaches.size)
-      return;
-    for (const cache of this._selectionCaches.values()) {
-      cache.deleted.delete(elem);
+    for (const cache of this._selectionCaches.values())
       cache.dirty.add(elem);
-    }
   }
 
   private markElementDeletedInCaches(elem: ElementTile): void {
-    if (0 === this._selectionCaches.size)
-      return;
     for (const cache of this._selectionCaches.values()) {
       cache.dirty.delete(elem);
-      cache.unsettled.delete(elem);
-      cache.deleted.add(elem);
+      cache.selectedByElement.delete(elem);
     }
   }
 
-  private updateCacheEntry(cache: SelectionCache, child: ElementTile, chosen: GraphicsTile | undefined, settled: boolean): void {
-    if (settled)
-      cache.unsettled.delete(child);
+  private evaluateSingleForCache(cache: SelectionCache, child: ElementTile, selected: Tile[], args: TileDrawArgs, knownVisible: boolean, staged: boolean): GraphicsTile | undefined {
+    const start = selected.length;
+    if (child.selectTiles(selected, args, knownVisible, staged))
+      cache.dirty.delete(child);
     else
-      cache.unsettled.add(child);
+      cache.dirty.add(child);
 
-    const prev = cache.selectedByElement.get(child);
-    if (prev === chosen)
-      return;
-
-    if (undefined === chosen) {
+    // Each element selects at most one graphic. Emit it later in the map's stable order.
+    const chosen = selected.length > start ? selected.pop() as GraphicsTile : undefined;
+    if (chosen)
+      cache.selectedByElement.set(child, chosen);
+    else
       cache.selectedByElement.delete(child);
-      cache.listDirty = true;
-      return;
-    }
-
-    cache.selectedByElement.set(child, chosen);
-    if (undefined !== prev && !cache.listDirty) {
-      const slot = cache.slotByElement.get(child);
-      if (undefined !== slot) {
-        cache.cachedSelected[slot] = chosen;
-        return;
-      }
-    }
-    cache.listDirty = true;
-  }
-
-  private evaluateSingleForCache(cache: SelectionCache, child: ElementTile, args: TileDrawArgs, knownVisible: boolean, staged: boolean): boolean {
-    scratchSingleSelected.length = 0;
-    const settled = child.selectTiles(scratchSingleSelected, args, knownVisible, staged);
-    const chosen = scratchSingleSelected.length > 0 ? scratchSingleSelected[0] as GraphicsTile : undefined;
-    scratchSingleSelected.length = 0;
-    this.updateCacheEntry(cache, child, chosen, settled);
-    return settled;
-  }
-
-  private rebuildCacheList(cache: SelectionCache): void {
-    const list = cache.cachedSelected;
-    const slots = cache.slotByElement;
-    list.length = 0;
-    slots.clear();
-    for (const [elem, graphic] of cache.selectedByElement) {
-      slots.set(elem, list.length);
-      list.push(graphic);
-    }
-    cache.listDirty = false;
+    return chosen;
   }
 
   private selectElementChildren(
@@ -507,7 +459,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     args: TileDrawArgs,
     containment?: FrustumPlanes.Containment,
     pending?: Set<ElementTile>,
-    onChild?: (child: ElementTile, tile: GraphicsTile | undefined, settled: boolean) => void,
+    unsettled?: Set<ElementTile>,
   ): boolean {
     const children = this._elementChildren;
     let allVisible = false;
@@ -515,7 +467,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
       if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
         this._blocks ??= new ElementBlocks(children);
-        return this._blocks.select(children, selected, args, unclipped, pending, onChild);
+        return this._blocks.select(children, selected, args, unclipped, pending, unsettled);
       }
 
       allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
@@ -523,12 +475,10 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
 
     let anyPendingUnsettled = false;
     for (const child of children) {
-      const prevLen = selected.length;
-      const settled = child.selectTiles(selected, args, allVisible, pending?.has(child) ?? false);
-      if (!settled)
+      if (!child.selectTiles(selected, args, allVisible, pending?.has(child) ?? false)) {
         anyPendingUnsettled = true;
-      if (onChild)
-        onChild(child, selected.length > prevLen ? selected[prevLen] as GraphicsTile : undefined, settled);
+        unsettled?.add(child);
+      }
     }
     return anyPendingUnsettled;
   }
@@ -538,152 +488,66 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     const allVisible = containment === FrustumPlanes.Containment.Inside;
     let batch = this._pendingBatch;
 
-    const existing = this._selectionCaches.get(vp);
-    let activeCache: SelectionCache;
-    const isHit = undefined !== existing
-      && existing.viewingSpace === viewingSpace
-      && existing.lodScale === lodScale
-      && existing.location.origin.isExactEqual(args.location.origin)
-      && existing.location.matrix.isExactEqual(args.location.matrix);
-
-    if (!isHit) {
-      if (existing) {
-        existing.viewingSpace = viewingSpace;
-        args.location.clone(existing.location);
-        existing.lodScale = lodScale;
-        existing.selectedByElement.clear();
-        existing.slotByElement.clear();
-        existing.cachedSelected.length = 0;
-        existing.dirty.clear();
-        existing.deleted.clear();
-        existing.unsettled.clear();
-        existing.listDirty = true;
-        activeCache = existing;
-      } else {
-        const removeDisposeListener = vp.onDisposed?.addOnce(() => {
-          this._selectionCaches.delete(vp);
-        }) ?? (() => {});
-        activeCache = {
-          viewingSpace,
-          location: args.location.clone(),
-          lodScale,
-          selectedByElement: new Map(),
-          slotByElement: new Map(),
-          cachedSelected: [],
-          dirty: new Set(),
-          deleted: new Set(),
-          unsettled: new Set(),
-          listDirty: true,
-          removeDisposeListener,
-        };
-        this._selectionCaches.set(vp, activeCache);
-      }
-
-      scratchSingleSelected.length = 0;
-      const anyUnsettled = this.selectElementChildren(
-        scratchSingleSelected,
-        args,
-        containment,
-        batch?.pendingElements,
-        (child, chosen, settled) => {
-          scratchSingleSelected.length = 0;
-          if (!settled)
-            activeCache.unsettled.add(child);
-          if (chosen)
-            activeCache.selectedByElement.set(child, chosen);
-        },
-      );
-      scratchSingleSelected.length = 0;
-
-      if (batch) {
-        let anyPendingUnsettled = false;
-        if (anyUnsettled) {
-          for (const elem of activeCache.unsettled) {
-            if (batch.pendingElements.has(elem)) {
-              anyPendingUnsettled = true;
-              break;
-            }
-          }
-        }
-        if (!anyPendingUnsettled || Date.now() >= batch.deadlineMs) {
-          this.commitPendingBatch(true, anyPendingUnsettled);
-          batch = undefined;
-          // Re-evaluate only the committed batch elements, not unchanged dynamic elements.
-          for (const elem of activeCache.dirty)
-            this.evaluateSingleForCache(activeCache, elem, args, allVisible, false);
-          activeCache.dirty.clear();
-        }
-      }
+    let cache = this._selectionCaches.get(vp);
+    const start = selected.length;
+    if (cache && cache.viewingSpace === viewingSpace && cache.lodScale === lodScale
+      && cache.location.origin.isExactEqual(args.location.origin) && cache.location.matrix.isExactEqual(args.location.matrix)) {
+      for (const elem of cache.dirty)
+        this.evaluateSingleForCache(cache, elem, selected, args, allVisible, batch?.pendingElements.has(elem) ?? false);
     } else {
-      activeCache = existing;
-      if (activeCache.deleted.size > 0) {
-        for (const elem of activeCache.deleted) {
-          if (activeCache.selectedByElement.delete(elem))
-            activeCache.listDirty = true;
-        }
-        activeCache.deleted.clear();
+      if (!cache) {
+        cache = {
+          viewingSpace, lodScale, location: args.location.clone(), selectedByElement: new Map(), dirty: new Set(),
+          removeDisposeListener: vp.onDisposed.addOnce(() => this._selectionCaches.delete(vp)),
+        };
+        this._selectionCaches.set(vp, cache);
+      } else {
+        cache.viewingSpace = viewingSpace;
+        cache.lodScale = lodScale;
+        args.location.clone(cache.location);
+        cache.selectedByElement.clear();
+        cache.dirty.clear();
       }
 
-      if (activeCache.dirty.size > 0 || activeCache.unsettled.size > 0) {
-        const pending = batch?.pendingElements;
-        // Snapshot unsettled if it overlaps with dirty so deletions during iteration don't skip elements.
-        const toEvaluate: ElementTile[] = [];
-        for (const elem of activeCache.dirty)
-          toEvaluate.push(elem);
-        for (const elem of activeCache.unsettled) {
-          if (!activeCache.dirty.has(elem))
-            toEvaluate.push(elem);
-        }
-        activeCache.dirty.clear();
-
-        for (const elem of toEvaluate)
-          this.evaluateSingleForCache(activeCache, elem, args, allVisible, pending?.has(elem) ?? false);
+      this.selectElementChildren(selected, args, containment, batch?.pendingElements, cache.dirty);
+      for (let i = start; i < selected.length; ++i) {
+        const tile = selected[i] as GraphicsTile;
+        cache.selectedByElement.set(tile.parent as ElementTile, tile);
       }
+      if (!batch) {
+        this._hasPendingSelection = cache.dirty.size > 0;
+        return;
+      }
+      selected.length = start;
+    }
 
-      if (batch) {
-        let anyPendingUnsettled = false;
-        for (const elem of activeCache.unsettled) {
-          if (batch.pendingElements.has(elem)) {
-            anyPendingUnsettled = true;
-            break;
-          }
+    if (batch) {
+      let waiting = false;
+      for (const elem of cache.dirty) {
+        if (batch.pendingElements.has(elem)) {
+          waiting = true;
+          break;
         }
-        if (!anyPendingUnsettled || Date.now() >= batch.deadlineMs) {
-          this.commitPendingBatch(true, anyPendingUnsettled);
-          batch = undefined;
-          for (const elem of activeCache.dirty)
-            this.evaluateSingleForCache(activeCache, elem, args, allVisible, false);
-          activeCache.dirty.clear();
-        }
+      }
+      if (!waiting || Date.now() >= batch.deadlineMs) {
+        this.commitPendingBatch(true, waiting);
+        batch = undefined;
+        for (const elem of cache.dirty)
+          this.evaluateSingleForCache(cache, elem, selected, args, allVisible, false);
       }
     }
 
-    if (activeCache.listDirty)
-      this.rebuildCacheList(activeCache);
-
-    // Emit cached tiles; recover transparently if TileAdmin LRU freed a cached GraphicsTile's content.
-    let evicted: ElementTile[] | undefined;
-    const cached = activeCache.cachedSelected;
-    for (const tile of cached) {
-      if (!tile.isReady || !tile.hasGraphics) {
-        const owner = tile.parent;
-        if (owner instanceof ElementTile) {
-          evicted ??= [];
-          evicted.push(owner);
-        }
+    for (const tile of cache.selectedByElement.values()) {
+      if (tile.isReady && tile.hasGraphics) {
+        selected.push(tile);
+        args.markUsed(tile);
+      } else {
+        // LRU eviction: reselect only this element, preserving its position in the map.
+        const elem = tile.parent as ElementTile;
+        const replacement = this.evaluateSingleForCache(cache, elem, selected, args, allVisible, batch?.pendingElements.has(elem) ?? false);
+        if (replacement)
+          selected.push(replacement);
       }
-    }
-    if (evicted) {
-      const pending = batch?.pendingElements;
-      for (const elem of evicted)
-        this.evaluateSingleForCache(activeCache, elem, args, allVisible, pending?.has(elem) ?? false);
-      if (activeCache.listDirty)
-        this.rebuildCacheList(activeCache);
-    }
-
-    for (const tile of cached) {
-      selected.push(tile);
-      args.markUsed(tile);
     }
 
     if (batch) {
@@ -695,7 +559,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       }
       this._hasPendingSelection = true;
     } else {
-      this._hasPendingSelection = activeCache.unsettled.size > 0;
+      this._hasPendingSelection = cache.dirty.size > 0;
     }
   }
 

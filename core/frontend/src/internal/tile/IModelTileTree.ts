@@ -403,19 +403,17 @@ export class IModelTileTree extends TileTree {
    * used by draw().
    */
   private _numStaticTilesSelected = 0;
-  private _staticSelectionVersion = 0;
-  private readonly _staticSelectionCaches = new Map<Viewport, {
+  private _staticSelectionCaches?: WeakMap<Viewport, {
     viewingSpace: ViewingSpace;
     location: Transform;
     lodScale: number;
+    pixelSizeScaleFactor: number;
     tileSizeModifier: number;
     debugMaxDepth: number | undefined;
     parentsAndChildrenExclusive: boolean;
-    version: number;
     tiles: Tile[];
     ancestors: Tile[];
-    removeDisposeListener: () => void;
-  }>();
+  }>;
   public layerImageryTrees: MapLayerTreeSetting[] = [];
 
   private readonly _layerHandler: LayerTileTreeHandler;
@@ -456,9 +454,7 @@ export class IModelTileTree extends TileTree {
   }
 
   public override[Symbol.dispose](): void {
-    for (const cache of this._staticSelectionCaches.values())
-      cache.removeDisposeListener();
-    this._staticSelectionCaches.clear();
+    this.invalidateStaticSelection();
     this.decoder.release();
     super[Symbol.dispose]();
   }
@@ -467,7 +463,7 @@ export class IModelTileTree extends TileTree {
    * @internal
    */
   public invalidateStaticSelection(): void {
-    ++this._staticSelectionVersion;
+    this._staticSelectionCaches = undefined;
   }
 
   public get maxDepth() { return 32; }
@@ -505,12 +501,12 @@ export class IModelTileTree extends TileTree {
 
     const lodScale = args.context.adjustPixelSizeForLOD(1);
     const tileSizeModifier = args.tileSizeModifier;
-    const existing = this._staticSelectionCaches.get(vp);
+    const existing = this._staticSelectionCaches?.get(vp);
     if (
       existing
-      && existing.version === this._staticSelectionVersion
       && existing.viewingSpace === viewingSpace
       && existing.lodScale === lodScale
+      && existing.pixelSizeScaleFactor === args.pixelSizeScaleFactor
       && existing.tileSizeModifier === tileSizeModifier
       && existing.debugMaxDepth === this.debugMaxDepth
       && existing.parentsAndChildrenExclusive === args.parentsAndChildrenExclusive
@@ -535,67 +531,36 @@ export class IModelTileTree extends TileTree {
       }
     }
 
-    const missingBefore = args.context.missingTiles.size;
-    const startLen = tiles.length;
+    this._staticSelectionCaches?.delete(vp);
     this._rootTile.staticBranch.selectTiles(tiles, args, 0);
 
-    // Cache only when the static branch is completely settled (no missing tiles requested).
-    if (args.context.missingTiles.size !== missingBefore) {
-      if (existing) {
-        existing.removeDisposeListener();
-        this._staticSelectionCaches.delete(vp);
-      }
+    // Another tree reference may already have requested the same tiles in this scene.
+    if (args.context.hasMissingTiles)
       return;
-    }
-
-    const selectedStatic = tiles.slice(startLen);
-    for (const tile of selectedStatic) {
-      if (!tile.isReady || !tile.hasGraphics) {
-        if (existing) {
-          existing.removeDisposeListener();
-          this._staticSelectionCaches.delete(vp);
-        }
-        return;
-      }
-    }
 
     const ancestorSet = new Set<Tile>();
-    for (const tile of selectedStatic) {
+    for (const tile of tiles) {
+      if (!tile.isReady || !tile.hasGraphics)
+        return;
+
       let parent = tile.parent;
       while (parent && parent !== this._rootTile && !ancestorSet.has(parent)) {
         ancestorSet.add(parent);
         parent = parent.parent;
       }
     }
-    const ancestors = Array.from(ancestorSet);
-
-    if (existing) {
-      existing.viewingSpace = viewingSpace;
-      args.location.clone(existing.location);
-      existing.lodScale = lodScale;
-      existing.tileSizeModifier = tileSizeModifier;
-      existing.debugMaxDepth = this.debugMaxDepth;
-      existing.parentsAndChildrenExclusive = args.parentsAndChildrenExclusive;
-      existing.version = this._staticSelectionVersion;
-      existing.tiles = selectedStatic;
-      existing.ancestors = ancestors;
-    } else {
-      const removeDisposeListener = vp.onDisposed?.addOnce(() => {
-        this._staticSelectionCaches.delete(vp);
-      }) ?? (() => {});
-      this._staticSelectionCaches.set(vp, {
-        viewingSpace,
-        location: args.location.clone(),
-        lodScale,
-        tileSizeModifier,
-        debugMaxDepth: this.debugMaxDepth,
-        parentsAndChildrenExclusive: args.parentsAndChildrenExclusive,
-        version: this._staticSelectionVersion,
-        tiles: selectedStatic,
-        ancestors,
-        removeDisposeListener,
-      });
-    }
+    this._staticSelectionCaches ??= new WeakMap();
+    this._staticSelectionCaches.set(vp, {
+      viewingSpace,
+      location: args.location.clone(existing?.location),
+      lodScale,
+      pixelSizeScaleFactor: args.pixelSizeScaleFactor,
+      tileSizeModifier,
+      debugMaxDepth: this.debugMaxDepth,
+      parentsAndChildrenExclusive: args.parentsAndChildrenExclusive,
+      tiles: tiles.slice(),
+      ancestors: Array.from(ancestorSet),
+    });
   }
 
   protected _selectTiles(args: TileDrawArgs): Tile[] {

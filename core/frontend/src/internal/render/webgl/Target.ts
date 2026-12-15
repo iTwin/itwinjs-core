@@ -49,7 +49,6 @@ import { FrustumUniformType } from "./FrustumUniforms";
 import { RenderPass } from "./RenderFlags";
 import { RenderState } from "./RenderState";
 import { PixelBuffer, SceneCompositor } from "./SceneCompositor";
-import { BatchLookup } from "./BatchState";
 import { freeDrawParams } from "./ScratchDrawParams";
 import { ShaderProgramExecutor } from "./ShaderProgram";
 import { SolarShadowMap } from "./SolarShadowMap";
@@ -133,10 +132,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private _pickCache?: {
     fboRect: ViewRect;
     excludeNonLocatable: boolean;
-    batchLookup: BatchLookup;
-    cpuRect: ViewRect;
-    cpuSelector: Pixel.Selector;
-    cpuBuffer: PixelBuffer;
+    buffer: PixelBuffer;
   };
 
   protected invalidatePickCache(): void {
@@ -870,35 +866,13 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       && !hasScreenSpaceEffects;
 
     const pickCache = cacheEligible ? this._pickCache : undefined;
-    if (pickCache && pickCache.excludeNonLocatable === excludeNonLocatable) {
-      // Level 1: serve directly from cached CPU pixel arrays when rect & selector are covered (zero GPU work, zero gl.readPixels).
-      if (
-        (selector & pickCache.cpuSelector) === selector
-        && rect.left >= pickCache.cpuRect.left
-        && rect.top >= pickCache.cpuRect.top
-        && rect.right <= pickCache.cpuRect.right
-        && rect.bottom <= pickCache.cpuRect.bottom
-      ) {
-        receiver(pickCache.cpuBuffer.slice(rect, selector));
-        return;
-      }
-
-      // Level 2: if rect is within the already-rendered pick FBO region, read the requested attachment without re-rendering.
-      if (
-        rect.left >= pickCache.fboRect.left
-        && rect.top >= pickCache.fboRect.top
-        && rect.right <= pickCache.fboRect.right
-        && rect.bottom <= pickCache.fboRect.bottom
-      ) {
-        const hit = this.compositor.readPixels(rect, selector, pickCache.batchLookup);
-        if (hit) {
-          pickCache.cpuRect = rect.clone();
-          pickCache.cpuSelector = selector;
-          pickCache.cpuBuffer = hit;
-        }
-        receiver(hit);
-        return;
-      }
+    if (pickCache && pickCache.excludeNonLocatable === excludeNonLocatable && rect.isContained(pickCache.fboRect)) {
+      // The FBO is still valid. Only read attachments not already covered by the CPU buffer.
+      const hit = this.compositor.readPixels(rect, selector, pickCache.buffer);
+      if (hit)
+        pickCache.buffer = hit;
+      receiver(hit);
+      return;
     }
 
     this.invalidatePickCache();
@@ -940,17 +914,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     }
 
     if (cacheEligible && result) {
-      const snapshot = this.uniforms.batch.state.snapshot();
-      result.detachBatchState(snapshot);
-      const cachedRect = rect.clone();
-      this._pickCache = {
-        fboRect: cachedRect,
-        excludeNonLocatable,
-        batchLookup: snapshot,
-        cpuRect: cachedRect,
-        cpuSelector: selector,
-        cpuBuffer: result,
-      };
+      result.detachBatchState(this.uniforms.batch.state.snapshot());
+      this._pickCache = { fboRect: rect.clone(), excludeNonLocatable, buffer: result };
     }
 
     try {

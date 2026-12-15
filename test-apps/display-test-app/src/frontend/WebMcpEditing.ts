@@ -211,7 +211,7 @@ function verifyMovedSamplesOnFrame(
     }
   }
 
-  return { inView, matched, staleHits, ok: matched === inView && 0 === staleHits };
+  return { inView, matched, staleHits, ok: inView > 0 && matched === inView && 0 === staleHits };
 }
 
 async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
@@ -657,7 +657,7 @@ export function createWebMcpEditingTools(
           let frameVerified: boolean | undefined;
           let staleHits: number | undefined;
           let verifiedAt: number | undefined;
-          if (verifyFrame && waitForScene && trackedSamples.length > 0) {
+          if (verifyFrame && waitForScene) {
             const iterSamples = trackedSamples.map((s) => {
               const oldOrigin: [number, number, number] = [s.origin[0], s.origin[1], s.origin[2]];
               const newOrigin: [number, number, number] = [s.origin[0] + delta[0], s.origin[1] + delta[1], s.origin[2] + delta[2]];
@@ -667,7 +667,7 @@ export function createWebMcpEditingTools(
             extraFrames = 0;
             verifiedAt = performance.now();
             let check = verifyMovedSamplesOnFrame(vp, iterSamples);
-            while (!check.ok && (performance.now() - afterSave) < budget) {
+            while (check.inView > 0 && !check.ok && (performance.now() - afterSave) < budget) {
               const rendered = await waitForNextRender(vp, budget - (performance.now() - afterSave), lifecycleSignal);
               if (!rendered)
                 break;
@@ -675,16 +675,17 @@ export function createWebMcpEditingTools(
               ++extraFrames;
               check = verifyMovedSamplesOnFrame(vp, iterSamples);
             }
-            firstCorrectFrameMs = round3(verifiedAt - afterSave);
             frameVerified = check.ok;
             staleHits = check.staleHits;
-            firstCorrectFrameSamples.push(firstCorrectFrameMs);
             totalStaleHits += check.staleHits;
             totalExtraFrames += extraFrames;
-            if (check.ok)
+            if (check.ok) {
+              firstCorrectFrameMs = round3(verifiedAt - afterSave);
+              firstCorrectFrameSamples.push(firstCorrectFrameMs);
               ++verifiedIterations;
-            else
+            } else {
               ++failedVerifyIterations;
+            }
           }
 
           const transformMs = round3(afterTransform - iterStart);

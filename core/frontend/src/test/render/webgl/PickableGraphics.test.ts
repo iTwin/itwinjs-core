@@ -182,7 +182,7 @@ describe("Pickable graphic", () => {
       expect(data?.distanceFraction).toBeGreaterThanOrEqual(0);
     });
     expect(drawSpy).toHaveBeenCalledTimes(0);
-    expect(glReadSpy).toHaveBeenCalledTimes(2); // depthAndOrder + featureId readbacks, no scene re-render
+    expect(glReadSpy).toHaveBeenCalledTimes(1); // Only depthAndOrder is missing; feature IDs already cover the sub-rect.
 
     // 4. Narrower Feature pick from cached All CPU buffer masks out distanceFraction with 0 GPU work.
     drawSpy.mockClear();
@@ -195,6 +195,12 @@ describe("Pickable graphic", () => {
     });
     expect(drawSpy).toHaveBeenCalledTimes(0);
     expect(glReadSpy).toHaveBeenCalledTimes(0);
+
+    // Reading depth for a sub-rect must not shrink the cached feature coverage.
+    viewport.readPixels(rect, Pixel.Selector.Feature, (buf) => {
+      expect(buf?.getPixel(px, py).elementId).toBe(dec.pickable?.id);
+    });
+    expect(glReadSpy).not.toHaveBeenCalled();
 
     // 5. Scene redraw invalidates cache; once reusable color FBO is warm, subsequent Feature picks reuse cached featureId FBO (0 createFramebuffer).
     viewport.invalidateScene();
