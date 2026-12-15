@@ -8372,11 +8372,11 @@ export namespace PerModelCategoryVisibility {
     export interface Overrides {
         [Symbol.iterator]: () => Iterator<OverrideEntry>;
         addOverrides(fs: FeatureSymbology.Overrides, ovrs: Id64.Uint32Map<Id64.Uint32Set>): void;
-        clearOverrides(modelIds?: Id64Arg): void;
+        clearOverrides(modelIds?: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void;
         getOverride(modelId: Id64String, categoryId: Id64String): Override;
         // (undocumented)
         readonly onChanged: BeEvent<() => void>;
-        setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: Override): void;
+        setOverride(modelIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, override: Override): void;
         // @beta
         setOverrides(perModelCategoryVisibility: Props[]): Promise<void>;
         // @beta @deprecated
