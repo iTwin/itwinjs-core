@@ -2142,6 +2142,7 @@ describe("Viewport", () => {
     const gate = new Promise<void>((resolve) => { finish = resolve; });
     try {
       model.subcategories.add("0x10", "0x11", new SubCategoryAppearance(), true);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const drawing = new DrawingViewState({ ...viewProps, id: "0x51", classFullName: DrawingViewState.classFullName, baseModelId: "0x44" }, model, categories(), style(), Range3d.createNull(), nested ? { spatialView: "0x53", displaySpatialView: true } : undefined);
       if (nested) {
         const spatial = SpatialViewState.createBlank(model, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
@@ -2149,6 +2150,7 @@ describe("Viewport", () => {
         // eslint-disable-next-line @typescript-eslint/dot-notation -- Hydrate the nested spatial view without a backend.
         await drawing["postload"]({ spatialViewProps: spatial.toProps() });
       }
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const sheet = new SheetViewState({ ...viewProps, id: "0x52", classFullName: SheetViewState.classFullName, baseModelId: "0x45" }, model, categories(), style(), { ...props, classFullName: "BisCore:Sheet", width: 1, height: 1, scale: 1 }, ["0x22"]);
       vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValue(drawing);
       // eslint-disable-next-line @typescript-eslint/dot-notation -- Supply the protected hydration response without a backend.
@@ -2187,6 +2189,7 @@ describe("Viewport", () => {
     async function createSectionDrawing(model: IModelConnection): Promise<DrawingViewState> {
       const spatial = SpatialViewState.createBlank(model, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
       spatial.turnCameraOff();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const drawing = new DrawingViewState({ ...viewProps, id: "0x51", classFullName: DrawingViewState.classFullName, baseModelId: "0x44" }, model, categories(model), style(model), Range3d.createNull(), { spatialView: "0x53", displaySpatialView: true });
       vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValueOnce(spatial);
       // eslint-disable-next-line @typescript-eslint/dot-notation -- Hydrate the section's spatial view without a backend.
@@ -2195,6 +2198,7 @@ describe("Viewport", () => {
     }
 
     async function createSheet(model: IModelConnection, attached: ViewState): Promise<SheetViewState> {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const sheet = new SheetViewState({ ...viewProps, id: "0x52", classFullName: SheetViewState.classFullName, baseModelId: "0x45" }, model, categories(model), style(model), { ...props, classFullName: "BisCore:Sheet", width: 1, height: 1, scale: 1 }, ["0x22"]);
       vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValue(attached);
       // eslint-disable-next-line @typescript-eslint/dot-notation -- Supply the protected hydration response without a backend.
@@ -2272,6 +2276,7 @@ describe("Viewport", () => {
     const style = new DisplayStyle2dState({ ...props, id: "0x3", classFullName: DisplayStyle2dState.classFullName }, vp.iModel);
     vp.iModel.subcategories.add("0x10", "0x11", new SubCategoryAppearance(), true);
     vp.primaryIModelRef.viewedCategories.add("0x10");
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
     const drawing = new DrawingViewState({ ...props, id: "0x5", classFullName: DrawingViewState.classFullName, baseModelId: "0x4", categorySelectorId: categories.id, displayStyleId: style.id, origin: { x: 0, y: 0 }, delta: { x: 1, y: 1 }, angle: 0 }, vp.iModel, categories, style, Range3d.createNull());
     using raster = createViewAttachmentRenderer({ view: drawing, sheetModelId: "0x124", backgroundColor: ColorDef.black, parent: vp, props: {
       ...props, classFullName: "BisCore:ViewAttachment", category: "0x10", id: "0x22", view: { id: drawing.id },
@@ -2319,8 +2324,10 @@ describe("Viewport", () => {
           ...modelProps,
           id: "0x5",
           classFullName: "BisCore:ViewDefinition3d",
+          /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition3dProps until removal */
           categorySelectorId: categorySelector.id,
           displayStyleId: displayStyle.id,
+          /* eslint-enable @typescript-eslint/no-deprecated */
           cameraOn: false,
           origin: { x: 0, y: 0, z: 0 },
           extents: { x: 1, y: 1, z: 1 },
@@ -2375,9 +2382,11 @@ describe("Viewport", () => {
           ...modelProps,
           id: "0x5",
           classFullName: DrawingViewState.classFullName,
+          /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
           baseModelId: viewedModelId,
           categorySelectorId: categorySelector.id,
           displayStyleId: displayStyle.id,
+          /* eslint-enable @typescript-eslint/no-deprecated */
           origin: { x: 0, y: 0 },
           delta: { x: 1, y: 1 },
           angle: 0,
@@ -2950,6 +2959,7 @@ describe("Viewport", () => {
           const branch = new GraphicBranch(true);
           branch.add(builder.finish());
           const transformFromIModel = Transform.createTranslationXYZ(1, 2, 3);
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated branch options
           const graphic = IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { iModel: otherIModel, transformFromIModel });
           const owner = IModelApp.renderSystem.createGraphicOwner(graphic);
 
@@ -3012,10 +3022,12 @@ describe("Viewport", () => {
           const inner = new GraphicBranch(true);
           inner.add(builder.finish());
           const transformFromIModel = Transform.createTranslationXYZ(1, 2, 3);
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated branch options
           const innerGraphic = IModelApp.renderSystem.createGraphicBranch(inner, Transform.identity, { transformFromIModel });
 
           const outer = new GraphicBranch(true);
           outer.add(innerGraphic);
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated branch options
           const outerGraphic = IModelApp.renderSystem.createGraphicBranch(outer, Transform.identity, { iModel: otherIModel });
           const owner = IModelApp.renderSystem.createGraphicOwner(outerGraphic);
 

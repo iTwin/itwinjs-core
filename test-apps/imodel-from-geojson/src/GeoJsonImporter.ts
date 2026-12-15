@@ -62,6 +62,7 @@ export class GeoJsonImporter {
 
     this._viewFlags = new ViewFlags({ renderMode: RenderMode.SmoothShade, backgroundMap: undefined !== mapType });
     if (undefined !== mapType)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy PersistentBackgroundMapProps for DisplayStyle3d.insert
       this._backgroundMap = { providerName: "BingProvider", groundBias: mapGroundBias, providerData: { mapType } };
   }
 

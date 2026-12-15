@@ -59,6 +59,7 @@ const testMapLayer2 = { name: "TestName", url: "www.bentley.com", formatId: "WMS
 const testMapLayer3 = { name: "TestName", url: "www.bentley.com", formatId: "WMS", subLayers: [testMapSubLayer0, testMapSubLayer1], visible: true };
 const testMapLayer4 = { name: "TestName", url: "www.bentley.com", formatId: "WMS", subLayers: [testMapSubLayer0, testMapSubLayer1], isBase: true, visible: false };
 const testMapLayer6 = { name: "TestName", url: "www.bentley.com", formatId: "WMS", visible: false };
+// eslint-disable-next-line @typescript-eslint/no-deprecated -- testing legacy BackgroundMapProps conversion
 const legacyMapLayer = BaseMapLayerSettings.fromBackgroundMapProps({ providerName: "BingProvider", providerData: { mapType: BackgroundMapType.Hybrid } });
 
 describe("ImageMapLayerSettings", () => {

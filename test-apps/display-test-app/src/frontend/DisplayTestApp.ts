@@ -102,7 +102,6 @@ function setConfigurationResults(): [renderSystemOptions: RenderSystem.Options |
       dpiAwareViewports: false !== configuration.dpiAwareViewports,
       devicePixelRatioOverride: configuration.devicePixelRatioOverride,
       dpiAwareLOD: true === configuration.dpiAwareLOD,
-      useWebGL2: false !== configuration.useWebGL2,
       planProjections: true,
       errorOnMissingUniform: false !== configuration.errorOnMissingUniform,
       debugShaders: true === configuration.debugShaders,

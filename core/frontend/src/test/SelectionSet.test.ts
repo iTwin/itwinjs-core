@@ -1058,6 +1058,7 @@ describe("HiliteSet", () => {
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
         type: SelectionSetEventType.Clear,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectRemoveEvent until removal
         removed: [],
         removals: { elements: "0x1", models: "0x2", subcategories: "0x3" },
       });
@@ -1068,6 +1069,7 @@ describe("HiliteSet", () => {
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
         type: SelectionSetEventType.Add,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectAddEvent until removal
         added: [],
         additions: { elements: "0x4", models: "0x5", subcategories: "0x6" },
       });
@@ -1100,6 +1102,7 @@ describe("HiliteSet", () => {
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
         type: SelectionSetEventType.Add,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectAddEvent until removal
         added: [],
         additions: {
           elements: ["0x1"],
@@ -1124,6 +1127,7 @@ describe("HiliteSet", () => {
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
         type: SelectionSetEventType.Remove,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectRemoveEvent until removal
         removed: [],
         removals: {
           elements: ["0x1"],
@@ -1148,8 +1152,10 @@ describe("HiliteSet", () => {
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
         type: SelectionSetEventType.Replace,
+        /* eslint-disable @typescript-eslint/no-deprecated -- required by SelectReplaceEvent until removal */
         added: [],
         removed: [],
+        /* eslint-enable @typescript-eslint/no-deprecated */
         additions: {
           elements: ["0x4"],
           subcategories: ["0x5"],
@@ -1176,6 +1182,7 @@ describe("HiliteSet", () => {
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
         type: SelectionSetEventType.Clear,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectRemoveEvent until removal
         removed: [],
         removals: {
           elements: ["0x1"],
