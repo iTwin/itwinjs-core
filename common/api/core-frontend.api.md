@@ -5519,6 +5519,8 @@ export namespace IModelConnection {
         type?: "3d" | "2d";
     }
     export class Models implements Iterable<ModelState> {
+        // @internal
+        [_loadModels](modelIds: Id64Arg, owner?: string): ModelLoadHandle;
         [Symbol.iterator](): Iterator<ModelState>;
         // @internal
         constructor(_iModel: IModelConnection);
@@ -8370,11 +8372,11 @@ export namespace PerModelCategoryVisibility {
     export interface Overrides {
         [Symbol.iterator]: () => Iterator<OverrideEntry>;
         addOverrides(fs: FeatureSymbology.Overrides, ovrs: Id64.Uint32Map<Id64.Uint32Set>): void;
-        clearOverrides(modelIds?: Id64Arg): void;
+        clearOverrides(modelIds?: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void;
         getOverride(modelId: Id64String, categoryId: Id64String): Override;
         // (undocumented)
         readonly onChanged: BeEvent<() => void>;
-        setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: Override): void;
+        setOverride(modelIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, override: Override): void;
         // @beta
         setOverrides(perModelCategoryVisibility: Props[]): Promise<void>;
         // @beta @deprecated
@@ -11030,6 +11032,7 @@ export class SubCategoriesCache {
     constructor(imodel: IModelConnection);
     add(categoryId: string, subCategoryId: string, appearance: SubCategoryAppearance, override: boolean): void;
     addChangedListener(listener: () => void): () => void;
+    addLoadedListener(listener: (categoryIds: Iterable<Id64String>) => void): () => void;
     // (undocumented)
     attachToBriefcase(imodel: IModelConnection): void;
     // (undocumented)
@@ -11043,8 +11046,6 @@ export class SubCategoriesCache {
     getSubCategoryInfo(categoryId: Id64String, inputSubCategoryIds: Id64String | Iterable<Id64String>): Promise<Map<Id64String, IModelConnection.Categories.SubCategoryInfo>>;
     load(categoryIds: Id64Arg): SubCategoriesRequest | undefined;
     loadAllUsedSpatialSubCategories(): Promise<void>;
-    loadedSince(ids: Iterable<Id64String>, version: number): boolean;
-    get loadVersion(): number;
     // (undocumented)
     onIModelConnectionClose(): void;
 }
@@ -11055,43 +11056,17 @@ export namespace SubCategoriesCache {
     export class Queue {
         [Symbol.dispose](): void;
         cancel(owner: Owner): void;
-        // (undocumented)
-        protected _current?: QueueEntry;
-        // (undocumented)
-        protected _disposed: boolean;
         hasPending(owner: Owner): boolean;
         // (undocumented)
         get isEmpty(): boolean;
-        // (undocumented)
-        protected _next: QueueEntry[];
         readonly onDrained: BeEvent<() => void>;
-        push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: {
+        push(cache: SubCategoriesCache, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, func: QueueFunc, options?: {
             owner?: Owner;
             retainOnRetry?: boolean;
         }): void;
         pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void;
-        // (undocumented)
-        protected _request?: SubCategoriesRequest;
     }
-    // (undocumented)
-    export class QueueEntry {
-        constructor(cache: SubCategoriesCache, categoryIds: Iterable<Id64String>, owner?: Owner);
-        // (undocumented)
-        readonly cache: SubCategoriesCache;
-        // (undocumented)
-        readonly categoryIds: Id64Set;
-        // (undocumented)
-        funcs: Array<{
-            notify: QueueFunc;
-            ids: Id64Set;
-            version: number;
-            retry?: "once" | "queued";
-        }>;
-        // (undocumented)
-        readonly owner: Owner;
-    }
-    // (undocumented)
-    export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
+    export type QueueFunc = (anySubCategoriesLoaded: boolean, loadedCategoryIds?: Id64Set) => void;
     // (undocumented)
     export class Request {
         constructor(categoryIds: Set<string>, imodel: IModelConnection, maxCategoriesPerQuery?: number);
