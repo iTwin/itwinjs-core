@@ -4111,7 +4111,7 @@ export interface GetPixelDataWorldPointArgs {
 export function getQuantityTypeKey(type: QuantityTypeArg): QuantityTypeKey;
 
 // @internal
-export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined;
+export function getTileSymbologyOverridesSource(ref: IModelDisplayReference, context: SceneContext): IModelDisplayReference | undefined;
 
 // @public
 export interface GlobalAlignmentOptions {
@@ -4629,6 +4629,8 @@ export class GraphicBranch implements Disposable {
     setViewFlagOverrides(ovr: ViewFlagOverrides): void;
     setViewFlags(flags: ViewFlags): void;
     symbologyOverrides?: FeatureSymbology.Overrides;
+    // @internal
+    symbologyOverridesSource?: IModelDisplayReference;
     viewFlagOverrides: ViewFlagOverrides;
 }
 
@@ -5517,6 +5519,8 @@ export namespace IModelConnection {
         type?: "3d" | "2d";
     }
     export class Models implements Iterable<ModelState> {
+        // @internal
+        [_loadModels](modelIds: Id64Arg, owner?: string): ModelLoadHandle;
         [Symbol.iterator](): Iterator<ModelState>;
         // @internal
         constructor(_iModel: IModelConnection);
@@ -8368,11 +8372,11 @@ export namespace PerModelCategoryVisibility {
     export interface Overrides {
         [Symbol.iterator]: () => Iterator<OverrideEntry>;
         addOverrides(fs: FeatureSymbology.Overrides, ovrs: Id64.Uint32Map<Id64.Uint32Set>): void;
-        clearOverrides(modelIds?: Id64Arg): void;
+        clearOverrides(modelIds?: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void;
         getOverride(modelId: Id64String, categoryId: Id64String): Override;
         // (undocumented)
         readonly onChanged: BeEvent<() => void>;
-        setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: Override): void;
+        setOverride(modelIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, override: Override): void;
         // @beta
         setOverrides(perModelCategoryVisibility: Props[]): Promise<void>;
         // @beta @deprecated
@@ -9876,6 +9880,8 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     getTextureDrape(_id: Id64String): RenderTextureDrape | undefined;
     // @internal (undocumented)
     invalidateHilites(): void;
+    // @internal
+    invalidateSymbologyOverrides(_source: IModelDisplayReference): void;
     // @internal (undocumented)
     onBeforeRender(_viewport: Viewport, _setSceneNeedRedraw: (redraw: boolean) => void): void;
     // @internal (undocumented)
@@ -11026,6 +11032,7 @@ export class SubCategoriesCache {
     constructor(imodel: IModelConnection);
     add(categoryId: string, subCategoryId: string, appearance: SubCategoryAppearance, override: boolean): void;
     addChangedListener(listener: () => void): () => void;
+    addLoadedListener(listener: (categoryIds: Iterable<Id64String>) => void): () => void;
     // (undocumented)
     attachToBriefcase(imodel: IModelConnection): void;
     // (undocumented)
@@ -11039,8 +11046,6 @@ export class SubCategoriesCache {
     getSubCategoryInfo(categoryId: Id64String, inputSubCategoryIds: Id64String | Iterable<Id64String>): Promise<Map<Id64String, IModelConnection.Categories.SubCategoryInfo>>;
     load(categoryIds: Id64Arg): SubCategoriesRequest | undefined;
     loadAllUsedSpatialSubCategories(): Promise<void>;
-    loadedSince(ids: Iterable<Id64String>, version: number): boolean;
-    get loadVersion(): number;
     // (undocumented)
     onIModelConnectionClose(): void;
 }
@@ -11051,43 +11056,17 @@ export namespace SubCategoriesCache {
     export class Queue {
         [Symbol.dispose](): void;
         cancel(owner: Owner): void;
-        // (undocumented)
-        protected _current?: QueueEntry;
-        // (undocumented)
-        protected _disposed: boolean;
         hasPending(owner: Owner): boolean;
         // (undocumented)
         get isEmpty(): boolean;
-        // (undocumented)
-        protected _next: QueueEntry[];
         readonly onDrained: BeEvent<() => void>;
-        push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: {
+        push(cache: SubCategoriesCache, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, func: QueueFunc, options?: {
             owner?: Owner;
             retainOnRetry?: boolean;
         }): void;
         pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void;
-        // (undocumented)
-        protected _request?: SubCategoriesRequest;
     }
-    // (undocumented)
-    export class QueueEntry {
-        constructor(cache: SubCategoriesCache, categoryIds: Iterable<Id64String>, owner?: Owner);
-        // (undocumented)
-        readonly cache: SubCategoriesCache;
-        // (undocumented)
-        readonly categoryIds: Id64Set;
-        // (undocumented)
-        funcs: Array<{
-            notify: QueueFunc;
-            ids: Id64Set;
-            version: number;
-            retry?: "once" | "queued";
-        }>;
-        // (undocumented)
-        readonly owner: Owner;
-    }
-    // (undocumented)
-    export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
+    export type QueueFunc = (anySubCategoriesLoaded: boolean, loadedCategoryIds?: Id64Set) => void;
     // (undocumented)
     export class Request {
         constructor(categoryIds: Set<string>, imodel: IModelConnection, maxCategoriesPerQuery?: number);
@@ -11296,6 +11275,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
         name: string;
         count: number;
     }>;
+    getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides;
     // (undocumented)
     getTextureDrape(id: Id64String): RenderTextureDrape | undefined;
     // (undocumented)
@@ -11306,6 +11286,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     get hiliteSyncTarget(): SyncTarget;
     // (undocumented)
     invalidateHilites(): void;
+    // (undocumented)
+    invalidateSymbologyOverrides(source: IModelDisplayReference): void;
     // (undocumented)
     get is2d(): boolean;
     // (undocumented)
@@ -12000,6 +11982,8 @@ export interface TileDrawArgParams {
     now: BeTimePoint;
     parentsAndChildrenExclusive: boolean;
     symbologyOverrides: FeatureSymbology.Overrides | undefined;
+    // @internal
+    symbologyOverridesSource?: IModelDisplayReference;
     tree: TileTree;
     viewFlagOverrides: ViewFlagOverrides;
 }
@@ -12065,6 +12049,8 @@ export class TileDrawArgs {
     // (undocumented)
     get shouldCollectClassifierGraphics(): boolean;
     get symbologyOverrides(): FeatureSymbology.Overrides | undefined;
+    // @internal
+    get symbologyOverridesSource(): IModelDisplayReference | undefined;
     get tileSizeModifier(): number;
     // @internal
     readonly touchedTiles: Set<Tile>;
@@ -12429,6 +12415,8 @@ export abstract class TileTreeReference {
     // @alpha
     getMapFeatureInfo(_hit: HitDetail, _options?: MapFeatureInfoOptions): Promise<MapLayerFeatureInfo[] | undefined>;
     protected getSymbologyOverrides(_tree: TileTree, _context?: SceneContext): FeatureSymbology.Overrides | undefined;
+    // @internal
+    protected getSymbologyOverridesSource(_tree: TileTree, _context: SceneContext): IModelDisplayReference | undefined;
     // @internal (undocumented)
     getTerrainHeight(_terrainHeights: Range1d): void;
     getToolTip(_hit: HitDetail): Promise<HTMLElement | string | undefined>;
@@ -13998,6 +13986,8 @@ export abstract class ViewManip extends ViewTool {
 
 // @public
 export abstract class Viewport implements Disposable, TileUser {
+    // @internal
+    [_invalidateRenderedSymbologyOverrides](source: IModelDisplayReference): void;
     // (undocumented)
     [Symbol.dispose](): void;
     // @internal

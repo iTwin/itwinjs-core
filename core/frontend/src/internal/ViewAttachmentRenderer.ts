@@ -16,6 +16,8 @@ import { imageBufferToPngDataUrl, openImageDataUrlInNewWindow } from "../common/
 import { ViewRect } from "../common/ViewRect";
 import { GraphicType } from "../common/render/GraphicType";
 import { FeatureSymbology } from "../render/FeatureSymbology";
+import { IModelDisplayReference } from "../IModelDisplayReference";
+import { _invalidateRenderedSymbologyOverrides } from "../common/internal/Symbols";
 import { GraphicBranch } from "../render/GraphicBranch";
 import { RenderClipVolume } from "../render/RenderClipVolume";
 import { RenderGraphic } from "../render/RenderGraphic";
@@ -48,24 +50,28 @@ export function createViewAttachmentRenderer(args: {
   backgroundColor: ColorDef,
   sheetModelId: Id64String,
   props: ViewAttachmentProps,
+  /** The sheet's viewport, which draws an orthographic attachment's graphics. */
+  parent: Viewport,
 }): ViewAttachmentRenderer {
   const { props, view } = args;
   if (props.jsonProperties?.displayOptions?.drawAsRaster || (view.is3d() && view.isCameraOn)) {
     return new RasterAttachment(view, props, args.backgroundColor);
   } else {
-    return new OrthographicAttachment(view, props, args.sheetModelId);
+    return new OrthographicAttachment(view, props, args.sheetModelId, args.parent);
   }
 }
 
 /** A mostly no-op RenderTarget for an OrthographicAttachment. */
 class AttachmentTarget extends MockRender.OffScreenTarget {
   private readonly _attachment: OrthographicAttachment;
+  private readonly _parent: Viewport;
 
-  public constructor(attachment: OrthographicAttachment) {
+  public constructor(attachment: OrthographicAttachment, parent: Viewport) {
     // The dimensions don't matter - we're not drawing anything.
     const rect = new ViewRect(1, 1);
     super(IModelApp.renderSystem, rect);
     this._attachment = attachment;
+    this._parent = parent;
   }
 
   public override changeScene(scene: Scene): void {
@@ -74,6 +80,11 @@ class AttachmentTarget extends MockRender.OffScreenTarget {
 
   public override overrideFeatureSymbology(ovrs: FeatureSymbology.Overrides): void {
     this._attachment.symbologyOverrides = ovrs;
+  }
+
+  // The attachment's graphics are drawn by the sheet's viewport, which looks up linked references' overrides.
+  public override invalidateSymbologyOverrides(source: IModelDisplayReference): void {
+    this._parent[_invalidateRenderedSymbologyOverrides](source);
   }
 }
 
@@ -112,9 +123,9 @@ class OrthographicAttachment {
     return this._viewport;
   }
 
-  public constructor(view: ViewState, props: ViewAttachmentProps, sheetModelId: Id64String) {
+  public constructor(view: ViewState, props: ViewAttachmentProps, sheetModelId: Id64String, parent: Viewport) {
     this.symbologyOverrides = new FeatureSymbology.Overrides(view);
-    const target = new AttachmentTarget(this);
+    const target = new AttachmentTarget(this, parent);
     this._viewport = OffScreenViewport.createViewport(view, target, true);
 
     this._props = props;

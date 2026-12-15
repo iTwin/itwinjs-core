@@ -28,12 +28,12 @@ import { GeoServices } from "./GeoServices";
 import { IModelApp } from "./IModelApp";
 import { IModelRoutingContext } from "./IModelRoutingContext";
 import { ModelState } from "./ModelState";
-import { modelLoadRequests } from "./internal/ModelLoadRequests";
+import { type ModelLoadHandle, type ModelLoadRequest, modelLoadRequests } from "./internal/ModelLoadRequests";
 import { HiliteSet, SelectionSet } from "./SelectionSet";
 import { SubCategoriesCache } from "./SubCategoriesCache";
 import { Tiles } from "./Tiles";
 import { ViewState } from "./ViewState";
-import { _requestSnap } from "./common/internal/Symbols";
+import { _loadModels, _requestSnap } from "./common/internal/Symbols";
 import { IpcApp } from "./IpcApp";
 import { type GetSchemaViewArgs, SchemaContext, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, schemaViewFormatVersion, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcLocater, RpcIncrementalSchemaLocater } from '@itwin/ecschema-rpcinterface-common';
@@ -1004,9 +1004,16 @@ export namespace IModelConnection {
 
     /** load a set of Models by Ids. After the returned Promise resolves, you may get the ModelState objects by calling getLoadedModel. */
     public async load(modelIds: Id64Arg): Promise<void> {
+      await this[_loadModels](modelIds).promise;
+    }
+
+    /** Joins any pending requests for the specified models and synchronously registers a new request for the rest, tagged with `owner`.
+     * @internal
+     */
+    public [_loadModels](modelIds: Id64Arg, owner?: string): ModelLoadHandle {
       const notLoaded = this.filterLoaded(modelIds);
       if (undefined === notLoaded)
-        return; // all requested models are already loaded
+        return { promise: Promise.resolve() }; // all requested models are already loaded
 
       let active = modelLoadRequests.get(this);
       if (!active)
@@ -1019,25 +1026,33 @@ export namespace IModelConnection {
           notLoaded.delete(id);
         }
       }
+
+      let batch: Promise<void> | undefined;
       if (notLoaded.size) {
         let finish!: () => void;
-        const batch = { promise: new Promise<void>((resolve) => { finish = resolve; }) };
+        const request: ModelLoadRequest = { promise: batch = new Promise<void>((resolve) => { finish = resolve; }), owner };
         for (const id of notLoaded)
-          active.set(id, batch);
-        this._loadingIds.add(notLoaded);
-        try {
-          await this.updateLoaded(await this.getProps(notLoaded), notLoaded);
-        } catch {
-          // Unavailable models remain uncached and can be retried.
-        } finally {
-          this._loadingIds.delete(notLoaded);
-          for (const id of notLoaded)
-            if (active.get(id) === batch)
-              active.delete(id);
-          finish();
-        }
+          active.set(id, request);
+        void this.fetchModels(notLoaded, request).finally(finish);
+        waits.add(batch);
       }
-      await Promise.all(waits);
+
+      return { promise: Promise.all(waits).then(() => undefined), batch };
+    }
+
+    private async fetchModels(ids: Id64Set, request: ModelLoadRequest): Promise<void> {
+      this._loadingIds.add(ids);
+      try {
+        await this.updateLoaded(await this.getProps(ids), ids);
+      } catch {
+        // Unavailable models remain uncached and can be retried.
+      } finally {
+        this._loadingIds.delete(ids);
+        const active = modelLoadRequests.get(this);
+        for (const id of ids)
+          if (active?.get(id) === request)
+            active.delete(id);
+      }
     }
 
     /** Given an array of modelProps, find the class for each model and construct it. save it in the iModelConnection's loaded set. */

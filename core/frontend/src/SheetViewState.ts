@@ -296,6 +296,7 @@ export class SheetViewState extends ViewState2d {
     this._viewAttachments.attachToViewport({
       backgroundColor: this.displayStyle.backgroundColor,
       sheetModelId: this.baseModelId,
+      parent: args,
     });
 
     this._onViewAttachmentsReloaded = () => args.invalidateController();

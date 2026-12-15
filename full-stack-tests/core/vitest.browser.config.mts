@@ -124,6 +124,8 @@ export default defineConfig({
     strictPort: true,
   },
   test: {
+    // A distinct name gives this project its own Vite dependency cache, so it can run concurrently with Electron.
+    name: "core-chrome",
     dir: "src/frontend",
     // QueryExtents owns the performance partition; do not create tester frames for unrelated suites.
     include: !invert && grep === "#performance" ? ["**/QueryExtents.test.ts"] : ["**/*.test.ts"],
