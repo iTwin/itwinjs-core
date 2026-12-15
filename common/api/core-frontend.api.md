@@ -5620,7 +5620,6 @@ export interface IModelDisplayReference {
     readonly linearTransformToParent: Transform;
     readonly modelAppearanceOverrides: ObservableMap<Id64String, FeatureAppearance>;
     modelDisplayTransformProvider: ModelDisplayTransformProvider | undefined;
-    // (undocumented)
     readonly neverDrawnElements: ObservableSet<Id64String>;
     readonly onActiveClipStyleChanged: BeEvent<() => void>;
     readonly onActiveViewFlagsChanged: BeEvent<() => void>;

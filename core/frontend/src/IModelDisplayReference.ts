@@ -121,6 +121,9 @@ export interface IModelDisplayReference {
    */
   readonly [_excludedElements]?: Iterable<Id64String>;
 
+  /** Elements which should never be rendered by this reference.
+   * @note This set takes precedence over [[alwaysDrawnElements]] - if an element is present in both sets, it is never drawn.
+   */
   readonly neverDrawnElements: ObservableSet<Id64String>;
   /** Elements which should always be rendered by this reference, regardless of category and subcategory visibility.
    * If [[isAlwaysDrawnExclusive]] is set to `true` then **only** those elements in this set will be drawn.
