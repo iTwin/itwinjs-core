@@ -22,6 +22,7 @@ describe("Tools", () => {
 
   it("ElementAgenda tests", () => {
     const ids = [Id64.fromString("0x1"), Id64.fromString("0x2"), Id64.fromString("0x3"), Id64.fromString("0x4")];
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const agenda = new ElementAgenda(imodel);
     expect(agenda.iModel).toBe(imodel);
     expect(agenda.count).toBe(0);

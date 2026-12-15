@@ -338,6 +338,7 @@ describe("FeatureOverrides", () => {
     testBlankViewport((vp) => {
       function runTest(withSymbOvrs: boolean): void {
         // Make the viewport consider our subcategories visible, otherwise we can't hilite them...
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         vp.addFeatureOverrideProvider({
           addFeatureOverrides: (ovrs) => {
             ovrs.ignoreSubCategory = true;
@@ -404,6 +405,7 @@ describe("FeatureOverrides", () => {
           });
 
           if (withSymbOvrs)
+            // eslint-disable-next-line @typescript-eslint/no-deprecated
             vp.setFeatureOverrideProviderChanged();
         }
 
@@ -507,6 +509,7 @@ describe("FeatureOverrides", () => {
     function expectColors(defaultAppearance: FeatureAppearance | undefined, expectedColors: ColorDef[]): void {
       testBlankViewport((vp) => {
         if (defaultAppearance) {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated
           vp.addFeatureOverrideProvider({
             addFeatureOverrides: (ovrs) => {
               ovrs.setDefaultOverrides(defaultAppearance);

@@ -475,7 +475,7 @@
         "NoFenceElems": "No elements in fence",
         "NoFenceElemsOutside": "No elements outside fence",
         "NoSSElems": "No elements selected",
-        "ActiveSSWithoutElems": "Selection set contains models and/or categories, but no elements",
+        "ActiveSSWithoutElems": "Select {{requiredCount}} or more elements from supported iModels; models and categories aren't counted.",
         "AlreadySelected": "Element is already selected",
         "NotSelected": "Element is not selected",
         "NotSupportedElmType": "Element type not valid for this tool",

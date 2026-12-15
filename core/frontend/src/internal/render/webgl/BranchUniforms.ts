@@ -47,7 +47,7 @@ export class BranchUniforms {
   // The model-view and model-view-projection matrices depend on the frustum.
   public syncToken?: SyncToken;
   public syncKey = 0;
-  private readonly _stack = new BranchStack();
+  private readonly _stack: BranchStack;
   private readonly _target: Target;
 
   // Parameters that affect synchronization.
@@ -75,6 +75,7 @@ export class BranchUniforms {
 
   public constructor(target: Target) {
     this._target = target;
+    this._stack = new BranchStack((source) => target.getSymbologyOverrides(source));
     this.clipStack = new ClipStack(
       () => target.uniforms.frustum.viewMatrix,
       () => this._viewClipEnabled && this.top.viewFlags.clipVolume,

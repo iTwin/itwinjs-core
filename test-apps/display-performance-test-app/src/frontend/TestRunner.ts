@@ -135,6 +135,7 @@ class OverrideProvider {
 
   public static override(vp: ScreenViewport, ovrs: ElementOverrideProps[]): void {
     const provider = new OverrideProvider(ovrs);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     vp.addFeatureOverrideProvider(provider);
   }
 
