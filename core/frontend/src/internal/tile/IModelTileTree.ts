@@ -15,6 +15,8 @@ import {
 import { IModelApp } from "../../IModelApp";
 import { IModelConnection } from "../../IModelConnection";
 import { GraphicalEditingScope } from "../../GraphicalEditingScope";
+import { ViewingSpace } from "../../ViewingSpace";
+import { Viewport } from "../../Viewport";
 import { GeometryChangeEvent } from "../GeometryChangeEvent";
 import { RenderSystem } from "../../render/RenderSystem";
 import { GraphicBranch } from "../../render/GraphicBranch";
@@ -401,6 +403,19 @@ export class IModelTileTree extends TileTree {
    * used by draw().
    */
   private _numStaticTilesSelected = 0;
+  private _staticSelectionVersion = 0;
+  private readonly _staticSelectionCaches = new Map<Viewport, {
+    viewingSpace: ViewingSpace;
+    location: Transform;
+    lodScale: number;
+    tileSizeModifier: number;
+    debugMaxDepth: number | undefined;
+    parentsAndChildrenExclusive: boolean;
+    version: number;
+    tiles: Tile[];
+    ancestors: Tile[];
+    removeDisposeListener: () => void;
+  }>();
   public layerImageryTrees: MapLayerTreeSetting[] = [];
 
   private readonly _layerHandler: LayerTileTreeHandler;
@@ -441,8 +456,18 @@ export class IModelTileTree extends TileTree {
   }
 
   public override[Symbol.dispose](): void {
+    for (const cache of this._staticSelectionCaches.values())
+      cache.removeDisposeListener();
+    this._staticSelectionCaches.clear();
     this.decoder.release();
     super[Symbol.dispose]();
+  }
+
+  /** Called when static tile content or octree structure changes so per-viewport caches re-select.
+   * @internal
+   */
+  public invalidateStaticSelection(): void {
+    ++this._staticSelectionVersion;
   }
 
   public get maxDepth() { return 32; }
@@ -462,10 +487,121 @@ export class IModelTileTree extends TileTree {
     return this.tileState === "dynamic" ? TileLoadPriority.Dynamic : super.loadPriority;
   }
 
+  private selectStaticTiles(tiles: Tile[], args: TileDrawArgs): void {
+    const vp = args.context?.viewport;
+    const viewingSpace = args.viewingSpace;
+    const canCache = undefined !== vp
+      && undefined !== viewingSpace
+      && args.worldToViewMap === viewingSpace.worldToViewMap
+      && !args.clip
+      && !args.viewClip
+      && !args.intersectionClip
+      && !args.boundingRange;
+
+    if (!canCache) {
+      this._rootTile.staticBranch.selectTiles(tiles, args, 0);
+      return;
+    }
+
+    const lodScale = args.context.adjustPixelSizeForLOD(1);
+    const tileSizeModifier = args.tileSizeModifier;
+    const existing = this._staticSelectionCaches.get(vp);
+    if (
+      existing
+      && existing.version === this._staticSelectionVersion
+      && existing.viewingSpace === viewingSpace
+      && existing.lodScale === lodScale
+      && existing.tileSizeModifier === tileSizeModifier
+      && existing.debugMaxDepth === this.debugMaxDepth
+      && existing.parentsAndChildrenExclusive === args.parentsAndChildrenExclusive
+      && existing.location.origin.isExactEqual(args.location.origin)
+      && existing.location.matrix.isExactEqual(args.location.matrix)
+    ) {
+      let valid = true;
+      for (const tile of existing.tiles) {
+        if (!tile.isReady || !tile.hasGraphics) {
+          valid = false;
+          break;
+        }
+      }
+      if (valid) {
+        for (const ancestor of existing.ancestors)
+          args.markUsed(ancestor);
+        for (const tile of existing.tiles) {
+          tiles.push(tile);
+          args.markReady(tile);
+        }
+        return;
+      }
+    }
+
+    const missingBefore = args.context.missingTiles.size;
+    const startLen = tiles.length;
+    this._rootTile.staticBranch.selectTiles(tiles, args, 0);
+
+    // Cache only when the static branch is completely settled (no missing tiles requested).
+    if (args.context.missingTiles.size !== missingBefore) {
+      if (existing) {
+        existing.removeDisposeListener();
+        this._staticSelectionCaches.delete(vp);
+      }
+      return;
+    }
+
+    const selectedStatic = tiles.slice(startLen);
+    for (const tile of selectedStatic) {
+      if (!tile.isReady || !tile.hasGraphics) {
+        if (existing) {
+          existing.removeDisposeListener();
+          this._staticSelectionCaches.delete(vp);
+        }
+        return;
+      }
+    }
+
+    const ancestorSet = new Set<Tile>();
+    for (const tile of selectedStatic) {
+      let parent = tile.parent;
+      while (parent && parent !== this._rootTile && !ancestorSet.has(parent)) {
+        ancestorSet.add(parent);
+        parent = parent.parent;
+      }
+    }
+    const ancestors = Array.from(ancestorSet);
+
+    if (existing) {
+      existing.viewingSpace = viewingSpace;
+      args.location.clone(existing.location);
+      existing.lodScale = lodScale;
+      existing.tileSizeModifier = tileSizeModifier;
+      existing.debugMaxDepth = this.debugMaxDepth;
+      existing.parentsAndChildrenExclusive = args.parentsAndChildrenExclusive;
+      existing.version = this._staticSelectionVersion;
+      existing.tiles = selectedStatic;
+      existing.ancestors = ancestors;
+    } else {
+      const removeDisposeListener = vp.onDisposed?.addOnce(() => {
+        this._staticSelectionCaches.delete(vp);
+      }) ?? (() => {});
+      this._staticSelectionCaches.set(vp, {
+        viewingSpace,
+        location: args.location.clone(),
+        lodScale,
+        tileSizeModifier,
+        debugMaxDepth: this.debugMaxDepth,
+        parentsAndChildrenExclusive: args.parentsAndChildrenExclusive,
+        version: this._staticSelectionVersion,
+        tiles: selectedStatic,
+        ancestors,
+        removeDisposeListener,
+      });
+    }
+  }
+
   protected _selectTiles(args: TileDrawArgs): Tile[] {
     args.markUsed(this._rootTile);
     const tiles: Tile[] = [];
-    this._rootTile.staticBranch.selectTiles(tiles, args, 0);
+    this.selectStaticTiles(tiles, args);
     this._numStaticTilesSelected = tiles.length;
 
     if (this._rootTile.tileState.type === "dynamic")

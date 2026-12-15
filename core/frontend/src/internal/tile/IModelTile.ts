@@ -136,6 +136,7 @@ export class IModelTile extends Tile {
 
   public override setContent(content: IModelTileContent): void {
     super.setContent(content);
+    this.iModelTree.invalidateStaticSelection();
     if (this.parent?.children)
       siblingBounds.delete(this.parent.children);
 
@@ -197,6 +198,7 @@ export class IModelTile extends Tile {
   public pruneChildren(olderThan: BeTimePoint): void {
     // A tile's usage marker indicates its the most recent time its *children* were used.
     if (this.usageMarker.isExpired(olderThan)) {
+      this.iModelTree.invalidateStaticSelection();
       this.disposeChildren();
       return;
     }
@@ -391,6 +393,7 @@ export class IModelTile extends Tile {
 
   public override clearLayers(): void {
     super.clearLayers();
+    this.iModelTree.invalidateStaticSelection();
     this.disposeChildren();
   }
 }

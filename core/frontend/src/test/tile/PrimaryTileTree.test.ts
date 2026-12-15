@@ -131,4 +131,94 @@ describe("Primary tile tree frontend schedules", () => {
     view.displayStyle.scheduleScript = undefined;
     expect(ref.treeOwner).toBe(originalOwner);
   });
+
+  it("caches settled static tile selection per viewport and invalidates on view, content, or eviction changes", () => {
+    using tree = new IModelTileTree({
+      id: "0x11", modelId: "0x11", iModel, location: Transform.createIdentity(), priority: TileLoadPriority.Primary, tileScreenSize: 512,
+      options: { allowInstancing: true, edges: false, batchType: BatchType.Primary, is3d: true, timeline: undefined },
+      rootTile: { contentId: "", range: Range3d.createXYZXYZ(0, 0, 0, 8, 8, 8).toJSON(), maximumSize: 512, isLeaf: false },
+    }, { edges: false, type: BatchType.Primary });
+
+    const parent = tree.staticBranch;
+    parent.setContent({ graphic: new MockRender.Graphic() });
+    const vp = { tileUserId: 1, onDisposed: { addOnce: () => () => {} } };
+    const makeVS = () => ({ worldToViewMap: {} });
+    const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(-2, -2, -2, 10, 10, 10)));
+
+    const makeArgs = (viewingSpace: any, tileSizeModifier = 1) => {
+      const missingTiles = new Set<Tile>();
+      const readyTiles = new Set<Tile>();
+      const touchedTiles = new Set<Tile>();
+      const markUsed = vi.fn();
+      const args = {
+        location: Transform.createIdentity(),
+        viewingSpace,
+        worldToViewMap: viewingSpace.worldToViewMap,
+        frustumPlanes,
+        readyTiles,
+        touchedTiles,
+        context: {
+          viewport: vp,
+          missingTiles,
+          hasMissingTiles: false,
+          adjustPixelSizeForLOD: (px: number) => px,
+        },
+        markUsed,
+        markReady: (t: Tile) => readyTiles.add(t),
+        insertMissing: (t: Tile) => missingTiles.add(t),
+        processSelectedTiles: () => {},
+        getPixelSize: (tile: Tile) => tile === parent ? 1024 : 256,
+        pixelSizeScaleFactor: 1,
+        tileSizeModifier,
+        parentsAndChildrenExclusive: true,
+      } as unknown as TileDrawArgs;
+      return { args, missingTiles, readyTiles, markUsed };
+    };
+
+    const vs1 = makeVS();
+    // Pass 1: children are missing -> must NOT cache.
+    const p1 = makeArgs(vs1);
+    tree.selectTiles(p1.args);
+    const children = parent.iModelChildren ?? [];
+    expect(children).toHaveLength(8);
+    expect(p1.missingTiles.size).toBe(8);
+
+    // Load all 8 children.
+    for (const child of children)
+      child.setContent({ graphic: new MockRender.Graphic(), isLeaf: true });
+
+    // Pass 2: settles and populates static selection cache.
+    const p2 = makeArgs(vs1);
+    expect(tree.selectTiles(p2.args)).toEqual(children);
+    expect(p2.missingTiles.size).toBe(0);
+
+    // Pass 3: stationary camera -> hits cache without traversing staticBranch.selectTiles!
+    using selectSpy = vi.spyOn(parent, "selectTiles");
+    const p3 = makeArgs(vs1);
+    expect(tree.selectTiles(p3.args)).toEqual(children);
+    expect(selectSpy).not.toHaveBeenCalled();
+    expect(p3.markUsed).toHaveBeenCalledWith(parent);
+    expect(Array.from(p3.readyTiles)).toEqual(children);
+
+    // Camera change (new ViewingSpace) invalidates cache.
+    const vs2 = makeVS();
+    const p4 = makeArgs(vs2);
+    expect(tree.selectTiles(p4.args)).toEqual(children);
+    expect(selectSpy).toHaveBeenCalledTimes(1);
+
+    // tileSizeModifier change invalidates cache and switches LOD back to parent (512 * 2 >= 1024).
+    selectSpy.mockClear();
+    const p5 = makeArgs(vs2, 2);
+    expect(tree.selectTiles(p5.args)).toEqual([parent]);
+    expect(selectSpy).toHaveBeenCalledTimes(1);
+
+    // Re-cache children at modifier=1, then evict one child's contents via LRU -> cache invalidates automatically.
+    expect(tree.selectTiles(makeArgs(vs2, 1).args)).toEqual(children);
+    selectSpy.mockClear();
+    children[0].disposeContents();
+    const p6 = makeArgs(vs2, 1);
+    tree.selectTiles(p6.args);
+    expect(selectSpy).toHaveBeenCalledTimes(1);
+    expect(p6.missingTiles.has(children[0])).toBe(true);
+  });
 });
