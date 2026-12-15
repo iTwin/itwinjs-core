@@ -41,6 +41,46 @@ describe("TileAdmin", () => {
     }
   });
 
+  it("batches concurrent element graphics IPC requests, isolates per-item errors, and falls back to RPC on FunctionNotFound", async () => {
+    const admin = new TileAdmin(false, undefined);
+    const bytesA = new Uint8Array([10]);
+    const bytesB = new Uint8Array([20]);
+    const bytesRpc = new Uint8Array([30]);
+    const client = {
+      generateTileContent: vi.fn(),
+      requestElementGraphics: vi.fn().mockResolvedValue(bytesRpc),
+    };
+    const requestElementGraphicsBatch = vi.fn()
+      .mockResolvedValueOnce([bytesA, { error: "Element Id 0x2 not found", errorNumber: IModelStatus.BadRequest }, bytesB])
+      .mockRejectedValueOnce(new IModelError(IModelStatus.FunctionNotFound, "Method not found on IpcHandler"));
+    using _lookup = vi.spyOn(RpcOperation, "lookup").mockReturnValue({ policy: {} } as RpcOperation);
+    using _rpc = vi.spyOn(IModelTileRpcInterface, "getClient").mockReturnValue(client as unknown as IModelTileRpcInterface);
+    using _ipc = vi.spyOn(IpcApp, "appFunctionIpc", "get").mockReturnValue({ requestElementGraphicsBatch } as unknown as typeof IpcApp.appFunctionIpc);
+    using _valid = vi.spyOn(IpcApp, "isValid", "get").mockReturnValue(true);
+    const imodel = { getRpcProps: () => ({ key: "local" }) } as unknown as IModelConnection;
+    const req = (id: string) => ({ id, elementId: id, toleranceLog10: -2 });
+    try {
+      const [r1, r2, r3] = await Promise.allSettled([
+        admin.requestElementGraphics(imodel, req("0x1")),
+        admin.requestElementGraphics(imodel, req("0x2")),
+        admin.requestElementGraphics(imodel, req("0x3")),
+      ]);
+      expect(requestElementGraphicsBatch).toHaveBeenCalledTimes(1);
+      expect(requestElementGraphicsBatch.mock.calls[0][1]).toHaveLength(3);
+      expect(r1).toEqual({ status: "fulfilled", value: bytesA });
+      expect(r2.status).toBe("rejected");
+      expect(r3).toEqual({ status: "fulfilled", value: bytesB });
+
+      // Older IPC backend without requestElementGraphicsBatch falls back to RPC and disables batching.
+      await expect(admin.requestElementGraphics(imodel, req("0x4"))).resolves.toBe(bytesRpc);
+      await expect(admin.requestElementGraphics(imodel, req("0x5"))).resolves.toBe(bytesRpc);
+      expect(requestElementGraphicsBatch).toHaveBeenCalledTimes(2);
+      expect(client.requestElementGraphics).toHaveBeenCalledTimes(2);
+    } finally {
+      admin.onShutDown();
+    }
+  });
+
   describe("memory limit configuration", () => {
     function expectLimits(admin: TileAdmin, limit: GpuMemoryLimit, maxBytes: number | undefined): void {
       expect(admin.gpuMemoryLimit).toEqual(limit);

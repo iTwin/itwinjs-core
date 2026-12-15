@@ -5719,6 +5719,11 @@ export interface IpcAppFunctions {
     reinstateTxn: (key: string) => Promise<IModelStatus>;
     // (undocumented)
     reinstateTxnAsync: (key: string, args?: ReinstateTxnArgs) => Promise<void>;
+    requestElementGraphicsBatch: (tokenProps: IModelRpcProps, requests: ElementGraphicsRequestProps[]) => Promise<Array<Uint8Array | undefined | {
+        error: string;
+        errorNumber?: number;
+    }> | undefined>;
+    requestTileContent: (tokenProps: IModelRpcProps, treeId: string, contentId: string) => Promise<Uint8Array | undefined>;
     // (undocumented)
     restartTxnSession: (key: string) => Promise<void>;
     // (undocumented)
@@ -9533,6 +9538,7 @@ export interface RpcSerializedValue {
     data: Uint8Array[];
     // (undocumented)
     objects: string;
+    ownedData?: boolean;
     // (undocumented)
     stream?: BackendReadable;
 }

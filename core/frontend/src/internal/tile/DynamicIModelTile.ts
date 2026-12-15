@@ -9,7 +9,7 @@
 import {
   assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, partitionArray, SortedArray,
 } from "@itwin/core-bentley";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { Range3d, Transform, TransformProps } from "@itwin/core-geometry";
 import {
   BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass, TileFormat,
 } from "@itwin/core-common";
@@ -166,6 +166,7 @@ const pendingBatchMaxStalenessMs = 15_000;
 class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   private readonly _hiddenElements: Id64.Uint32Set;
   public readonly transformToTree: Transform;
+  public readonly iModelTransformJson: TransformProps;
   /** The maximum world-space coordinate magnitude, in meters, at which element graphics use absolute float32 positions.
    * At or beyond it, per-element `rtcCenter` centering is used to preserve precision. Threaded down to each [[GraphicsTile]].
    */
@@ -201,6 +202,7 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     const inverseTransform = parent.tree.iModelTransform.inverse();
     assert(undefined !== inverseTransform);
     this.transformToTree = inverseTransform;
+    this.iModelTransformJson = parent.tree.iModelTransform.toJSON();
 
     this._elements = new ElementTiles();
     this.loadChildren(); // initially empty.
@@ -1047,13 +1049,14 @@ class GraphicsTile extends Tile {
       elementId: this.parent.contentId,
       toleranceLog10: this.toleranceLog10,
       formatVersion: idProvider.majorFormatVersion,
-      location: this.tree.iModelTransform.toJSON(),
+      location: (this.parent.parent as RootTile).iModelTransformJson,
       contentFlags: idProvider.contentFlags,
       omitEdges: !this.tree.edgeOptions,
       edgeType: this.tree.edgeOptions && "non-indexed" !== this.tree.edgeOptions.type ? 2 : 1,
       smoothPolyfaceEdges: this.tree.edgeOptions && this.tree.edgeOptions.smooth,
       clipToProjectExtents: this.tree.is3d,
       sectionCut: this.tree.stringifiedSectionClip,
+      quantizePositions: false,
       useAbsolutePositions,
     };
 

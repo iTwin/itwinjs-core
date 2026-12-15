@@ -14,6 +14,7 @@ import { ChangesetIdWithIndex, ChangesetIndex, ChangesetIndexAndId, ChangesetPro
 import { GeographicCRSProps } from "./geometry/CoordinateReferenceSystem";
 import { BriefcaseConnectionProps, EcefLocationProps, IModelConnectionProps, IModelRpcProps, RootSubjectProps, SnapshotOpenOptions, StandaloneOpenOptions } from "./IModel";
 import { ModelGeometryChangesProps } from "./ModelGeometryChanges";
+import { ElementGraphicsRequestProps } from "./tile/ElementGraphics";
 import { ReinstateTxnArgs, ReverseTxnArgs, TxnProps } from "./TxnProps";
 
 /** Options for pulling changes into iModel.
@@ -222,6 +223,13 @@ export interface IpcAppFunctions {
    * Returns `undefined` when the backend uses an external tile cache so the caller falls back to the cache-aware RPC path.
    */
   requestTileContent: (tokenProps: IModelRpcProps, treeId: string, contentId: string) => Promise<Uint8Array | undefined>;
+  /** Generate and return graphics for a batch of elements in a single IPC round trip.
+   * Returns `undefined` when the iModel is not open locally by key so the caller falls back to RPC.
+   */
+  requestElementGraphicsBatch: (
+    tokenProps: IModelRpcProps,
+    requests: ElementGraphicsRequestProps[],
+  ) => Promise<Array<Uint8Array | undefined | { error: string, errorNumber?: number }> | undefined>;
   /** Cancels currently pending or active generation of tile content.  */
   cancelTileContentRequests: (tokenProps: IModelRpcProps, _contentIds: TileTreeContentIds[]) => Promise<void>;
 

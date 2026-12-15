@@ -6,7 +6,7 @@
  * @module RpcInterface
  */
 
-import { AccessToken, assert, BeDuration, Id64Array, Logger } from "@itwin/core-bentley";
+import { AccessToken, assert, BeDuration, BentleyError, Id64Array, Logger } from "@itwin/core-bentley";
 import { ElementGraphicsRequestProps, IModelRpcProps, IModelTileRpcInterface, IModelTileTreeProps, RpcInterface, RpcManager, RpcPendingResponse, TileContentIdentifier, TileContentSource, TileTreeContentIds, TileVersionInfo } from "@itwin/core-common";
 import type { Metadata, TransferConfig } from "@itwin/object-storage-core";
 import { BackendLoggerCategory } from "../BackendLoggerCategory";
@@ -250,6 +250,29 @@ export async function requestLocalTileContent(tokenProps: IModelRpcProps, treeId
 
   const tile = await db.tiles.requestTileContent(treeId, contentId);
   return tile.content;
+}
+
+/** Generate and return graphics for a batch of elements in a single IPC round trip.
+ * @internal
+ */
+export async function requestLocalElementGraphicsBatch(
+  tokenProps: IModelRpcProps,
+  requests: ElementGraphicsRequestProps[],
+): Promise<Array<Uint8Array | undefined | { error: string, errorNumber?: number }> | undefined> {
+  const db = IModelDb.tryFindByKey(tokenProps.key);
+  if (!db)
+    return undefined; // Let RPC resolve a remote or evicted iModel.
+
+  return Promise.all(requests.map(async (request) => {
+    try {
+      return await db.generateElementGraphics(request);
+    } catch (err) {
+      return {
+        error: err instanceof Error ? err.message : String(err),
+        errorNumber: err instanceof BentleyError ? err.errorNumber : undefined,
+      };
+    }
+  }));
 }
 
 /** @internal */

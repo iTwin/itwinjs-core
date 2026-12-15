@@ -10,6 +10,7 @@ import {
 } from "@itwin/core-common";
 import { ElementGraphicsStatus } from "@bentley/imodeljs-native";
 import { _nativeDb, GeometricElement3d, SnapshotDb } from "../../core-backend";
+import { requestLocalElementGraphicsBatch } from "../../rpc-impl/IModelTileRpcImpl";
 import { IModelTestUtils } from "../IModelTestUtils";
 import { LineSegment3d } from "@itwin/core-geometry";
 
@@ -236,5 +237,21 @@ describe("ElementGraphics", () => {
       if (result.status === ElementGraphicsStatus.Success)
         expect(result.content).not.to.be.undefined;
     }
+  });
+
+  it("generates batches of element graphics and isolates per-item errors", async () => {
+    const missing = await requestLocalElementGraphicsBatch({ key: "nonexistent-key" }, []);
+    expect(missing).to.be.undefined;
+
+    const results = await requestLocalElementGraphicsBatch(imodel.getRpcProps(), [
+      { id: "batch-1", elementId: "0x29", toleranceLog10: -2, formatVersion: CurrentImdlVersion.Major },
+      { id: "batch-2", elementId: "0xdeadbeef", toleranceLog10: -2, formatVersion: CurrentImdlVersion.Major },
+      { id: "batch-3", elementId: "0x29", toleranceLog10: -2, formatVersion: CurrentImdlVersion.Major },
+    ]);
+    expect(results).to.be.an("array").with.lengthOf(3);
+    expect(results![0]).to.be.instanceOf(Uint8Array);
+    expect(results![1]).to.be.an("object").and.not.instanceOf(Uint8Array);
+    expect((results![1] as { error: string }).error).to.include("0xdeadbeef");
+    expect(results![2]).to.be.instanceOf(Uint8Array);
   });
 });
