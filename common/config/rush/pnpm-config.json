@@ -170,7 +170,11 @@
     "lodash@>=4.0.0 <=4.17.23": "^4.18.0", // https://github.com/advisories/GHSA-r5fr-rjxr-66jc api-extractor>lodash, node-simctl>asyncbox>lodash, etc.
     "@azure/msal-node@>=5.0.0-beta.0 <7.1.0": "^7.1.0", // https://github.com/advisories/GHSA-xcx6-jx8p-x3h5 azurite>applicationinsights|sequelize>tedious>@azure/identity>@azure/msal-node; latest @azure/identity (4.14.0) still requires ^6.0.0
     "@itwin/reality-capture>zod": "^4.6.6", // https://github.com/advisories/GHSA-mrhx-c7xc-m3w5 reality-data-client>reality-capture>zod; no zod 3.x fix exists and latest reality-capture still requires ^3.22.2. reality-capture only uses zod for schema/type declarations (no runtime parse), verified to load and type-check with zod 4
-    "ws@>=8.0.0 <8.23.0": "^8.23.0" // https://github.com/advisories/GHSA-37g9-w4hg-h9qr vitest>@vitest/browser>ws, jsdom>ws; latest vitest 4.x and jsdom 26.x still specify ^8.19.0 / ^8.18.0
+    "ws@>=8.0.0 <8.23.0": "^8.23.0", // https://github.com/advisories/GHSA-37g9-w4hg-h9qr vitest>@vitest/browser>ws, jsdom>ws; latest vitest 4.x and jsdom 26.x still specify ^8.19.0 / ^8.18.0
+    "@itwin/eslint-plugin>@typescript-eslint/eslint-plugin": "~8.71.0", // https://github.com/iTwin/itwinjs-core/issues/10119 Temporary pin: 8.75.0 flags deprecated object-literal properties across 16 packages
+    "@itwin/eslint-plugin>@typescript-eslint/parser": "~8.71.0", // https://github.com/iTwin/itwinjs-core/issues/10119 Keep parser aligned with pinned @typescript-eslint/eslint-plugin
+    "vitest>vite": "^6.4.4", // Keep vitest on Vite 6; Vite 8 requires Node >=20.19.0 while regression tests run on Node 20.11
+    "azurite>applicationinsights": "~3.16.0" // Keep Node 20/22.11/24.11 compatibility; 3.17.1 requires Node ^22.23.4 || ^24.22.1 || ^26.12.1
   },
   "minimumReleaseAgeMinutes": 1440,
   "minimumReleaseAgeExclude": [
