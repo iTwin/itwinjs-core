@@ -475,7 +475,7 @@ export namespace SubCategoriesCache {
     canceled?: boolean;
   }
 
-  function createOperation(cache: SubCategoriesCache, categoryIds: Id64Arg, notify: QueueFunc, retry: boolean): Operation {
+  function createOperation(cache: SubCategoriesCache, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, notify: QueueFunc, retry: boolean): Operation {
     const ids = Id64.toIdSet(categoryIds, true);
     return { notify, ids, missing: cache.getMissing(ids), retry };
   }
@@ -568,7 +568,7 @@ export namespace SubCategoriesCache {
      * the supplied function will be invoked. `owner` defaults to the destination cache. If the load fails, an operation marked `retainOnRetry`
      * is resubmitted once at the end of the queue. Other operations are not notified of failed loads.
      */
-    public push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: { owner?: Owner, retainOnRetry?: boolean }): void {
+    public push(cache: SubCategoriesCache, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, func: QueueFunc, options?: { owner?: Owner, retainOnRetry?: boolean }): void {
       if (this._disposed)
         return;
 
