@@ -77,6 +77,7 @@ describe("Pickable graphic", () => {
   it("uses byte attachments for opaque picks and reuses the pair after transparency is enabled", () => {
     const target = viewport.target as OnScreenTarget;
     viewport.antialiasSamples = 1;
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
     const box = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x123" } });
     const attachments = () => {
       const stats = new RenderMemory.Statistics();
@@ -87,16 +88,26 @@ describe("Pickable graphic", () => {
     const opaque = attachments();
     expect(opaque.maxBytes).toBeLessThanOrEqual(4 * target.viewRect.width * target.viewRect.height);
     box.color = ColorDef.red.withTransparency(128);
+    viewport.invalidateScene();
     expectIds(["0x123"]);
     const translucent = attachments();
     expect(translucent.count).toBe(opaque.count);
     expect(translucent.totalBytes).toBeGreaterThanOrEqual(opaque.totalBytes);
     box.color = ColorDef.red;
+    viewport.invalidateScene();
     expectIds(["0x123"]);
     expect(attachments().totalBytes).toBe(translucent.totalBytes);
     viewport.antialiasSamples = 4;
     expectIds(["0x123"]);
     viewport.antialiasSamples = 1;
+    expectIds(["0x123"]);
+    expect(attachments().totalBytes).toBe(translucent.totalBytes);
+
+    viewport.viewFlags = viewport.viewFlags.with("transparency", false);
+    expectIds(["0x123"]);
+    expect(attachments().totalBytes).toBe(opaque.totalBytes);
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
+    box.color = ColorDef.red.withTransparency(128);
     expectIds(["0x123"]);
     expect(attachments().totalBytes).toBe(translucent.totalBytes);
   });

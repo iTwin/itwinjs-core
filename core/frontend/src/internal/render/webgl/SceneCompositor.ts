@@ -756,17 +756,20 @@ class Compositor extends SceneCompositor {
     return undefined !== this._fbos.pingPong;
   }
 
+  private releasePickPair(): void {
+    this._fbos.pingPong = dispose(this._fbos.pingPong);
+    this._textures.accumulation = dispose(this._textures.accumulation);
+    this._textures.revealage = dispose(this._textures.revealage);
+  }
+
   protected ensureOit(): boolean {
     if (this._fbos.translucent)
       return true;
     const renderType = System.instance.maxRenderType;
     const type = renderType === RenderType.TextureFloat ? GL.Texture.DataType.Float :
       renderType === RenderType.TextureHalfFloat ? System.instance.context.HALF_FLOAT : GL.Texture.DataType.UnsignedByte;
-    if (this._textures.accumulation?.dataType !== type || this._textures.revealage?.dataType !== type) {
-      this._fbos.pingPong = dispose(this._fbos.pingPong);
-      this._textures.accumulation = dispose(this._textures.accumulation);
-      this._textures.revealage = dispose(this._textures.revealage);
-    }
+    if (this._textures.accumulation?.dataType !== type || this._textures.revealage?.dataType !== type)
+      this.releasePickPair();
     if (!this.ensurePickPair(type))
       return false;
     this._fbos.translucent = FrameBuffer.create([expectDefined(this._textures.accumulation), expectDefined(this._textures.revealage)], expectDefined(this._depth));
@@ -1284,8 +1287,18 @@ class Compositor extends SceneCompositor {
       return;
 
     const compositeFlags = commands.compositeFlags;
-    if ((compositeFlags & CompositeFlags.Translucent) && !this.ensureOit())
-      return;
+    if (compositeFlags & CompositeFlags.Translucent) {
+      if (!this.ensureOit())
+        return;
+    } else if (this._fbos.translucent && !this._includeOcclusion && !this.target.currentViewFlags.transparency) {
+      // AO also uses the float pair. Keep it for transiently empty views, but free it when
+      // transparency is disabled. Opaque picks will lazily recreate the smaller byte pair.
+      this._fbos.translucent = dispose(this._fbos.translucent);
+      const composite = this._geom.composite;
+      if (composite)
+        composite.setOitTextures(composite.opaque, composite.opaque);
+      this.releasePickPair();
+    }
     const needComposite = CompositeFlags.None !== compositeFlags;
 
     // Clear output targets
