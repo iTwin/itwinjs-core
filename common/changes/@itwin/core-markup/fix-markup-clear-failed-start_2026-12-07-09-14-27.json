@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Clear failed markup session in MarkupApp.start when supplied SVG is invalid",
+      "type": "none",
+      "packageName": "@itwin/core-markup"
+    }
+  ],
+  "packageName": "@itwin/core-markup",
+  "email": "98940208+GytisCepk@users.noreply.github.com"
+}
