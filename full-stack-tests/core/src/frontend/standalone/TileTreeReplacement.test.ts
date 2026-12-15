@@ -104,12 +104,17 @@ describe("Tile tree replacement", () => {
 
       await scope.exit();
       const movedLineAtNewPosition: boolean[] = [];
-      const frames = await recordFrames(vp, () => movedLineAtNewPosition.push(isLineDrawnAt(vp, lines, 0, dy)));
+      const movedLineAtOldPosition: boolean[] = [];
+      const frames = await recordFrames(vp, () => {
+        movedLineAtNewPosition.push(isLineDrawnAt(vp, lines, 0, dy));
+        movedLineAtOldPosition.push(isLineDrawnAt(vp, lines, 0, 0));
+      });
 
       for (const frame of frames)
         expect([...frame].sort()).toEqual([...lines.ids].sort());
 
       expect(movedLineAtNewPosition.every((x) => x)).toBe(true);
+      expect(movedLineAtOldPosition.some((x) => x)).toBe(false);
     });
   });
 
@@ -125,11 +130,17 @@ describe("Tile tree replacement", () => {
       await scope.exit();
       scope = await imodel.enterEditingScope();
       const movedLineAtNewPosition: boolean[] = [];
-      const frames = await recordFrames(vp, () => movedLineAtNewPosition.push(isLineDrawnAt(vp, lines, 0, dy)));
+      const movedLineAtOldPosition: boolean[] = [];
+      const frames = await recordFrames(vp, () => {
+        movedLineAtNewPosition.push(isLineDrawnAt(vp, lines, 0, dy));
+        movedLineAtOldPosition.push(isLineDrawnAt(vp, lines, 0, 0));
+      });
+
       for (const frame of frames)
         expect([...frame].sort()).toEqual([...lines.ids].sort());
 
       expect(movedLineAtNewPosition.every((x) => x)).toBe(true);
+      expect(movedLineAtOldPosition.some((x) => x)).toBe(false);
 
       // An edit in the new scope is drawn by the new tree.
       await transformElements(imodel, [lines.ids[1]], Transform.createTranslation(new Point3d(0, dy, 0)));
@@ -150,11 +161,13 @@ describe("Tile tree replacement", () => {
       await saveBriefcaseChanges(imodel);
       await treesReplaced;
 
-      const frames = await recordFrames(vp);
+      const movedLineAtOldPosition: boolean[] = [];
+      const frames = await recordFrames(vp, () => movedLineAtOldPosition.push(isLineDrawnAt(vp, lines, 0, 0)));
       for (const frame of frames)
         expect([...frame].sort()).toEqual([...lines.ids].sort());
 
       expect(isLineDrawnAt(vp, lines, 0, spacing * 0.25)).toBe(true);
+      expect(movedLineAtOldPosition[movedLineAtOldPosition.length - 1]).toBe(false);
     });
   });
 
