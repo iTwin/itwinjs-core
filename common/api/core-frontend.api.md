@@ -12061,6 +12061,8 @@ export class TileDrawArgs {
     readonly graphics: GraphicBranch;
     // @internal (undocumented)
     readonly groupNodeId?: number;
+    // @internal
+    hasMissingTiles: boolean;
     hiddenLineSettings?: HiddenLine.Settings;
     insertMissing(tile: Tile): void;
     intersectionClip?: ClipVector;

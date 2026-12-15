@@ -22,6 +22,15 @@ import { RenderTextureDrape } from "../internal/render/RenderTextureDrape";
 import { IModelDisplayReference } from "../IModelDisplayReference";
 import { resolveIModelDisplayReference } from "../internal/ForeignIModelRef";
 
+// Every primary model in one scene uses the same projection, even when the context
+// has a custom culling frustum. Don't share it across changes of viewing space.
+const sceneProjections = new WeakMap<SceneContext, {
+  space: ViewingSpace;
+  planes: FrustumPlanes;
+  nearFrontCenter?: Point3d;
+  viewZ?: Vector3d;
+}>();
+
 const scratchRange = new Range3d();
 const scratchPoint = Point3d.create();
 const scratchCenter = Point3d.create();
@@ -130,6 +139,7 @@ export class TileDrawArgs {
   private readonly _cameraEye?: Point3d;
   private _orthoMap?: Map4d;
   private _orthoPixelSize?: number;
+  private _nearPixelSize?: number;
   /** Overrides applied to the view's [ViewFlags]($common) when drawing the tiles. */
   public get viewFlagOverrides(): ViewFlagOverrides { return this.graphics.viewFlagOverrides; }
   /** If defined, replaces the view's own symbology overrides when drawing the tiles. */
@@ -195,6 +205,7 @@ export class TileDrawArgs {
     const map = this.worldToViewMap;
     if (map !== this._orthoMap) {
       this._orthoMap = map;
+      this._nearPixelSize = undefined;
       const m0 = map.transform0;
       const m1 = map.transform1;
       const w0 = m0.weight();
@@ -237,6 +248,8 @@ export class TileDrawArgs {
       const toFront = Vector3d.createStartEnd(center, this._nearFrontCenter, scratchToFront);
       // If the sphere overlaps the near front plane just use near front point.  This also handles behind eye conditions.
       if (this._viewZ.dotProduct(toFront) < radius) {
+        if (undefined !== this._nearPixelSize)
+          return this._nearPixelSize;
         pt = this._nearFrontCenter;
       } else {
         // Find point on sphere closest to eye without mutating caller-owned center.
@@ -252,7 +265,10 @@ export class TileDrawArgs {
     const map = this.worldToViewMap;
     const viewPt = map.transform0.multiplyPoint3dQuietNormalize(pt, scratchViewPt);
     scratchViewPt2.set(viewPt.x + 1.0, viewPt.y, viewPt.z);
-    return map.transform1.multiplyPoint3dQuietNormalize(viewPt, scratchWorldPt1).distance(map.transform1.multiplyPoint3dQuietNormalize(scratchViewPt2, scratchWorldPt2));
+    const pixelSize = map.transform1.multiplyPoint3dQuietNormalize(viewPt, scratchWorldPt1).distance(map.transform1.multiplyPoint3dQuietNormalize(scratchViewPt2, scratchWorldPt2));
+    if (pt === this._nearFrontCenter)
+      this._nearPixelSize = pixelSize;
+    return pixelSize;
   }
 
   /** Compute this size of a sphere on screen in pixels */
@@ -337,7 +353,23 @@ export class TileDrawArgs {
     this.graphics.animationId = tree.modelId;
 
     this.viewingSpace = context.viewingSpace;
-    this._frustumPlanes = FrustumPlanes.fromFrustum(this.viewingSpace.getFrustum());
+    const vp = context.viewport;
+    let projection = sceneProjections.get(context);
+    if (!projection || projection.space !== this.viewingSpace) {
+      const frustum = this.viewingSpace.getFrustum();
+      projection = { space: this.viewingSpace, planes: FrustumPlanes.fromFrustum(frustum) };
+      if (vp.isCameraOn) {
+        projection.nearFrontCenter = (vp.viewingSpace === this.viewingSpace ? frustum : vp.getFrustum(CoordSystem.World)).frontCenter;
+        if (vp.view.is3d())
+          projection.viewZ = vp.rotation.rowZ();
+      }
+      sceneProjections.set(context, projection);
+    }
+    this._frustumPlanes = projection.planes;
+    this._nearFrontCenter = projection.nearFrontCenter;
+    this._viewZ = projection.viewZ;
+    if (this._viewZ && vp.view.is3d())
+      this._cameraEye = vp.view.camera.eye;
 
     this.planarClassifier = context.getPlanarClassifierForModel(tree.modelId);
     this.drape = context.getTextureDrapeForModel(tree.modelId);
@@ -349,14 +381,6 @@ export class TileDrawArgs {
     }
 
     this.parentsAndChildrenExclusive = parentsAndChildrenExclusive;
-    if (context.viewport.isCameraOn) {
-      this._nearFrontCenter = context.viewport.getFrustum(CoordSystem.World).frontCenter;
-      if (context.viewport.view.is3d()) {
-        this._viewZ = context.viewport.rotation.rowZ();
-        this._cameraEye = context.viewport.view.camera.eye;
-      }
-    }
-
     this.pixelSizeScaleFactor = this.computePixelSizeScaleFactor();
   }
 
@@ -475,13 +499,20 @@ export class TileDrawArgs {
       this.context.withGraphicType(graphicType, () => this.context.outputGraphic(branch));
   }
 
+  /** Whether this draw requested any tiles or child metadata, even if another reference requested them first.
+   * @internal
+   */
+  public hasMissingTiles = false;
+
   /** Indicate that graphics for the specified tile are desired but not yet available. Subsequently a request will be enqueued to load the tile's graphics. */
   public insertMissing(tile: Tile): void {
     this.context.insertMissingTile(tile);
+    this.hasMissingTiles ||= this.context.missingTiles.has(tile);
   }
 
   /** Indicate that some requested child tiles are not yet loaded. */
   public markChildrenLoading(): void {
+    this.hasMissingTiles = true;
     this.context.markChildrenLoading();
   }
 

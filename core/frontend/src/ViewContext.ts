@@ -486,7 +486,7 @@ export class SceneContext extends RenderContext {
 
   /** @internal */
   public getPlanarClassifierForModel(modelId: Id64String) {
-    return this.planarClassifiers.get(this.referenceModelKey(modelId));
+    return this.planarClassifiers.size ? this.planarClassifiers.get(this.referenceModelKey(modelId)) : undefined;
   }
 
   private referenceModelKey(modelId: Id64String): string {
@@ -517,7 +517,7 @@ export class SceneContext extends RenderContext {
 
   /** @internal */
   public getTextureDrapeForModel(modelId: Id64String) {
-    return this.textureDrapes.get(this.referenceModelKey(modelId));
+    return this.textureDrapes.size ? this.textureDrapes.get(this.referenceModelKey(modelId)) : undefined;
   }
 
   /** @internal */

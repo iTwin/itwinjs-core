@@ -547,17 +547,20 @@ export class IModelTileTree extends TileTree {
       }
     }
 
-    this._staticSelectionCaches?.delete(vp);
     this._rootTile.staticBranch.selectTiles(tiles, args, 0);
 
-    // Another tree reference may already have requested the same tiles in this scene.
-    if (args.context.hasMissingTiles)
+    // A different model can still be streaming long after this tree has settled.
+    if (args.hasMissingTiles || tiles.length === 0) {
+      this._staticSelectionCaches?.delete(vp);
       return;
+    }
 
     const ancestorSet = new Set<Tile>();
     for (const tile of tiles) {
-      if (!tile.isReady || !tile.hasGraphics)
+      if (!tile.isReady || !tile.hasGraphics) {
+        this._staticSelectionCaches?.delete(vp);
         return;
+      }
 
       let parent = tile.parent;
       while (parent && parent !== this._rootTile && !ancestorSet.has(parent)) {

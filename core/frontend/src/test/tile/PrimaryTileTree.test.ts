@@ -161,11 +161,13 @@ describe("Primary tile tree frontend schedules", () => {
           viewport: vp,
           missingTiles,
           get hasMissingTiles() { return missingTiles.size > 0; },
+          insertMissingTile: (tile: Tile) => missingTiles.add(tile),
           adjustPixelSizeForLOD: (px: number) => px,
         },
         markUsed,
         markReady: (t: Tile) => readyTiles.add(t),
-        insertMissing: (t: Tile) => missingTiles.add(t),
+        hasMissingTiles: false,
+        insertMissing(this: TileDrawArgs, tile: Tile) { TileDrawArgs.prototype.insertMissing.call(this, tile); },
         processSelectedTiles: () => {},
         getPixelSize: (tile: Tile) => tile === parent ? 1024 : 256,
         pixelSizeScaleFactor: 1,
@@ -185,7 +187,11 @@ describe("Primary tile tree frontend schedules", () => {
 
     // Another reference can already have requested these children in the same scene.
     // An unchanged missingTiles.size does not mean the fallback parent is settled.
-    tree.selectTiles(p1.args);
+    const duplicate = makeArgs(vs1);
+    for (const tile of p1.missingTiles)
+      duplicate.missingTiles.add(tile);
+    tree.selectTiles(duplicate.args);
+    expect(duplicate.args.hasMissingTiles).toBe(true);
     const retry = makeArgs(vs1);
     tree.selectTiles(retry.args);
     expect(retry.missingTiles.size).toBe(8);
@@ -194,10 +200,12 @@ describe("Primary tile tree frontend schedules", () => {
     for (const child of children)
       child.setContent({ graphic: new MockRender.Graphic(), isLeaf: true });
 
-    // Pass 2: settles and populates static selection cache.
+    // A different model is still loading, but this draw can now cache its own selection.
     const p2 = makeArgs(vs1);
+    p2.missingTiles.add({} as Tile);
     expect(tree.selectTiles(p2.args)).toEqual(children);
-    expect(p2.missingTiles.size).toBe(0);
+    expect(p2.args.hasMissingTiles).toBe(false);
+    expect(p2.missingTiles.size).toBe(1);
 
     // Pass 3: stationary camera -> hits cache without traversing staticBranch.selectTiles!
     using selectSpy = vi.spyOn(parent, "selectTiles");

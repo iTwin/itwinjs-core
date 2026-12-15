@@ -428,9 +428,8 @@ class PrimaryTreeReference extends TileTreeReference {
       if (!args)
         return;
 
-      const missingBefore = context.missingTiles.size;
       const tiles = tree.selectTiles(args);
-      if (context.missingTiles.size > missingBefore) {
+      if (args.hasMissingTiles) {
         // Keep the same fallback until the replacement tiles are ready.
         prev.drawReadyStaticTiles(this.createDrawArgsForTree(prev, context));
       } else {
@@ -443,7 +442,11 @@ class PrimaryTreeReference extends TileTreeReference {
     if (prev)
       retirePreviousTileTree(this._owner);
 
-    super.addToScene(context);
+    // initializeLayers already resolved and loaded the current owner. Subclasses can customize draw args.
+    if (tree && this.constructor === PrimaryTreeReference)
+      this.draw(this.createDrawArgsForTree(tree, context));
+    else
+      super.addToScene(context);
   }
 }
 

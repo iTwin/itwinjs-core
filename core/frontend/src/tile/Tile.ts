@@ -7,7 +7,7 @@
  */
 
 import { assert, dispose } from "@itwin/core-bentley";
-import { Arc3d, ClipPlaneContainment, Matrix4d, Point2d, Point3d, Point4d, Range3d, Transform, Vector3d } from "@itwin/core-geometry";
+import { Arc3d, ClipPlaneContainment, Matrix3d, Matrix4d, Point2d, Point3d, Point4d, Range3d, Transform, Vector3d } from "@itwin/core-geometry";
 import { BoundingSphere, ColorDef, ElementAlignedBox3d, Frustum, FrustumPlanes } from "@itwin/core-common";
 import { IModelApp } from "../IModelApp";
 import { IModelConnection } from "../IModelConnection";
@@ -414,6 +414,20 @@ export abstract class Tile {
   }
 
   private isCulled(range: ElementAlignedBox3d, args: TileDrawArgs, testClipIntersection: boolean, sphere?: BoundingSphere) {
+    // For a translated axis-aligned box, only the corner furthest along each inward normal
+    // can keep it inside that plane. Match FrustumPlanes.computeContainment's tolerance.
+    if (this.isFrustumCulled === Tile.prototype.isFrustumCulled && !args.clip && !args.viewClip
+      && !(testClipIntersection && args.intersectionClip) && !range.isNull && args.location.matrix.isExactEqual(Matrix3d.identity)) {
+      const { low, high } = range;
+      const { x, y, z } = args.location.origin;
+      for (const plane of args.frustumPlanes.planes) {
+        const n = plane.inwardNormalRef;
+        if (plane.altitudeXYZ(x + (n.x < 0 ? low.x : high.x), y + (n.y < 0 ? low.y : high.y), z + (n.z < 0 ? low.z : high.z)) < -1.0e-8)
+          return true;
+      }
+      return false;
+    }
+
     const box = Frustum.fromRange(range, scratchRootFrustum);
     return this.isFrustumCulled(box, args, testClipIntersection, sphere);
   }

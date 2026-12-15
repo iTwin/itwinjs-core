@@ -377,8 +377,10 @@ describe("BriefcaseConnection", () => {
       update(Range3d.createXYZXYZ(10, 0, 0, 11, 1, 1));
       expect(select(0)).toBe(1);
       update(Range3d.createNull());
+      using planes = vi.spyOn(frustumPlanes, "planes", "get");
       select(0);
-      expect(test).toHaveBeenCalledTimes(16);
+      expect(test).toHaveBeenCalledTimes(1); // Only the null range requires the general test.
+      expect(planes).toHaveBeenCalledTimes(15); // Each remaining translated box was tested separately.
       update(Range3d.fromJSON(range));
       expect(select(0)).toBe(0);
       expect(test).toHaveBeenCalledTimes(1);

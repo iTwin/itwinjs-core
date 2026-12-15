@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { BeTimePoint } from "@itwin/core-bentley";
-import { Frustum, Npc, ViewFlags } from "@itwin/core-common";
+import { Frustum, FrustumPlanes, Npc, ViewFlags } from "@itwin/core-common";
 import { Angle, Map4d, Matrix3d, Point3d, Range3d, Transform, Vector3d } from "@itwin/core-geometry";
 import { Tile, TileDrawArgs, TileParams, TileTree } from "../../tile/internal";
 import { SceneContext } from "../../ViewContext";
@@ -13,12 +13,13 @@ import { SceneContext } from "../../ViewContext";
 class TestTile extends Tile {
   public constructor(params: TileParams, tree: TileTree) { super(params, tree); }
   public get channel(): any { return undefined; }
+  public culled(args: TileDrawArgs): boolean { return this.isRegionCulled(args); }
   protected _loadChildren(): void {}
   public async requestContent(): Promise<any> { return undefined; }
   public async readContent(): Promise<any> { return {}; }
 }
 
-function createTestTile(range: Range3d, is2d = false): Tile {
+function createTestTile(range: Range3d, is2d = false): TestTile {
   const tree = { is2d, range: range.clone(), modelId: "0x1", iModel: {} } as unknown as TileTree;
   return new TestTile({ contentId: "t", range, maximumSize: 512 }, tree);
 }
@@ -98,6 +99,45 @@ function referencePixelSize(map: Map4d, center: Point3d, radius: number, opts?: 
 }
 
 describe("TileDrawArgs", () => {
+  it("matches the eight-corner frustum test for translated boxes, including grazing planes", () => {
+    const origin = new Point3d(300000, 3800000, 1234);
+    const location = Transform.createTranslation(origin);
+    const frustum = Frustum.fromRange(Range3d.createXYZXYZ(-10, -10, -10, 10, 10, 10));
+    for (const angle of [0, 37]) {
+      const rotation = Matrix3d.createRotationAroundVector(Vector3d.create(1, 2, 3), Angle.createDegrees(angle))!;
+      const frustumPlanes = FrustumPlanes.fromFrustum(frustum.transformBy(Transform.createOriginAndMatrix(origin, rotation)));
+      const args = { location, frustumPlanes } as TileDrawArgs;
+      for (const x of [-20, -12, -11.000000005, -11, -5, 0, 5, 10, 10.000000005, 12, 20]) {
+        for (const y of [-12, -3, 8, 12]) {
+          const range = Range3d.createXYZXYZ(x, y, -1, x + 1, y + 4, 1);
+          const box = Frustum.fromRange(range).transformBy(location);
+          expect(createTestTile(range).culled(args)).toBe(!frustumPlanes.intersectsFrustum(box));
+        }
+      }
+    }
+  });
+
+  it("respects a tile's custom frustum culling even for a translated box", () => {
+    class AlwaysVisibleTile extends TestTile {
+      protected override isFrustumCulled() { return false; }
+    }
+    const args = createDrawArgs({ location: Transform.createTranslationXYZ(500, 0, 0), isCameraOn: false, worldToViewMap: Map4d.createIdentity() });
+    const range = Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1);
+    expect(createTestTile(range).culled(args)).toBe(true);
+    expect(new AlwaysVisibleTile({ contentId: "custom", range, maximumSize: 512 }, args.tree).culled(args)).toBe(false);
+  });
+
+  it("shares projection work across trees in one scene, not across viewing spaces", () => {
+    const args = createDrawArgs({ location: Transform.createIdentity(), isCameraOn: true, worldToViewMap: Map4d.createIdentity() });
+    const next = () => new TileDrawArgs({
+      context: args.context, tree: args.tree, location: args.location, now: args.now,
+      viewFlagOverrides: {}, parentsAndChildrenExclusive: false, symbologyOverrides: undefined,
+    });
+    expect(next().frustumPlanes).toBe(args.frustumPlanes);
+    Object.assign(args.context, { viewingSpace: { ...args.viewingSpace } });
+    expect(next().frustumPlanes).not.toBe(args.frustumPlanes);
+  });
+
   it("reuses tile bounding sphere radius for identity and translation-only transforms", () => {
     const range3d = Range3d.createXYZXYZ(1, 2, 3, 5, 8, 15);
     const tile3d = createTestTile(range3d, false);
