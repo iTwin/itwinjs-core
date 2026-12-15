@@ -22,33 +22,26 @@ export interface SubCategoriesRequest {
   cancel(): void;
 }
 
-class LoadedSubCategories extends Set<Id64String> {
-  public version = 0;
+/** A request for some categories, shared by every caller that needs any of them while it is in flight. */
+interface SharedRequest {
+  readonly promise: Promise<void>;
+  readonly cancel: () => void;
+  subscribers: number;
 }
 
 /** A cache of information about the subcategories contained within an [[IModelConnection]]. It is populated on demand.
  * @internal
  */
 export class SubCategoriesCache {
-  private readonly _byCategoryId = new Map<string, LoadedSubCategories>();
+  private readonly _byCategoryId = new Map<string, Id64Set>();
   private readonly _appearances = new Map<string, SubCategoryAppearance>();
   private readonly _staleCategoryIds = new Set<string>();
+  private readonly _inFlight = new Map<Id64String, SharedRequest>();
   private readonly _imodel: IModelConnection;
   private _invalidationGeneration = 0;
-  private _loadVersion = 0;
-  /** Changes when a load publishes new category data. @internal */
-  public get loadVersion(): number { return this._loadVersion; }
-
-  /** Whether any of these categories were actually published after the caller began waiting. @internal */
-  public loadedSince(ids: Iterable<Id64String>, version: number): boolean {
-    if (version !== this._loadVersion)
-      for (const id of ids)
-        if ((this._byCategoryId.get(id)?.version ?? 0) > version)
-          return true;
-    return false;
-  }
 
   private readonly _onChanged = new BeEvent<() => void>();
+  private readonly _onLoaded = new BeEvent<(categoryIds: Iterable<Id64String>) => void>();
 
   public constructor(imodel: IModelConnection) {
     this._imodel = imodel;
@@ -107,7 +100,7 @@ export class SubCategoriesCache {
       }
 
       if (changed) {
-        this._invalidationGeneration++;
+        this.invalidateRequests();
         this._onChanged.raiseEvent();
       }
     });
@@ -116,8 +109,14 @@ export class SubCategoriesCache {
    * @internal
    */
   public addChangedListener(listener: () => void): () => void { return this._onChanged.addListener(listener); }
+  /** Register a listener to be notified with the Ids of categories whose subcategory information was just published to the cache.
+   * @internal
+   */
+  public addLoadedListener(listener: (categoryIds: Iterable<Id64String>) => void): () => void { return this._onLoaded.addListener(listener); }
 
-  /** Get the Ids of all subcategories belonging to the category with the specified Id, or undefined if no such information is present. */
+  /** Get the Ids of all subcategories belonging to the category with the specified Id, or undefined if no such information is present.
+   * Reloading a category replaces its set, so callers can detect republished categories by the identity of the returned set.
+   */
   public getSubCategories(categoryId: string): Id64Set | undefined { return this._byCategoryId.get(categoryId); }
 
   /** Get the base appearance of the subcategory with the specified Id, or undefined if no such information is present. */
@@ -125,25 +124,86 @@ export class SubCategoriesCache {
 
   /** Request that the subcategory information for all of the specified categories is loaded.
    * If all such information has already been loaded, returns undefined.
-   * Otherwise, dispatches an asynchronous request to load those categories which are not already loaded and returns a cancellable request object
-   * containing the corresponding promise and the set of categories still to be loaded.
+   * Otherwise, returns a cancellable request object containing the set of categories still to be loaded and a promise that settles once they have been loaded.
+   * Categories already being loaded by an earlier request share that request; the rest are loaded by a new one.
+   * Canceling detaches only this caller - an underlying request is canceled once none of its callers remain.
    */
   public load(categoryIds: Id64Arg): SubCategoriesRequest | undefined {
     const missing = this.getMissing(categoryIds);
     if (undefined === missing)
       return undefined;
 
-    const request = new SubCategoriesCache.Request(missing, this._imodel);
+    const shared = new Set<SharedRequest>();
+    let unrequested: Id64Set | undefined;
+    for (const id of missing) {
+      const inFlight = this._inFlight.get(id);
+      if (inFlight)
+        shared.add(inFlight);
+      else
+        (unrequested ??= new Set()).add(id);
+    }
+
+    if (unrequested)
+      shared.add(this.dispatch(unrequested));
+
+    const settled: Array<Promise<void>> = [];
+    for (const request of shared) {
+      ++request.subscribers;
+      settled.push(request.promise);
+    }
+
     const generation = this._invalidationGeneration;
-    const promise = request.dispatch().then((result?: SubCategoriesCache.Result) => {
-      const completed = undefined !== result && !request.wasCanceled && generation === this._invalidationGeneration;
-      return completed && this.processResults(result, missing); // Never mark failed or malformed categories fresh.
-    });
+    let canceled = false;
+    // A shared request may also cover categories this caller didn't ask for, so judge success by this caller's categories alone.
+    const promise = Promise.all(settled).then(() =>
+      !canceled && !this._imodel.isClosed && generation === this._invalidationGeneration && undefined === this.getMissing(missing));
     return {
       missingCategoryIds: missing,
       promise,
-      cancel: () => request.cancel(),
+      cancel: () => {
+        if (canceled)
+          return;
+        canceled = true;
+        for (const request of shared)
+          if (0 === --request.subscribers)
+            request.cancel();
+      },
     };
+  }
+
+  private dispatch(categoryIds: Id64Set): SharedRequest {
+    const request = new SubCategoriesCache.Request(categoryIds, this._imodel);
+    const generation = this._invalidationGeneration;
+    const release = () => {
+      for (const id of categoryIds)
+        if (this._inFlight.get(id) === shared)
+          this._inFlight.delete(id);
+    };
+
+    const shared: SharedRequest = {
+      subscribers: 0,
+      cancel: () => {
+        release();
+        request.cancel();
+      },
+      promise: request.dispatch().then((result?: SubCategoriesCache.Result) => {
+        release();
+        const completed = undefined !== result && !request.wasCanceled && generation === this._invalidationGeneration;
+        if (completed)
+          this.processResults(result, categoryIds); // Never mark failed or malformed categories fresh.
+      }),
+    };
+
+    for (const id of categoryIds)
+      this._inFlight.set(id, shared);
+
+    return shared;
+  }
+
+  /** Reject the results of requests already in flight, and stop sharing them with new callers. */
+  private invalidateRequests(): void {
+    this._invalidationGeneration++;
+    this._inFlight.clear();
   }
 
   /** Load all subcategories that come from used spatial categories of the iModel into the cache. */
@@ -156,13 +216,19 @@ export class SubCategoriesCache {
         // This preload can return partial results on very large iModels, so keep stale categories additive and
         // preserve their stale state until a targeted reload can fully reconcile them.
         const { appearances, invalid } = SubCategoriesCache.decode(results);
-        ++this._loadVersion;
-        for (const [i, row] of results.entries())
-          if (!invalid?.has(row.parentId))
+        const published = new Set<Id64String>();
+        for (const [i, row] of results.entries()) {
+          if (!invalid?.has(row.parentId)) {
             this.add(row.parentId, row.id, appearances[i], staleCategories.has(row.parentId));
+            published.add(row.parentId);
+          }
+        }
 
         if (staleCategories.size > 0)
           this.markCategoriesStale(staleCategories);
+
+        if (published.size > 0)
+          this._onLoaded.raiseEvent(published);
       }
     } catch {
       // In case of a truncated response, gracefully handle the error and exit.
@@ -188,7 +254,7 @@ export class SubCategoriesCache {
     this._byCategoryId.clear();
     this._appearances.clear();
     this._staleCategoryIds.clear();
-    this._invalidationGeneration++;
+    this.invalidateRequests();
   }
 
   public onIModelConnectionClose(): void {
@@ -209,10 +275,10 @@ export class SubCategoriesCache {
     return { appearances, invalid };
   }
 
-  private processResults(result: SubCategoriesCache.Result, refreshedCategoryIds: Id64Set, override: boolean = true): boolean {
+  private processResults(result: SubCategoriesCache.Result, refreshedCategoryIds: Id64Set, override: boolean = true): void {
     const { appearances, invalid } = SubCategoriesCache.decode(result);
-    ++this._loadVersion;
     const previousSubCategoryIds = new Map<Id64String, Id64Set>();
+    const published: Id64String[] = [];
     for (const id of refreshedCategoryIds) {
       if (invalid?.has(id))
         continue;
@@ -220,10 +286,9 @@ export class SubCategoriesCache {
       if (undefined !== previous)
         previousSubCategoryIds.set(id, previous);
 
-      const fresh = new LoadedSubCategories();
-      fresh.version = this._loadVersion;
-      this._byCategoryId.set(id, fresh);
+      this._byCategoryId.set(id, new Set<string>());
       this.markCategoryFresh(id);
+      published.push(id);
     }
 
     for (const [i, row] of result.entries())
@@ -237,7 +302,9 @@ export class SubCategoriesCache {
           this._appearances.delete(subCategoryId);
       }
     }
-    return !invalid;
+
+    if (published.length > 0)
+      this._onLoaded.raiseEvent(published);
   }
 
   /** Exposed strictly for tests.
@@ -246,9 +313,8 @@ export class SubCategoriesCache {
   public add(categoryId: string, subCategoryId: string, appearance: SubCategoryAppearance, override: boolean) {
     let set = this._byCategoryId.get(categoryId);
     if (undefined === set)
-      this._byCategoryId.set(categoryId, set = new LoadedSubCategories());
+      this._byCategoryId.set(categoryId, set = new Set<string>());
 
-    set.version = this._loadVersion;
     set.add(subCategoryId);
     this.markCategoryFresh(categoryId);
     if (override || !this._appearances.has(subCategoryId))
@@ -385,240 +451,345 @@ export namespace SubCategoriesCache {
     }
   }
 
-  export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
+  /** Invoked once an operation's categories have been loaded. `loadedCategoryIds` holds the categories that needed data and now have it, if any. */
+  export type QueueFunc = (anySubCategoriesLoaded: boolean, loadedCategoryIds?: Id64Set) => void;
   /** Identity used to cancel related loads independently of the cache used for fetching. @internal */
   export type Owner = SubCategoriesCache | string;
 
-  export class QueueEntry {
-    public readonly cache: SubCategoriesCache;
-    public readonly categoryIds: Id64Set;
-    public funcs: Array<{ notify: QueueFunc, ids: Id64Set, version: number, retry?: "once" | "queued" }> = [];
-
-    public constructor(cache: SubCategoriesCache, categoryIds: Iterable<Id64String>, public readonly owner: Owner = cache) {
-      this.cache = cache;
-      this.categoryIds = new Set(categoryIds);
-    }
+  interface Operation {
+    readonly notify: QueueFunc;
+    readonly ids: Id64Set;
+    /** Categories that lacked data when the operation was submitted. */
+    missing?: Id64Set;
+    retry: boolean;
   }
 
-  /** A "queue" of SubCategoriesRequests. Each entry specifies the cache through which to load a set of category IDs and a list of functions to be executed
-   * when loading is completed. This is used to enforce ordering of operations upon subcategories despite the need to asynchronously load them. It incidentally also provides an
-   * opportunity to reduce the number of backend requests by batching consecutive requests on the same cache.
+  interface Entry {
+    readonly cache: SubCategoriesCache;
+    readonly owner: Owner;
+    readonly categoryIds: Id64Set;
+    readonly operations: Operation[];
+    request?: SubCategoriesRequest;
+    /** The request has settled, or was never needed, so the entry's operations are being notified. */
+    settled?: boolean;
+    canceled?: boolean;
+  }
+
+  function createOperation(cache: SubCategoriesCache, categoryIds: Id64Arg, notify: QueueFunc, retry: boolean): Operation {
+    const ids = Id64.toIdSet(categoryIds, true);
+    return { notify, ids, missing: cache.getMissing(ids), retry };
+  }
+
+  /** The operation's categories that needed data - when submitted or when its entry was dispatched - and now have it. */
+  function loadedCategories(cache: SubCategoriesCache, operation: Operation, requested?: Id64Set): Id64Set | undefined {
+    let candidates: Id64Set | undefined;
+    for (const id of operation.ids)
+      if (operation.missing?.has(id) || requested?.has(id))
+        (candidates ??= new Set()).add(id);
+
+    if (!candidates)
+      return undefined;
+
+    const missing = cache.getMissing(candidates);
+    if (missing)
+      for (const id of missing)
+        candidates.delete(id);
+
+    return candidates.size > 0 ? candidates : undefined;
+  }
+
+  /** A selector's load in flight, and the batch of later additions that waits for it to settle. */
+  interface Selector {
+    readonly cache: SubCategoriesCache;
+    readonly owner: Owner;
+    active: Entry;
+    pending?: Entry;
+  }
+
+  /** A "queue" of subcategory loads. Each operation specifies the cache through which to load a set of category IDs and a function to be executed
+   * when loading is completed. Ordered operations ([[push]]) are notified in the order in which they were submitted, and consecutive operations on the same
+   * cache and owner are batched into a single request. Selector operations ([[pushSelector]]) load independently, unless they conflict with pending ordered work;
+   * operations on a selector whose load is in flight are batched into a single request dispatched when it settles.
    * Chiefly used by [[Viewport]], whose display references may load subcategories from more than one [[IModelConnection]]'s cache.
    * @internal
    */
   export class Queue {
-    /* NB: Members marked protected for use in tests only. */
-    protected _current?: QueueEntry;
-    protected _next: QueueEntry[] = [];
-    protected _request?: SubCategoriesRequest;
-    protected _disposed = false;
-    private readonly _selectors = new Map<SubCategoriesCache, Queue>();
+    private _current?: Entry;
+    private _next: Entry[] = [];
+    private readonly _selectors = new Set<Selector>();
+    private _disposed = false;
     /** All previously pending category requests have settled, including failed requests. @internal */
     public readonly onDrained = new BeEvent<() => void>();
 
-    /** Whether work for this connection is queued or in flight. @internal */
+    /** Whether work for this owner is queued or in flight. @internal */
     public hasPending(owner: Owner): boolean {
-      return this._current?.owner === owner || this._next.some((entry) => entry.owner === owner) || undefined !== this.selectorForOwner(owner);
-    }
-
-    private selectorForOwner(owner: Owner): Queue | undefined {
-      for (const queue of this._selectors.values())
-        if (queue.hasPending(owner))
-          return queue;
-      return undefined;
-    }
-
-    /** Load a selector's metadata independently unless an earlier ordered operation uses its cache or owner. @internal */
-    public pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void {
-      if (this._disposed)
-        return;
-      const conflicts = (entry: QueueEntry) => entry.cache === cache || entry.owner === owner;
-      const existing = this._selectors.get(cache);
-      const ownerQueue = this.selectorForOwner(owner);
-      if ((ownerQueue && ownerQueue !== existing) || (this._current && conflicts(this._current)) || this._next.some(conflicts)) {
-        this.push(cache, categoryIds, func, { owner });
-        return;
-      }
-
-      if (existing) {
-        existing.push(cache, categoryIds, func, { owner });
-        return;
-      }
-
-      const queue = new Queue();
-      const release = (notifyDrained: boolean) => {
-        if (this._selectors.get(cache) !== queue)
-          return;
-        this._selectors.delete(cache);
-        if (!this._current && (notifyDrained || this._next.length))
-          this.processNext();
-      };
-      this._selectors.set(cache, queue);
-      queue.onDrained.addOnce(() => release(true));
-      try {
-        queue.push(cache, categoryIds, func, { owner });
-      } finally {
-        if (queue.isEmpty)
-          release(false); // A synchronous hit raises no drain event, but its callback can queue ordered work.
-      }
-    }
-
-    /** Push a request onto the queue. The requested categories will be loaded through the supplied cache if necessary, and then
-     * the supplied function will be invoked. `owner` defaults to the destination cache. An operation marked `retainOnRetry`
-     * runs on a covering retry, scheduling one retry if necessary. Ordinary load notifications are not replayed.
-     */
-    public push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: { owner?: Owner, retainOnRetry?: boolean }): void {
-      if (this._disposed)
-        return;
-      const owner = options?.owner ?? cache;
-      const version = cache.loadVersion;
-      const start = !this._current && !this._next.length && !this._selectors.has(cache) && !this.selectorForOwner(owner);
-      if (start) {
-        this._request = cache.load(categoryIds);
-        if (!this._request) {
-          func(false);
-          return;
-        }
-      }
-      const ids = Id64.toIdSet(categoryIds, true);
-      let entry = this._next.at(-1);
-      if (start || !entry || entry.owner !== owner || entry.cache !== cache) {
-        entry = new QueueEntry(cache, ids, owner);
-        if (!start)
-          this._next.push(entry);
-      } else {
-        for (const id of ids)
-          entry.categoryIds.add(id);
-      }
-      entry.funcs.push({ notify: func, ids, version, retry: options?.retainOnRetry ? "once" : undefined });
-      if (start)
-        this.processCurrent(entry);
-    }
-
-    /** Cancel all queued and in-flight work of one owner, including requests through another connection's cache.
-     * @internal
-     */
-    public cancel(owner: Owner): void {
-      this._next = this._next.filter((entry) => entry.owner !== owner);
-      this.selectorForOwner(owner)?.cancel(owner);
-      if (this._current?.owner !== owner) {
-        if (!this._current && this._next.length)
-          this.processNext();
-        return;
-      }
-
-      this._current.funcs.length = 0;
-      if (!this._request)
-        return; // The synchronous drain loop advances after the current callback returns.
-
-      this._request.cancel();
-      this._request = undefined;
-      this._current = undefined;
-      this.processNext();
-    }
-
-    /** Cancel all requests and empty the queue. */
-    public [Symbol.dispose](): void {
-      for (const queue of this._selectors.values()) {
-        queue.onDrained.clear();
-        queue[Symbol.dispose]();
-      }
-      this._selectors.clear();
-      if (this._current)
-        this._current.funcs.length = 0;
-      if (undefined !== this._request) {
-        this._request.cancel();
-        this._request = undefined;
-      }
-
-      this._current = undefined;
-      this._next.length = 0;
-      this._disposed = true;
+      return this._current?.owner === owner || this._next.some((entry) => entry.owner === owner) || this.hasSelector((selector) => selector.owner === owner);
     }
 
     public get isEmpty(): boolean {
       return !this._current && !this._next.length && !this._selectors.size;
     }
 
-    private processCurrent(entry: QueueEntry): void {
-      assert(undefined !== this._request);
-      assert(undefined === this._current);
+    /** Load a selector's metadata independently unless pending ordered work uses its cache or owner. @internal */
+    public pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void {
+      if (this._disposed)
+        return;
 
-      this._current = entry;
-      const finish = (completed: boolean) => {
-        if (this._disposed || this._current !== entry)
-          return;
+      const conflicts = (pending: Entry) => pending.cache === cache || pending.owner === owner;
+      if ((this._current && conflicts(this._current)) || this._next.some(conflicts)) {
+        this.push(cache, categoryIds, func, { owner });
+        return;
+      }
 
-        try {
-          const replays = new Map<QueueEntry, typeof entry.funcs>();
-          let fallback: QueueEntry | undefined;
-          for (const operation of entry.funcs) {
-            const loaded = entry.cache.loadedSince(operation.ids, operation.version);
-            const missing = !completed && operation.retry ? entry.cache.getMissing(operation.ids) : undefined;
-            if (completed || loaded || (operation.retry && !missing)) {
-              operation.notify(loaded);
-              if (this._current !== entry)
-                return; // A callback canceled this entry and may have started another request.
-            }
-            if (!missing)
-              continue;
-            const ids = [...missing];
-            let retry = this._next.find((next) => next.owner === entry.owner && next.cache === entry.cache && ids.every((id) => next.categoryIds.has(id)));
-            if (!retry) {
-              if (operation.retry !== "once")
-                continue;
-              // Coalesced operations share one replacement request, even if the backend remains unavailable.
-              if (!fallback)
-                this._next.push(fallback = new QueueEntry(entry.cache, [], entry.owner));
-              for (const id of ids)
-                fallback.categoryIds.add(id);
-              retry = fallback;
-            }
-            operation.retry = "queued"; // May follow existing work, but cannot generate another retry.
-            operation.version = entry.cache.loadVersion;
-            const earlier = replays.get(retry);
-            if (earlier)
-              earlier.push(operation);
-            else
-              replays.set(retry, [operation]);
-          }
-          for (const [retry, operations] of replays)
-            retry.funcs = operations.concat(retry.funcs);
-        } finally {
-          if (this._current === entry) {
-            this._request = undefined;
-            this._current = undefined;
-            this.processNext();
-          }
-        }
-      };
-      void this._request.promise.then(finish, () => finish(false));
-    }
+      const operation = createOperation(cache, categoryIds, func, false);
+      for (const existing of this._selectors) {
+        if (existing.cache === cache && existing.owner === owner) {
+          const pending = existing.pending ??= { cache, owner, categoryIds: new Set(), operations: [] };
+          for (const id of operation.ids)
+            pending.categoryIds.add(id);
 
-    private processNext(): void {
-      let next;
-      while (undefined !== (next = this._next[0])) {
-        if (this._selectors.has(next.cache) || this.selectorForOwner(next.owner))
-          return;
-        this._next.shift();
-        this._request = next.cache.load(next.categoryIds);
-        if (undefined === this._request) {
-          // Keep the entry visible to nested pushes and cancellation until its callbacks finish.
-          this._current = next;
-          try {
-            for (const { notify, ids, version } of next.funcs)
-              notify(next.cache.loadedSince(ids, version));
-          } finally {
-            this._current = undefined;
-          }
-        } else {
-          // We need to load the requested categories before invoking the pending functions.
-          this.processCurrent(next);
+          pending.operations.push(operation);
           return;
         }
       }
-      if (!this._disposed && this.isEmpty)
+
+      const request = cache.load(operation.ids);
+      if (!request) {
+        func(false);
+        return;
+      }
+
+      const selector: Selector = { cache, owner, active: { cache, owner, categoryIds: operation.ids, operations: [operation], request } };
+      this._selectors.add(selector);
+      this.awaitSelector(selector, request);
+    }
+
+    /** Push a request onto the queue. The requested categories will be loaded through the supplied cache if necessary, and then
+     * the supplied function will be invoked. `owner` defaults to the destination cache. If the load fails, an operation marked `retainOnRetry`
+     * is resubmitted once at the end of the queue. Other operations are not notified of failed loads.
+     */
+    public push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: { owner?: Owner, retainOnRetry?: boolean }): void {
+      if (this._disposed)
+        return;
+
+      this.enqueue(cache, options?.owner ?? cache, createOperation(cache, categoryIds, func, options?.retainOnRetry ?? false));
+      if (!this._current)
+        this.processNext(false);
+    }
+
+    /** Cancel all queued and in-flight work of one owner, including requests through another connection's cache.
+     * @internal
+     */
+    public cancel(owner: Owner): void {
+      const pending = this._next.length;
+      this._next = this._next.filter((entry) => entry.owner !== owner);
+      let canceled = pending !== this._next.length;
+      for (const selector of this._selectors) {
+        if (selector.owner === owner) {
+          this.cancelEntry(selector.active);
+          selector.pending = undefined;
+          if (selector.active.settled)
+            continue; // Its callbacks are running; the selector is released once they return.
+
+          this._selectors.delete(selector);
+          canceled = true;
+        }
+      }
+
+      const current = this._current;
+      if (current?.owner === owner) {
+        this.cancelEntry(current);
+        if (current.settled)
+          return; // Its completion advances the queue once the current callback returns.
+
+        this._current = undefined;
+        canceled = true;
+      }
+
+      if (canceled && !this._current)
+        this.processNext(true);
+    }
+
+    /** Cancel all requests and empty the queue. */
+    public [Symbol.dispose](): void {
+      for (const selector of this._selectors)
+        this.cancelEntry(selector.active);
+
+      if (this._current)
+        this.cancelEntry(this._current);
+
+      this._selectors.clear();
+      this._current = undefined;
+      this._next.length = 0;
+      this._disposed = true;
+    }
+
+    private cancelEntry(entry: Entry): void {
+      entry.canceled = true;
+      entry.operations.length = 0;
+      if (!entry.settled)
+        entry.request?.cancel();
+    }
+
+    private hasSelector(predicate: (selector: Selector) => boolean): boolean {
+      for (const selector of this._selectors)
+        if (predicate(selector))
+          return true;
+
+      return false;
+    }
+
+    private awaitSelector(selector: Selector, request: SubCategoriesRequest): void {
+      const entry = selector.active;
+      const finish = (completed: boolean) => {
+        if (!this._selectors.has(selector) || selector.active !== entry)
+          return; // Canceled or disposed.
+
+        entry.settled = true;
+        try {
+          this.complete(entry, completed);
+        } finally {
+          this.nextSelectorBatch(selector);
+        }
+      };
+
+      void request.promise.then(finish, () => finish(false));
+    }
+
+    /** Dispatch a selector's pending batch once its previous load has settled, or release the selector if nothing is pending. */
+    private nextSelectorBatch(selector: Selector): void {
+      if (!this._selectors.has(selector))
+        return; // Canceled by a callback.
+
+      const next = selector.pending;
+      selector.pending = undefined;
+      if (next) {
+        selector.active = next;
+        next.request = next.cache.load(next.categoryIds);
+        if (next.request) {
+          this.awaitSelector(selector, next.request);
+          return;
+        }
+
+        next.settled = true;
+        try {
+          this.complete(next, true);
+        } finally {
+          this.nextSelectorBatch(selector); // Callbacks may have added to the selector.
+        }
+
+        return;
+      }
+
+      this._selectors.delete(selector);
+      if (!this._current)
+        this.processNext(true);
+    }
+
+    private enqueue(cache: SubCategoriesCache, owner: Owner, operation: Operation, categoryIds: Iterable<Id64String> = operation.ids): void {
+      let entry = this._next.at(-1);
+      if (!entry || entry.owner !== owner || entry.cache !== cache)
+        this._next.push(entry = { cache, owner, categoryIds: new Set(), operations: [] });
+
+      for (const id of categoryIds)
+        entry.categoryIds.add(id);
+
+      entry.operations.push(operation);
+    }
+
+    /** Notify an entry's operations, resubmitting failed operations marked for retry. */
+    private complete(entry: Entry, completed: boolean): void {
+      const requested = entry.request?.missingCategoryIds;
+      const retries = new Map<Entry, Operation[]>();
+      for (const operation of entry.operations) {
+        const loaded = loadedCategories(entry.cache, operation, requested);
+        const missing = !completed && operation.retry ? entry.cache.getMissing(operation.ids) : undefined;
+        if (completed || loaded || (operation.retry && !missing)) {
+          operation.notify(undefined !== loaded, loaded);
+          if (entry.canceled)
+            return; // The callback canceled this entry's owner.
+        }
+
+        if (missing) {
+          operation.retry = false;
+          operation.missing = missing;
+          const retry = this.retryEntry(entry.cache, entry.owner, missing);
+          const operations = retries.get(retry);
+          if (operations)
+            operations.push(operation);
+          else
+            retries.set(retry, [operation]);
+        }
+      }
+
+      // A retried operation precedes later operations awaiting the same categories, so they observe its effects.
+      for (const [retry, operations] of retries)
+        retry.operations.unshift(...operations);
+    }
+
+    /** The first queued entry that will load the categories through the same cache and owner, or a new entry at the end of the queue. */
+    private retryEntry(cache: SubCategoriesCache, owner: Owner, categoryIds: Id64Set): Entry {
+      const matches = (entry: Entry) => entry.cache === cache && entry.owner === owner;
+      const covering = this._next.find((entry) => matches(entry) && [...categoryIds].every((id) => entry.categoryIds.has(id)));
+      if (covering)
+        return covering;
+
+      let last = this._next.at(-1);
+      if (!last || !matches(last))
+        this._next.push(last = { cache, owner, categoryIds: new Set(), operations: [] });
+
+      for (const id of categoryIds)
+        last.categoryIds.add(id);
+
+      return last;
+    }
+
+    private processNext(raiseDrained: boolean): void {
+      let entry;
+      while (!this._current && undefined !== (entry = this._next[0])) {
+        const blocker = entry;
+        if (this.hasSelector((selector) => selector.cache === blocker.cache || selector.owner === blocker.owner))
+          return; // Resumes when the selector settles.
+
+        this._next.shift();
+        this._current = entry;
+        entry.request = entry.cache.load(entry.categoryIds);
+        if (entry.request) {
+          this.awaitCurrent(entry, entry.request);
+          return;
+        }
+
+        // Keep the entry visible to nested pushes and cancellation until its callbacks finish.
+        entry.settled = true;
+        try {
+          this.complete(entry, true);
+        } finally {
+          if (this._current === entry)
+            this._current = undefined;
+        }
+      }
+
+      if (raiseDrained && !this._disposed && this.isEmpty)
         this.onDrained.raiseEvent();
+    }
+
+    private awaitCurrent(entry: Entry, request: SubCategoriesRequest): void {
+      const finish = (completed: boolean) => {
+        if (this._current !== entry)
+          return; // Canceled or disposed.
+
+        entry.settled = true;
+        try {
+          this.complete(entry, completed);
+        } finally {
+          if (this._current === entry) {
+            this._current = undefined;
+            this.processNext(true);
+          }
+        }
+      };
+
+      void request.promise.then(finish, () => finish(false));
     }
   }
 }

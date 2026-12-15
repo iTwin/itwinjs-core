@@ -25,7 +25,11 @@ import type { PlanarClipMaskState } from "./PlanarClipMaskState";
  * @beta
  */
 export interface IModelDisplayFeature extends ModelFeature {
-  /** The iModel reference through which this feature was drawn. */
+  /** The iModel reference through which this feature was drawn.
+   * Graphics from an iModel that is not linked into the view (e.g., tiles supplied by a [[TiledGraphicsProvider]]) are attributed to
+   * a reference that only identifies their iModel: they are styled by the viewport, and changes to that reference's display state have
+   * no effect. To control their display, link the iModel using [[SpatialIModelDisplayReferences.link]].
+   */
   iModelRef: IModelDisplayReference;
 }
 

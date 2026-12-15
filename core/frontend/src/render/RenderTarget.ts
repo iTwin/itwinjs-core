@@ -122,6 +122,10 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
   public abstract drawFrame(sceneMilSecElapsed?: number): void;
   /** @internal */
   public overrideFeatureSymbology(_ovr: FeatureSymbology.Overrides): void { }
+  /** Discard any symbology overrides obtained from `source`, so that they are obtained afresh when next drawn.
+   * @internal
+   */
+  public invalidateSymbologyOverrides(_source: IModelDisplayReference): void { }
   /** @internal */
   public invalidateHilites(): void { }
   /** @internal */

@@ -270,7 +270,6 @@ export class TestClipStyleTool extends DisplayStyleTool {
 
     vp.displayStyle.settings.clipStyle = ClipStyle.fromJSON(props);
     vp.invalidateRenderPlan();
-    vp.setFeatureOverrideProviderChanged();
 
     return true;
   }

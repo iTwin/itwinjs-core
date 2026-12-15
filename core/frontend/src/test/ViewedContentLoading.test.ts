@@ -27,7 +27,7 @@ describe("Viewed content loading", () => {
   afterAll(async () => IModelApp.shutdown());
   afterEach(() => vi.restoreAllMocks());
 
-  it.each([false, true])("loads initially selected content for an in-memory primary reference (attached: %s)", async (attach) => {
+  it.each([false, true])("loads initially selected content for an in-memory primary reference once attached (touched before attach: %s)", async (touchBeforeAttach) => {
     using vp = openBlankViewport();
     const db = vp.iModel;
     const props = vp.view.toProps();
@@ -37,9 +37,16 @@ describe("Viewed content loading", () => {
     const categories = vi.spyOn(db, "querySubCategories").mockResolvedValue([{ parentId: "0x10", id: "0x11", appearance: {} }]);
     const models = vi.spyOn(db.models, "getProps").mockResolvedValue([{ id: "0x20", classFullName: "BisCore:PhysicalModel", modeledElement: { id: "0x20" } }]);
     const view = SpatialViewState.createFromProps(props, db);
-    if (attach)
-      vp.changeView(view);
     const ref = view.iModelRefs.primary;
+    if (touchBeforeAttach) {
+      // Constructing or touching the references of a detached view must not request selector data - ViewState.load owns that.
+      expect(ref.viewedCategories.has("0x10")).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(categories).not.toHaveBeenCalled();
+      expect(models).not.toHaveBeenCalled();
+    }
+
+    vp.changeView(view);
     await vi.waitFor(() => {
       expect(ref.isSubCategoryVisible("0x11")).toBe(true);
       expect(db.models.getLoaded("0x20")).toBeDefined();
@@ -230,6 +237,35 @@ describe("Viewed content loading", () => {
     }
   });
 
+  it("retires a removed reference's model request even if Models.load registers requests asynchronously", async () => {
+    using vp = openBlankViewport();
+    const refs = vp.iModelRefs;
+    if (!refs.isSpatial)
+      throw new Error("Expected spatial references");
+    const db = createBlankConnection();
+    const gate = deferred();
+    const id = "0x30";
+    const row = (name: string) => ({ id, classFullName: "BisCore:Model", modeledElement: { id }, name });
+    try {
+      const load = db.models.load.bind(db.models);
+      vi.spyOn(db.models, "load").mockImplementation(async (ids) => { await Promise.resolve(); return load(ids); });
+      const query = vi.spyOn(db.models, "getProps").mockImplementationOnce(async () => { await gate.promise; return [row("old")]; })
+        .mockResolvedValueOnce([row("replacement")]);
+      const old = refs.link({ iModel: db });
+      const oldLoad = old.addAndLoadViewedModels([id]);
+      await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
+      refs.unlink(old);
+      await refs.link({ iModel: db }).addAndLoadViewedModels([id]);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(db.models.getLoaded(id)?.name).toBe("replacement");
+      gate.resolve();
+      await oldLoad;
+    } finally {
+      gate.resolve();
+      db.closeSync();
+    }
+  });
+
   it("still constructs the next model of the same class when one model's constructor fails", async () => {
     using vp = openBlankViewport();
     const models = vp.iModel.models;
@@ -287,6 +323,58 @@ describe("Viewed content loading", () => {
     } finally {
       resolveClass.resolve();
       newProps.resolve();
+    }
+  });
+
+  it("requests a linked reference's selector metadata only while its view is attached", async () => {
+    using vp = openBlankViewport();
+    const initialView = vp.view;
+    const view = SpatialViewState.createFromProps(initialView.toProps(), vp.iModel);
+    const other = createBlankConnection();
+    try {
+      vi.spyOn(other, "isClosed", "get").mockReturnValue(false);
+      const categories = vi.spyOn(other, "querySubCategories").mockImplementation(async (compressed) =>
+        [...CompressedId64Set.iterable(compressed)].map((id) => ({ parentId: id, id: Id64.fromLocalAndBriefcaseIds(Id64.getLocalId(id) + 1, 0), appearance: {} })));
+      const models = vi.spyOn(other.models, "getProps").mockImplementation(async (ids) =>
+        [...Id64.iterable(ids)].map((id) => ({ id, classFullName: "BisCore:PhysicalModel", modeledElement: { id } })));
+      const settle = async () => new Promise((resolve) => setTimeout(resolve, 0));
+      const loaded = (categoryId: string, modelId: string) => {
+        expect(other.subcategories.getSubCategories(categoryId)).toBeDefined();
+        expect(other.models.getLoaded(modelId)).toBeDefined();
+      };
+
+      // Linking to, and changing the selectors of, a detached view requests nothing.
+      const ref = view.iModelRefs.link({ iModel: other, viewedCategories: ["0x10"], viewedModels: ["0x20"] });
+      ref.viewedCategories.add("0x12");
+      ref.viewedModels.add("0x22");
+      await settle();
+      expect(categories).not.toHaveBeenCalled();
+      expect(models).not.toHaveBeenCalled();
+
+      // Attaching requests everything the selectors need, once.
+      vp.changeView(view);
+      await vi.waitFor(() => loaded("0x12", "0x22"));
+      expect(categories).toHaveBeenCalledOnce();
+      expect([...CompressedId64Set.iterable(categories.mock.calls[0][0])].sort()).toEqual(["0x10", "0x12"]);
+      expect(models).toHaveBeenCalledOnce();
+      expect([...Id64.iterable(models.mock.calls[0][0])].sort()).toEqual(["0x20", "0x22"]);
+
+      // Detaching cancels selector refreshes scheduled while attached; reattaching requests them.
+      ref.viewedCategories.add("0x14");
+      ref.viewedModels.add("0x24");
+      vp.changeView(initialView);
+      await settle();
+      expect(categories).toHaveBeenCalledOnce();
+      expect(models).toHaveBeenCalledOnce();
+
+      vp.changeView(view);
+      await vi.waitFor(() => loaded("0x14", "0x24"));
+      expect(categories).toHaveBeenCalledTimes(2);
+      expect([...CompressedId64Set.iterable(categories.mock.calls[1][0])]).toEqual(["0x14"]);
+      expect(models).toHaveBeenCalledTimes(2);
+      expect([...Id64.iterable(models.mock.calls[1][0])]).toEqual(["0x24"]);
+    } finally {
+      other.closeSync();
     }
   });
 
@@ -500,6 +588,55 @@ describe("Viewed content loading", () => {
     }
   });
 
+  it("does not report a pre-loaded category as newly loaded alongside a category an earlier selector load published", async () => {
+    using vp = openBlankViewport();
+    const db = vp.iModel;
+    const ref = vp.iModelRefs.primary;
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    vi.spyOn(db, "isClosed", "get").mockReturnValue(false);
+    const query = vi.spyOn(db, "querySubCategories").mockResolvedValue([{ parentId: "0x2", id: "0x21", appearance: {} }]);
+    db.subcategories.add("0x1", "0x11", new SubCategoryAppearance(), true);
+    const loaded = vi.fn();
+    ref.onViewedCategoriesLoaded.addListener(loaded);
+    ref.viewedCategories.add("0x2");
+    await Promise.resolve(); // The selector's load for 0x2 is in flight.
+    ref.changeCategoryDisplay({ categories: ["0x1", "0x2"], display: true });
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    expect(loaded).toHaveBeenCalledOnce();
+    expect(query).toHaveBeenCalledOnce();
+  });
+
+  it("publishes a category added by a coalesced selector edit if its in-flight load completes before the scheduled load runs", async () => {
+    using vp = openBlankViewport();
+    const db = vp.iModel;
+    const ref = vp.iModelRefs.primary;
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    const gate = deferred();
+    vi.spyOn(db, "isClosed", "get").mockReturnValue(false);
+    const query = vi.spyOn(db, "querySubCategories").mockImplementation(async () => { await gate.promise; return [{ parentId: "0xb", id: "0xb1", appearance: {} }]; });
+    db.subcategories.add("0xa", "0xa1", new SubCategoryAppearance(), true);
+    const info = db.categories.getCategoryInfo("0xb");
+    const loaded = vi.fn();
+    ref.onViewedCategoriesLoaded.addListener(loaded);
+
+    // Hold the scheduled load so the in-flight request for B publishes first.
+    const scheduled: VoidFunction[] = [];
+    const hold = vi.spyOn(globalThis, "queueMicrotask").mockImplementation((task) => { scheduled.push(task); });
+    ref.viewedCategories.add("0xa"); // Cached - schedules the load.
+    ref.viewedCategories.add("0xb"); // In flight - coalesced into the scheduled load.
+    hold.mockRestore();
+    expect(scheduled).toHaveLength(1);
+
+    gate.resolve();
+    await info;
+    expect(ref.isLoadingComplete).toBe(false);
+    scheduled[0]();
+    expect(loaded).toHaveBeenCalledOnce();
+    expect(ref.getSymbologyOverrides().isSubCategoryIdVisible("0xb1")).toBe(true);
+    await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   for (const phase of ["scheduled", "in flight", "queued"] as const) {
     it(`does not wait for an unlinked reference's ${phase} category work`, async () => {
       using vp = openBlankViewport();
@@ -703,11 +840,15 @@ describe("Viewed content loading", () => {
           await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
           vi.spyOn(ref.iModel, "isClosed", "get").mockReturnValue(false);
           const query = vi.spyOn(ref.iModel, "querySubCategories").mockRejectedValueOnce(new Error("query failed")).mockResolvedValue([{ id: "0xac", parentId: "0xab", appearance: { invisible: true } }]);
+          const published: boolean[] = [];
+          ref.onViewedCategoriesLoaded.addListener(() => published.push(ref.isSubCategoryVisible("0xac")));
           ref.changeCategoryDisplay({ categories: ["0xab"], display: true, enableAllSubCategories: true });
           await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
           expect(query).toHaveBeenCalledTimes(2);
           expect(ref.iModel.subcategories.getSubCategoryAppearance("0xac")?.invisible).toBe(true);
           expect(ref.isSubCategoryVisible("0xac")).toBe(true);
+          // The retried operation enables the subcategory before the selector's load event is raised.
+          expect(published).toEqual([true]);
         } finally {
           other.closeSync();
         }

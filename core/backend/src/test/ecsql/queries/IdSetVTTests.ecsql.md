@@ -388,6 +388,38 @@ FROM
 | str9 | 109 | 0x18 |
 | str9 | 109 | 0x19 |
 
+# IdSet JOIN with SELECT parameters bound by name
+
+- dataset: AllProperties.bim
+- bindDouble factor, 10
+- bindIdSet ids, [0x16]
+
+```sql
+SELECT e.d * :factor AS Scaled
+FROM IdSet(:ids) v
+JOIN aps.TestElement e ON e.ECInstanceId = v.id
+```
+
+| Scaled |
+| ------ |
+| 21     |
+
+# IdSet JOIN with SELECT parameters bound by index
+
+- dataset: AllProperties.bim
+- bindDouble 1, 10
+- bindIdSet 2, [0x16]
+
+```sql
+SELECT e.d * :factor AS Scaled
+FROM IdSet(:ids) v
+JOIN aps.TestElement e ON e.ECInstanceId = v.id
+```
+
+| Scaled |
+| ------ |
+| 21     |
+
 # Testing FULL JOIN
 
 - dataset: AllProperties.bim
