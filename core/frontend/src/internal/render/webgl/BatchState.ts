@@ -6,10 +6,64 @@
  * @module WebGL
  */
 
-import { assert, lowerBound } from "@itwin/core-bentley";
+import { assert, Id64String, lowerBound } from "@itwin/core-bentley";
+import { RenderFeatureTable } from "@itwin/core-common";
 import { BranchStack } from "./BranchStack";
 import { Batch } from "./Graphic";
 import { IModelDisplayFeature, IModelDisplayReference } from "../../../IModelDisplayReference";
+
+/** Immutable metadata needed to resolve a picked feature ID without holding onto mutable Batch._context state.
+ * @internal
+ */
+export interface BatchLookupEntry {
+  readonly batchId: number;
+  readonly featureTable: RenderFeatureTable;
+  readonly iModelRef?: IModelDisplayReference;
+  readonly featureTileIds?: readonly string[];
+  readonly tileId?: string;
+  readonly viewAttachmentId?: Id64String;
+  readonly inSectionDrawingAttachment?: boolean;
+}
+
+/** Read-only feature-ID lookup shared by live [[BatchState]] and detached snapshots for cached [[PixelBuffer]]s.
+ * @internal
+ */
+export interface BatchLookup {
+  getFeature(featureId: number, result: IModelDisplayFeature): IModelDisplayFeature | undefined;
+  find(featureId: number): BatchLookupEntry | undefined;
+}
+
+class BatchStateSnapshot implements BatchLookup {
+  private readonly _entries: BatchLookupEntry[];
+
+  public constructor(entries: BatchLookupEntry[]) {
+    this._entries = entries;
+  }
+
+  public find(featureId: number): BatchLookupEntry | undefined {
+    if (featureId <= 0)
+      return undefined;
+    const found = lowerBound(featureId, this._entries, (lhs: number, rhs: BatchLookupEntry) => {
+      if (lhs < rhs.batchId)
+        return -1;
+      const numFeatures = rhs.featureTable.numFeatures;
+      const nextBatchId = rhs.batchId + (numFeatures > 0 ? numFeatures : 1);
+      return lhs < nextBatchId ? 0 : 1;
+    });
+    return found.index < this._entries.length ? this._entries[found.index] : undefined;
+  }
+
+  public getFeature(featureId: number, result: IModelDisplayFeature): IModelDisplayFeature | undefined {
+    const entry = this.find(featureId);
+    if (undefined === entry || undefined === entry.iModelRef)
+      return undefined;
+    const featureIndex = featureId - entry.batchId;
+    if (featureIndex < 0 || undefined === entry.featureTable.findFeature(featureIndex, result))
+      return undefined;
+    result.iModelRef = entry.iModelRef;
+    return result;
+  }
+}
 
 /**
  * Assigns a transient, unique 32-bit integer ID to each Batch in a RenderCommands.
@@ -26,7 +80,7 @@ import { IModelDisplayFeature, IModelDisplayReference } from "../../../IModelDis
  * Features from the Batch's FeatureTables.
  * @internal
  */
-export class BatchState {
+export class BatchState implements BatchLookup {
   private readonly _stack: BranchStack;
   private _batches: Batch[] = []; // NB: this list is ordered - but *not* indexed - by batch ID.
   private _curBatch?: Batch;
@@ -126,5 +180,23 @@ export class BatchState {
   public find(featureId: number): Batch | undefined {
     const index = this.indexOf(featureId);
     return -1 !== index ? this._batches[index] : undefined;
+  }
+
+  /** Capture an immutable lookup snapshot so cached pick buffers stay valid after [[reset]] clears Batch._context. */
+  public snapshot(): BatchLookup {
+    const entries: BatchLookupEntry[] = new Array(this._batches.length);
+    for (let i = 0; i < this._batches.length; ++i) {
+      const b = this._batches[i];
+      entries[i] = {
+        batchId: b.batchId,
+        featureTable: b.featureTable,
+        iModelRef: b.iModelRef,
+        featureTileIds: b.featureTileIds,
+        tileId: b.tileId,
+        viewAttachmentId: b.viewAttachmentId,
+        inSectionDrawingAttachment: b.inSectionDrawingAttachment,
+      };
+    }
+    return new BatchStateSnapshot(entries);
   }
 }

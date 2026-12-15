@@ -18,7 +18,7 @@ import { Pixel } from "../../../render/Pixel";
 import { GraphicList } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { BranchState } from "./BranchState";
-import { BatchState } from "./BatchState";
+import { BatchLookup } from "./BatchState";
 import {
   AmbientOcclusionGeometry, BlurGeometry, BlurType, BoundaryType, CachedGeometry, CompositeGeometry, CopyPickBufferGeometry,
   SingleTexturedViewportQuadGeometry, ViewportQuadGeometry, VolumeClassifierGeometry,
@@ -207,7 +207,7 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
 }
 
 const frameBufferSlots = [
-  "opaqueColor", "opaqueAndCompositeColor", "depthAndOrder", "hilite", "hiliteUsingStencil", "occlusion", "occlusionBlur",
+  "opaqueColor", "opaqueAndCompositeColor", "depthAndOrder", "featureId", "hilite", "hiliteUsingStencil", "occlusion", "occlusionBlur",
   "stencilSet", "altZOnly", "volClassCreateBlend", "volClassCreateBlendAltZ", "opaqueAll", "opaqueAndCompositeAll",
   "opaqueAndCompositeAllHidden", "pingPong", "pingPongMS", "translucent", "idsAndZ", "idsAndAltZ",
   "idsAndZComposite", "idsAndAltZComposite", "edlDrawCol",
@@ -218,6 +218,7 @@ class FrameBuffers implements WebGLDisposable {
   public opaqueColor?: FrameBuffer;
   public opaqueAndCompositeColor?: FrameBuffer;
   public depthAndOrder?: FrameBuffer;
+  public featureId?: FrameBuffer;
   public hilite?: FrameBuffer;
   public hiliteUsingStencil?: FrameBuffer;
   public stencilSet?: FrameBuffer;
@@ -524,28 +525,30 @@ interface BatchInfo {
 }
 
 // Represents a view of data read from a region of the frame buffer.
-class PixelBuffer implements Pixel.Buffer {
+/** @internal */
+export class PixelBuffer implements Pixel.Buffer {
   private readonly _rect: ViewRect;
+  private readonly _backingRect: ViewRect;
   private readonly _selector: Pixel.Selector;
   private readonly _featureId?: Uint32Array;
   private readonly _depthAndOrder?: Uint32Array;
-  private readonly _batchState: BatchState;
+  private _batchLookup: BatchLookup;
   private readonly _scratchFeature: IModelDisplayFeature;
 
-  private get _numPixels(): number { return this._rect.width * this._rect.height; }
+  private get _numPixels(): number { return this._backingRect.width * this._backingRect.height; }
 
   private getPixelIndex(x: number, y: number): number {
-    if (x < this._rect.left || y < this._rect.top)
+    if (x < this._rect.left || y < this._rect.top || x >= this._rect.right || y >= this._rect.bottom)
       return this._numPixels;
 
-    x -= this._rect.left;
-    y -= this._rect.top;
-    if (x >= this._rect.width || y >= this._rect.height)
+    const bx = x - this._backingRect.left;
+    let by = y - this._backingRect.top;
+    if (bx < 0 || by < 0 || bx >= this._backingRect.width || by >= this._backingRect.height)
       return this._numPixels;
 
     // NB: View coords have origin at top-left; GL at bottom-left. So our rows are upside-down.
-    y = this._rect.height - 1 - y;
-    return y * this._rect.width + x;
+    by = this._backingRect.height - 1 - by;
+    return by * this._backingRect.width + bx;
   }
 
   private getPixel32(data: Uint32Array, pixelIndex: number): number | undefined {
@@ -554,10 +557,10 @@ class PixelBuffer implements Pixel.Buffer {
 
   private getPixelFeatureInfo(pixelIndex: number, outFeature: IModelDisplayFeature): BatchInfo | undefined {
     const featureId = undefined !== this._featureId ? this.getPixel32(this._featureId, pixelIndex) : undefined;
-    if (undefined === featureId || undefined === this._batchState.getFeature(featureId, outFeature))
+    if (undefined === featureId || undefined === this._batchLookup.getFeature(featureId, outFeature))
       return undefined;
 
-    const batch = this._batchState.find(featureId);
+    const batch = this._batchLookup.find(featureId);
     if (undefined === batch)
       return undefined;
 
@@ -567,6 +570,27 @@ class PixelBuffer implements Pixel.Buffer {
       viewAttachmentId: batch.viewAttachmentId,
       inSectionDrawingAttachment: batch.inSectionDrawingAttachment,
     };
+  }
+
+  /** Replace the live BatchState reference with an immutable snapshot so this buffer stays valid after resetBatchState(). */
+  public detachBatchState(snapshot: BatchLookup): void {
+    this._batchLookup = snapshot;
+  }
+
+  /** Return a sub-rect / masked-selector view backed by this buffer's CPU arrays with zero GPU work. */
+  public slice(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined {
+    const masked = selector & this._selector;
+    if (Pixel.Selector.None === masked)
+      return undefined;
+    return PixelBuffer.fromBacking(
+      rect,
+      this._backingRect,
+      masked,
+      this._batchLookup,
+      this._scratchFeature.iModelRef,
+      Pixel.Selector.None !== (masked & Pixel.Selector.Feature) ? this._featureId : undefined,
+      Pixel.Selector.None !== (masked & Pixel.Selector.GeometryAndDistance) ? this._depthAndOrder : undefined,
+    );
   }
 
   private readonly _scratchUint32Array = new Uint32Array(1);
@@ -670,36 +694,66 @@ class PixelBuffer implements Pixel.Buffer {
     });
   }
 
-  private constructor(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor) {
-    const iModelRef = compositor.target.currentBranch.iModelRef;
-    assert(undefined !== iModelRef);
+  private constructor(
+    rect: ViewRect,
+    backingRect: ViewRect,
+    selector: Pixel.Selector,
+    batchLookup: BatchLookup,
+    iModelRef: IModelDisplayReference,
+    featureId?: Uint32Array,
+    depthAndOrder?: Uint32Array,
+  ) {
     this._scratchFeature = IModelDisplayFeature.create(iModelRef);
     this._rect = rect.clone();
+    this._backingRect = backingRect;
     this._selector = selector;
-    this._batchState = compositor.target.uniforms.batch.state;
+    this._batchLookup = batchLookup;
+    this._featureId = featureId;
+    this._depthAndOrder = depthAndOrder;
+  }
+
+  private static fromBacking(
+    rect: ViewRect,
+    backingRect: ViewRect,
+    selector: Pixel.Selector,
+    batchLookup: BatchLookup,
+    iModelRef: IModelDisplayReference,
+    featureId?: Uint32Array,
+    depthAndOrder?: Uint32Array,
+  ): PixelBuffer {
+    return new PixelBuffer(rect, backingRect, selector, batchLookup, iModelRef, featureId, depthAndOrder);
+  }
+
+  public get isEmpty(): boolean { return Pixel.Selector.None === this._selector; }
+
+  public static create(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor, batchLookup?: BatchLookup): PixelBuffer | undefined {
+    const iModelRef = compositor.target.currentBranch.iModelRef;
+    assert(undefined !== iModelRef);
+    let actualSelector = selector;
+    let depthAndOrder: Uint32Array | undefined;
+    let featureId: Uint32Array | undefined;
 
     if (Pixel.Selector.None !== (selector & Pixel.Selector.GeometryAndDistance)) {
       const depthAndOrderBytes = compositor.readDepthAndOrder(rect);
       if (undefined !== depthAndOrderBytes)
-        this._depthAndOrder = new Uint32Array(depthAndOrderBytes.buffer);
+        depthAndOrder = new Uint32Array(depthAndOrderBytes.buffer);
       else
-        this._selector &= ~Pixel.Selector.GeometryAndDistance;
+        actualSelector &= ~Pixel.Selector.GeometryAndDistance;
     }
 
     if (Pixel.Selector.None !== (selector & Pixel.Selector.Feature)) {
       const features = compositor.readFeatureIds(rect);
       if (undefined !== features)
-        this._featureId = new Uint32Array(features.buffer);
+        featureId = new Uint32Array(features.buffer);
       else
-        this._selector &= ~Pixel.Selector.Feature;
+        actualSelector &= ~Pixel.Selector.Feature;
     }
-  }
 
-  public get isEmpty(): boolean { return Pixel.Selector.None === this._selector; }
+    if (Pixel.Selector.None === actualSelector)
+      return undefined;
 
-  public static create(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor): Pixel.Buffer | undefined {
-    const pdb = new PixelBuffer(rect, selector, compositor);
-    return pdb.isEmpty ? undefined : pdb;
+    const backingRect = rect.clone();
+    return new PixelBuffer(backingRect, backingRect, actualSelector, batchLookup ?? compositor.target.uniforms.batch.state, iModelRef, featureId, depthAndOrder);
   }
 }
 
@@ -719,7 +773,7 @@ export abstract class SceneCompositor implements WebGLDisposable, RenderMemory.C
   public abstract preDraw(): void;
   public abstract draw(_commands: RenderCommands): void;
   public abstract drawForReadPixels(_commands: RenderCommands, sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined): void;
-  public abstract readPixels(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined;
+  public abstract readPixels(rect: ViewRect, selector: Pixel.Selector, batchLookup?: BatchLookup): PixelBuffer | undefined;
   public abstract readDepthAndOrder(rect: ViewRect): Uint8Array | undefined;
   public abstract readFeatureIds(rect: ViewRect): Uint8Array | undefined;
   public abstract updateSolarShadows(context: SceneContext | undefined): void;
@@ -1528,8 +1582,8 @@ class Compositor extends SceneCompositor {
     decState.viewFlags = vf;
   }
 
-  public readPixels(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined {
-    return PixelBuffer.create(rect, selector, this);
+  public readPixels(rect: ViewRect, selector: Pixel.Selector, batchLookup?: BatchLookup): PixelBuffer | undefined {
+    return PixelBuffer.create(rect, selector, this, batchLookup);
   }
 
   public readDepthAndOrder(rect: ViewRect): Uint8Array | undefined {
@@ -1541,12 +1595,9 @@ class Compositor extends SceneCompositor {
     if (undefined === tex)
       return undefined;
 
-    const fbo = FrameBuffer.create([tex]);
-    const result = this.readFrameBuffer(rect, fbo);
-
-    dispose(fbo);
-
-    return result;
+    // Cache the featureId FBO on FrameBuffers so picks avoid gl.createFramebuffer / checkFramebufferStatus / deleteFramebuffer churn.
+    const fbo = this._fbos.featureId ??= FrameBuffer.create([tex]);
+    return this.readFrameBuffer(rect, fbo);
   }
 
   public updateSolarShadows(context: SceneContext | undefined): void {

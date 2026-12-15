@@ -135,6 +135,99 @@ describe("Pickable graphic", () => {
     pick();
   });
 
+  it("reuses CPU and FBO pick caches on unchanged frames, caches the featureId FBO, and invalidates on scene/exclusion changes", () => {
+    const target = viewport.target as OnScreenTarget;
+    const dec = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x789" } });
+    viewport.renderFrame();
+    const gl = target.renderSystem.context;
+    const rect = viewport.viewRect;
+    const bottom = rect.height;
+    const subRect = new ViewRect(2, bottom - 8, 8, bottom - 1);
+    const px = viewport.cssPixelsToDevicePixels(5);
+    const py = viewport.cssPixelsToDevicePixels(bottom - 5);
+
+    using drawSpy = vi.spyOn(target.compositor, "drawForReadPixels");
+    using glReadSpy = vi.spyOn(gl, "readPixels");
+    using createFboSpy = vi.spyOn(gl, "createFramebuffer");
+
+    // 1. Initial Feature-only pick populates both FBO cache and CPU cache (and lazily creates featureId FBO once).
+    let hitId: string | undefined;
+    viewport.readPixels(rect, Pixel.Selector.Feature, (buf) => {
+      const data = buf?.getPixel(px, py);
+      hitId = data?.elementId;
+      expect(data?.distanceFraction).toBe(-1);
+    });
+    expect(hitId).toBe(dec.pickable?.id);
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+    expect(glReadSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Contained sub-rect Feature pick hits Level-1 CPU cache: 0 drawForReadPixels, 0 gl.readPixels!
+    drawSpy.mockClear();
+    glReadSpy.mockClear();
+    viewport.readPixels(subRect, Pixel.Selector.Feature, (buf) => {
+      expect(buf?.getPixel(px, py).elementId).toBe(dec.pickable?.id);
+      // Pixels outside subRect must return empty even though backing buffer is larger.
+      expect(buf?.getPixel(0, 0).elementId).toBeUndefined();
+    });
+    expect(drawSpy).toHaveBeenCalledTimes(0);
+    expect(glReadSpy).toHaveBeenCalledTimes(0);
+
+    // 3. GeometryAndDistance pick inside the same FBO region hits Level-2 GPU FBO cache: 0 drawForReadPixels!
+    drawSpy.mockClear();
+    glReadSpy.mockClear();
+    viewport.readPixels(subRect, Pixel.Selector.All, (buf) => {
+      const data = buf?.getPixel(px, py);
+      expect(data?.elementId).toBe(dec.pickable?.id);
+      expect(data?.type).not.toBe(Pixel.GeometryType.None);
+      expect(data?.distanceFraction).toBeGreaterThanOrEqual(0);
+    });
+    expect(drawSpy).toHaveBeenCalledTimes(0);
+    expect(glReadSpy).toHaveBeenCalledTimes(2); // depthAndOrder + featureId readbacks, no scene re-render
+
+    // 4. Narrower Feature pick from cached All CPU buffer masks out distanceFraction with 0 GPU work.
+    drawSpy.mockClear();
+    glReadSpy.mockClear();
+    viewport.readPixels(subRect, Pixel.Selector.Feature, (buf) => {
+      const data = buf?.getPixel(px, py);
+      expect(data?.elementId).toBe(dec.pickable?.id);
+      expect(data?.distanceFraction).toBe(-1);
+      expect(data?.type).toBe(Pixel.GeometryType.Unknown);
+    });
+    expect(drawSpy).toHaveBeenCalledTimes(0);
+    expect(glReadSpy).toHaveBeenCalledTimes(0);
+
+    // 5. Scene redraw invalidates cache; once reusable color FBO is warm, subsequent Feature picks reuse cached featureId FBO (0 createFramebuffer).
+    viewport.invalidateScene();
+    viewport.renderFrame();
+    drawSpy.mockClear();
+    viewport.readPixels(subRect, Pixel.Selector.Feature, (buf) => {
+      expect(buf?.getPixel(px, py).elementId).toBe(dec.pickable?.id);
+    });
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+
+    viewport.invalidateScene();
+    viewport.renderFrame();
+    drawSpy.mockClear();
+    createFboSpy.mockClear();
+    viewport.readPixels(subRect, Pixel.Selector.Feature, (buf) => {
+      expect(buf?.getPixel(px, py).elementId).toBe(dec.pickable?.id);
+    });
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+    expect(createFboSpy).toHaveBeenCalledTimes(0);
+
+    // 6. Pick with excludedElements bypasses & invalidates cache.
+    drawSpy.mockClear();
+    viewport.readPixels({
+      rect: subRect,
+      selector: Pixel.Selector.Feature,
+      excludedElements: ["0x789"],
+      receiver: (buf) => {
+        expect(buf?.getPixel(px, py).elementId).toBeUndefined();
+      },
+    });
+    expect(drawSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("only prepares the composite inputs used by the current frame", () => {
     const id = "0x123";
     const box = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id } });

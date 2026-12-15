@@ -48,7 +48,8 @@ import { RenderCommands } from "./RenderCommands";
 import { FrustumUniformType } from "./FrustumUniforms";
 import { RenderPass } from "./RenderFlags";
 import { RenderState } from "./RenderState";
-import { SceneCompositor } from "./SceneCompositor";
+import { PixelBuffer, SceneCompositor } from "./SceneCompositor";
+import { BatchLookup } from "./BatchState";
 import { freeDrawParams } from "./ScratchDrawParams";
 import { ShaderProgramExecutor } from "./ShaderProgram";
 import { SolarShadowMap } from "./SolarShadowMap";
@@ -129,6 +130,18 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private _isReadPixelsInProgress = false;
   private _readPixelsSelector = Pixel.Selector.None;
   private _readPixelReusableResources?: ReadPixelResources;
+  private _pickCache?: {
+    fboRect: ViewRect;
+    excludeNonLocatable: boolean;
+    batchLookup: BatchLookup;
+    cpuRect: ViewRect;
+    cpuSelector: Pixel.Selector;
+    cpuBuffer: PixelBuffer;
+  };
+
+  protected invalidatePickCache(): void {
+    this._pickCache = undefined;
+  }
   private _drawNonLocatable = true;
   private _currentlyDrawingClassifier?: PlanarClassifier;
   private _analysisFraction: number = 0;
@@ -214,13 +227,17 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public get flashIntensity(): number { return this._flashIntensity; }
 
   public get analysisFraction(): number { return this._analysisFraction; }
-  public set analysisFraction(fraction: number) { this._analysisFraction = fraction; }
+  public set analysisFraction(fraction: number) {
+    this.invalidatePickCache();
+    this._analysisFraction = fraction;
+  }
 
   public override get animationBranches(): AnimationBranchStates | undefined {
     return this._animationBranches;
   }
 
   public override set animationBranches(branches: AnimationBranchStates | undefined) {
+    this.invalidatePickCache();
     this.disposeAnimationBranches();
     this._animationBranches = branches;
   }
@@ -230,7 +247,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public override get antialiasSamples(): number { return this._antialiasSamples; }
-  public override set antialiasSamples(numSamples: number) { this._antialiasSamples = numSamples; }
+  public override set antialiasSamples(numSamples: number) {
+    this.invalidatePickCache();
+    this._antialiasSamples = numSamples;
+  }
 
   public get solarShadowMap(): SolarShadowMap { return this.compositor.solarShadowMap; }
   public get isDrawingShadowMap(): boolean { return this.solarShadowMap.isEnabled && this.solarShadowMap.isDrawing; }
@@ -328,6 +348,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   protected disposeFbo(): void {
+    this.invalidatePickCache();
     if (!this._fbo)
       return;
 
@@ -434,10 +455,12 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public get planFrustum() { return this.uniforms.frustum.planFrustum; }
 
   public changeDecorations(decs: Decorations): void {
+    this.invalidatePickCache();
     this.graphics.decorations = decs;
   }
 
   public changeScene(scene: Scene) {
+    this.invalidatePickCache();
     this._sceneSymbologyOverrides.clear();
     this.graphics.changeScene(scene);
 
@@ -486,16 +509,20 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public changeDynamics(foreground: GraphicList | undefined, overlay: GraphicList | undefined) {
+    this.invalidatePickCache();
     this.graphics.changeDynamics(foreground, overlay);
   }
 
   public override overrideFeatureSymbology(ovr: FeatureSymbology.Overrides): void {
+    this.invalidatePickCache();
     this.uniforms.branch.overrideFeatureSymbology(ovr);
   }
   public override invalidateSymbologyOverrides(source: IModelDisplayReference): void {
+    this.invalidatePickCache();
     this._sceneSymbologyOverrides.delete(source);
   }
   public override invalidateHilites(): void {
+    this.invalidatePickCache();
     desync(this._hiliteSyncTarget);
   }
   public override setFlashed(flashed: IModelAndElementId, intensity: number) {
@@ -515,6 +542,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public changeFrustum(newFrustum: Frustum, newFraction: number, is3d: boolean): void {
+    this.invalidatePickCache();
     this.uniforms.frustum.changeFrustum(newFrustum, newFraction, is3d);
   }
 
@@ -574,10 +602,12 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     this.uniforms.atmosphere.update(this);
 
     // NB: This must be done after changeFrustum() as some of the uniforms depend on the frustum.
+    this.invalidatePickCache();
     this.uniforms.updateRenderPlan(plan);
   }
 
   public drawFrame(sceneMilSecElapsed?: number): void {
+    this.invalidatePickCache();
     assert(this.renderSystem.frameBufferStack.isEmpty);
     if (!this.assignDC())
       return;
@@ -598,12 +628,14 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     if (this.currentBranch.iModelRef === primaryIModelRef && this.decorationsState.iModelRef === primaryIModelRef)
       return;
 
+    this.invalidatePickCache();
     this.currentBranch.iModelRef = this.decorationsState.iModelRef = primaryIModelRef;
     // World decorations are cached along with the reference they were created with - recreate them with the new one.
     this._worldDecorations = dispose(this._worldDecorations);
   }
 
   public override reset(realityMapLayerChanged?: boolean, primaryIModelRef?: IModelDisplayReference): void {
+    this.invalidatePickCache();
     this.currentBranch.iModelRef = this.decorationsState.iModelRef = primaryIModelRef;
     this._sceneSymbologyOverrides.clear();
     this.graphics[Symbol.dispose]();
@@ -830,6 +862,47 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
     rect = this.cssViewRectToDeviceViewRect(rect);
 
+    const hasScreenSpaceEffects = this.renderSystem.screenSpaceEffects.shouldApply(this);
+    const cacheEligible = !exclusions
+      && Pixel.Selector.None !== selector
+      && !this._isReadPixelsInProgress
+      && !this.performanceMetrics
+      && !hasScreenSpaceEffects;
+
+    const pickCache = cacheEligible ? this._pickCache : undefined;
+    if (pickCache && pickCache.excludeNonLocatable === excludeNonLocatable) {
+      // Level 1: serve directly from cached CPU pixel arrays when rect & selector are covered (zero GPU work, zero gl.readPixels).
+      if (
+        (selector & pickCache.cpuSelector) === selector
+        && rect.left >= pickCache.cpuRect.left
+        && rect.top >= pickCache.cpuRect.top
+        && rect.right <= pickCache.cpuRect.right
+        && rect.bottom <= pickCache.cpuRect.bottom
+      ) {
+        receiver(pickCache.cpuBuffer.slice(rect, selector));
+        return;
+      }
+
+      // Level 2: if rect is within the already-rendered pick FBO region, read the requested attachment without re-rendering.
+      if (
+        rect.left >= pickCache.fboRect.left
+        && rect.top >= pickCache.fboRect.top
+        && rect.right <= pickCache.fboRect.right
+        && rect.bottom <= pickCache.fboRect.bottom
+      ) {
+        const hit = this.compositor.readPixels(rect, selector, pickCache.batchLookup);
+        if (hit) {
+          pickCache.cpuRect = rect.clone();
+          pickCache.cpuSelector = selector;
+          pickCache.cpuBuffer = hit;
+        }
+        receiver(hit);
+        return;
+      }
+    }
+
+    this.invalidatePickCache();
+
     const gl = this.renderSystem.context;
     const viewRect = this.viewRect;
     gl.viewport(0, 0, viewRect.width, viewRect.height);
@@ -843,7 +916,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       return;
     }
 
-    let result: Pixel.Buffer | undefined;
+    let result: PixelBuffer | undefined;
 
     try {
       this.renderSystem.frameBufferStack.execute(resources.fbo, true, false, () => {
@@ -854,7 +927,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
           desync(this.pickExclusionsSyncTarget);
         this._drawNonLocatable = !excludeNonLocatable;
         try {
-          result = this.readPixelsFromFbo(rect, selector);
+          result = this.readPixelsFromFbo(rect, selector, hasScreenSpaceEffects);
         } finally {
           this._drawNonLocatable = previousDrawNonLocatable;
           this._currPickExclusions = previous;
@@ -866,10 +939,26 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       this.disposeOrReuseReadPixelResources(resources);
     }
 
-    receiver(result);
+    if (cacheEligible && result) {
+      const snapshot = this.uniforms.batch.state.snapshot();
+      result.detachBatchState(snapshot);
+      const cachedRect = rect.clone();
+      this._pickCache = {
+        fboRect: cachedRect,
+        excludeNonLocatable,
+        batchLookup: snapshot,
+        cpuRect: cachedRect,
+        cpuSelector: selector,
+        cpuBuffer: result,
+      };
+    }
 
-    // Reset the batch IDs in all batches drawn for this call.
-    this.uniforms.batch.resetBatchState();
+    try {
+      receiver(result);
+    } finally {
+      // Reset the batch IDs in all batches drawn for this call.
+      this.uniforms.batch.resetBatchState();
+    }
   }
 
   private createOrReuseReadPixelResources(rect: ViewRect): ReadPixelResources | undefined {
@@ -978,10 +1067,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   private readonly _scratchTmpFrustum = new Frustum();
   private readonly _scratchRectFrustum = new Frustum();
-  private readPixelsFromFbo(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined {
+  private readPixelsFromFbo(rect: ViewRect, selector: Pixel.Selector, hasScreenSpaceEffects: boolean): PixelBuffer | undefined {
     // Create a culling frustum based on the input rect. We can't do this if a screen-space effect is going to move pixels around.
     let rectFrust;
-    if (!this.renderSystem.screenSpaceEffects.shouldApply(this)) {
+    if (!hasScreenSpaceEffects) {
       const viewRect = this.viewRect;
       const leftScale = (rect.left - viewRect.left) / (viewRect.right - viewRect.left);
       const rightScale = (viewRect.right - rect.right) / (viewRect.right - viewRect.left);
@@ -1216,6 +1305,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public set screenSpaceEffects(effects: Iterable<string>) {
+    this.invalidatePickCache();
     this._screenSpaceEffects = [...effects];
   }
 
@@ -1542,6 +1632,7 @@ export class OffScreenTarget extends Target {
     if (this.renderRect.equals(rect))
       return;
 
+    this.invalidatePickCache();
     this.renderRect.setFrom(rect);
     if (temporary) {
       // Temporarily adjust view rect to create scene for a view attachment.
