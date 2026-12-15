@@ -11,6 +11,7 @@ import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderGraphic } from "../../../render/RenderGraphic";
 import { MeshArgsEdges } from "../../../common/internal/render/MeshPrimitives";
 import { createMeshParams } from "../../../common/internal/render/VertexTableBuilder";
+import { MeshRenderGeometry } from "../../../internal/render/webgl/Mesh";
 import { Texture } from "../../../internal/render/webgl/Texture";
 import { createBlankConnection } from "../../createBlankConnection";
 import { InstancedGraphicParams, MeshArgs } from "../../../core-frontend";
@@ -170,12 +171,16 @@ describe("RenderMemory", () => {
     expectBytesUsed(numBytes, createGraphic(mesh));
   });
 
-  it("should collect memory used by a mesh and its edges", () => {
+  it("counts the edge table only after its first upload", () => {
     const numBytesNoEdges = getBytesUsed(createMeshGeometry());
-    const mesh = createMeshGeometry({ includeEdges: true });
+    const mesh = createMeshGeometry({ includeEdges: true }) as MeshRenderGeometry;
+    const graphic = createGraphic(mesh);
+    expectBytesUsed(numBytesNoEdges, mesh);
+    expectBytesUsed(numBytesNoEdges, graphic);
+    expect(mesh.indexedEdges?.edgeLut.ensureTexture()).toBe(true);
     const numBytes = getBytesUsed(mesh);
     expect(numBytes).greaterThan(numBytesNoEdges);
-    expectBytesUsed(numBytes, createGraphic(mesh));
+    expectBytesUsed(numBytes, graphic);
   });
 
   // The number of bytes allocated by a textured mesh, including its UV coords but not the texture itself.

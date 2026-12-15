@@ -10,6 +10,9 @@ import { MeshArgsEdges } from "../../../common/internal/render/MeshPrimitives";
 import { MeshGraphic } from "../../../internal/webgl";
 import { createMeshParams } from "../../../common/internal/render/VertexTableBuilder";
 import { IModelApp } from "../../../IModelApp";
+import { EdgeLUT } from "../../../internal/render/webgl/IndexedEdgeGeometry";
+import { LRUTileList, Tile } from "../../../tile/internal";
+import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderGraphic, RenderGraphicOwner } from "../../../render/RenderGraphic";
 import { TestDecorator } from "../../TestDecorators";
 import { DecorateContext } from "../../../ViewContext";
@@ -140,6 +143,44 @@ describe("EdgeAppearanceOverrides", () => {
 
     return count!;
   }
+
+  it("reserves an edge table in the tile budget but uploads it only once and never after disposal", () => {
+    const data = new Uint8Array(64).subarray(8, 32);
+    const table = { data, width: 6, height: 1, numSegments: 4, silhouettePadding: 0 };
+    const resident = new RenderMemory.Statistics();
+    using budget = new LRUTileList();
+    using lut = new EdgeLUT(table);
+    let visits = 0;
+    const tile = {
+      bytesUsed: 0,
+      collectStatistics(stats: RenderMemory.Statistics) {
+        ++visits;
+        lut.collectStatistics(stats);
+      },
+    } as unknown as Tile;
+    lut.collectStatistics(resident);
+    budget.add(tile);
+    expect(visits).toBe(1);
+    expect(resident.edgeTables.count).toBe(0);
+    expect(budget.totalBytesUsed).toBe(24);
+    expect(lut.isDisposed).toBe(false);
+    expect(lut.ensureTexture()).toBe(true);
+    const texture = lut.texture;
+    expect(lut.ensureTexture()).toBe(true);
+    expect(lut.texture).toBe(texture);
+    lut.collectStatistics(resident);
+    expect(resident.totalBytes).toBe(budget.totalBytesUsed);
+    budget.drop(tile);
+    expect(budget.totalBytesUsed).toBe(0);
+    lut[Symbol.dispose]();
+    expect(texture.isDisposed).toBe(true);
+    expect(lut.ensureTexture()).toBe(false);
+
+    const unused = new EdgeLUT(table);
+    unused[Symbol.dispose]();
+    expect(unused.isDisposed).toBe(true);
+    expect(unused.ensureTexture()).toBe(false);
+  });
 
   it("honors repeated edge IDs when switching between implicit and explicit indices", () => {
     const render = (edges: MeshArgsEdges, repeatEdge?: number) => {

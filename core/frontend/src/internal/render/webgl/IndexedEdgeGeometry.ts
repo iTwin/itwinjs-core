@@ -6,9 +6,10 @@
  * @module WebGL
  */
 
-import { assert, dispose } from "@itwin/core-bentley";
+import { assert, dispose, expectDefined } from "@itwin/core-bentley";
 import { EdgeAppearanceOverrides, RenderMode } from "@itwin/core-common";
 import { RenderMemory } from "../../../render/RenderMemory";
+import { TileContentStatistics } from "../TileContentStatistics";
 import { TextureHandle } from "./Texture";
 import { BufferHandle, BufferParameters, BuffersContainer } from "./AttributeBuffers";
 import { WebGLDisposable } from "./Disposable";
@@ -29,31 +30,44 @@ import { lineCodeFromLinePixels } from "../../../common/internal/render/LineCode
  * @internal
  */
 export class EdgeLUT implements WebGLDisposable {
-  public readonly texture: TextureHandle;
+  private _texture?: TextureHandle;
+  private _data?: Uint8Array;
+  private readonly _width: number;
+  private readonly _height: number;
   public readonly numSegments: number;
   public readonly silhouettePadding: number;
 
-  private constructor(texture: TextureHandle, numSegments: number, silhouettePadding: number) {
-    this.texture = texture;
-    this.numSegments = numSegments;
-    this.silhouettePadding = silhouettePadding;
+  public constructor(table: EdgeTable) {
+    this._width = table.width;
+    this._height = table.height;
+    this.numSegments = table.numSegments;
+    this.silhouettePadding = table.silhouettePadding;
+    // A subarray can otherwise pin the entire decoded tile until edges are displayed.
+    this._data = table.data.byteLength === table.data.buffer.byteLength ? table.data : table.data.slice();
+  }
+
+  public get texture(): TextureHandle { return expectDefined(this._texture); }
+  public get isDisposed(): boolean { return !this._data && !this._texture; }
+
+  public ensureTexture(): boolean {
+    if (this._data) {
+      this._texture = TextureHandle.createForData(this._width, this._height, this._data);
+      if (this._texture)
+        this._data = undefined;
+    }
+    return undefined !== this._texture;
+  }
+
+  public collectStatistics(stats: RenderMemory.Statistics): void {
+    if (this._texture)
+      stats.addEdgeTable(this._texture.bytesUsed);
+    else if (this._data && stats instanceof TileContentStatistics)
+      stats.addDeferredEdgeTable(this._data.byteLength);
   }
 
   public [Symbol.dispose](): void {
-    dispose(this.texture);
-  }
-
-  public static create(table: EdgeTable): EdgeLUT | undefined {
-    const texture = TextureHandle.createForData(table.width, table.height, table.data);
-    return texture ? new EdgeLUT(texture, table.numSegments, table.silhouettePadding) : undefined;
-  }
-
-  public get bytesUsed(): number {
-    return this.texture.bytesUsed;
-  }
-
-  public get isDisposed(): boolean {
-    return this.texture.isDisposed;
+    this._data = undefined;
+    this._texture = dispose(this._texture);
   }
 }
 
@@ -112,19 +126,13 @@ export class IndexedEdgeGeometry extends MeshGeometry {
       }
     }
 
-    const lut = EdgeLUT.create(params.edges);
-    if (!lut) {
-      dispose(indexBuffer);
-      return undefined;
-    }
-
-    return new IndexedEdgeGeometry(mesh, indexBuffer, indices.length, lut, params.appearance);
+    return new IndexedEdgeGeometry(mesh, indexBuffer, indices.length, new EdgeLUT(params.edges), params.appearance);
   }
 
   public collectStatistics(stats: RenderMemory.Statistics): void {
     if (this._indices)
       stats.addIndexedEdges(this._indices.bytesUsed);
-    stats.addEdgeTable(this.edgeLut.bytesUsed);
+    this.edgeLut.collectStatistics(stats);
   }
 
   protected _draw(numInstances: number, instances?: BuffersContainer): void {

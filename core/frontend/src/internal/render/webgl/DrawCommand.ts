@@ -202,6 +202,10 @@ export class PrimitiveCommand {
     if (TechniqueId.Invalid === techniqueId)
       return;
 
+    // Some passes (e.g. hidden edges) are selected independently of the primitive's normal pass.
+    if (TechniqueId.IndexedEdge === techniqueId && !this.primitive.cachedGeometry.asIndexedEdge?.edgeLut.ensureTexture())
+      return;
+
     const target = exec.target;
     const thematic = this.primitive.cachedGeometry.supportsThematicDisplay && target.wantThematicDisplay;
     const shadowable = (techniqueId === TechniqueId.Surface || techniqueId === TechniqueId.RealityMesh) && target.solarShadowMap.isReady && target.currentViewFlags.shadows && !thematic;

@@ -7,7 +7,7 @@
  */
 
 import { assert, ReadonlySortedArray, SortedArray } from "@itwin/core-bentley";
-import { RenderMemory } from "../../render/RenderMemory";
+import { TileContentStatistics } from "../render/TileContentStatistics";
 import { Tile } from "../../tile/internal";
 
 /** Maintains in sorted order a set of [[TileUser]] Ids for which a given tile has been selected for display. The number of users in a set is expected to be very small - often only 1 for a typical application.
@@ -207,13 +207,13 @@ function* lruListIterator(start: Tile | undefined, end: LRUTileListNode | undefi
  */
 export class LRUTileList {
   protected readonly _sentinel: LRUTileListNode;
-  protected readonly _stats = new RenderMemory.Statistics();
+  protected readonly _stats = new TileContentStatistics();
   protected readonly _userIdSets = new TileUserIdSets();
   protected _head: LRUTileListNode;
   protected _tail: LRUTileListNode;
   protected _totalBytesUsed = 0;
 
-  /** The amount of GPU memory, in bytes, allocated to all tiles in the list. */
+  /** The GPU memory budget in use, including reserved space for deferred uploads. */
   public get totalBytesUsed(): number {
     return this._totalBytesUsed;
   }
@@ -238,7 +238,7 @@ export class LRUTileList {
     this._userIdSets.clear();
   }
 
-  /** Compute the amount of GPU memory allocated to the tile's content and, if greater than zero, add the tile to the beginning of the "selected" partition.
+  /** Compute the tile's GPU memory budget and, if greater than zero, add it to the beginning of the "selected" partition.
    * Invoked by TileAdmin whenever a tile's content is set to a valid RenderGraphic.
    */
   public add(tile: Tile): void {
@@ -249,8 +249,6 @@ export class LRUTileList {
     assert(tile.bytesUsed === 0);
     assert(tile.tileUserIds === undefined);
 
-    this._stats.clear();
-    tile.collectStatistics(this._stats, false);
     tile.bytesUsed = this.computeBytesUsed(tile);
     assert(tile.bytesUsed >= 0);
     assert(tile.bytesUsed === Math.floor(tile.bytesUsed));

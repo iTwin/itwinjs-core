@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Defer uploading indexed edge textures until the first draw that needs them. Reserve their size for tile eviction without counting them as resident GPU textures.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}
