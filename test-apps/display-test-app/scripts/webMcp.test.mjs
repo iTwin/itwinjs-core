@@ -339,6 +339,7 @@ function createHarness(opts = {}) {
         if (id === "@itwin/core-frontend") {
           return {
             IModelApp,
+            configureRenderExperiments: (vp, options) => ({ viewportId: vp.viewportId, options }),
             Pixel: MockPixel,
             ViewRect: MockViewRect,
             DisclosedTileTreeSet: Set,
@@ -842,6 +843,23 @@ test("dta_set_render_mode, dta_set_highlight, and dta_capture_image work end-to-
   assert.equal(img.mimeType, "image/png");
   assert.ok(img.byteLength > 0);
   assert.ok(img.dataUrl.startsWith("data:image/png;base64,"));
+});
+
+test("DTA rendering experiments require explicit opt-in and validate settings", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true });
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_render_experiments");
+  assert.equal(JSON.parse(await tool.execute({})).options, undefined);
+  await assert.rejects(() => tool.execute({ motionLod: true }), /INVALID_ARG/);
+  await assert.rejects(() => tool.execute({ action: "set", tileBudgetMiB: -1 }), /INVALID_ARG/);
+  await assert.rejects(() => tool.execute({ action: "set", occlusion: 1 }), /INVALID_ARG/);
+  await assert.rejects(() => tool.execute({ action: "reset", depthPrepass: true }), /INVALID_ARG/);
+  const trial = JSON.parse(await tool.execute({ action: "set", tileBudgetMiB: 64, motionLod: true }));
+  assert.deepEqual(trial.options, { tileBudget: 64 * 1024 * 1024, motionLod: true });
+  assert.deepEqual(JSON.parse(await tool.execute({ action: "reset" })).options, {});
+  const frames = await h.getTool("dta_measure_frames").execute({ frames: 2, warmupFrames: 0, gpu: true });
+  assert.equal(JSON.parse(frames).gpu, null);
 });
 
 test("dta_measure_frames collects FrameStats and restores continuousRendering", async () => {

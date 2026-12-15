@@ -6,9 +6,9 @@
 import { Id64 } from "@itwin/core-bentley";
 import { RenderMode } from "@itwin/core-common";
 import { Geometry, Point3d, Vector3d } from "@itwin/core-geometry";
-import { FrameStats, IModelApp, RenderMemory, ScreenViewport, ViewStatus } from "@itwin/core-frontend";
+import { FrameStats, GLTimerResult, IModelApp, RenderMemory, ScreenViewport, ViewStatus } from "@itwin/core-frontend";
 import {
-  asArgsObject, expectAllowedKeys, optionalInteger, requireString, resolveViewport,
+  asArgsObject, expectAllowedKeys, optionalBoolean, optionalInteger, requireString, resolveViewport,
   waitForSceneBounded, WebMcpError, WebMcpToolDefinition,
 } from "./WebMcp";
 
@@ -253,6 +253,7 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
         properties: {
           frames: { type: "integer", minimum: 1, maximum: MAX_FRAMES, description: "Number of frames to measure (default 60)." },
           warmupFrames: { type: "integer", minimum: 0, maximum: MAX_WARMUP, description: "Warmup frames discarded before sampling (default 10)." },
+          gpu: { type: "boolean", description: "Collect WebGL timer queries for a single open viewport, where supported." },
           viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
           timeoutMs: { type: "integer", minimum: 100, maximum: MAX_BENCHMARK_TIMEOUT_MS, description: "Timeout in ms (default 60000)." },
         },
@@ -261,13 +262,44 @@ export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMc
       annotations: { readOnlyHint: true },
       execute: async (rawArgs) => {
         const args = asArgsObject(rawArgs);
-        expectAllowedKeys(args, ["frames", "warmupFrames", "viewportId", "timeoutMs"]);
+        expectAllowedKeys(args, ["frames", "warmupFrames", "viewportId", "timeoutMs", "gpu"]);
         const vp = resolveViewport(optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER));
         const frames = optionalInteger(args, "frames", 1, MAX_FRAMES) ?? 60;
         const warmupFrames = optionalInteger(args, "warmupFrames", 0, MAX_WARMUP) ?? 10;
         const timeoutMs = optionalInteger(args, "timeoutMs", 100, MAX_BENCHMARK_TIMEOUT_MS) ?? DEFAULT_MEASURE_TIMEOUT_MS;
-        const result = await measureViewportFrames(vp, { frames, warmupFrames, timeoutMs, signal: lifecycleSignal });
-        return JSON.stringify(result);
+        const opts = { frames, warmupFrames, timeoutMs, signal: lifecycleSignal };
+        if (!optionalBoolean(args, "gpu"))
+          return JSON.stringify(await measureViewportFrames(vp, opts));
+
+        const debug = IModelApp.renderSystem.debugControl;
+        if (!debug?.isGLTimerSupported)
+          return JSON.stringify({ ...await measureViewportFrames(vp, opts), gpu: null });
+        if (debug.resultsCallback || Array.from(IModelApp.viewManager).length !== 1)
+          throw new WebMcpError("EXECUTION_FAILED", "GPU timing requires one viewport and no other GPU recorder.");
+
+        const results: GLTimerResult[] = [];
+        const collect = (entry: GLTimerResult) => { results.push(entry); };
+        debug.resultsCallback = collect;
+        let measurement;
+        try {
+          measurement = await measureViewportFrames(vp, opts);
+        } finally {
+          if (debug.resultsCallback === collect)
+            debug.resultsCallback = undefined;
+        }
+        // Timer results arrive asynchronously. Never wait indefinitely for a disjoint sample.
+        const deadline = performance.now() + 500;
+        while (results.length < frames + warmupFrames && performance.now() < deadline && measurement.status === "completed" && !lifecycleSignal?.aborted)
+          await new Promise((resolve) => setTimeout(resolve, 8));
+        const samples = results.slice(warmupFrames, warmupFrames + frames);
+        const gpu = Object.fromEntries(["Total", "Render Opaque", "Render Translucent", "Composite", "End Paint"].map((label) => {
+          const times = samples.flatMap((sample) => {
+            const entry = label === "Total" ? sample : sample.children?.find((child) => child.label === label);
+            return entry ? [entry.nanoseconds / 1e6] : [];
+          });
+          return [label, summarizeSamples(times)];
+        }));
+        return JSON.stringify({ ...measurement, gpu });
       },
     },
     {

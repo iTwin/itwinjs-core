@@ -6,7 +6,7 @@
 import { Id64 } from "@itwin/core-bentley";
 import { RenderMode } from "@itwin/core-common";
 import {
-  DisclosedTileTreeSet, IModelApp, Pixel, RenderMemory, ScreenViewport, TileTree, ViewRect,
+  configureRenderExperiments, DisclosedTileTreeSet, IModelApp, Pixel, readPixelsAsync, RenderMemory, ScreenViewport, TileTree, ViewRect,
 } from "@itwin/core-frontend";
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { DisplayTestApp } from "./App";
@@ -612,6 +612,38 @@ export function createWebMcpToolDefinitions(
       },
     },
     {
+      name: "dta_render_experiments",
+      description: "Inspect, replace, or reset per-viewport experimental rendering settings. Budget is a soft target for tile geometry, not total GPU memory.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["status", "set", "reset"] },
+          viewportId: { type: "integer", minimum: 1 },
+          motionLod: { type: "boolean" },
+          motionResolution: { type: "boolean" },
+          tileBudgetMiB: { type: "integer", minimum: 1, maximum: 32768 },
+          depthPrepass: { type: "boolean" },
+          occlusion: { type: "boolean", description: "Experimental visibility reuse for static redraws only." },
+          nativeOitClear: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+      execute: (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        const action = optionalEnum(args, "action", ["status", "set", "reset"] as const) ?? "status";
+        const flags = ["motionLod", "motionResolution", "depthPrepass", "occlusion", "nativeOitClear"] as const;
+        expectAllowedKeys(args, ["action", "viewportId", ...(action === "set" ? [...flags, "tileBudgetMiB"] : [])]);
+        const vp = resolveViewport(optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER));
+        const budget = optionalInteger(args, "tileBudgetMiB", 1, 32768);
+        const options = action === "status" ? undefined : {
+          ...Object.fromEntries(flags.map((key) => [key, optionalBoolean(args, key)])),
+          tileBudget: budget && budget * 1024 * 1024,
+        };
+        return JSON.stringify(configureRenderExperiments(vp, options, lifecycleSignal));
+      },
+    },
+    {
       name: "dta_pick_element",
       description: "Read rendered pixel feature data at CSS or normalized viewport coordinates to verify element identity.",
       inputSchema: {
@@ -622,6 +654,7 @@ export function createWebMcpToolDefinitions(
           coordinateSpace: { type: "string", enum: ["css", "normalized"], description: "Coordinate system (default 'css')." },
           radius: { type: "integer", minimum: 0, maximum: 32, description: "Search radius in CSS pixels around (x, y) (default 2)." },
           excludeNonLocatable: { type: "boolean", description: "Exclude non-locatable geometry (default false)." },
+          asyncRead: { type: "boolean", description: "Use an asynchronous GPU readback of this frame (default false)." },
           viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
         },
         required: ["x", "y"],
@@ -630,7 +663,8 @@ export function createWebMcpToolDefinitions(
       annotations: { readOnlyHint: true },
       execute: async (rawArgs) => {
         const args = asArgsObject(rawArgs);
-        expectAllowedKeys(args, ["x", "y", "coordinateSpace", "radius", "excludeNonLocatable", "viewportId"]);
+        expectAllowedKeys(args, ["x", "y", "coordinateSpace", "radius", "excludeNonLocatable", "viewportId", "asyncRead"]);
+        const asyncRead = optionalBoolean(args, "asyncRead");
         const vp = resolveViewport(optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER));
         const space = optionalEnum(args, "coordinateSpace", ["css", "normalized"] as const) ?? "css";
         const rawX = requireNumber(args, "x");
@@ -665,13 +699,13 @@ export function createWebMcpToolDefinitions(
         const centerDevX = vp.cssPixelsToDevicePixels(cssX);
         const centerDevY = vp.cssPixelsToDevicePixels(cssY);
 
-        vp.readPixels(queryRect, Pixel.Selector.All, (pixels) => {
+        const left = vp.cssPixelsToDevicePixels(queryRect.left);
+        const right = vp.cssPixelsToDevicePixels(queryRect.right);
+        const top = vp.cssPixelsToDevicePixels(queryRect.top);
+        const bottom = vp.cssPixelsToDevicePixels(queryRect.bottom);
+        const inspect = (pixels?: Pixel.Buffer) => {
           if (!pixels)
             return;
-          const left = vp.cssPixelsToDevicePixels(queryRect.left);
-          const right = vp.cssPixelsToDevicePixels(queryRect.right);
-          const top = vp.cssPixelsToDevicePixels(queryRect.top);
-          const bottom = vp.cssPixelsToDevicePixels(queryRect.bottom);
           for (let px = left; px < right; ++px) {
             for (let py = top; py < bottom; ++py) {
               const data = pixels.getPixel(px, py);
@@ -688,7 +722,20 @@ export function createWebMcpToolDefinitions(
               }
             }
           }
-        }, excludeNonLocatable);
+        };
+        const started = performance.now();
+        let submitMs: number | undefined;
+        if (asyncRead) {
+          const pending = readPixelsAsync(vp, queryRect, Pixel.Selector.All, excludeNonLocatable, lifecycleSignal);
+          submitMs = performance.now() - started;
+          const pixels = await pending;
+          if (!pixels)
+            throw new WebMcpError("EXECUTION_FAILED", "Asynchronous pixel read failed or was cancelled.");
+          inspect(pixels);
+        } else {
+          vp.readPixels(queryRect, Pixel.Selector.All, inspect, excludeNonLocatable);
+          submitMs = performance.now() - started;
+        }
 
         const hit = undefined !== bestPixel;
         return JSON.stringify({
@@ -697,6 +744,7 @@ export function createWebMcpToolDefinitions(
           cssY,
           coordinateSpace: space,
           hit,
+          ...(undefined !== asyncRead ? { submitMs, elapsedMs: performance.now() - started } : {}),
           elementId: bestPixel?.elementId ?? null,
           subCategoryId: bestPixel?.subCategoryId ?? null,
           modelId: bestPixel?.modelId ?? null,

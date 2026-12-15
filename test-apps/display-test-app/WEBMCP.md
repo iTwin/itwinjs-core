@@ -1,6 +1,6 @@
 # Driving DTA with WebMCP
 
-Display Test App (DTA) includes an **opt-in WebMCP page adapter** that registers structured viewport, diagnostics, navigation, benchmark, and controlled editing tools on `document.modelContext`. It stays disabled by default and requires no changes to `core-frontend`, `core-electron`, or native code.
+Display Test App (DTA) includes an **opt-in WebMCP page adapter** that registers structured viewport, diagnostics, navigation, benchmark, and controlled editing tools on `document.modelContext`. It stays disabled by default. Build DTA and `core-frontend` from the same revision to use the experimental rendering controls.
 
 Use [DTA macros](./GUIDE.md#macros-and-command-discovery) for a fixed sequence of key-ins, and Playwright or the bundled CDP driver ([`scripts/webmcp-driver.mjs`](./scripts/webmcp-driver.mjs)) for launching, invoking tools, saving screenshots, and comparing benchmark reports.
 
@@ -52,7 +52,7 @@ If a host does not expose `document.modelContext` or rejects access with a `Secu
 | `dta_wait_for_scene` | Bounded wait for tile trees and tile requests (`completed`, `timeout`, `disposed`, `cancelled`, or `incomplete`). |
 | `dta_tile_stats` | Read `TileAdmin.statistics` and per-viewport tile counts (with optional cumulative stats reset). |
 | `dta_gpu_memory` | Collect `RenderMemory.Statistics` across `all`, `viewport`, `viewedTileTrees`, `selectedTiles`, `allTileTrees`, `renderTarget`, or `system`. |
-| `dta_pick_element` | Read rendered pixel feature data at CSS or normalized (`0..1`) coordinates with HiDPI device-pixel conversion. |
+| `dta_pick_element` | Read rendered pixel feature data at CSS or normalized (`0..1`) coordinates with HiDPI device-pixel conversion. Pass `asyncRead: true` for a deferred WebGL readback. With `asyncRead` explicitly set to `true` or `false`, the response includes `submitMs` and `elapsedMs`. |
 
 ### Camera, navigation, display, and image capture (`src/frontend/WebMcpNavigation.ts`)
 
@@ -70,8 +70,38 @@ If a host does not expose `document.modelContext` or rejects access with a `Secu
 
 | Tool | Purpose |
 | --- | --- |
-| `dta_measure_frames` | Enable continuous rendering for a bounded frame window, collect `FrameStats` and wall-clock intervals, and restore `continuousRendering`. |
+| `dta_measure_frames` | Enable continuous rendering for a bounded frame window, collect `FrameStats` and wall-clock intervals, and restore `continuousRendering`. With one open viewport, `gpu: true` also collects available WebGL timer queries in milliseconds (`null` if unsupported). |
 | `dta_run_benchmark` | Run a predefined workload (`steady_frames`, `camera_orbit`, `render_modes`, or `highlight_sweep`), restore view/flags/highlights, and return a schema-v1 JSON report. |
+| `dta_render_experiments` | Inspect, replace, or reset the experimental settings of one viewport. |
+
+### Rendering experiments
+
+After building DTA, run the following commands from `test-apps/display-test-app`. Each launches Electron with a new temporary standalone iModel, not an existing user file. The runner prints the directory containing the iModel, screenshots, log and `results.json`. Remove it when finished.
+
+```bash
+node scripts/render-experiments.mjs
+node scripts/render-experiments.mjs --stress
+node scripts/render-experiments.mjs --stress --reverse
+IMJS_GPU_MEMORY_LIMIT=67108864 node scripts/render-experiments.mjs --stress
+node scripts/render-experiments.mjs --house
+```
+
+The normal fixture contains 16 layers of spheres and one opaque shelf; `--stress` uses 64 layers. `--house` instead runs stationary and pick checks against a temporary copy of `test-models/JoesHouse.bim` in its saved view. The script compares steady redraws, a camera orbit, and 15 paired picks. `--reverse` reverses the order of the WebGL pass trials between the two control measurements. It checks settled images against the control, except when an explicit tile budget permits lower detail. The fixture intentionally has substantial occlusion. It is not a substitute for an actual mesh export.
+
+To run one experiment manually on a DTA viewport, use `dta_render_experiments` with `action: "set"` and any of these options. Each call replaces the previous settings; omitted flags are off. Use `action: "status"` for counters and `action: "reset"` to restore the original viewport settings. Closing the viewport or unregistering WebMCP also ends the trial.
+
+| Option | Behavior and trade-off |
+| --- | --- |
+| `motionLod` | Double the tile-size modifier during motion, up to 4× on slow frames. Restores after 250 ms without camera changes. Small details can disappear while moving. |
+| `motionResolution` | Render at 75% or 50% of the starting device pixel ratio during motion. Resizing buffers has a cost. |
+| `tileBudgetMiB` | Adjust refinement in powers of two up to 8× based on selected and ready tile bytes. This is a soft target, not a cap on total GPU memory. It can lower detail while stationary. |
+| `depthPrepass` | Replay general opaque draws with color writes disabled before drawing color. This preserves shader discards but doubles vertex work. |
+| `occlusion` | Prototype for static redraws only. Sample up to 128 opaque surface draws using nonblocking occlusion queries. Recheck periodically and discard history on scene changes. Do not use for animated or mutable scenes. |
+| `nativeOitClear` | Clear the two order-independent transparency attachments directly instead of drawing a full-screen quad. Transparency remains enabled. |
+
+The tile budget changes what the viewport selects. `IMJS_GPU_MEMORY_LIMIT` separately limits unselected cached tile content. Compare `tileBytes` with `memory.totalBytes` and `tileDelta` in the report: selecting coarser tiles can increase total memory until older tiles are evicted, and aggressive eviction can force extra requests when restoring full detail.
+
+Deferred picks return a snapshot of the submitted frame. They can reduce main-thread blocking while increasing response time. They do not change the synchronous `Viewport.readPixels` contract. GPU timer queries can arrive late or be discarded; inspect each metric's sample count. Compare wall time separately from GPU timings.
 
 ### Controlled editing on disposable BIMs (`src/frontend/WebMcpEditing.ts`)
 

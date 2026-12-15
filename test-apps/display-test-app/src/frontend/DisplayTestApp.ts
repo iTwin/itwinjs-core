@@ -6,7 +6,7 @@ import { Logger, LogLevel, ProcessDetector } from "@itwin/core-bentley";
 import { RpcConfiguration } from "@itwin/core-common";
 import {
   GpuMemoryLimit,
-  IModelApp, IModelConnection, RenderSystem, ScreenViewport, TileAdmin,
+  IModelApp, IModelConnection, NullRenderSystem, RenderSystem, ScreenViewport, TileAdmin,
   ViewManager,
 } from "@itwin/core-frontend";
 import { initializeFrontendTiles } from "@itwin/frontend-tiles";
@@ -218,12 +218,18 @@ const dtaFrontendMain = async () => {
   // retrieve, set, and output the global configuration variable
   await getFrontendConfig();
 
-  // Start the app. (This tries to fetch a number of localization json files from the origin.)
-  let tileAdminProps: TileAdmin.Props;
-  let renderSystemOptions: RenderSystem.Options | RenderSystem;
-  let viewManager: ViewManager | undefined;
-  // eslint-disable-next-line prefer-const
-  [renderSystemOptions, tileAdminProps, viewManager] = setConfigurationResults();
+  // The non-mobile bootstrap exists only to read configuration over RPC. Don't start
+  // shader compilation on a context that will be destroyed before the first view.
+  if (!ProcessDetector.isMobileAppFrontend) {
+    await DisplayTestApp.startup(configuration, new NullRenderSystem(), {});
+    try {
+      Object.assign(configuration, await getFrontendConfig(true));
+    } finally {
+      await IModelApp.shutdown();
+    }
+  }
+
+  const [renderSystemOptions, tileAdminProps, viewManager] = setConfigurationResults();
   await DisplayTestApp.startup(configuration, renderSystemOptions, tileAdminProps, viewManager);
   if (false !== configuration.enableDiagnostics)
     IModelApp.renderSystem.debugControl?.enableDiagnostics(undefined);
@@ -236,24 +242,6 @@ const dtaFrontendMain = async () => {
   Logger.initializeToConsole();
   Logger.setLevelDefault(LogLevel.Warning);
   Logger.setLevel("core-frontend.Render", LogLevel.Error);
-
-  // We can call RPC at this point (after startup), so if not mobile, call RPC and get true env from backend,
-  // then shutdown frontend, init vars again based on possibly changed configuration, then startup again
-  // (All that to workaround the fact that we can't call RPC before we start to get the true env first.)
-  if (!ProcessDetector.isMobileAppFrontend) {
-    Object.assign(configuration, await getFrontendConfig(true));
-    // console.log("New Front End Configuration from backend:", JSON.stringify(configuration)); // eslint-disable-line no-console
-    await IModelApp.shutdown();
-    [renderSystemOptions, tileAdminProps] = setConfigurationResults();
-    await DisplayTestApp.startup(configuration, renderSystemOptions, tileAdminProps, viewManager);
-    if (false !== configuration.enableDiagnostics)
-      IModelApp.renderSystem.debugControl?.enableDiagnostics(undefined);
-
-    if (!configuration.standalone && !configuration.customOrchestratorUri) {
-      alert("Standalone iModel required. Set IMJS_STANDALONE_FILENAME in environment");
-      return;
-    }
-  }
 
   // this needs to execute after all DisplayTestApp.startup executions so that env var will be current
   if (configuration.frontendTilesUrlTemplate) {
