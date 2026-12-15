@@ -254,6 +254,20 @@ describe("Techniques", () => {
     expect(System.instance.techniques.compileShaders()).toBe(true);
   }
 
+  it("submits a warmup link once and waits for its status only on use", () => {
+    const gl = System.instance.context;
+    using program = createPurpleQuadBuilder().buildProgram(gl);
+    using link = vi.spyOn(gl, "linkProgram");
+    using status = vi.spyOn(gl, "getProgramParameter");
+    program.beginCompile();
+    program.beginCompile();
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(status).not.toHaveBeenCalled();
+    expect(program.compile(true)).toBe(CompileStatus.Success);
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(link).toHaveBeenCalledTimes(1);
+  });
+
   it("submits both shaders and links before checking status on a successful draw", () => {
     const gl = System.instance.context;
     using program = createPurpleQuadBuilder().buildProgram(gl);

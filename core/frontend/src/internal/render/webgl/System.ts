@@ -436,6 +436,8 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
     LineCode.initializeCapacity(this.maxTextureSize);
 
     this._techniques = Techniques.create(this.context);
+    if (!this.options.debugShaders)
+      this._techniques.warmUpSurfaces(this.context);
     dynamicBatchSupport.set(this, { createFromDocument: createDynamicGraphic, wrap: wrapDynamicGraphic, group: groupDynamicGraphics, beginUpdate: beginDynamicUpdate });
 
     const noiseDim = 4;

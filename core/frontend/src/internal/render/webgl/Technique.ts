@@ -817,6 +817,7 @@ const numTechniquesByPriority = techniquesByPriority.length;
 export class Techniques implements WebGLDisposable {
   private readonly _list = new Array<Technique>(); // indexed by TechniqueId, which may exceed TechniqueId.NumBuiltIn for dynamic techniques.
   private readonly _dynamicTechniqueIds = new Map<string, TechniqueId>();
+  private _warmup?: number;
   private _techniqueByPriorityIndex = 0;
   private _shaderIndex = 0;
 
@@ -882,6 +883,9 @@ export class Techniques implements WebGLDisposable {
   public get isDisposed(): boolean { return 0 === this._list.length; }
 
   public [Symbol.dispose](): void {
+    if (undefined !== this._warmup)
+      cancelIdleCallback(this._warmup);
+    this._warmup = undefined;
     for (const tech of this._list)
       dispose(tech);
     this._list.length = 0;
@@ -904,6 +908,42 @@ export class Techniques implements WebGLDisposable {
     return allCompiled;
   }
 
+  private prioritizedShader(tech: Technique, variation: PrioritizedShaderVariation, useLogZ: boolean): ShaderProgram {
+    const flags = scratchTechniqueFlags;
+    flags.reset(variation.featureMode, variation.isInstanced, variation.isShadowable, IsThematic.No, "quantized");
+    flags.isEdgeTestNeeded = variation.isEdgeTestedNeeded;
+    flags.isTranslucent = variation.isTranslucent;
+    flags.useLogZ = useLogZ;
+    return tech.getShader(flags);
+  }
+
+  /** During loading, submit only the prioritized surface variants, including their pick and LogZ paths. */
+  public warmUpSurfaces(gl: WebGL2RenderingContext): void {
+    if (typeof requestIdleCallback !== "function" || !gl.getExtension("KHR_parallel_shader_compile"))
+      return;
+
+    let index = 0;
+    const submit = (deadline: IdleDeadline) => {
+      this._warmup = undefined;
+      if (this.isDisposed || gl.isContextLost())
+        return;
+
+      do {
+        const entry = techniquesByPriority[index++];
+        if (!entry?.specificShader)
+          return; // The rest of the list includes entire techniques. Keep those lazy.
+
+        const tech = this.getTechnique(entry.techniqueId);
+        this.prioritizedShader(tech, entry.specificShader, false).beginCompile();
+        if (System.instance.supportsLogZBuffer)
+          this.prioritizedShader(tech, entry.specificShader, true).beginCompile();
+      } while (deadline.timeRemaining() > 2);
+
+      this._warmup = requestIdleCallback(submit);
+    };
+    this._warmup = requestIdleCallback(submit);
+  }
+
   /** Compile shader of next highest priority. Called when possible during an idle situation before any viewports exist. */
   public idleCompileNextShader(): boolean {
     let compileStatus = CompileStatus.Success;
@@ -920,11 +960,7 @@ export class Techniques implements WebGLDisposable {
       const tech = this._list[pTech.techniqueId];
 
       if (pTech.specificShader !== undefined) { // if this entry consists of a specific shader, just compile that
-        const flags = scratchTechniqueFlags;
-        flags.reset(pTech.specificShader.featureMode, pTech.specificShader.isInstanced, pTech.specificShader.isShadowable, IsThematic.No, "quantized");
-        flags.isEdgeTestNeeded = pTech.specificShader.isEdgeTestedNeeded;
-        flags.isTranslucent = pTech.specificShader.isTranslucent;
-        shader = tech.getShader(flags);
+        shader = this.prioritizedShader(tech, pTech.specificShader, false);
       } else { // if this entry only contains a techniqueId, then compile all uncompiled shaders for that technique
         shader = tech.getShaderByIndex(this._shaderIndex);
         this._shaderIndex++;

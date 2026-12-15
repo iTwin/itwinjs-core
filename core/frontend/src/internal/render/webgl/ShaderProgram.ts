@@ -124,6 +124,7 @@ export class ShaderProgram implements WebGLDisposable {
   private _glProgram?: WebGLProgram;
   private _inUse: boolean = false;
   private _status: CompileStatus = CompileStatus.Uncompiled;
+  private _pendingLink?: { vert: WebGLShader, frag: WebGLShader };
   private readonly _programUniforms = new Array<ProgramUniform>();
   private readonly _graphicUniforms = new Array<GraphicUniform>();
   private readonly _attrMap?: Map<string, AttributeDetails>;
@@ -155,6 +156,7 @@ export class ShaderProgram implements WebGLDisposable {
       assert(!this._inUse);
       System.instance.context.deleteProgram(expectDefined(this._glProgram));
       this._glProgram = undefined;
+      this._pendingLink = undefined;
       this._status = CompileStatus.Uncompiled;
     }
   }
@@ -196,10 +198,15 @@ export class ShaderProgram implements WebGLDisposable {
     }
   }
 
-  private linkProgram(vert: WebGLShader, frag: WebGLShader): boolean {
-    assert(undefined !== this.glProgram);
-    if (undefined === this._glProgram || null === this._glProgram) // because WebGL APIs used Thing|null, not Thing|undefined...
-      return false;
+  /** Submit work to the driver without synchronously waiting for a link or querying uniforms. */
+  public beginCompile(): void {
+    if (!this._glProgram || this._pendingLink || !this.isUncompiled)
+      return;
+
+    const vert = this.compileShader(GL.ShaderType.Vertex);
+    const frag = this.compileShader(GL.ShaderType.Fragment);
+    if (!vert || !frag)
+      return;
 
     const gl = System.instance.context;
     gl.attachShader(this._glProgram, vert);
@@ -213,7 +220,12 @@ export class ShaderProgram implements WebGLDisposable {
     }
 
     gl.linkProgram(this._glProgram);
+    this._pendingLink = { vert, frag };
+  }
 
+  private finishLink(vert: WebGLShader, frag: WebGLShader): boolean {
+    const gl = System.instance.context;
+    assert(undefined !== this._glProgram);
     // Submit both stages and the link before asking the driver for any results.
     const succeeded = gl.getProgramParameter(this._glProgram, GL.ProgramParameter.LinkStatus) as boolean;
     if (!succeeded || System.instance.options.debugShaders) {
@@ -248,13 +260,12 @@ export class ShaderProgram implements WebGLDisposable {
       }
     }
 
+    this.beginCompile();
     this._status = CompileStatus.Failure;
-
-    const vert = this.compileShader(GL.ShaderType.Vertex);
-    const frag = this.compileShader(GL.ShaderType.Fragment);
-    if (undefined !== vert && undefined !== frag)
-      if (this.linkProgram(vert, frag) && this.compileUniforms(this._programUniforms) && this.compileUniforms(this._graphicUniforms))
-        this._status = CompileStatus.Success;
+    const pending = this._pendingLink;
+    this._pendingLink = undefined;
+    if (pending && this.finishLink(pending.vert, pending.frag) && this.compileUniforms(this._programUniforms) && this.compileUniforms(this._graphicUniforms))
+      this._status = CompileStatus.Success;
 
     if (System.instance.options.debugShaders && forUse && this._status === CompileStatus.Success)
       this.setDebugShaderUsage();
