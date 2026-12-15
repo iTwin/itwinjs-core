@@ -37,7 +37,11 @@
   "devDependencies": {
     "@itwin/build-tools": "workspace:*",
     "@itwin/eslint-plugin": "catalog:linting",
+<<<<<<< HEAD
     "@opentelemetry/api": "1.0.4",
+=======
+    "@opentelemetry/api": "1.10.0",
+>>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
     "@types/node": "catalog:build",
     "@vitest/coverage-v8": "catalog:testing",
     "eslint": "catalog:linting",
