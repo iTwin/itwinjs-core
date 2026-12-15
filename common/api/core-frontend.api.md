@@ -11060,7 +11060,7 @@ export namespace SubCategoriesCache {
         // (undocumented)
         get isEmpty(): boolean;
         readonly onDrained: BeEvent<() => void>;
-        push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: {
+        push(cache: SubCategoriesCache, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, func: QueueFunc, options?: {
             owner?: Owner;
             retainOnRetry?: boolean;
         }): void;
