@@ -22,6 +22,8 @@ import { Decorations } from "../../../render/Decorations";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { AnimationBranchStates } from "../AnimationBranchState";
 import { Pixel } from "../../../render/Pixel";
+import { getRenderTrial } from "../RenderExperiments";
+import { pixelTransfer } from "./AsyncPixelRead";
 import { GraphicList } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { createEmptyRenderPlan, RenderPlan } from "../RenderPlan";
@@ -137,6 +139,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   protected invalidatePickCache(): void {
     this._pickCache = undefined;
+    getRenderTrial(this)?.invalidateQueries?.();
   }
   private _drawNonLocatable = true;
   private _currentlyDrawingClassifier?: PlanarClassifier;
@@ -603,7 +606,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public drawFrame(sceneMilSecElapsed?: number): void {
-    this.invalidatePickCache();
+    // A redraw overwrites the pick attachments but does not itself invalidate visibility.
+    this._pickCache = undefined;
     assert(this.renderSystem.frameBufferStack.isEmpty);
     if (!this.assignDC())
       return;
@@ -859,7 +863,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     rect = this.cssViewRectToDeviceViewRect(rect);
 
     const hasScreenSpaceEffects = this.renderSystem.screenSpaceEffects.shouldApply(this);
-    const cacheEligible = !exclusions
+    const transfer = pixelTransfer(this);
+    const cacheEligible = !transfer && !exclusions
       && Pixel.Selector.None !== selector
       && !this._isReadPixelsInProgress
       && !this.performanceMetrics
@@ -913,9 +918,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       this.disposeOrReuseReadPixelResources(resources);
     }
 
-    if (cacheEligible && result) {
+    if ((cacheEligible || transfer) && result) {
       result.detachBatchState(this.uniforms.batch.state.snapshot());
-      this._pickCache = { fboRect: rect.clone(), excludeNonLocatable, buffer: result };
+      if (cacheEligible)
+        this._pickCache = { fboRect: rect.clone(), excludeNonLocatable, buffer: result };
     }
 
     try {

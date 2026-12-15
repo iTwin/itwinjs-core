@@ -16,6 +16,8 @@ import { expectColors } from "../../ExpectColors";
 import { GraphicType, Pixel, ViewRect } from "../../../core-frontend";
 import { OnScreenTarget } from "../../../internal/render/webgl/Target";
 import { RenderMemory } from "../../../render/RenderMemory";
+import { readPixelsAsync } from "../../../internal/render/webgl/AsyncPixelRead";
+import { configureRenderExperiments } from "../../../internal/render/RenderExperiments";
 
 describe("Pickable graphic", () => {
   let imodel: IModelConnection;
@@ -243,6 +245,48 @@ describe("Pickable graphic", () => {
       },
     });
     expect(drawSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps pending GPU readbacks out of synchronous picks and releases buffers on cancellation", async () => {
+    const dec = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x321" } });
+    viewport.renderFrame();
+    const gl = (viewport.target as OnScreenTarget).renderSystem.context;
+    using deleted = vi.spyOn(gl, "deleteBuffer");
+    const rect = viewport.viewRect;
+    const x = viewport.cssPixelsToDevicePixels(5);
+    const y = viewport.cssPixelsToDevicePixels(rect.height - 5);
+    const pending = readPixelsAsync(viewport, rect, Pixel.Selector.All, false);
+    expect(gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING)).toBeNull();
+    viewport.readPixels(rect, Pixel.Selector.Feature, (buffer) => expect(buffer?.getPixel(x, y).elementId).toBe(dec.pickable?.id));
+    const data = (await pending)?.getPixel(x, y);
+    expect(data?.elementId).toBe(dec.pickable?.id);
+    expect(data?.distanceFraction).toBeGreaterThanOrEqual(0);
+    expect(deleted).toHaveBeenCalledTimes(2);
+    const abort = new AbortController();
+    using wait = vi.spyOn(gl, "clientWaitSync").mockReturnValue(gl.TIMEOUT_EXPIRED);
+    const cancelled = readPixelsAsync(viewport, rect, Pixel.Selector.Feature, false, abort.signal);
+    abort.abort();
+    expect(await cancelled).toBeUndefined();
+    expect(wait).toHaveBeenCalled();
+    expect(deleted).toHaveBeenCalledTimes(3);
+    expect(gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING)).toBeNull();
+  });
+
+  it("uses native attachment clears only for enabled translucent draws", () => {
+    const box = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x123" } });
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
+    configureRenderExperiments(viewport, { nativeOitClear: true });
+    viewport.renderFrame();
+    expect(configureRenderExperiments(viewport).oitClears).toBe(0);
+    box.color = ColorDef.red.withTransparency(128);
+    viewport.invalidateScene();
+    viewport.renderFrame();
+    expect(configureRenderExperiments(viewport).oitClears).toBe(1);
+    const image = viewport.readImageToCanvas({})?.toDataURL();
+    expect(image).toBeDefined();
+    configureRenderExperiments(viewport, {});
+    viewport.renderFrame();
+    expect(viewport.readImageToCanvas({})?.toDataURL()).toEqual(image);
   });
 
   it("only prepares the composite inputs used by the current frame", () => {

@@ -17,6 +17,9 @@ import { ViewRect } from "../../../common/ViewRect";
 import { Pixel } from "../../../render/Pixel";
 import { GraphicList } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
+import { getRenderTrial } from "../RenderExperiments";
+import { pixelTransfer } from "./AsyncPixelRead";
+import { OcclusionTrial } from "./OcclusionTrial";
 import { BranchState } from "./BranchState";
 import { BatchLookup } from "./BatchState";
 import {
@@ -702,7 +705,13 @@ enum PrimitiveDrawState {
 }
 
 // The actual base class. Specializations are provided based on whether or not multiple render targets are supported.
+const emptyAccumulation = new Float32Array([0, 0, 0, 1]);
+const emptyRevealage = new Float32Array([1, 0, 0, 1]);
+
 class Compositor extends SceneCompositor {
+  private _depthOnly?: RenderState;
+  private _occlusion?: OcclusionTrial;
+  private _queryOpaque = false;
   protected _width: number = -1;
   protected _height: number = -1;
   protected _includeOcclusion: boolean = false;
@@ -795,8 +804,12 @@ class Compositor extends SceneCompositor {
 
   public drawPrimitive(primitive: Primitive, exec: ShaderProgramExecutor, outputsToPick: boolean) {
     if ((outputsToPick && this._primitiveDrawState !== PrimitiveDrawState.NonPickable) ||
-      (!outputsToPick && this._primitiveDrawState !== PrimitiveDrawState.Pickable))
-      primitive.draw(exec);
+      (!outputsToPick && this._primitiveDrawState !== PrimitiveDrawState.Pickable)) {
+      if (this._queryOpaque && this._occlusion && !primitive.hasAnimation && primitive.cachedGeometry.asSurface)
+        this._occlusion.draw(primitive, exec);
+      else
+        primitive.draw(exec);
+    }
   }
 
   protected clearOpaque(needComposite: boolean): void {
@@ -856,7 +869,37 @@ class Compositor extends SceneCompositor {
     if (!renderForReadPixels) {
       fbo = (needComposite ? expectDefined(this._fbos.opaqueAndCompositeColor) : expectDefined(this._fbos.opaqueColor));
       fbStack.execute(fbo, true, useMsBuffers, () => {
-        this.drawPass(commands, RenderPass.OpaqueGeneral, false);
+        const trial = getRenderTrial(this.target);
+        if (trial && commands.hasCommands(RenderPass.OpaqueGeneral) && !this._haveVolumeClassifier && !this.target.animationBranches) {
+          if (trial.options.depthPrepass) {
+            // Use the same vertex transforms, fragment discards and log-depth writes as the color pass.
+            const depth = this._depthOnly ??= this._opaqueRenderState.clone();
+            depth.flags.colorWrite = false;
+            System.instance.applyRenderState(depth);
+            try {
+              ++trial.counts.prepasses;
+              this.target.techniques.execute(this.target, commands.getCommands(RenderPass.OpaqueGeneral), RenderPass.OpaqueGeneral);
+            } finally {
+              System.instance.applyRenderState(this._opaqueRenderState);
+            }
+          }
+          if (trial.options.occlusion) {
+            if (!this._occlusion) {
+              this._occlusion = new OcclusionTrial(System.instance.context, trial.counts);
+              trial.invalidateQueries = () => {
+                this._occlusion?.reset();
+                this._occlusion = undefined;
+              };
+            }
+            this._occlusion.begin();
+            this._queryOpaque = true;
+          }
+        }
+        try {
+          this.drawPass(commands, RenderPass.OpaqueGeneral, false);
+        } finally {
+          this._queryOpaque = false;
+        }
         this.drawPass(commands, RenderPass.HiddenEdge, false);
       });
       // assume we are done with MS at this point, so update the non-MS buffers
@@ -1048,12 +1091,22 @@ class Compositor extends SceneCompositor {
 
   protected renderTranslucent(commands: RenderCommands) {
     System.instance.applyRenderState(this._noDepthMaskRenderState);
-    System.instance.frameBufferStack.execute(expectDefined(this._fbos.pingPong), true, false, () => {
-      const params = getDrawParams(this.target, expectDefined(this._geom.clearTranslucent));
-      this.target.techniques.draw(params);
-    });
+    const trial = getRenderTrial(this.target);
+    if (!trial?.options.nativeOitClear) {
+      System.instance.frameBufferStack.execute(expectDefined(this._fbos.pingPong), true, false, () => {
+        const params = getDrawParams(this.target, expectDefined(this._geom.clearTranslucent));
+        this.target.techniques.draw(params);
+      });
+    }
 
     System.instance.frameBufferStack.execute(expectDefined(this._fbos.translucent), true, false, () => {
+      if (trial?.options.nativeOitClear) {
+        // Match ClearTranslucent's two outputs without drawing a full-screen quad or rebinding the FBO.
+        const gl = System.instance.context;
+        gl.clearBufferfv(gl.COLOR, 0, emptyAccumulation);
+        gl.clearBufferfv(gl.COLOR, 1, emptyRevealage);
+        ++trial.counts.oitClears;
+      }
       this.drawPass(commands, RenderPass.Translucent);
     });
   }
@@ -1525,7 +1578,11 @@ class Compositor extends SceneCompositor {
     let result: Uint8Array | undefined = bytes;
     System.instance.frameBufferStack.execute(fbo, true, false, () => {
       try {
-        gl.readPixels(rect.left, bottom, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
+        const transfer = pixelTransfer(this.target);
+        if (transfer)
+          transfer.submit(gl, rect.left, bottom, rect.width, rect.height, bytes);
+        else
+          gl.readPixels(rect.left, bottom, rect.width, rect.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       } catch {
         result = undefined;
       }

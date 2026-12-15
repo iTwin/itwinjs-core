@@ -77,6 +77,7 @@ export class GLTimer {
 
   public get isSupported(): boolean { return this._extension.isSupported; }
 
+  public get resultsCallback(): GLTimerResultCallback | undefined { return this._resultsCallback; }
   public set resultsCallback(callback: GLTimerResultCallback | undefined) {
     if (this._queryStack.length !== 0)
       throw new IModelError(BentleyStatus.ERROR, "Do not set resultsCallback when a frame is already being drawn");

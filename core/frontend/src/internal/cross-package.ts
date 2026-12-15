@@ -10,6 +10,8 @@ export { _callIpcChannel, _scheduleScriptReference } from "../common/internal/Sy
 export { AnimationNodeId } from "../common/internal/render/AnimationNodeId";
 export { GltfDataType, type GltfMeshPrimitive } from "../common/gltf/GltfSchema";
 export { OnScreenTarget, Target } from "./render/webgl/Target";
+export { configureRenderExperiments, type RenderExperimentOptions } from "./render/RenderExperiments";
+export { readPixelsAsync } from "./render/webgl/AsyncPixelRead";
 export { PerformanceMetrics } from "./render/webgl/PerformanceMetrics";
 export { type GLTimerResult, RenderDiagnostics, type RenderSystemDebugControl } from "./render/RenderSystemDebugControl";
 export { formatAnimationBranchId } from "./render/AnimationBranchState";

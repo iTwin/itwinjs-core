@@ -2206,6 +2206,23 @@ export interface ComputeSpatialViewFitRangeOptions {
     baseExtents?: Range3d;
 }
 
+// @internal
+export function configureRenderExperiments(vp: ScreenViewport, options?: RenderExperimentOptions, signal?: AbortSignal): {
+    motionFrames?: number | undefined;
+    maxLod?: number | undefined;
+    minDpr?: number | undefined;
+    budgetLevel?: number | undefined;
+    prepasses?: number | undefined;
+    oitClears?: number | undefined;
+    queries?: number | undefined;
+    resolved?: number | undefined;
+    culled?: number | undefined;
+    active: boolean;
+    tileSizeModifier: number;
+    dpr: number;
+    tileBytes: number;
+};
+
 // @public
 export function connectViewportFrusta(viewports: Iterable<Viewport>): () => void;
 
@@ -8911,6 +8928,9 @@ export interface ReadPixelsArgs {
     selector?: Pixel.Selector;
 }
 
+// @internal
+export function readPixelsAsync(vp: ScreenViewport, rect: ViewRect, selector: Pixel.Selector, excludeNonLocatable: boolean, signal?: AbortSignal): Promise<Pixel.Buffer | undefined>;
+
 // @alpha
 export class RealityDataError extends BentleyError {
     constructor(errorNumber: RealityDataStatus, message: string, getMetaData?: LoggingMetaData);
@@ -9342,6 +9362,21 @@ export enum RenderDiagnostics {
     DebugOutput = 2,
     None = 0,
     WebGL = 4
+}
+
+// @internal
+export interface RenderExperimentOptions {
+    // (undocumented)
+    depthPrepass?: boolean;
+    // (undocumented)
+    motionLod?: boolean;
+    // (undocumented)
+    motionResolution?: boolean;
+    // (undocumented)
+    nativeOitClear?: boolean;
+    // (undocumented)
+    occlusion?: boolean;
+    tileBudget?: number;
 }
 
 // @internal

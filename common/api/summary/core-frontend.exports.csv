@@ -111,6 +111,7 @@ public;interface;ComputeChordToleranceArgs
 beta;interface;ComputeDisplayTransformArgs
 beta;interface;ComputeGraphicDescriptionChordToleranceArgs
 public;interface;ComputeSpatialViewFitRangeOptions
+internal;function;configureRenderExperiments
 public;function;connectViewportFrusta
 public;function;connectViewports
 public;function;connectViewportViews
@@ -572,6 +573,7 @@ public;interface;ReadImageBufferArgs
 public;interface;ReadImageToCanvasOptions
 public;interface;ReadMeshArgs
 public;interface;ReadPixelsArgs
+internal;function;readPixelsAsync
 alpha;class;RealityDataError
 beta;interface;RealityDataSource
 beta;namespace;RealityDataSource
@@ -600,6 +602,7 @@ internal;interface;RenderAreaPattern
 public;class;RenderClipVolume
 public;class;RenderContext
 internal;enum;RenderDiagnostics
+internal;interface;RenderExperimentOptions
 internal;interface;RenderGeometry
 public;class;RenderGraphic
 public;class;RenderGraphicOwner

@@ -896,6 +896,7 @@ export class System extends RenderSystem implements RenderSystemDebugControl, Re
   }
 
   public get isGLTimerSupported(): boolean { return this.glTimer.isSupported; }
+  public get resultsCallback(): GLTimerResultCallback | undefined { return this.glTimer.resultsCallback; }
   public set resultsCallback(callback: GLTimerResultCallback | undefined) {
     this.glTimer.resultsCallback = callback;
   }
