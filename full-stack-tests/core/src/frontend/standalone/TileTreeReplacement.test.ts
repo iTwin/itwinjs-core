@@ -2,10 +2,11 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { Guid, Id64String, OpenMode } from "@itwin/core-bentley";
-import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
-import { BriefcaseConnection, SpatialViewState, StandardViewId, ViewRect } from "@itwin/core-frontend";
+import { Arc3d, Point3d, Range3d, Transform } from "@itwin/core-geometry";
+import { Code, GeometryStreamBuilder, PhysicalElementProps } from "@itwin/core-common";
+import { BriefcaseConnection, IModelApp, SpatialViewState, StandardViewId, Tile, TileTree, ViewRect } from "@itwin/core-frontend";
 import {
   addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, initializeEditTools,
   insertLineElement, makeLineSegment, makeModelCode, saveBriefcaseChanges, transformElements,
@@ -154,6 +155,66 @@ describe("Tile tree replacement", () => {
         expect([...frame].sort()).toEqual([...lines.ids].sort());
 
       expect(isLineDrawnAt(vp, lines, 0, spacing * 0.25)).toBe(true);
+    });
+  });
+
+  it("does not request tiles of the replaced tree", async () => {
+    const lines = await insertLines(1);
+
+    // Circles are faceted to the tile's tolerance, so a closer view needs finer tiles.
+    const center = lines.origin.plusXYZ(0, 3 * spacing);
+    for (const radius of [1, 2]) {
+      const builder = new GeometryStreamBuilder();
+      builder.appendGeometry(Arc3d.createXY(center, radius * spacing));
+      const props: PhysicalElementProps = {
+        classFullName: "Generic:PhysicalObject", model: lines.modelId, category: lines.categoryId, code: Code.createEmpty(),
+        placement: { origin: [0, 0, 0], angles: {} }, geom: builder.geometryStream,
+      };
+      await coreFullStackTestCommandIpc.insertElement(imodel.key, props);
+    }
+
+    await saveBriefcaseChanges(imodel);
+    await withView(lines, async (vp) => {
+      vp.zoomToVolume(Range3d.createXYZXYZ(center.x - 3, center.y - 3, center.z - 1, center.x + 3, center.y + 3, center.z + 1));
+      await vp.waitForAllTilesToRender();
+      const replacedTree = Array.from(vp.getTileTreeRefs())[0].treeOwner.tileTree as TileTree;
+
+      // Hold the new tree's properties so that the replaced tree is drawn for a while.
+      let release = () => { };
+      const held = new Promise<void>((resolve) => release = resolve);
+      const requestProps = IModelApp.tileAdmin.requestTileTreeProps.bind(IModelApp.tileAdmin);
+      vi.spyOn(IModelApp.tileAdmin, "requestTileTreeProps").mockImplementation(async (iModel, treeId) => {
+        await held;
+        return requestProps(iModel, treeId);
+      });
+
+      const requested: Tile[] = [];
+      const requestTiles = IModelApp.tileAdmin.requestTiles.bind(IModelApp.tileAdmin);
+      vi.spyOn(IModelApp.tileAdmin, "requestTiles").mockImplementation((user, tiles) => {
+        requested.push(...tiles);
+        requestTiles(user, tiles);
+      });
+
+      try {
+        const treesReplaced = new Promise<void>((resolve) => imodel.onBufferedModelChanges.addOnce(() => resolve()));
+        await transformElements(imodel, [lines.ids[0]], Transform.createTranslation(new Point3d(0, spacing * 0.25, 0)));
+        await saveBriefcaseChanges(imodel);
+        await treesReplaced;
+
+        // A closer view needs tiles that the replaced tree has not loaded.
+        vp.zoom(center.plusXYZ(spacing, 0), 0.05);
+        for (let i = 0; i < 10; i++)
+          await vp.drawFrame();
+
+        expect(requested.filter((tile) => tile.tree === replacedTree)).toEqual([]);
+        expect(readUniqueElements(vp).length).toBeGreaterThan(0);
+      } finally {
+        release();
+        vi.restoreAllMocks();
+      }
+
+      await vp.waitForAllTilesToRender();
+      expect(readUniqueElements(vp).length).toBeGreaterThan(0);
     });
   });
 

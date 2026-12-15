@@ -392,6 +392,11 @@ class PrimaryTreeReference extends TileTreeReference {
           // The layer handler belongs to the new tree. Until that tree loads, draw the replaced tree without layers.
           if (!newTree || this._layerRefHandler.initializeLayers(context))
             super.addToScene(context);
+
+          // The replaced tree is disposed soon. Draw the tiles it has, and do not request the ones it lacks.
+          for (const tile of context.missingTiles)
+            if (tile.tree === replaced)
+              context.missingTiles.delete(tile);
         } finally {
           this._replacedTreeToDraw = undefined;
         }
