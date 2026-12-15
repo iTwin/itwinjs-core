@@ -163,6 +163,17 @@ function isTreeReady(args: TileDrawArgs): boolean {
   return true;
 }
 
+/** Draws `args.tree`. A tree that `owner` is replacing is disposed soon: it draws the tiles it has and requests none. */
+function drawTree(owner: TileTreeOwner, args: TileDrawArgs): void {
+  args.tree.draw(args);
+  if (args.tree !== (owner as ReplaceableOwner)[_replacedTileTree])
+    return;
+
+  for (const tile of args.context.missingTiles)
+    if (tile.tree === args.tree)
+      args.context.missingTiles.delete(tile);
+}
+
 /** Returns the tree that `owner` is replacing until the new tree is loaded and `isReady`.
  * Then disposes the replaced tree and returns the new tree, if any.
  */
@@ -403,6 +414,10 @@ class PrimaryTreeReference extends TileTreeReference {
     return displayTf.premultiply ? displayTf.transform.multiplyTransformTransform(baseTf) : baseTf.multiplyTransformTransform(displayTf.transform);
   }
 
+  public override draw(args: TileDrawArgs): void {
+    drawTree(this.treeOwner, args);
+  }
+
   /** The tree that the owner is replacing until the new tree has the tiles it needs to draw; then the new tree. */
   private selectTreeToDraw(context: SceneContext): TileTree | undefined {
     return selectReplacedOrNewTree(this.treeOwner, (newTree) => isTreeReady(this.createDrawArgsForTree(context, newTree)));
@@ -416,11 +431,6 @@ class PrimaryTreeReference extends TileTreeReference {
         // The layer handler belongs to the new tree. Until that tree loads, draw the replaced tree without layers.
         if (!this.treeOwner.tileTree || this._layerRefHandler.initializeLayers(context))
           super.addToScene(context);
-
-        // The replaced tree is disposed soon. Draw the tiles it has, and do not request the ones it lacks.
-        for (const tile of context.missingTiles)
-          if (tile.tree === tree)
-            context.missingTiles.delete(tile);
       } finally {
         this._replacedTreeToDraw = undefined;
       }
@@ -543,7 +553,7 @@ class PlanProjectionTreeReference extends PrimaryTreeReference {
     if (undefined === settings || settings.enforceDisplayPriority || !settings.overlay)
       super.draw(args);
     else
-      args.context.withGraphicType(TileGraphicType.Overlay, () => args.tree.draw(args));
+      args.context.withGraphicType(TileGraphicType.Overlay, () => super.draw(args));
   }
 
   private getSettings() {
@@ -596,6 +606,10 @@ class MaskTreeReference extends TileTreeReference {
   private readonly _iModelRef: IModelDisplayReference;
   public readonly model: GeometricModelState;
   public override get castsShadows() { return false; }
+
+  public override draw(args: TileDrawArgs): void {
+    drawTree(this.treeOwner, args);
+  }
 
   public override createDrawArgs(context: SceneContext): TileDrawArgs | undefined {
     // While the model's tree is replaced, mask with the previous tree.

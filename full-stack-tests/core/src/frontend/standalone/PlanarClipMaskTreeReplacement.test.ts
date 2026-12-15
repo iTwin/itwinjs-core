@@ -2,13 +2,13 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { CompressedId64Set, Guid, Id64String, OpenMode } from "@itwin/core-bentley";
-import { Loop, Point3d, Range3d, Transform } from "@itwin/core-geometry";
+import { Arc3d, Loop, Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import {
   BackgroundMapSettings, Code, ColorDef, GeometryStreamBuilder, PhysicalElementProps, PlanarClipMaskMode, PlanarClipMaskProps, RenderMode,
 } from "@itwin/core-common";
-import { BriefcaseConnection, StandardViewId, ViewCreator3d } from "@itwin/core-frontend";
+import { BriefcaseConnection, IModelApp, StandardViewId, Tile, TileTree, ViewCreator3d } from "@itwin/core-frontend";
 import {
   addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, initializeEditTools,
   insertLineElement, makeLineSegment, makeModelCode, saveBriefcaseChanges, transformElements,
@@ -105,6 +105,82 @@ describe("Planar clip mask tile tree replacement", () => {
 
     return frames;
   }
+
+  it("does not request tiles of the mask model's replaced tile tree", async () => {
+    const dictionaryId = await imodel.models.getDictionaryModel();
+    const categoryId = await coreFullStackTestCommandIpc.createAndInsertSpatialCategory(imodel.key, dictionaryId, Guid.createValue(), { color: 0x00ff00 });
+    const shownModelId = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(imodel.key, await makeModelCode(imodel, imodel.models.repositoryModelId, Guid.createValue()));
+    const maskModelId = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(imodel.key, await makeModelCode(imodel, imodel.models.repositoryModelId, Guid.createValue()));
+    const origin = imodel.projectExtents.center;
+    origin.z = 0;
+    await insertLineElement(imodel, shownModelId, categoryId, makeLineSegment(origin.plusXYZ(-5, -5), origin.plusXYZ(-4.9, -5)));
+
+    // Circles are faceted to the tile's tolerance, so a closer view needs finer tiles.
+    const circleIds: Id64String[] = [];
+    for (const radius of [1, 2]) {
+      const builder = new GeometryStreamBuilder();
+      builder.appendGeometry(Arc3d.createXY(Point3d.createZero(), radius));
+      const props: PhysicalElementProps = {
+        classFullName: "Generic:PhysicalObject", model: maskModelId, category: categoryId, code: Code.createEmpty(),
+        placement: { origin, angles: {} }, geom: builder.geometryStream,
+      };
+      circleIds.push(await coreFullStackTestCommandIpc.insertElement(imodel.key, props));
+    }
+
+    await saveBriefcaseChanges(imodel);
+
+    // The view does not display the mask model, so only the mask draws its tile tree.
+    const view = await new ViewCreator3d(imodel).createDefaultView({ cameraOn: false, skyboxOn: false, standardViewId: StandardViewId.Top, useSeedView: false }, [shownModelId]);
+    view.categorySelector.categories.clear();
+    view.categorySelector.categories.add(categoryId);
+    await testOnScreenViewport(view, imodel, 100, 100, async (vp) => {
+      vp.displayStyle.backgroundMapBase = ColorDef.red;
+      vp.viewFlags = vp.viewFlags.copy({ backgroundMap: true, lighting: false, renderMode: RenderMode.SmoothShade });
+      vp.backgroundMapSettings = BackgroundMapSettings.fromJSON({ planarClipMask: { mode: PlanarClipMaskMode.Models, modelIds: CompressedId64Set.compressArray([maskModelId]) } });
+      vp.zoomToVolume(Range3d.create(origin.plusXYZ(-3, -3, -1), origin.plusXYZ(3, 3, 1)));
+      await vp.waitForAllTilesToRender();
+
+      const replacedTrees = new Set<TileTree>();
+      for (const entry of imodel.tiles)
+        if ((entry.id as { modelId?: Id64String }).modelId === maskModelId && entry.owner.tileTree)
+          replacedTrees.add(entry.owner.tileTree);
+
+      expect(replacedTrees.size).toBeGreaterThan(0);
+
+      // Hold the new trees' properties so that the replaced trees are drawn for a while.
+      let release = () => { };
+      const held = new Promise<void>((resolve) => release = resolve);
+      const requestProps = IModelApp.tileAdmin.requestTileTreeProps.bind(IModelApp.tileAdmin);
+      vi.spyOn(IModelApp.tileAdmin, "requestTileTreeProps").mockImplementation(async (iModel, treeId) => {
+        await held;
+        return requestProps(iModel, treeId);
+      });
+
+      const requested: Tile[] = [];
+      const requestTiles = IModelApp.tileAdmin.requestTiles.bind(IModelApp.tileAdmin);
+      vi.spyOn(IModelApp.tileAdmin, "requestTiles").mockImplementation((user, tiles) => {
+        requested.push(...tiles);
+        requestTiles(user, tiles);
+      });
+
+      try {
+        const treesReplaced = new Promise<void>((resolve) => imodel.onBufferedModelChanges.addOnce(() => resolve()));
+        await transformElements(imodel, [circleIds[0]], Transform.createTranslationXYZ(0.1, 0, 0));
+        await saveBriefcaseChanges(imodel);
+        await treesReplaced;
+
+        // A closer view needs tiles that the replaced trees have not loaded.
+        vp.zoom(origin.plusXYZ(2, 0), 0.05);
+        for (let i = 0; i < 10; i++)
+          await vp.drawFrame();
+
+        expect(requested.filter((tile) => replacedTrees.has(tile.tree))).toEqual([]);
+      } finally {
+        release();
+        vi.restoreAllMocks();
+      }
+    });
+  });
 
   const masks: Array<[string, (maskModelId: Id64String) => PlanarClipMaskProps]> = [
     ["models", (maskModelId) => ({ mode: PlanarClipMaskMode.Models, modelIds: CompressedId64Set.compressArray([maskModelId]) })],
