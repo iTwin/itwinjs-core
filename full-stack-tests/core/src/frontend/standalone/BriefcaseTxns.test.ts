@@ -3,27 +3,32 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "vitest";
-import * as path from "path";
 import { Guid, Logger, LogLevel, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, TxnEntityChanges, TxnEntityChangeType } from "@itwin/core-frontend";
-import { addAllowedChannel, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
+import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
 import { TestUtility } from "../TestUtility";
 
 describe("BriefcaseTxns", () => {
   if (!ProcessDetector.isMobileAppFrontend) {
     let rwConn: BriefcaseConnection;
+    let filePath: string;
 
     beforeAll(async () => {
       await TestUtility.startFrontend(undefined, undefined, true);
       await initializeEditTools();
+      filePath = await copyBackendTestAsset("planprojection.bim");
     });
 
     afterAll(async () => {
-      await TestUtility.shutdownFrontend();
+      try {
+        if (filePath)
+          await coreFullStackTestIpc.deleteTempBimCopy(filePath);
+      } finally {
+        await TestUtility.shutdownFrontend();
+      }
     });
 
-    const filePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/planprojection.bim");
     async function openRW(): Promise<void> {
       rwConn = await BriefcaseConnection.openStandalone(filePath, OpenMode.ReadWrite);
       await addAllowedChannel(rwConn, "shared");

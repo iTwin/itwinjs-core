@@ -370,6 +370,7 @@ export class ViewManager implements Iterable<ScreenViewport> {
    */
   public invalidateSymbologyOverridesAllViews(): void {
     for (const vp of this)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
   }
 
