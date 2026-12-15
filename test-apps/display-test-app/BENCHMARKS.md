@@ -2,11 +2,13 @@
 
 Repeatable rendering and authoring benchmarks collected with DTA's [WebMCP adapter](./WEBMCP.md) and CDP driver ([`scripts/webmcp-driver.mjs`](./scripts/webmcp-driver.mjs)). Use this ledger to track regressions, document known scaling cliffs, and verify optimizations.
 
-## Test Environment
+For the opt-in WebGL2 trials at `07fe0e4199e`, see [Track A rendering experiments](#5-track-a-rendering-experiments). The earlier sections use different fixtures and revisions.
+
+## Original test environment
 
 | Property | Value |
 | --- | --- |
-| Branch / head | `perf/frontend-rendering-reduction` (`d875b4ea1f`) |
+| Branch / original checkpoint | `perf/frontend-rendering-reduction` (`d875b4ea1f`) |
 | Runtimes | Electron 45.0.0 (Chromium 156.0.8078.48), Chrome 158.0.8127.108 |
 | Display / viewport | Apple Silicon macOS, 2x Retina (`1724×926` CSS / `3448×1852` device pixels, `dpiAwareViewports` ON) |
 | Harness | `IMJS_ENABLE_WEBMCP=1` (+ `IMJS_ENABLE_WEBMCP_EDITING=1` on disposable `/tmp` copies for editing) |
@@ -193,3 +195,51 @@ node scripts/webmcp-driver.mjs compare /tmp/baseline.json /tmp/candidate.json --
 For editing benchmarks, use a disposable standalone BIM in `/tmp`. Before timing, ensure the project extents contain the **entire move**, not just the seed grid. The seed tool expands the extents only to fit the initial grid. Verify the final element IDs and picks with `dta_edit_verify_elements` at a camera distance where the line outlines intersect the pick aperture. A completed scene wait alone does not establish visibility.
 
 Add `IMJS_READ_WRITE=1 IMJS_ALLOWED_CHANNELS=shared IMJS_ENABLE_WEBMCP_EDITING=1`, then invoke `dta_edit_scope`, `dta_edit_seed_elements`, `dta_edit_move_elements`, `dta_measure_frames`, and `dta_gpu_memory` through `scripts/webmcp-driver.mjs`.
+
+For moves, `verifyFrame: true` samples up to 16 moved elements after scene completion. With no visible samples the check fails; failed checks do not contribute a `firstCorrectFrameMs` value. Inspect the verification counts alongside the timings. To detect a transient rollback, capture the frames during scope exit as well. See the [scope-exit replay](../../core/frontend/RENDERING-LEDGER.md#53-keep-edits-visible-through-tile-replacement).
+
+## 5. Track A rendering experiments
+
+These are same-build comparisons on `perf/frontend-rendering-reduction`, not comparisons against `master`. Core commit `982afdbef4d` added the opt-in trials. DTA commit `07fe0e4199e` added the [runner](./scripts/render-experiments.mjs) and [WebMCP controls](./WEBMCP.md#rendering-experiments). The non-mobile configuration bootstrap now uses a null renderer instead of starting shader compilation on a temporary WebGL context.
+
+### Workloads and controls
+
+Electron DTA ran at 1276×742 CSS pixels, DPR 2. The generated iModel contains 576 spheres per layer, a solid shelf and a translucent category. The standard fixture has 16 layers (9,216 spheres); stress has 64 (36,864 spheres). Instancing was disabled. Each steady trial measured 48 frames after warmup. A second stress run reversed the pass experiments between opening and closing controls. Orbit ran 20 camera steps with two measured frames per step. The orbit FPS values describe those samples, not total camera-loop duration.
+
+### Stress results
+
+| Metric | Normal order | Reversed pass order |
+| --- | ---: | ---: |
+| Orbit control, FPS | 95.56 | 94.79 |
+| Motion LOD, FPS | 122.88 | 122.32 |
+| Motion resolution, FPS | 101.68 | 101.47 |
+| Both motion controls, FPS | 113.44 | 119.05 |
+| Steady opening control, FPS | 93.15 | 91.90 |
+| Occlusion queries, FPS | 120.21 | 119.76 |
+| Depth prepass, FPS | 49.36 | 49.39 |
+| Depth prepass and occlusion, FPS | 58.64 | 58.38 |
+| Native transparency clear, FPS | 99.35 | 91.58 |
+| Steady closing control, FPS | 94.21 | 94.12 |
+| Median opaque GPU time, control → depth prepass (ms) | 9.66 → 19.63 | 9.69 → 19.67 |
+| Median translucent GPU time, control → native clear (ms) | 4.78 → 4.18 | 4.82 → 4.30 |
+| Median synchronous pick → async submission (ms) | 14.0 → 1.2 | 13.9 → 0.9 |
+| Median async result latency (ms) | 16.3 | 16.2 |
+
+Motion LOD alone performed best during orbit. During motion the stress runs doubled the tile-size modifier or lowered DPR from 2 to 1.5, depending on the trial. They did not sustain motion below the controller's 30 FPS target. The prepass repeated shader work and reduced throughput. Native clears reduced the measured translucent pass, but not consistently the whole frame. GPU queries and wall-clock intervals measure different things; do not sum them. Async submission returned control sooner, not the picked feature sooner.
+
+### Selection versus cache memory
+
+The stress runner sets a 64 MiB viewport target for the budget trial. `tileBytes` counts selected and ready tile content once, including reserved deferred uploads. `memory.totalBytes` includes other renderer resources and cached graphics. Neither is a measurement of physical GPU residency. Values below use decimal MB.
+
+| Stress run | Selected and ready, control → budget | Total reported, control → budget | Completed requests during motion LOD |
+| --- | ---: | ---: | ---: |
+| Normal cache | 142.1 → 31.7 | 324.4 → 356.2 | 0 |
+| `IMJS_GPU_MEMORY_LIMIT=67108864` | 142.1 → 31.7 | 324.4 → 247.4 | 64 |
+
+The first run kept fine tiles cached alongside the coarse selection. The second allowed eviction, then requested fine tiles again. Track both memory and refetches before tuning either control. The viewport target is not a hard limit on allocation.
+
+### Correctness and limits
+
+Five runs covered standard, stress, reversed stress, cache-limited stress and a copy of `JoesHouse.bim`. All 75 paired picks agreed, including 70 hits and five misses. All 46 full-detail PNGs matched their respective controls byte for byte. The four explicit budget captures differed as expected. The final Electron logs contained no `GL_INVALID` messages.
+
+The shelf creates substantial occlusion on purpose. Queries culled no draws in the saved JoesHouse view. Neither fixture establishes the result for a dense production mesh export. See [Track A decisions](../../core/frontend/RENDERING-RESEARCH.md#track-a-decisions) before changing defaults.

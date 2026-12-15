@@ -1,6 +1,6 @@
 # Client rendering research and work tracker
 
-Use this file to choose the next experiment. Record what shipped, what failed and the measurements in the [rendering ledger](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring). Update the status and evidence here in the same commit as the change. A prototype is not a completed optimization.
+Use [Track A decisions](#track-a-decisions) to choose the next client experiment. Record the measurements and rejected approaches in the [rendering ledger](./RENDERING-LEDGER.md#current-measurements). The [handoff](./RENDERING-HANDOFF.md) lists the commands and checks. A prototype is not a completed optimization.
 
 ## Scope and progress
 
@@ -15,9 +15,9 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 | 5 | Restrict small GPU picks to the requested rectangle | Implemented for browsers | Verify pixel identity, depth, exclusions and GL state restoration; retain a full fallback. |
 | 6 | Refill static tile requests between frames | Implemented for primary cache hits | Measure idle slots, first usable view and wasted fetches during camera reversals. |
 | 7 | Spatially index model references and partial dynamic groups | Dynamic groups and static root rejection implemented | Reduce visited candidates without losing unknown bounds, ordering, linked transforms or fallback. |
-| 8 | Combine compatible geometry submissions | Implemented for eligible absolute-position segments and line strings | Reduce actual draw calls while preserving individual IDs, precision, LOD and progressive display. |
-| 9 | Reuse unchanged scene work | Independent scenes and sibling visibility reuse implemented | Preserve linked and custom providers, selection, requests, usage and eviction. |
-| 10 | Overlap shader compilation and loading | Shader stages overlapped; speculative prelink rejected | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
+| 8 | Combine compatible geometry submissions | Implemented for eligible lines and meshes, including nearby translation-only placements | Preserve individual IDs, precision, LOD, partial views and progressive display. |
+| 9 | Reuse unchanged scene work | Per-viewport static and dynamic selection reuse implemented | Preserve linked and custom providers, selection, requests, usage and eviction. |
+| 10 | Overlap shader compilation and loading | Bounded idle submission implemented on supported drivers | Measure cold first use and warm p95. Keep synchronous fallback and exact shader variants. |
 
 ### Implementation results
 
@@ -33,7 +33,7 @@ The client can avoid repeated work without reducing fidelity. Measure read-only 
 
 For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-before-draw-setup), reuse each loaded tree's existing spatial bounds instead of maintaining a second index. This avoids draw setup but still visits the references.
 
-8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) now replaces individual GPU allocations in groups of 32 and maps picked features back to their original tiles. [Variable-length line strings](./RENDERING-LEDGER.md#46-batch-variable-length-dynamic-line-strings) use the same groups with a 64 KiB limit on retained vertex and tessellation bytes per group. Retain the ordinary path for different relative-to-center transforms, oversized lines and unsupported styles.
+8. [The first two trials](./RENDERING-LEDGER.md#40-reject-two-dynamic-line-batching-prototypes) failed precision, identity or memory checks. [Shared line storage](./RENDERING-LEDGER.md#44-share-gpu-storage-for-dynamic-line-segments) and [variable-length line strings](./RENDERING-LEDGER.md#46-batch-variable-length-dynamic-line-strings) introduced smaller groups. The current [batcher](./src/internal/render/webgl/DynamicBatches.ts) limits members to 64 KiB each and groups to 2,048 members and 2 MiB. It maps picks back to the source tiles. Keep the ordinary path for incompatible placements, oversized graphics and unsupported styles.
 
 ### Already done
 
@@ -43,9 +43,9 @@ For [static references](./RENDERING-LEDGER.md#39-reject-offscreen-static-models-
 
 9. [Independent viewport reuse](./RENDERING-LEDGER.md#41-keep-independent-spatial-scenes-valid) avoids rebuilding an unrelated scene when primary tiles load. [Terminal subtree reuse](./RENDERING-LEDGER.md#45-reuse-visible-leaf-selections-during-navigation) now extends to [perspective and mixed-detail views](./RENDERING-LEDGER.md#47-reuse-sibling-visibility-in-perspective-and-mixed-detail-views). Recheck the current frustum and all non-leaf detail decisions; do not replay a previous camera's selected tiles.
 
-10. [Shader submission](./RENDERING-LEDGER.md#42-submit-both-shader-stages-before-waiting) avoids waiting between stages. Prelinking two programs during loading did not improve readiness consistently.
+10. [Shader submission](./RENDERING-LEDGER.md#42-submit-both-shader-stages-before-waiting) avoids waiting between stages. The original two-program trial did not improve readiness consistently. The [later idle warmup](./RENDERING-LEDGER.md#54-reduce-scene-work-across-many-models) submits only prioritized variants on supported drivers. It moves work earlier, not off the critical path in every case.
 
-### Latest comparison and open work
+### Historical comparison against master
 
 [Read views and picking vs master](./RENDERING-LEDGER.md#43-recheck-full-frame-picking-against-master) at `7a8234ce1f4`: the separate-launch `sim-master` full-frame pick p95 increase did not repeat in 480 interleaved samples per revision. Keep that measurement in future comparisons. The remaining design questions include batching additional geometry types without precision loss and reducing GPU work on dense views where selection CPU no longer dominates. No 100× end-to-end gain has been demonstrated.
 
@@ -106,11 +106,27 @@ A sampled dynamic redraw issued 257 `drawArrays` and two `drawElements` calls ve
 
 | Work | Status | Evidence or gate |
 | --- | --- | --- |
-| 1. Compatible opaque meshes | Implemented for plain surfaces | [Mesh storage and pick checks](./RENDERING-LEDGER.md#48-share-storage-for-plain-dynamic-meshes). Split groups with mixed overrides. |
-| 2. Large-coordinate batching | Implemented for identical placements | [Exact shared transforms](./RENDERING-LEDGER.md#49-share-exact-relative-to-center-transforms). Distinct origins stay separate. |
+| 1. Compatible opaque meshes | Extended beyond plain surfaces in `e76072ca269` | [Mesh storage and pick checks](./RENDERING-LEDGER.md#48-share-storage-for-plain-dynamic-meshes). Preserve supported edges and uniform opaque materials. |
+| 2. Large-coordinate batching | Exact placements and nearby pure translations | [Exact shared transforms](./RENDERING-LEDGER.md#49-share-exact-relative-to-center-transforms) came first. `88d4c653980` added rebasing; verify world-space bounds, picking and precision at large coordinates. |
 | 3. Incremental buffer updates | Implemented for one compatible replacement per group | [Omit pending triangles and patch their vertices](./RENDERING-LEDGER.md#50-update-one-member-of-a-shared-gpu-batch). Rebuild on incompatible topology or placement. |
 | 4. Dense read-view profiling | Profiled and removed unused compositor passes | [GPU timer results](./RENDERING-LEDGER.md#51-profile-dense-read-views-and-skip-unused-composite-inputs). Next measure clear and end-of-frame bandwidth on additional GPUs. |
 | 5. Decode-budget-aware scheduling | Implemented for spare primary RPC capacity | [Shared load accounting](./RENDERING-LEDGER.md#52-budget-static-rpc-refills-against-cache-and-decode-work). Count active loads through decode and defer to pending cache work. |
+
+## Track A decisions
+
+All seven trials use WebGL2 and are **off by default**. The [DTA measurements](../../test-apps/display-test-app/BENCHMARKS.md#5-track-a-rendering-experiments) compare settings on the same SDK build. They are not an end-to-end comparison with a release or a production mesh export.
+
+| Trial | Decision | Evidence needed before enabling more broadly |
+| --- | --- | --- |
+| Motion level of detail (LOD) | Test first on a dense export | Reproduce sustained motion below 30 FPS. Check for missing parts, flashes and request bursts when full detail returns. |
+| Tile budget | Keep opt-in | Measure selected and ready bytes, cached bytes, framebuffer allocations and refetches separately. Check multiple viewports sharing tiles. |
+| Motion resolution | Test separately from LOD | Compare readable text, thin edges, picks and buffer resize costs across DPRs. Combining the two controls did not beat LOD alone. |
+| Depth prepass | Reject the current replay as a default | Only revisit with a cheaper depth shader that preserves clipping, alpha discard and logarithmic depth. |
+| Order-independent transparency (OIT) | Broaden testing of native clears | Check pixel parity and GPU timing on additional drivers, including multisampling, ambient occlusion, hilites and empty passes. The clear does not reduce translucent overdraw. |
+| Asynchronous occlusion | Prototype for stationary redraws only | Compare against a camera with little occlusion. Test rapidly changing visibility, transforms, view attachments and late query results. A stale result must never hide visible geometry. |
+| Asynchronous picking | Candidate for hover, not a synchronous replacement | Measure submission and end-to-end latency under GPU pressure. Reject stale hover results after a camera change. Check cancellation, device loss and linked-model identity. |
+
+The [gate for a production decision](./RENDERING-LEDGER.md#56-test-track-a-in-electron-dta) is correctness at the same camera, geometry and display settings. For quality-changing experiments, compare the moving image separately from the restored full-detail frame. Keep the steady redraw, camera motion and save-to-frame workloads separate.
 
 ## WebGPU feasibility
 
@@ -169,4 +185,4 @@ Source checkpoints: `imodel-native` `bc175d0861` (`iModelCore/iModelPlatform/Dgn
 - **6 follow-up.** Measure the count-based RPC budget against real remote latency and much larger tiles. The local tests mixed two payload sizes, not remote storage or arbitrary payloads. Keep cache misses on the frame path unless measured peak memory stays bounded.
 - **7 follow-up.** Consider a cross-model hierarchy only if traversal still dominates after early root rejection. The iterator also supplies fit/depth calculations. Do not filter it globally. Preserve tree loading, layer initialization, current display and linked transforms, animation, selection timestamps and usage tracking. A 10,000-to-50 reduction in candidates does not imply 200× faster navigation.
 - **9 follow-up.** Measure GPU time on representative dense projects separately from selection CPU. Tight frustum boundaries still require per-tile checks. Keep refinement, request, fallback, readiness and usage checks intact.
-- **10 follow-up.** Revisit prelinking only with evidence for predicting the actual first-use variants. Measure time to the loaded view and warm regressions separately.
+- **10 follow-up.** Compare idle submission with a genuinely cold driver cache. Record first-interaction link waits separately from opaque draws and readback stalls. The original two-second freeze did not repeat in the control.

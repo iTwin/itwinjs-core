@@ -2,7 +2,7 @@
 
 ## Current measurements
 
-See [the latest master comparison](#43-recheck-full-frame-picking-against-master) for read performance at `7a8234ce1f4`, [authoring](#31-dynamic-tiles-for-authoring) for the editing benchmarks, and [the research tracker](./RENDERING-RESEARCH.md) for remaining work.
+Start with [editing and frame correctness](#53-keep-edits-visible-through-tile-replacement), [many-model navigation](#54-reduce-scene-work-across-many-models), [mesh-export memory](#55-defer-indexed-edge-uploads) and [the opt-in DTA trials](#56-test-track-a-in-electron-dta). The [research tracker](./RENDERING-RESEARCH.md#track-a-decisions) separates experiments from defaults. For historical controls, see [read performance against master](#43-recheck-full-frame-picking-against-master) and [authoring](#31-dynamic-tiles-for-authoring).
 
 ### Earlier rendering milestone
 
@@ -716,3 +716,42 @@ The first trial also throttled cache hits and slowed the mixed Chromium fixture 
 No speculative RPCs ran in the mixed, cache-miss, four-tile or 25 ms delayed-decode controls. Their timings varied; the mixed p95 increases above should be monitored. Fast replay peaked at 14 concurrent decodes and 49.7 KiB of in-flight input on Chromium and one decode and 8.3 KiB on Electron, unchanged in both. With delayed direct RPC decoding the peak was 28 in both versions and runtimes. No dispatch was observed during the invalidated camera interval. This is not a remote storage or total memory measurement.
 
 The primary RPC refill test failed on the baseline. Tests also cover cache contention and failed decode release. All 1,791 frontend tests, builds, lint, docs and API extraction passed. Nine full-stack suites passed 106 tests per runtime with two existing skips. The final frontend matched the stored master reference on 68 image cases, 6,947 sampled hits and selected tile IDs.
+
+## 53. Keep edits visible through tile replacement
+
+`9657cd78735` waits for geometry notifications before measuring scene completion. `5a7c171a1ff`, `b77ed33c4ff`, `dab533669d0` and `75bbb7ee7f3` reuse dynamic selections, patch compatible translations, group up to 64 element requests per IPC call and avoid throwaway per-element GPU uploads. `4312ccb81e3` fixed missing child requests on repeated tree references, duplicate levels of detail after batch compaction and unresolved requests on connection close. A pick for features followed by a contained pick for all data now needs only one additional GPU read, for depth and order.
+
+The follow-up was not uniformly faster. On the 4,096-element geolocated Electron fixture, median total move time at `7301027b0eb` versus `4312ccb81e3` was 40.25 → 36.25 ms for one element, 86.40 → 88.35 ms for 256 and 618.40 → 606.65 ms for 4,096. These compare six measured iterations with twelve, excluding the first two of each eight-iteration run. Both final runs verified all 4,096 elements and 25 picks. Post-edit CPU p95 rose from 0.71 ms to 1.11 and 1.00 ms despite steady throughput near 120 FPS.
+
+A separate scope-exit replay exposed a rollback that post-settle picks missed. With 100 original shapes, 30 additions and 80 moves, the additions disappeared and the old positions returned while replacement tiles loaded. `1f0da984b25` retains the dynamic graphics and visibility mask with the previous tree, without requesting old content. It also refreshes WebGL overrides when the branch appearance provider changes. Two Electron replays retained the edits across 24 sampled frames each. These were line outlines, not the original solid cubes.
+
+## 54. Reduce scene work across many models
+
+A live browser trace counted 25,265 translated box tests in one scene rebuild. `a7b5c1602d7` tests the furthest corner along each frustum plane normal, shares projection work within a scene and tracks missing tiles per draw. Keep the general test for non-translation transforms, clipping and custom culling. `cbc84358e46` submits prioritized surface and pick variants during idle time where parallel shader compilation is available. `5ca89b52820` releases the float transparency attachments when transparency is disabled and ambient occlusion no longer needs them.
+
+In a local ITDP comparison at 2560×1287, device pixel ratio (DPR) 1, `1f0da984b25` versus `5ca89b52820`, the primary-tree path had 2,154 references and 4,057 versus 4,060 primitives. Dense pan scene creation fell from 13.53 to 6.36 ms mean and 23.50 to 13.71 ms p95. Pan rose from 15.38 to 23.46 FPS. Both runs hit 35/35 grid positions. Both were streaming; this was one pair. The original two-second first-scroll freeze did not reproduce in the control. A separate opaque draw stalled for about six seconds without any shader links. Do not attribute all stalls to compilation.
+
+The mesh-export route used only five references. Its dense translucent pass still averaged 111 ms in the candidate run. The two mesh runs loaded different amounts of geometry, so they do not establish a GPU speedup. Do not compare that route with the primary-tree results above.
+
+## 55. Defer indexed edge uploads
+
+Verify the executing SDK, not just the package manifest. A stale Vite cache served 5.16.1 and allocated about 1.77 GB of repeated edge indices on the selected mesh tiles. The branch already derives sequential indices from vertex IDs (§21). Exclude the stale build from the following comparison.
+
+`59becfa1865` honors explicit `omitEdges` in both iMdl parsing paths. `7c0ee98c000` defers edge-table texture uploads until an edge draw needs them. The tile eviction budget reserves the future allocation, while GPU statistics count only uploaded textures. Hiding edges again does not unload an already uploaded table.
+
+On the same settled mesh export, `5ca89b52820` versus `7c0ee98c000` held 483 selected tiles, 85 ready tiles and 9,024 primitives constant. At DPR 2, estimated GPU allocation fell from 5,463 to 4,668 MB, including 794 → 0 MB of edge tables. At DPR 1 it fell from 4,988 to 4,194 MB, but reported JS heap use rose from 308 to 1,101 MB. This moves storage to the CPU until first use; it does not save the same amount of total memory. Lowering DPR separately cut framebuffer attachments from 633 to 158 MB.
+
+A 1 GiB eviction target alone freed only about 5 MB. With the same target and a 4× tile-size modifier, selection fell to 134 tiles and allocation to 1,896 MB. The center pick matched but 0.312% of pixels changed. Keep that trade-off explicit; it is not an SDK default.
+
+## 56. Test Track A in Electron DTA
+
+`982afdbef4d` adds internal, opt-in viewport and WebGL trials. `07fe0e4199e` adds the [DTA runner and controls](../../test-apps/display-test-app/WEBMCP.md#rendering-experiments). The comparisons below switch individual settings on the same build, not against master. See the [benchmark table](../../test-apps/display-test-app/BENCHMARKS.md#5-track-a-rendering-experiments) for both pass orders, sampling windows and units.
+
+- **Continue testing motion LOD.** Orbit throughput rose from about 95 to 122 FPS. Lowering resolution as well did not beat LOD alone. Full detail returned after motion stopped.
+- **Keep selection and eviction separate.** A 64 MiB viewport target reduced selected and ready tile bytes from 142.1 to 31.7 MB. Total allocation rose from 324.4 to 356.2 MB with cached fine tiles. With a separate 64 MiB eviction target, it fell to 247.4 MB, but restoring detail after motion required 64 requests.
+- **Reject the replay depth prepass as a default.** It repeats the color shaders with color writes disabled. Opaque GPU time roughly doubled and steady throughput fell from 92–93 to 49 FPS. Combining it with queries did not recover the loss.
+- **Limit temporal occlusion to experiments.** On stationary, deliberately obstructed layers, steady throughput reached about 120 FPS. No draws were culled on `JoesHouse.bim`. The result does not establish safe reuse across moving or mutable scenes.
+- **Test native transparency clears on more drivers.** Clearing both attachments directly reduced median translucent-pass time in both stress runs. Overall FPS did not consistently improve.
+- **Keep asynchronous picks optional.** Median submission took 0.9–1.2 ms instead of blocking for about 14 ms, but the result arrived after 16.2–16.3 ms. Keep synchronous click and snap behavior unchanged.
+
+Across five runs, 75 paired picks agreed (70 hits, five misses). All 46 full-detail captures matched their respective controls byte for byte; the four explicit budget captures differed. The generated fixture and `JoesHouse.bim` do not reproduce the industrial mesh export. The clean build, API extraction, frontend and DTA lint, 1,837 frontend tests, 19 WebMCP tests and Rush change verification passed at this checkpoint.

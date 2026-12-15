@@ -76,6 +76,8 @@ If a host does not expose `document.modelContext` or rejects access with a `Secu
 
 ### Rendering experiments
 
+See the [Track A benchmark results](./BENCHMARKS.md#5-track-a-rendering-experiments) for the reference measurements, image checks and limitations.
+
 After building DTA, run the following commands from `test-apps/display-test-app`. Each launches Electron with a new temporary standalone iModel, not an existing user file. The runner prints the directory containing the iModel, screenshots, log and `results.json`. Remove it when finished.
 
 ```bash
@@ -115,7 +117,7 @@ Editing tools are **not registered** unless `IMJS_ENABLE_WEBMCP_EDITING=1` is se
 | --- | --- |
 | `dta_edit_scope` | Inspect, enter, or exit `GraphicalEditingScope`. |
 | `dta_edit_seed_elements` | Insert a deterministic grid of `Generic:PhysicalObject` elements, save, and report insert/save/scene timings. |
-| `dta_edit_move_elements` | Translate elements across `iterations`, reporting per-iteration and summary save-to-frame latency plus `TileAdmin` request deltas. |
+| `dta_edit_move_elements` | Translate elements across `iterations`, reporting save-to-frame latency and `TileAdmin` request deltas. Set `verifyFrame: true` with scene waiting enabled to check sampled feature IDs after each move. See [verification limits](./BENCHMARKS.md#4-reproducing--comparing-runs). |
 | `dta_edit_verify_elements` | Verify element existence/origins via ECSQL and optionally confirm rendered pickability via `readPixels`. |
 
 ## Driver CLI and Regression Comparison

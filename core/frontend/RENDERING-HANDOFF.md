@@ -1,10 +1,33 @@
-# Dynamic tile authoring: next steps without WebGPU
+# Frontend rendering and authoring handoff
 
-**Goal:** Reduce time from save to the frame containing every edited element. Preserve progressive display, precision, picking, cancellation, undo and durability. Keep WebGL2. WebGPU is a separate experiment, not a prerequisite.
+**Checkpoint:** `perf/frontend-rendering-reduction` through `07fe0e4199e`. `7c0ee98c000` is the pre-trial baseline. `982afdbef4d` adds opt-in core rendering experiments; `07fe0e4199e` adds the Electron Display Test App (DTA) runner. Use `git status -sb` and `git log -3 --oneline` to check the current checkout. No `imodel-native` or WebGPU changes are needed to run these trials.
 
-**Checkpoint:** `itwinjs-core` branch `perf/frontend-rendering-reduction`, pushed through `63dbf9e0843`. The research update and this handoff are local. No native changes or WebGPU benchmarks yet. Start with `git status -sb` in each checkout. See `core/frontend/RENDERING-RESEARCH.md` (Native authoring without WebGPU) and `core/frontend/RENDERING-LEDGER.md` §31.
+## Reproduce Track A
 
-## First session: establish a matched baseline
+From the repository root, after the usual Rush setup:
+
+```bash
+rush build -t display-test-app
+cd test-apps/display-test-app
+node scripts/render-experiments.mjs --stress
+node scripts/render-experiments.mjs --stress --reverse
+IMJS_GPU_MEMORY_LIMIT=67108864 node scripts/render-experiments.mjs --stress
+node scripts/render-experiments.mjs --house
+```
+
+Each run prints a temporary directory containing `results.json`, PNG captures, the BIM and `electron.log`. Keep the reports with the tested commit, viewport size, DPR and driver. The [runner guide](../../test-apps/display-test-app/WEBMCP.md#rendering-experiments) describes the flags. The [DTA benchmark ledger](../../test-apps/display-test-app/BENCHMARKS.md#5-track-a-rendering-experiments) gives the controls and expected checks, not fixed performance thresholds.
+
+## Next client validation
+
+1. **Start with motion LOD alone.** Repeat on a dense production export with a matching iModel and a DTA-accessible `IMJS_FRONTEND_TILES_URL_TEMPLATE`. Confirm that the export loaded rather than falling back to primary trees. The lab fixture has 64 models at most. It does not reproduce the earlier industrial view.
+2. **Measure recovery.** Capture frames during motion, after the 250 ms idle interval and after tiles settle. Check selection IDs, precision, refill traffic and image parity. A matching settled PNG cannot rule out an intermediate flash. Hold the cache limit constant within each pair.
+3. **Test one WebGL change at a time.** Start with the native OIT clear. Keep the replay depth prepass off. Treat temporal occlusion as a stationary-scene prototype and async picks as snapshots. See [Track A decisions](./RENDERING-RESEARCH.md#track-a-decisions) for the remaining checks.
+
+The [rendering ledger](./RENDERING-LEDGER.md#53-keep-edits-visible-through-tile-replacement) also covers editing-scope rollback, many-model navigation and deferred edge uploads. Do not compare mesh exports, primary tiles and synthetic scenes as though they were the same workload.
+
+## Native authoring: establish a matched baseline
+
+**Goal:** Reduce time from save to the frame containing every edited element. Preserve progressive display, precision, picking, cancellation, undo and durability. The [native research notes](./RENDERING-RESEARCH.md#native-authoring-without-webgpu) and [authoring measurements](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring) are a separate workstream.
 
 - [ ] Verify the loaded native binary. `core/backend` requested 5.17.31; the installed package reported 5.17.11. Record exact builds and hold the binary constant across frontend comparisons.
 - [ ] Replay 1, 16 and 256 translations on writable copies of `planprojection.bim` and `test_ec_4003.bim`. Look for `authoring-tiles-cs10wt/draw/` in temporary storage; use §31 if unavailable. Measure first visible and complete frame median/p95 separately. Verify all edited IDs plus the seed.
@@ -12,11 +35,11 @@
 
 At `1e0d014f2ca`, 160 timed 256-line moves gave complete-frame medians of 39–42 ms in Electron and 71–76 ms in localhost Chromium. Save calls alone took 15–18 ms versus the 3.44 ms target. These are historical controls, not native-only costs.
 
-## Choose the next change from the measurements
+### Choose the next native change from the measurements
 
 1. **Repeated range writes:** If frequent and costly, skip only identical index mutations under lock. Keep full-precision notification ranges. Test 2D/3D, invalid bounds, undo/redo and external changes.
 2. **Rapid edits:** Trace `DynamicIModelTile.ts` dispatch IDs versus `TileRequestChannels.ts` content IDs. Hold 14 responses across a second save. Verify native cancellation stops only superseded work; retain stale-response checks.
-3. **Delivery or worker overhead:** Try progressive backend groups before changing `imodel-native-internal` (`4e6b2735`, `Visualization.cpp`, `TileGraphics.cpp`). Preserve individual results, priorities, cancellation and fallback.
+3. **Delivery or worker overhead:** Measure `requestElementGraphicsBatch` (`dab533669d0`) against individual RPCs. Check whether waiting for the slowest item delays the first visible edit. Try progressive groups before changing `imodel-native-internal` (`4e6b2735`, `Visualization.cpp`, `TileGraphics.cpp`). Preserve individual results, priorities, cancellation and fallback.
 4. **Generation dominates:** Investigate revision-verified translation reuse. Regenerate whenever geometry, dependencies, clipping, style, tolerance or coordinate precision may differ.
 
 Record paired results and regressions in the ledger. Keep changes local unless asked to push.
