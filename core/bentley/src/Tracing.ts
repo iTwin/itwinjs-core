@@ -6,7 +6,7 @@
  * @module Logging
  */
 
-import type { Attributes, AttributeValue, ContextAPI, SpanAttributes, SpanContext, SpanOptions, TraceAPI, Tracer } from "@opentelemetry/api";
+import type { Attributes, ContextAPI, SpanAttributes, SpanContext, SpanOptions, TraceAPI, Tracer } from "@opentelemetry/api";
 import { LogFunction, Logger, LogLevel } from "./Logger";
 
 // re-export so that consumers can construct full SpanOptions object without external dependencies
@@ -23,13 +23,13 @@ export enum SpanKind {
   CONSUMER = 4
 }
 
-function isValidPrimitive(val: unknown): val is AttributeValue {
+function isValidPrimitive(val: unknown): val is Attributes[string] {
   return typeof val === "string" || typeof val === "number" || typeof val === "boolean";
 }
 
 // Only _homogenous_ arrays of strings, numbers, or booleans are supported as OpenTelemetry Attribute values.
 // Per the spec (https://opentelemetry.io/docs/reference/specification/common/common/#attribute), empty arrays and null values are supported too.
-function isValidPrimitiveArray(val: unknown): val is AttributeValue {
+function isValidPrimitiveArray(val: unknown): val is Attributes[string] {
   if (!Array.isArray(val))
     return false;
 
@@ -54,7 +54,7 @@ function isPlainObject(obj: unknown): obj is object {
   return typeof obj === "object" && obj !== null && Object.getPrototypeOf(obj) === Object.prototype;
 }
 
-function* getFlatEntries(obj: unknown, path = ""): Iterable<[string, AttributeValue]> {
+function* getFlatEntries(obj: unknown, path = ""): Iterable<[string, Attributes[string]]> {
   if (isValidPrimitiveArray(obj)) {
     yield [path, obj];
     return;
