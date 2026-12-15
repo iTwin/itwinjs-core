@@ -9,7 +9,7 @@
 import { Id64String } from "@itwin/core-bentley";
 import { FeatureAppearance, PlanarClipMaskMode, PlanarClipMaskPriority, PlanarClipMaskProps, PlanarClipMaskSettings } from "@itwin/core-common";
 import { FeatureSymbology } from "./render/FeatureSymbology";
-import { DisclosedTileTreeSet, TileTreeReference } from "./tile/internal";
+import { DisclosedTileTreeSet, getLoadedOrReplacedTileTree, TileTreeReference } from "./tile/internal";
 import { SceneContext } from "./ViewContext";
 import { Range3d } from "@itwin/core-geometry";
 import { _treeRefs } from "./common/internal/Symbols";
@@ -56,7 +56,8 @@ export class PlanarClipMaskState {
       const viewTrees = new Array<TileTreeReference>();
       const thisPriority = this.settings.priority === undefined ? PlanarClipMaskPriority.RealityModel : this.settings.priority;
       for (const ref of context.viewport.getTileTreeRefs()) {
-        const tree = ref.treeOwner.load();
+        // Starts to load the tree. While a model's tree is replaced, its mask uses the previous tree.
+        const tree = ref.treeOwner.load() ?? getLoadedOrReplacedTileTree(ref.treeOwner);
         const sameClassifiedModel = tree?.modelId === classifiedModelId && ref.treeOwner.iModel === context.iModelRef.iModel;
         if (tree && !sameClassifiedModel && ref.planarClipMaskPriority > thisPriority)
           viewTrees.push(ref);

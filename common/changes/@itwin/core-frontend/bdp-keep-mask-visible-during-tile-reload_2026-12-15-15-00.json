@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-frontend",
+      "comment": "Keep planar clip masks in place while their mask models' tile trees reload.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-frontend"
+}

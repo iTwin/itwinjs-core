@@ -159,6 +159,13 @@ export abstract class TileTreeReference /* implements RenderMemory.Consumer */ {
     if (undefined === tree)
       return undefined;
 
+    return this.createDrawArgsForTree(context, tree);
+  }
+
+  /** Create context for drawing the specified tile tree, which need not be [[treeOwner]]'s current tree.
+   * @internal
+   */
+  protected createDrawArgsForTree(context: SceneContext, tree: TileTree): TileDrawArgs {
     return new TileDrawArgs({
       context,
       tree,

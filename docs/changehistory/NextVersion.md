@@ -20,7 +20,7 @@ publish: false
 
 ### Models stay visible while their tiles reload
 
-When a model's geometry changes outside a [GraphicalEditingScope]($frontend), or when the scope exits, the model's tile tree is replaced. Before, the model was not drawn until the new tree and its first tiles loaded, so the whole model disappeared from the view for a short time. Now the view continues to draw the previous tree until the new tree is ready. When a scope exits, the previous tree keeps the graphics of the elements modified in the scope, so those elements stay where they were edited to. No code changes are required.
+When a model's geometry changes outside a [GraphicalEditingScope]($frontend), or when the scope exits, the model's tile tree is replaced. Before, the model was not drawn until the new tree and its first tiles loaded, so the whole model disappeared from the view for a short time. Now the view continues to draw the previous tree until the new tree is ready. When a scope exits, the previous tree keeps the graphics of the elements modified in the scope, so those elements stay where they were edited to. A [PlanarClipMaskSettings]($common) that masks with the model also keeps using the previous tree, so the masked area does not flash. No code changes are required.
 
 ## Backend
 

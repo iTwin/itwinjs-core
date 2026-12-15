@@ -7,12 +7,12 @@
  */
 
 import {
-  assert, BeTimePoint, comparePossiblyUndefined, compareStrings, Id64String,
+  assert, comparePossiblyUndefined, compareStrings, Id64String,
   OrderedId64Iterable,
 } from "@itwin/core-bentley";
 import {
   BaseLayerSettings,
-  BatchType, compareIModelTileTreeIds, FeatureAppearance, FeatureAppearanceProvider, HiddenLine, iModelTileTreeIdToString, MapLayerSettings, ModelMapLayerDrapeTarget, ModelMapLayerSettings,
+  BatchType, compareIModelTileTreeIds, ElementAlignedBox3d, FeatureAppearance, FeatureAppearanceProvider, HiddenLine, iModelTileTreeIdToString, MapLayerSettings, ModelMapLayerDrapeTarget, ModelMapLayerSettings,
   PrimaryTileTreeId, RenderMode, RenderSchedule, SpatialClassifier, ViewFlagOverrides, ViewFlagsProperties,
 } from "@itwin/core-common";
 import { Range3d, StringifiedClipVector, Transform } from "@itwin/core-geometry";
@@ -145,17 +145,44 @@ export function disposeTileTreesForGeometricModels(modelIds: Set<Id64String>, iM
 
 type ReplaceableOwner = TileTreeOwner & { [_replacedTileTree]?: TileTree };
 
-/** True if `tree` is loaded and every tile it needs to draw this frame has graphics. Requests missing tiles. */
-function isTreeReady(tree: TileTree | undefined, args: TileDrawArgs | undefined): boolean {
-  if (!tree || !args)
-    return false;
+/** The owner's loaded tree or, while its replacement loads, the tree it replaces.
+ * For code that needs a tree's range or model without drawing it, such as planar clip masks.
+ * @internal
+ */
+export function getLoadedOrReplacedTileTree(owner: TileTreeOwner): TileTree | undefined {
+  return owner.tileTree ?? (owner as ReplaceableOwner)[_replacedTileTree];
+}
 
-  tree.selectTiles(args);
+/** True if every tile that `args.tree` needs to draw this frame has graphics. Requests missing tiles. */
+function isTreeReady(args: TileDrawArgs): boolean {
+  args.tree.selectTiles(args);
   for (const tile of args.context.missingTiles)
-    if (tile.tree === tree)
+    if (tile.tree === args.tree)
       return false;
 
   return true;
+}
+
+/** Returns the tree that `owner` is replacing until the new tree is loaded and `isReady`.
+ * Then disposes the replaced tree and returns the new tree, if any.
+ */
+function selectReplacedOrNewTree(owner: TileTreeOwner, isReady: (newTree: TileTree) => boolean): TileTree | undefined {
+  const newTree = owner.load();
+  const replaced = (owner as ReplaceableOwner)[_replacedTileTree];
+  if (!replaced)
+    return newTree;
+
+  // If the new tree cannot load, for example because the model was deleted, stop drawing the replaced tree.
+  const newTreeFailed = TileTreeLoadStatus.NotFound === owner.loadStatus;
+  if (!newTreeFailed && !(newTree && isReady(newTree)))
+    return replaced;
+
+  replaced[Symbol.dispose]();
+  (owner as ReplaceableOwner)[_replacedTileTree] = undefined;
+
+  // Other views of the model may have drawn the replaced tree in their current scenes.
+  IModelApp.viewManager.invalidateScenes();
+  return newTree;
 }
 
 class PrimaryTreeReference extends TileTreeReference {
@@ -278,28 +305,25 @@ class PrimaryTreeReference extends TileTreeReference {
   }
 
   public override createDrawArgs(context: SceneContext): TileDrawArgs | undefined {
-    const tree = this._replacedTreeToDraw ?? this.treeOwner.load();
-    if (!tree)
-      return undefined;
+    // A planar clip mask in priority mode draws this reference without addToScene, and must draw the same tree.
+    const tree = this._replacedTreeToDraw ?? this.selectTreeToDraw(context);
+    return tree ? this.createDrawArgsForTree(context, tree) : undefined;
+  }
 
-    const args = new TileDrawArgs({
-      context,
-      tree,
-      now: BeTimePoint.now(),
-      location: this.computeTransform(tree),
-      viewFlagOverrides: this.getViewFlagOverrides(tree),
-      clipVolume: this.getClipVolume(tree),
-      parentsAndChildrenExclusive: tree.parentsAndChildrenExclusive,
-      symbologyOverrides: this.getSymbologyOverrides(tree, context),
-      symbologyOverridesSource: this.getSymbologyOverridesSource(tree, context),
-      appearanceProvider: this.getAppearanceProvider(tree),
-      hiddenLineSettings: this.getHiddenLineSettings(tree),
-      animationTransformNodeId: this.getAnimationTransformNodeId(),
-      groupNodeId: this.getGroupNodeId(tree),
-    });
-
+  protected override createDrawArgsForTree(context: SceneContext, tree: TileTree): TileDrawArgs {
+    const args = super.createDrawArgsForTree(context, tree);
     args.intersectionClip = this._sectionClip;
     return args;
+  }
+
+  public override computeWorldContentRange(): ElementAlignedBox3d {
+    // While the tree is replaced, use the range of the tree that is drawn. A planar clip mask fits its texture to it.
+    const range = new Range3d();
+    const tree = getLoadedOrReplacedTileTree(this.treeOwner);
+    if (undefined !== tree && !tree.rootTile.contentRange.isNull)
+      this.computeTransform(tree).multiplyRange(tree.rootTile.contentRange, range);
+
+    return range;
   }
 
   /** Set only while [[addToScene]] draws the tree that the owner is replacing. */
@@ -379,39 +403,31 @@ class PrimaryTreeReference extends TileTreeReference {
     return displayTf.premultiply ? displayTf.transform.multiplyTransformTransform(baseTf) : baseTf.multiplyTransformTransform(displayTf.transform);
   }
 
+  /** The tree that the owner is replacing until the new tree has the tiles it needs to draw; then the new tree. */
+  private selectTreeToDraw(context: SceneContext): TileTree | undefined {
+    return selectReplacedOrNewTree(this.treeOwner, (newTree) => isTreeReady(this.createDrawArgsForTree(context, newTree)));
+  }
+
   public override addToScene(context: SceneContext): void {
-    const owner = this.treeOwner as ReplaceableOwner;
-    const replaced = owner[_replacedTileTree];
-    if (replaced) {
-      const newTree = owner.load();
-      // If the new tree cannot load, for example because the model was deleted, stop drawing the replaced tree.
-      const newTreeFailed = TileTreeLoadStatus.NotFound === owner.loadStatus;
-      if (!newTreeFailed && !isTreeReady(newTree, newTree ? this.createDrawArgs(context) : undefined)) {
-        this._replacedTreeToDraw = replaced;
-        try {
-          // The layer handler belongs to the new tree. Until that tree loads, draw the replaced tree without layers.
-          if (!newTree || this._layerRefHandler.initializeLayers(context))
-            super.addToScene(context);
+    const tree = this.selectTreeToDraw(context);
+    if (tree && tree === (this.treeOwner as ReplaceableOwner)[_replacedTileTree]) {
+      this._replacedTreeToDraw = tree;
+      try {
+        // The layer handler belongs to the new tree. Until that tree loads, draw the replaced tree without layers.
+        if (!this.treeOwner.tileTree || this._layerRefHandler.initializeLayers(context))
+          super.addToScene(context);
 
-          // The replaced tree is disposed soon. Draw the tiles it has, and do not request the ones it lacks.
-          for (const tile of context.missingTiles)
-            if (tile.tree === replaced)
-              context.missingTiles.delete(tile);
-        } finally {
-          this._replacedTreeToDraw = undefined;
-        }
-
-        return;
+        // The replaced tree is disposed soon. Draw the tiles it has, and do not request the ones it lacks.
+        for (const tile of context.missingTiles)
+          if (tile.tree === tree)
+            context.missingTiles.delete(tile);
+      } finally {
+        this._replacedTreeToDraw = undefined;
       }
 
-      replaced[Symbol.dispose]();
-      owner[_replacedTileTree] = undefined;
-
-      // Other views of the model may have drawn the replaced tree in their current scenes.
-      IModelApp.viewManager.invalidateScenes();
+      return;
     }
 
-    const tree = this.treeOwner.load() as IModelTileTree;
     if (undefined === tree || !this._layerRefHandler.initializeLayers(context))
       return;     // Not loaded yet.
 
@@ -580,6 +596,13 @@ class MaskTreeReference extends TileTreeReference {
   private readonly _iModelRef: IModelDisplayReference;
   public readonly model: GeometricModelState;
   public override get castsShadows() { return false; }
+
+  public override createDrawArgs(context: SceneContext): TileDrawArgs | undefined {
+    // While the model's tree is replaced, mask with the previous tree.
+    const tree = selectReplacedOrNewTree(this.treeOwner, (newTree) => isTreeReady(this.createDrawArgsForTree(context, newTree)));
+    return tree ? this.createDrawArgsForTree(context, tree) : undefined;
+  }
+
   public constructor(iModelRef: IModelDisplayReference, model: GeometricModelState) {
     super();
     this.model = model;

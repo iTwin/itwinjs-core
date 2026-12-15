@@ -14,7 +14,7 @@ import {
   Ray3d, Transform,
 } from "@itwin/core-geometry";
 import { ApproximateTerrainHeights } from "../../../ApproximateTerrainHeights";
-import { Tile, TileTreeReference } from "../../../tile/internal";
+import { getLoadedOrReplacedTileTree, Tile, TileTreeReference } from "../../../tile/internal";
 import { SceneContext } from "../../../ViewContext";
 import { ViewState3d } from "../../../ViewState";
 import { RenderState } from "./RenderState";
@@ -76,7 +76,7 @@ export class PlanarTextureProjection {
     // calculate drapeRange from drapeRefs (mask references or drape reference).
     const drapeRange = Range3d.createNull();
     for (const drapeRef of drapeRefs) {
-      const drapeTree = drapeRef.treeOwner.tileTree;
+      const drapeTree = getLoadedOrReplacedTileTree(drapeRef.treeOwner);
       if (!drapeTree)
         return {};
       if (drapeTree.isContentUnbounded) {
