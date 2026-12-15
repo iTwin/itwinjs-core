@@ -78,11 +78,19 @@
     "@itwin/ecschema-locaters": "workspace:*",
     "@itwin/ecschema-metadata": "workspace:*",
     "@itwin/ecsql-common": "workspace:*",
+<<<<<<< HEAD
     "@itwin/eslint-plugin": "^6.0.0",
     "@itwin/object-storage-core": "^3.0.4",
     "@opentelemetry/api": "1.0.4",
     "@types/chai": "4.3.1",
     "@types/chai-as-promised": "^7",
+=======
+    "@itwin/eslint-plugin": "catalog:linting",
+    "@itwin/object-storage-core": "catalog:imodels-clients",
+    "@opentelemetry/api": "1.10.0",
+    "@types/chai": "catalog:testing",
+    "@types/chai-as-promised": "catalog:testing",
+>>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
     "@types/deep-equal-in-any-order": "^1.0.4",
     "@types/fs-extra": "^4.0.7",
     "@types/mocha": "^10.0.6",
