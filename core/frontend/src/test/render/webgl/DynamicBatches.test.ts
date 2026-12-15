@@ -16,7 +16,7 @@ import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
 import { GraphicBranch } from "../../../render/GraphicBranch";
 import { RenderGraphic } from "../../../render/RenderGraphic";
-import { beginDynamicUpdate, groupDynamicGraphics, wrapDynamicGraphic } from "../../../internal/render/webgl/DynamicBatches";
+import { beginDynamicUpdate, createDynamicGraphic, groupDynamicGraphics, wrapDynamicGraphic } from "../../../internal/render/webgl/DynamicBatches";
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
 import { Material } from "../../../internal/render/webgl/Material";
 import { System } from "../../../internal/render/webgl/System";
@@ -413,6 +413,72 @@ describe("DynamicBatches scaling", () => {
     } finally {
       for (const b of branches)
         b[Symbol.dispose]();
+    }
+  });
+
+  it("creates dynamic polyline members directly from parsed iMdl documents without throwaway per-element GPU buffers", () => {
+    const makeDirect = (index: number) => {
+      const elemId = `0x${(0x400 + index).toString(16)}`;
+      const range = Range3d.createXYZXYZ(index * 2, 0, 0, index * 2 + 1, 1, 0);
+      const numVertices = 2;
+      const data = new Uint8Array(numVertices * 20);
+      const vertices: ImdlModel.VertexTable = {
+        data,
+        usesUnquantizedPositions: true,
+        qparams: QParams3d.fromRange(range).toJSON(),
+        width: numVertices * 5,
+        height: 1,
+        hasTranslucency: false,
+        uniformColor: ColorDef.white.tbgr,
+        featureIndexType: FeatureIndexType.Uniform,
+        uniformFeatureID: 0,
+        numVertices,
+        numRgbaPerVertex: 5,
+      };
+      const indices = new Uint8Array(18);
+      const prevIndices = new Uint8Array(18);
+      const nextIndicesAndParams = new Uint8Array(24);
+      const vi1 = new VertexIndices(indices);
+      const vi2 = new VertexIndices(prevIndices);
+      for (let i = 0; i < 6; ++i) {
+        vi1.setNthIndex(i, i % 2);
+        vi2.setNthIndex(i, (i + 1) % 2);
+        nextIndicesAndParams[i * 4] = (i + 1) % 2;
+      }
+      const imdlParams: ImdlModel.PolylineParams = {
+        vertices,
+        polyline: { indices, prevIndices, nextIndicesAndParams },
+        isPlanar: false,
+        type: PolylineTypeFlags.Normal,
+        weight: 1,
+        linePixels: LinePixels.Solid,
+        hasCumulativeDistances: false,
+      };
+      const ft = new FeatureTable(1, "0x20");
+      ft.insertWithIndex(new Feature(elemId, "0x30"), 0);
+      const packed = PackedFeatureTable.pack(ft);
+      const doc = {
+        nodes: [{ primitives: [{ type: "polyline", params: imdlParams }] }],
+        featureTable: { numFeatures: 1, multiModel: false, animationNodeIds: undefined },
+      } as unknown as ImdlModel.Document;
+      return createDynamicGraphic(doc, packed, range, { tileId: `${elemId}_0` }, System.instance);
+    };
+
+    using createPoly = vi.spyOn(System.instance, "createPolylineGeometry");
+    const members = Array.from({ length: 4 }, (_, i) => makeDirect(i)!);
+    try {
+      expect(members.every(Boolean)).toBe(true);
+      // Zero per-element GPU geometries created before grouping!
+      expect(createPoly).toHaveBeenCalledTimes(0);
+
+      const entries = [...members];
+      groupDynamicGraphics(entries, 0, true);
+      expect(entries.length).toBe(1);
+      // Exactly 1 merged GPU geometry created for all 4 elements.
+      expect(createPoly).toHaveBeenCalledTimes(1);
+    } finally {
+      for (const m of members)
+        m[Symbol.dispose]();
     }
   });
 });

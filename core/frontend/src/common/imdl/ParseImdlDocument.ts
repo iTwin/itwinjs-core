@@ -235,12 +235,18 @@ export function edgeParamsToImdl(params: EdgeParams): Imdl.EdgeParams {
   };
 }
 
+const emptyPatterns = new Map<string, Imdl.Primitive[]>();
+const scratchRange3d = new Range3d();
+const scratchRange2d = new Range2d();
+const scratchQParams3d = QParams3d.fromZeroToOne();
+const scratchQParams2d = QParams2d.fromZeroToOne();
+
 class Parser {
   private readonly _document: Document;
   private readonly _binaryData: Uint8Array;
   private readonly _options: ImdlParserOptions;
   private readonly _featureTableInfo: FeatureTableInfo;
-  private readonly _patterns = new Map<string, Imdl.Primitive[]>();
+  private _patterns?: Map<string, Imdl.Primitive[]>;
   private readonly _stream: ByteStream;
   private readonly _timeline?: ImdlTimeline;
   private _meshoptDecoder?: MeshoptDecoder;
@@ -280,30 +286,31 @@ class Parser {
       rtcCenter,
       binaryData: this._binaryData,
       json: this._document,
-      patterns: this._patterns,
+      patterns: this._patterns ?? emptyPatterns,
     };
   }
 
   private hasMeshoptCompression(): boolean {
-    let hasMeshoptCompression = false;
-    for (const meshKey of Object.keys(this._document.meshes)) {
-      const mesh = this._document.meshes[meshKey];
-      mesh?.primitives?.forEach((primitive) => {
-        if (primitive.type !== "areaPattern") {
-          const imdlPrimitive = primitive as ImdlMeshPrimitive;
-          const vertexTable = imdlPrimitive.vertices;
-          if (vertexTable.compressedSize && vertexTable.compressedSize > 0) {
-            hasMeshoptCompression = true;
-          }
-
-          const surf = imdlPrimitive.surface;
-          if (surf && surf.compressedIndexCount && surf.compressedIndexCount > 0) {
-            hasMeshoptCompression = true;
-          }
-        }
-      });
+    const meshes = this._document.meshes;
+    for (const meshKey in meshes) {
+      if (!Object.prototype.hasOwnProperty.call(meshes, meshKey))
+        continue;
+      const primitives = meshes[meshKey]?.primitives;
+      if (!primitives)
+        continue;
+      for (const primitive of primitives) {
+        if (primitive.type === "areaPattern")
+          continue;
+        const imdlPrimitive = primitive as ImdlMeshPrimitive;
+        const vertexTable = imdlPrimitive.vertices;
+        if (vertexTable.compressedSize && vertexTable.compressedSize > 0)
+          return true;
+        const surf = imdlPrimitive.surface;
+        if (surf && surf.compressedIndexCount && surf.compressedIndexCount > 0)
+          return true;
+      }
     }
-    return hasMeshoptCompression;
+    return false;
   }
 
   private parseFeatureTable(): Imdl.FeatureTable | undefined {
@@ -375,8 +382,10 @@ class Parser {
       return nodes;
     }
 
-    for (const nodeKey of Object.keys(docNodes)) {
-      const docNode = this._document.nodes[nodeKey];
+    for (const nodeKey in docNodes) {
+      if (!Object.prototype.hasOwnProperty.call(docNodes, nodeKey))
+        continue;
+      const docNode = docNodes[nodeKey];
       assert(undefined !== docNode); // we're iterating the keys...
       const docMesh = docMeshes[docNode];
       const docPrimitives = docMesh?.primitives;
@@ -733,6 +742,7 @@ class Parser {
   }
 
   private getPattern(name: string): Imdl.Primitive[] | undefined {
+    this._patterns ??= new Map<string, Imdl.Primitive[]>();
     let primitives = this._patterns.get(name);
     if (!primitives) {
       const symbol = this._document.patternSymbols[name];
@@ -1015,15 +1025,20 @@ class Parser {
     if (undefined === rangeMin || undefined === rangeMax)
       return undefined;
 
-    const qparams = QParams3d.fromRange(Range3d.create(Point3d.create(rangeMin[0], rangeMin[1], rangeMin[2]), Point3d.create(rangeMax[0], rangeMax[1], rangeMax[2])));
+    scratchRange3d.low.set(rangeMin[0], rangeMin[1], rangeMin[2]);
+    scratchRange3d.high.set(rangeMax[0], rangeMax[1], rangeMax[2]);
+    const qparams = QParams3d.fromRange(scratchRange3d, scratchQParams3d);
 
-    const uniformColor = undefined !== json.uniformColor ? ColorDef.fromJSON(json.uniformColor) : undefined;
+    const uniformColor = undefined !== json.uniformColor
+      ? (typeof json.uniformColor === "number" ? (Math.floor(json.uniformColor) >>> 0) : ColorDef.fromJSON(json.uniformColor).toJSON())
+      : undefined;
     let uvParams: QParams2d | undefined;
     if (MeshPrimitiveType.Mesh === primitive.type && primitive.surface && primitive.surface.uvParams) {
       const uvMin = primitive.surface.uvParams.decodedMin;
       const uvMax = primitive.surface.uvParams.decodedMax;
-      const uvRange = new Range2d(uvMin[0], uvMin[1], uvMax[0], uvMax[1]);
-      uvParams = QParams2d.fromRange(uvRange);
+      scratchRange2d.low.set(uvMin[0], uvMin[1]);
+      scratchRange2d.high.set(uvMax[0], uvMax[1]);
+      uvParams = QParams2d.fromRange(scratchRange2d, scratchQParams2d);
     }
 
     return {
@@ -1033,7 +1048,7 @@ class Parser {
       width: json.width,
       height: json.height,
       hasTranslucency: json.hasTranslucency,
-      uniformColor: uniformColor?.toJSON(),
+      uniformColor,
       featureIndexType: json.featureIndexType,
       uniformFeatureID,
       numVertices: json.count,

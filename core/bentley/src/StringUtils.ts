@@ -6,6 +6,8 @@
  * @module Utils
  */
 
+let utf8Decoder: TextDecoder | undefined;
+
 /** Given an array of bytes containing a utf-8 string, convert to a string.
  * @param utf8: An array of utf-8 characters as a byte array
  * @returns An equivalent string, or undefined if the array does not contain a valid utf-8 string.
@@ -14,8 +16,8 @@
  * @public
  */
 export function utf8ToString(utf8: Uint8Array): string | undefined {
-  const decoder = new TextDecoder("utf-8");
-  return decoder.decode(utf8);
+  utf8Decoder ??= new TextDecoder("utf-8");
+  return utf8Decoder.decode(utf8);
 }
 
 /** Given a base-64-encoded string, decode it into an array of bytes.

@@ -9,7 +9,7 @@
 import { ByteStream, Id64Set, Id64String } from "@itwin/core-bentley";
 import { Point3d, Transform } from "@itwin/core-geometry";
 import {
-  BatchType, decodeTileContentDescription, TileReadError, TileReadStatus,
+  BatchType, decodeTileContentDescription, RenderFeatureTable, TileReadError, TileReadStatus,
 } from "@itwin/core-common";
 import { IModelApp } from "../IModelApp";
 import { IModelConnection } from "../IModelConnection";
@@ -108,22 +108,34 @@ export async function readImdlContent(args: ImdlReaderCreateArgs & { batchDynami
   else if (typeof document === "number")
     return { isLeaf: true, readStatus: document };
 
-  let graphic = await decodeImdlGraphics({
-    system: args.system,
-    iModel: args.iModel,
-    document,
-    isCanceled: args.isCanceled,
-    tileData: args.tileData,
-  });
+  let graphic: RenderGraphic | undefined;
+  let featureTable: RenderFeatureTable | undefined;
+  if (args.batchDynamicGraphics && false !== args.options) {
+    const support = dynamicBatchSupport.get(args.system);
+    if (support?.createFromDocument) {
+      featureTable = convertFeatureTable(document.featureTable, args.modelId);
+      graphic = support.createFromDocument(document, featureTable, content.contentRange, args.options, args.system);
+    }
+  }
 
-  if (isCanceled())
-    return { isLeaf: true, readStatus: TileReadStatus.Canceled };
+  if (!graphic) {
+    graphic = await decodeImdlGraphics({
+      system: args.system,
+      iModel: args.iModel,
+      document,
+      isCanceled: args.isCanceled,
+      tileData: args.tileData,
+    });
 
-  if (graphic && false !== args.options) {
-    const featureTable = convertFeatureTable(document.featureTable, args.modelId);
-    graphic = args.system.createBatch(graphic, featureTable, content.contentRange, args.options);
-    if (args.batchDynamicGraphics)
-      graphic = dynamicBatchSupport.get(args.system)?.wrap(graphic, document, args.system) ?? graphic;
+    if (isCanceled())
+      return { isLeaf: true, readStatus: TileReadStatus.Canceled };
+
+    if (graphic && false !== args.options) {
+      featureTable ??= convertFeatureTable(document.featureTable, args.modelId);
+      graphic = args.system.createBatch(graphic, featureTable, content.contentRange, args.options);
+      if (args.batchDynamicGraphics)
+        graphic = dynamicBatchSupport.get(args.system)?.wrap(graphic, document, args.system) ?? graphic;
+    }
   }
 
   if (graphic && document.rtcCenter) {

@@ -7,6 +7,7 @@ import { Feature, FeatureIndexType, FeatureTable, LinePixels, ModelFeature, Pack
 import { Point3d, Range3d, Transform, XYZ } from "@itwin/core-geometry";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
+import { BatchOptions } from "../../../common/render/BatchOptions";
 import { allocateIndexedEdges, EdgeParams, EdgeTable, IndexedEdgeParams, SegmentEdgeParams, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
 import { MeshParams } from "../../../common/internal/render/MeshParams";
 import { PolylineParams } from "../../../common/internal/render/PolylineParams";
@@ -168,12 +169,6 @@ function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams, res
     if (v.data[offset + 3] || v.data[offset + 7] || v.data[offset + 11])
       return undefined;
 
-  const indices = new VertexIndices(bytes.slice());
-  for (let i = 0; i < count; ++i)
-    if (indices.decodeIndex(i) >= v.numVertices)
-      return undefined;
-
-  const vertices = { ...toVertexTable(v), data: v.data.slice() };
   if ("surface" in source) {
     const { type, fillFlags, hasBakedLighting, material, textureMapping } = source.surface;
     if (source.auxChannels || textureMapping || hasBakedLighting || (type !== SurfaceType.Lit && type !== SurfaceType.Unlit))
@@ -181,15 +176,26 @@ function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams, res
     if (material && !resolvedMaterial)
       return undefined;
 
+    for (let i = 0; i < count; ++i)
+      if (readIndex(bytes, i * 3) >= v.numVertices)
+        return undefined;
+
     const edges = source.edges ? copyEdges(source.edges, v.numVertices) : undefined;
     if (source.edges && !edges)
       return undefined;
 
+    // Pack vertex and index copies into one ArrayBuffer instead of separate small allocations.
+    const meshBuf = new ArrayBuffer(v.data.length + bytes.length);
+    const meshVCopy = new Uint8Array(meshBuf, 0, v.data.length);
+    meshVCopy.set(v.data);
+    const meshICopy = new Uint8Array(meshBuf, v.data.length, bytes.length);
+    meshICopy.set(bytes);
+    const meshVertices = { ...toVertexTable(v), data: meshVCopy };
     const meshParams: MeshParams = {
-      vertices,
+      vertices: meshVertices,
       isPlanar: source.isPlanar,
       edges,
-      surface: { type, fillFlags, hasBakedLighting, indices, material: resolvedMaterial },
+      surface: { type, fillFlags, hasBakedLighting, indices: new VertexIndices(meshICopy), material: resolvedMaterial },
     };
     return memberByteSize(meshParams) <= maxMemberBytes ? meshParams : undefined;
   }
@@ -202,14 +208,69 @@ function copyParams(source: ImdlModel.PolylineParams | ImdlModel.MeshParams, res
     || polyline.prevIndices.length !== bytes.length || polyline.nextIndicesAndParams.length !== 4 * count)
     return undefined;
 
-  const prevIndices = new VertexIndices(polyline.prevIndices.slice());
+  const prev = polyline.prevIndices;
   const next = polyline.nextIndicesAndParams;
   for (let i = 0; i < count; ++i) {
-    if (prevIndices.decodeIndex(i) >= v.numVertices || next[4 * i] >= v.numVertices || next[4 * i + 1] !== 0 || next[4 * i + 2] !== 0)
+    if (readIndex(bytes, i * 3) >= v.numVertices || readIndex(prev, i * 3) >= v.numVertices
+      || next[4 * i] >= v.numVertices || next[4 * i + 1] !== 0 || next[4 * i + 2] !== 0)
       return undefined;
   }
 
-  return { ...source, vertices, polyline: { indices, prevIndices, nextIndicesAndParams: next.slice() } };
+  // Pack all 4 small buffers into one contiguous ArrayBuffer.
+  const packed = new ArrayBuffer(v.data.length + bytes.length + prev.length + next.length);
+  let off = 0;
+  const vCopy = new Uint8Array(packed, off, v.data.length);
+  vCopy.set(v.data);
+  off += v.data.length;
+  const iCopy = new Uint8Array(packed, off, bytes.length);
+  iCopy.set(bytes);
+  off += bytes.length;
+  const pCopy = new Uint8Array(packed, off, prev.length);
+  pCopy.set(prev);
+  off += prev.length;
+  const nCopy = new Uint8Array(packed, off, next.length);
+  nCopy.set(next);
+
+  const vertices = { ...toVertexTable(v), data: vCopy };
+  return { ...source, vertices, polyline: { indices: new VertexIndices(iCopy), prevIndices: new VertexIndices(pCopy), nextIndicesAndParams: nCopy } };
+}
+
+/** Create a dynamic batch Member directly from a parsed iMdl document without uploading throwaway per-element WebGL buffers.
+ * Falls back to undefined for primitives needing material/texture resolution or custom BatchOptions.
+ * @internal
+ */
+export function createDynamicGraphic(
+  document: ImdlModel.Document,
+  features: RenderFeatureTable,
+  range: Range3d,
+  options: BatchOptions | undefined,
+  system: RenderSystem,
+): RenderGraphic | undefined {
+  const tileId = options?.tileId;
+  if (!tileId || options.locateOnly || options.noFlash || options.noHilite || options.noEmphasis)
+    return undefined;
+  if (document.nodes.length !== 1 || range.isNull || document.featureTable.multiModel
+    || document.featureTable.animationNodeIds || document.featureTable.numFeatures !== 1)
+    return undefined;
+
+  const node = document.nodes[0];
+  if (undefined !== node.animationNodeId || undefined !== node.layerId || node.primitives?.length !== 1)
+    return undefined;
+
+  const primitive = node.primitives[0];
+  if ((primitive.type !== "polyline" && primitive.type !== "mesh") || primitive.modifier)
+    return undefined;
+
+  // Meshes with a material need decodeImdlGraphics to resolve the material; fall back to wrapDynamicGraphic.
+  if (primitive.type === "mesh" && primitive.params.surface.material)
+    return undefined;
+
+  const feature = features.getFeature(0, ModelFeature.create());
+  if (!tileId.startsWith(`${feature.elementId}_`) || feature.modelId !== features.batchModelId)
+    return undefined;
+
+  const params = copyParams(primitive.params);
+  return params ? new Member(system, undefined, tileId, feature.elementId, params, features, range) : undefined;
 }
 
 /** @internal */
@@ -241,7 +302,7 @@ export function wrapDynamicGraphic(graphic: RenderGraphic, document: ImdlModel.D
   }
 
   const params = copyParams(primitive.params, resolvedMaterial);
-  return params ? new Member(system, graphic, graphic.tileId, feature.elementId, params) : graphic;
+  return params ? new Member(system, graphic, graphic.tileId, feature.elementId, params, graphic.featureTable, graphic.range) : graphic;
 }
 
 // Each tile owns its member for its entire lifetime. Only its GPU representation changes.
@@ -254,10 +315,18 @@ class Member extends Graphic {
   private _mismatches = 0;
   private _batch?: Batch;
 
-  public constructor(public readonly system: RenderSystem, batch: Batch, public readonly tileId: string, public readonly elementId: string, public readonly params: Params) {
+  public constructor(
+    public readonly system: RenderSystem,
+    batch: Batch | undefined,
+    public readonly tileId: string,
+    public readonly elementId: string,
+    public readonly params: Params,
+    features: RenderFeatureTable,
+    range: Range3d,
+  ) {
     super();
-    this.features = batch.featureTable;
-    this.range = batch.range;
+    this.features = features;
+    this.range = range;
     this.byteSize = memberByteSize(params);
     this._batch = batch;
   }
