@@ -338,28 +338,43 @@ function sameTopology(a: Params, b: Params): boolean {
     && equalBytes(a.polyline.prevIndices.data, b.polyline.prevIndices.data) && equalBytes(a.polyline.nextIndicesAndParams, b.polyline.nextIndicesAndParams);
 }
 
-/** Retain a slot only for absolute positions, never for a change of coordinate frame.
+/** Retain a slot for compatible in-place vertex updates (both absolute and pure-translation rtcCenter graphics).
  * @internal
  */
 export function beginDynamicUpdate(graphic: RenderGraphic): void {
-  if (graphic instanceof Member)
-    graphic.group?.suspend(graphic);
+  const member = memberOf(graphic);
+  if (member)
+    member.group?.suspend(member);
 }
 
 class Group extends GraphicsArray {
   private _patch?: { geometry: LUTGeometry, firstTexel: number, index: number };
   private _fallback?: Graphic[];
-  private readonly _origins?: Point3d[];
+  private _origins?: Point3d[];
+  private readonly _entries: RenderGraphic[];
+  private _wrapped?: RenderGraphic;
   public readonly placement?: Transform;
-  public readonly rebased: boolean;
+  public rebased: boolean;
 
-  public constructor(public readonly members: Member[], private _batch: Batch | undefined, placement?: Transform, rebased = false, origins?: XYZ[]) {
+  public constructor(public readonly members: Member[], entries: RenderGraphic[], private _batch: Batch | undefined, placement?: Transform, rebased = false, origins?: XYZ[]) {
     super(members);
+    this._entries = entries;
     this.placement = placement?.clone();
     this.rebased = rebased;
-    this._origins = rebased && origins ? origins.map((o) => Point3d.createFrom(o)) : undefined;
+    this._origins = origins ? origins.map((o) => Point3d.createFrom(o)) : undefined;
     for (const member of members)
       member.join(this);
+  }
+
+  public outputGraphic(system: RenderSystem): RenderGraphic {
+    if (!this.placement)
+      return this;
+    if (!this._wrapped) {
+      const branch = new GraphicBranch(false);
+      branch.add(this);
+      this._wrapped = system.createBranch(branch, this.placement);
+    }
+    return this._wrapped;
   }
 
   public get pending() { return this._patch ? this.members[this._patch.index] : undefined; }
@@ -393,7 +408,7 @@ class Group extends GraphicsArray {
     }
   }
 
-  private replace(member: Member): boolean {
+  private replace(member: Member, entry: RenderGraphic): boolean {
     const batch = this._batch;
     const patch = this._patch;
     if (!batch || !patch || !member.canJoin)
@@ -408,11 +423,34 @@ class Group extends GraphicsArray {
     if (previous.subCategoryId !== replacement.subCategoryId || previous.geometryClass !== replacement.geometryClass)
       return false;
 
+    const newOrigin = entry instanceof Branch ? entry.localToWorldTransform.origin : undefined;
+    const baseOrigin = this.placement?.origin;
+    const dx = baseOrigin && newOrigin ? newOrigin.x - baseOrigin.x : 0;
+    const dy = baseOrigin && newOrigin ? newOrigin.y - baseOrigin.y : 0;
+    const dz = baseOrigin && newOrigin ? newOrigin.z - baseOrigin.z : 0;
+    const hasOffset = 0 !== dx || 0 !== dy || 0 !== dz;
+    if (hasOffset && (!this.placement || !this.placement.matrix.isIdentity))
+      return false;
+
     const range = Range3d.createNull();
-    for (const current of this.members)
-      range.extendRange(current === old ? member.range : current.range);
+    const origins = this._origins;
+    for (let i = 0; i < this.members.length; ++i) {
+      const current = i === patch.index ? member : this.members[i];
+      const origin = i === patch.index ? newOrigin : origins?.[i];
+      const ox = baseOrigin && origin ? origin.x - baseOrigin.x : 0;
+      const oy = baseOrigin && origin ? origin.y - baseOrigin.y : 0;
+      const oz = baseOrigin && origin ? origin.z - baseOrigin.z : 0;
+      if (0 !== ox || 0 !== oy || 0 !== oz) {
+        range.extendXYZ(current.range.low.x + ox, current.range.low.y + oy, current.range.low.z + oz);
+        range.extendXYZ(current.range.high.x + ox, current.range.high.y + oy, current.range.high.z + oz);
+      } else {
+        range.extendRange(current.range);
+      }
+    }
 
     const data = member.params.vertices.data.slice();
+    if (hasOffset)
+      rebaseUnquantizedPositions(data, member.params.vertices.numVertices, dx, dy, dz);
     for (let offset = 0; offset < data.length; offset += vertexStride)
       writeFeatureIndex(data, offset, patch.index);
 
@@ -428,8 +466,18 @@ class Group extends GraphicsArray {
     range.clone(batch.range);
     batch.pendingFeatureIndex = undefined;
     this._patch = undefined;
+    this._fallback = undefined;
+    if (newOrigin) {
+      if (!this._origins && baseOrigin)
+        this._origins = this.members.map(() => Point3d.createFrom(baseOrigin));
+      if (this._origins)
+        this._origins[patch.index] = Point3d.createFrom(newOrigin);
+      if (hasOffset)
+        this.rebased = true;
+    }
     old.group = undefined;
     this.members[patch.index] = member;
+    this._entries[patch.index] = entry;
     member.join(this);
     return true;
   }
@@ -437,16 +485,29 @@ class Group extends GraphicsArray {
   /** Match either the full group (including in-place replacement for a single pending slot)
    * or a partial-frustum subset of an intact group without dissolving/rebuilding it.
    */
-  public match(entries: RenderGraphic[], start: number, complete: boolean, selected: Map<string, RenderGraphic>): number {
+  public match(entries: RenderGraphic[], start: number, complete: boolean, getSelected: () => Map<string, RenderGraphic>): number {
     if (!this._batch)
       return 0;
 
-    // Fast path for partial-frustum / multi-viewport subset views of an intact group:
-    // keep the shared GPU batch intact and let WebGL clip offscreen members in hardware.
+    // Fast path for intact groups: avoid unwrap/instanceof/placement math when entries match verbatim.
     if (!this._patch) {
+      const numMembers = this.members.length;
+      if (start + numMembers <= entries.length && entries[start] === this._entries[0] && entries[start + numMembers - 1] === this._entries[numMembers - 1]) {
+        let exact = true;
+        for (let k = 1; k < numMembers - 1; ++k) {
+          if (entries[start + k] !== this._entries[k]) {
+            exact = false;
+            break;
+          }
+        }
+        if (exact)
+          return numMembers;
+      }
+
+      // Partial-frustum / multi-viewport subset views of an intact group:
+      // keep the shared GPU batch intact and let WebGL clip offscreen members in hardware.
       let matched = 0;
       let memberIdx = 0;
-      const numMembers = this.members.length;
       while (start + matched < entries.length) {
         const entry = entries[start + matched];
         const m = memberOf(entry);
@@ -461,6 +522,7 @@ class Group extends GraphicsArray {
       }
       // Hardware clipping cannot suppress a cached LOD of an element still visible at another tolerance.
       if (matched < numMembers) {
+        const selected = getSelected();
         for (const member of this.members) {
           const current = selected.get(member.elementId);
           if (current && current !== member)
@@ -470,24 +532,27 @@ class Group extends GraphicsArray {
       return matched;
     }
 
-    const first = entries[start];
     let count = 0;
     let replacement: Member | undefined;
+    let replacementEntry: RenderGraphic | undefined;
     for (const member of this.members) {
       const entry = entries[start + count];
       if (member === this.pending) {
-        if (entry instanceof Member && entry.tileId === member.tileId)
-          replacement = entry;
-        else if (!complete)
+        const candidate = entry ? memberOf(entry) : undefined;
+        if (candidate && candidate.tileId === member.tileId && this.compatiblePlacement(entry)) {
+          replacement = candidate;
+          replacementEntry = entry;
+        } else if (!complete) {
           continue;
-        else
+        } else {
           return 0;
-      } else if (memberOf(entry) !== member || !samePlacement(first, entry)) {
+        }
+      } else if (!entry || memberOf(entry) !== member || !this.compatiblePlacement(entry)) {
         return 0;
       }
       ++count;
     }
-    return replacement && !this.replace(replacement) ? 0 : count;
+    return replacement && replacementEntry && !this.replace(replacement, replacementEntry) ? 0 : count;
   }
 
   private compatiblePlacement(entry: RenderGraphic): boolean {
@@ -495,7 +560,7 @@ class Group extends GraphicsArray {
       return !(entry instanceof Branch);
     if (!(entry instanceof Branch))
       return false;
-    if (!this.rebased)
+    if (!this.placement.matrix.isIdentity)
       return entry.localToWorldTransform.origin.isExactEqual(this.placement.origin)
         && entry.localToWorldTransform.matrix.isExactEqual(this.placement.matrix);
     return entry.localToWorldTransform.matrix.isIdentity
@@ -533,6 +598,7 @@ class Group extends GraphicsArray {
     // The tiles, not this scene entry, own the individual graphics.
     this._batch = dispose(this._batch);
     this._patch = undefined;
+    this._wrapped = undefined;
     for (const member of this.members)
       member.group = undefined;
   }
@@ -653,7 +719,7 @@ function mergeMeshEdges(members: Member[], maxTextureSize: number): EdgeParams |
   return { weight: firstEdges.weight, linePixels: firstEdges.linePixels, segments: mergedSegments, indexed: mergedIndexed };
 }
 
-function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group | undefined {
+function merge(members: Member[], groupEntries: RenderGraphic[], placement?: Transform, origins?: XYZ[]): Group | undefined {
   const first = members[0];
   const table = new FeatureTable(members.length, first.features.batchModelId);
   const range = Range3d.createNull();
@@ -730,7 +796,7 @@ function merge(members: Member[], placement?: Transform, origins?: XYZ[]): Group
     return undefined;
 
   batch.featureTileIds = members.map((member) => member.tileId);
-  return new Group(members, batch, placement, rebased, origins);
+  return new Group(members, groupEntries, batch, placement, rebased, origins);
 }
 
 // The iMdl reader wraps relative-to-center graphics in an owning translation branch.
@@ -773,14 +839,20 @@ function canSharePlacement(first: RenderGraphic, other: RenderGraphic): boolean 
  * @internal
  */
 export function groupDynamicGraphics(entries: RenderGraphic[], start: number, complete: boolean): void {
-  const selected = new Map<string, RenderGraphic>();
-  for (let i = start; i < entries.length; ++i) {
-    const graphic = unwrap(entries[i]);
-    if (graphic instanceof Member)
-      selected.set(graphic.elementId, graphic);
-    else if (graphic instanceof Batch && graphic.tileId)
-      selected.set(graphic.tileId.split("_", 1)[0], graphic);
-  }
+  let selected: Map<string, RenderGraphic> | undefined;
+  const getSelected = (): Map<string, RenderGraphic> => {
+    if (!selected) {
+      selected = new Map<string, RenderGraphic>();
+      for (let k = start; k < entries.length; ++k) {
+        const graphic = unwrap(entries[k]);
+        if (graphic instanceof Member)
+          selected.set(graphic.elementId, graphic);
+        else if (graphic instanceof Batch && graphic.tileId)
+          selected.set(graphic.tileId.split("_", 1)[0], graphic);
+      }
+    }
+    return selected;
+  };
 
   let dst = start;
   const emittedGroups = new Set<Group>();
@@ -801,7 +873,7 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
         if (neighbour?.pending?.tileId === first.tileId)
           group = neighbour;
       }
-      let count = group?.match(entries, i, complete, selected);
+      let count = group?.match(entries, i, complete, getSelected);
       if (group && !count) {
         group.disposeMismatch();
         group = undefined;
@@ -810,6 +882,7 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
       // Don't combine out-of-order arrivals that a subsequent response would immediately split.
       if (!group && complete && first.canJoin && i + minGroupSize <= entries.length && canSharePlacement(entry, entries[i + 1])) {
         const members = [first];
+        const groupEntries = [entry];
         const origins = entry instanceof Branch && entry.localToWorldTransform.matrix.isIdentity
           ? [entry.localToWorldTransform.origin]
           : undefined;
@@ -824,25 +897,20 @@ export function groupDynamicGraphics(entries: RenderGraphic[], start: number, co
             break;
           totalBytes += member.byteSize;
           members.push(member);
+          groupEntries.push(nextEntry);
           if (origins && nextEntry instanceof Branch)
             origins.push(nextEntry.localToWorldTransform.origin);
         }
         if (members.length >= minGroupSize) {
           const placement = entry instanceof Branch ? entry.localToWorldTransform : undefined;
-          group = merge(members, placement, origins);
+          group = merge(members, groupEntries, placement, origins);
           count = group ? members.length : 0;
         }
       }
 
       if (group && count) {
         emittedGroups.add(group);
-        if (group.placement) {
-          const branch = new GraphicBranch();
-          branch.add(group);
-          entries[dst++] = first.system.createBranch(branch, group.placement);
-        } else {
-          entries[dst++] = group;
-        }
+        entries[dst++] = group.outputGraphic(first.system);
         i += count;
         continue;
       }

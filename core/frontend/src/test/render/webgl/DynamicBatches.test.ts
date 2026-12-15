@@ -352,4 +352,67 @@ describe("DynamicBatches scaling", () => {
         m[Symbol.dispose]();
     }
   });
+
+  it("updates a moved pure-translation rtcCenter branch in place and reuses the cached wrapper branch", () => {
+    const makeBranch = (idx: number, x: number, y: number, z: number): RenderGraphic => {
+      const m = makeLineMember(80 + idx);
+      const gb = new GraphicBranch(true);
+      gb.add(m);
+      return System.instance.createBranch(gb, Transform.createTranslationXYZ(x, y, z));
+    };
+
+    const branches = [
+      makeBranch(0, 289300, 3803860, 10),
+      makeBranch(1, 289302, 3803860, 10),
+      makeBranch(2, 289304, 3803860, 10),
+      makeBranch(3, 289306, 3803860, 10),
+    ];
+    try {
+      const e1 = [...branches];
+      groupDynamicGraphics(e1, 0, true);
+      expect(e1.length).toBe(1);
+      const wrapper = e1[0];
+      expect(wrapper).toBeInstanceOf(Branch);
+
+      // Unchanged frame reuses the exact same wrapper Branch (no per-frame Branch allocation).
+      const e2 = [...branches];
+      groupDynamicGraphics(e2, 0, true);
+      expect(e2.length).toBe(1);
+      expect(e2[0]).toBe(wrapper);
+
+      // Move member 1 by +0.5m in X: must patch vertices in place without recreating the batch geometry.
+      using createPoly = vi.spyOn(System.instance, "createPolylineGeometry");
+      beginDynamicUpdate(branches[1]);
+      branches[1][Symbol.dispose]();
+      const moved = makeBranch(1, 289302.5, 3803860, 10);
+      branches[1] = moved;
+      // Ignore the createPolylineGeometry call from makeBranch itself; watch only groupDynamicGraphics.
+      createPoly.mockClear();
+
+      const e3 = [...branches];
+      groupDynamicGraphics(e3, 0, true);
+      expect(e3.length).toBe(1);
+      expect(e3[0]).toBe(wrapper);
+      expect(createPoly).not.toHaveBeenCalled();
+
+      // Move member 3 further (+10m) and verify unionRange reflects the updated rebased position.
+      beginDynamicUpdate(branches[3]);
+      branches[3][Symbol.dispose]();
+      branches[3] = makeBranch(3, 289316, 3803860, 10);
+      createPoly.mockClear();
+      const e4 = [...branches];
+      groupDynamicGraphics(e4, 0, true);
+      expect(e4.length).toBe(1);
+      expect(e4[0]).toBe(wrapper);
+      expect(createPoly).not.toHaveBeenCalled();
+
+      const updatedRange = Range3d.createNull();
+      wrapper.unionRange(updatedRange);
+      // member 3 has local x in [166, 167] at origin 289316 -> world high.x = 289483.
+      expect(updatedRange.high.x).toBeCloseTo(289316 + 167, 3);
+    } finally {
+      for (const b of branches)
+        b[Symbol.dispose]();
+    }
+  });
 });
