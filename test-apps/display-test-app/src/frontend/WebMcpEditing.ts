@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { Id64 } from "@itwin/core-bentley";
-import { Code, GeometricElementProps, PlacementProps } from "@itwin/core-common";
+import { Code, GeometricElementProps, ModelGeometryChanges, PlacementProps } from "@itwin/core-common";
 import { IModelJson, LineString3d, Point3d, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
 import { BriefcaseConnection, IModelApp, Pixel, ScreenViewport, ViewRect } from "@itwin/core-frontend";
 import { editorBuiltInCmdIds } from "@itwin/editor-common";
@@ -28,6 +28,213 @@ const EDIT_SCOPE_ACTIONS = ["status", "enter", "exit"] as const;
 
 function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
+}
+
+interface GeometryChangeWaitResult {
+  status: "received" | "timeout" | "cancelled" | "skipped";
+  elapsedMs: number;
+  missingCount: number;
+}
+
+interface PendingGeometryChangeWait {
+  wait(timeoutMs?: number): Promise<GeometryChangeWaitResult>;
+  dispose(): void;
+}
+
+/** Subscribes to editing-scope geometry changes before saveChanges so waitForSceneCompletion cannot resolve on a pre-edit frame. */
+function prepareGeometryChangeWait(
+  iModel: BriefcaseConnection,
+  expectedIds: readonly string[],
+  signal?: AbortSignal,
+): PendingGeometryChangeWait {
+  const onGeometryChanges = iModel.editingScope?.onGeometryChanges;
+  if (!onGeometryChanges || 0 === expectedIds.length) {
+    return {
+      wait: async () => ({ status: "skipped", elapsedMs: 0, missingCount: 0 }),
+      dispose: () => {},
+    };
+  }
+
+  const remaining = new Set(expectedIds);
+  let settled = false;
+  let notifyDone: (() => void) | undefined;
+  let removeListener: (() => void) | undefined;
+
+  const cleanup = () => {
+    if (removeListener) {
+      removeListener();
+      removeListener = undefined;
+    }
+  };
+
+  removeListener = onGeometryChanges.addListener((changes: Iterable<ModelGeometryChanges>) => {
+    for (const modelChanges of changes) {
+      for (const elem of modelChanges.elements)
+        remaining.delete(elem.id);
+    }
+    if (0 === remaining.size) {
+      settled = true;
+      cleanup();
+      notifyDone?.();
+    }
+  });
+
+  return {
+    dispose: cleanup,
+    wait: async (timeoutMs = 30_000): Promise<GeometryChangeWaitResult> => {
+      const start = performance.now();
+      if (settled || 0 === remaining.size) {
+        cleanup();
+        return { status: "received", elapsedMs: 0, missingCount: 0 };
+      }
+      if (signal?.aborted) {
+        cleanup();
+        return { status: "cancelled", elapsedMs: 0, missingCount: remaining.size };
+      }
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const outcome = await new Promise<"received" | "timeout" | "cancelled">((resolve) => {
+        notifyDone = () => resolve("received");
+        timer = setTimeout(() => resolve("timeout"), Math.max(1, timeoutMs));
+        if (signal) {
+          onAbort = () => resolve("cancelled");
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }).finally(() => {
+        notifyDone = undefined;
+        if (undefined !== timer)
+          clearTimeout(timer);
+        if (signal && onAbort)
+          signal.removeEventListener("abort", onAbort);
+        cleanup();
+      });
+
+      return {
+        status: outcome,
+        elapsedMs: round3(performance.now() - start),
+        missingCount: remaining.size,
+      };
+    },
+  };
+}
+
+function sampleElementIds(elementIds: readonly string[], maxSamples: number): string[] {
+  if (elementIds.length <= maxSamples)
+    return [...elementIds];
+  const samples: string[] = [];
+  for (let i = 0; i < maxSamples; ++i) {
+    const idx = Math.floor((i * (elementIds.length - 1)) / (maxSamples - 1));
+    samples.push(elementIds[idx]);
+  }
+  return samples;
+}
+
+async function queryElementOrigins(
+  iModel: BriefcaseConnection,
+  elementIds: readonly string[],
+): Promise<Map<string, [number, number, number] | null>> {
+  const found = new Map<string, [number, number, number] | null>();
+  const chunkSize = 200;
+  for (let offset = 0; offset < elementIds.length; offset += chunkSize) {
+    const chunk = elementIds.slice(offset, offset + chunkSize);
+    // Every element ID was validated with Id64.isValid by callers.
+    const inList = chunk.join(",");
+    const sql = `SELECT ECInstanceId, Origin.X, Origin.Y, Origin.Z FROM bis.GeometricElement3d WHERE ECInstanceId IN (${inList})`;
+    for await (const row of iModel.createQueryReader(sql)) {
+      const id = row[0] as string;
+      const ox = row[1];
+      const oy = row[2];
+      const oz = row[3];
+      const origin: [number, number, number] | null =
+        ("number" === typeof ox && "number" === typeof oy && "number" === typeof oz) ? [ox, oy, oz] : null;
+      found.set(id, origin);
+    }
+  }
+  return found;
+}
+
+function rectContainsElement(vp: ScreenViewport, queryRect: ViewRect, expectedId: string): { pickedId: string | null; matched: boolean } {
+  let pickedId: string | null = null;
+  let matched = false;
+  vp.readPixels(queryRect, Pixel.Selector.Feature, (pixels) => {
+    if (!pixels)
+      return;
+    const left = vp.cssPixelsToDevicePixels(queryRect.left);
+    const right = vp.cssPixelsToDevicePixels(queryRect.right);
+    const top = vp.cssPixelsToDevicePixels(queryRect.top);
+    const bottom = vp.cssPixelsToDevicePixels(queryRect.bottom);
+    for (let px = left; px < right && !matched; ++px) {
+      for (let py = top; py < bottom && !matched; ++py) {
+        const data = pixels.getPixel(px, py);
+        if (data.elementId && Id64.isValid(data.elementId)) {
+          pickedId = pickedId ?? data.elementId;
+          if (data.elementId === expectedId) {
+            pickedId = expectedId;
+            matched = true;
+          }
+        }
+      }
+    }
+  });
+  return { pickedId, matched };
+}
+
+function verifyMovedSamplesOnFrame(
+  vp: ScreenViewport,
+  samples: ReadonlyArray<{ id: string; oldOrigin: [number, number, number]; newOrigin: [number, number, number] }>,
+): { inView: number; matched: number; staleHits: number; ok: boolean } {
+  const rect = vp.viewRect;
+  let inView = 0;
+  let matched = 0;
+  let staleHits = 0;
+
+  for (const sample of samples) {
+    const newViewPt = vp.worldToView(new Point3d(sample.newOrigin[0], sample.newOrigin[1], sample.newOrigin[2]));
+    const newX = Math.floor(newViewPt.x);
+    const newY = Math.floor(newViewPt.y);
+    const newRect = new ViewRect(newX - 4, newY - 4, newX + 5, newY + 5).computeOverlap(rect);
+    if (!newRect || newRect.isNull)
+      continue;
+
+    ++inView;
+    if (rectContainsElement(vp, newRect, sample.id).matched)
+      ++matched;
+
+    const oldViewPt = vp.worldToView(new Point3d(sample.oldOrigin[0], sample.oldOrigin[1], sample.oldOrigin[2]));
+    const oldX = Math.floor(oldViewPt.x);
+    const oldY = Math.floor(oldViewPt.y);
+    const oldRect = new ViewRect(oldX - 3, oldY - 3, oldX + 4, oldY + 4).computeOverlap(rect);
+    if (oldRect && !oldRect.isNull && !oldRect.computeOverlap(newRect)) {
+      if (rectContainsElement(vp, oldRect, sample.id).matched)
+        ++staleHits;
+    }
+  }
+
+  return { inView, matched, staleHits, ok: matched === inView && 0 === staleHits };
+}
+
+async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (vp.isDisposed || signal?.aborted || timeoutMs <= 0)
+    return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  let removeOnRender: (() => void) | undefined;
+  return new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(1, timeoutMs));
+    if (signal) {
+      onAbort = () => resolve(false);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    removeOnRender = vp.onRender.addListener(() => resolve(true));
+    vp.invalidateScene();
+  }).finally(() => {
+    if (undefined !== timer)
+      clearTimeout(timer);
+    if (signal && onAbort)
+      signal.removeEventListener("abort", onAbort);
+    removeOnRender?.();
+  });
 }
 
 function getBasename(filePath: string): string {
@@ -303,14 +510,25 @@ export function createWebMcpEditingTools(
         const insertMs = round3(performance.now() - insertStart);
 
         const saveStart = performance.now();
-        await basicManipulationIpc.saveChanges("WebMCP seed elements");
+        const geomWait = waitForScene ? prepareGeometryChangeWait(iModel, elementIds, lifecycleSignal) : undefined;
+        try {
+          await basicManipulationIpc.saveChanges("WebMCP seed elements");
+        } catch (err) {
+          geomWait?.dispose();
+          throw err;
+        }
         const saveMs = round3(performance.now() - saveStart);
 
+        let geometryChangeWaitMs = 0;
         let sceneWait: SceneWaitResult | null = null;
         let sceneWaitMs = 0;
         if (waitForScene) {
           const waitStart = performance.now();
-          sceneWait = await waitForSceneBounded(vp, timeoutMs, lifecycleSignal);
+          const budget = timeoutMs ?? 30_000;
+          const geomResult = await geomWait!.wait(budget);
+          geometryChangeWaitMs = geomResult.elapsedMs;
+          const remainingBudget = Math.max(1, budget - (performance.now() - waitStart));
+          sceneWait = await waitForSceneBounded(vp, remainingBudget, lifecycleSignal);
           sceneWaitMs = round3(performance.now() - waitStart);
         }
 
@@ -323,6 +541,7 @@ export function createWebMcpEditingTools(
           elementIds,
           insertMs,
           saveMs,
+          geometryChangeWaitMs,
           sceneWaitMs,
           totalMs: round3(performance.now() - totalStart),
           sceneWait,
@@ -340,6 +559,7 @@ export function createWebMcpEditingTools(
           iterations: { type: "integer", minimum: 1, maximum: MAX_ITERATIONS, description: "Number of repeated translate+save cycles (default 1)." },
           viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
           waitForScene: { type: "boolean", description: "Wait for scene completion after each save (default true)." },
+          verifyFrame: { type: "boolean", description: "Verify rendered feature IDs at new positions and absence of stale hits at disjoint old positions after each frame (default false)." },
           timeoutMs: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_MS, description: "Per-iteration scene wait timeout in ms (default 30000)." },
         },
         required: ["elementIds", "delta"],
@@ -348,7 +568,7 @@ export function createWebMcpEditingTools(
       annotations: { readOnlyHint: false },
       execute: async (rawArgs) => {
         const args = asArgsObject(rawArgs);
-        expectAllowedKeys(args, ["elementIds", "delta", "iterations", "viewportId", "waitForScene", "timeoutMs"]);
+        expectAllowedKeys(args, ["elementIds", "delta", "iterations", "viewportId", "waitForScene", "verifyFrame", "timeoutMs"]);
         const { vp, iModel } = requireEditableDisposableViewport(
           configuration,
           optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER),
@@ -358,11 +578,24 @@ export function createWebMcpEditingTools(
         const delta = requireVector3(args, "delta");
         const iterations = optionalInteger(args, "iterations", 1, MAX_ITERATIONS) ?? 1;
         const waitForScene = optionalBoolean(args, "waitForScene") ?? true;
+        const verifyFrame = optionalBoolean(args, "verifyFrame") ?? false;
         const timeoutMs = optionalInteger(args, "timeoutMs", 1, MAX_TIMEOUT_MS);
 
         if (!iModel.editingScope) {
           await iModel.enterEditingScope();
           setTitle(iModel);
+        }
+
+        const hasNonZeroDelta = 0 !== delta[0] || 0 !== delta[1] || 0 !== delta[2];
+        const sampleOrigins = verifyFrame
+          ? await queryElementOrigins(iModel, sampleElementIds(elementIds, 16))
+          : undefined;
+        const trackedSamples: Array<{ id: string; origin: [number, number, number] }> = [];
+        if (sampleOrigins) {
+          for (const [id, origin] of sampleOrigins.entries()) {
+            if (origin)
+              trackedSamples.push({ id, origin: [...origin] });
+          }
         }
 
         const tileBefore = { ...IModelApp.tileAdmin.statistics };
@@ -371,32 +604,94 @@ export function createWebMcpEditingTools(
           iteration: number;
           transformMs: number;
           saveMs: number;
+          geometryChangeWaitMs: number;
           sceneWaitMs: number;
+          firstCorrectFrameMs?: number;
+          extraFrames?: number;
+          frameVerified?: boolean;
+          staleHits?: number;
           totalMs: number;
           sceneStatus: string | null;
         }> = [];
         const saveSamples: number[] = [];
         const saveToFrameSamples: number[] = [];
+        const firstCorrectFrameSamples: number[] = [];
+        const geometryChangeWaitSamples: number[] = [];
         const totalSamples: number[] = [];
+        let verifiedIterations = 0;
+        let failedVerifyIterations = 0;
+        let totalStaleHits = 0;
+        let totalExtraFrames = 0;
 
         for (let i = 0; i < iterations; ++i) {
           const iterStart = performance.now();
           await transformElements(iModel, elementIds, transform);
           const afterTransform = performance.now();
-          await basicManipulationIpc.saveChanges(`WebMCP move ${i + 1}`);
+          const geomWait = waitForScene && hasNonZeroDelta
+            ? prepareGeometryChangeWait(iModel, elementIds, lifecycleSignal)
+            : undefined;
+          try {
+            await basicManipulationIpc.saveChanges(`WebMCP move ${i + 1}`);
+          } catch (err) {
+            geomWait?.dispose();
+            throw err;
+          }
           const afterSave = performance.now();
 
+          const budget = timeoutMs ?? 30_000;
+          let geometryChangeWaitMs = 0;
           let sceneWait: SceneWaitResult | null = null;
           let sceneWaitMs = 0;
           if (waitForScene) {
-            sceneWait = await waitForSceneBounded(vp, timeoutMs, lifecycleSignal);
+            if (geomWait) {
+              const geomResult = await geomWait.wait(budget);
+              geometryChangeWaitMs = geomResult.elapsedMs;
+            }
+            const remainingBudget = Math.max(1, budget - (performance.now() - afterSave));
+            sceneWait = await waitForSceneBounded(vp, remainingBudget, lifecycleSignal);
             sceneWaitMs = round3(performance.now() - afterSave);
+          }
+
+          let firstCorrectFrameMs: number | undefined;
+          let extraFrames: number | undefined;
+          let frameVerified: boolean | undefined;
+          let staleHits: number | undefined;
+          let verifiedAt: number | undefined;
+          if (verifyFrame && waitForScene && trackedSamples.length > 0) {
+            const iterSamples = trackedSamples.map((s) => {
+              const oldOrigin: [number, number, number] = [s.origin[0], s.origin[1], s.origin[2]];
+              const newOrigin: [number, number, number] = [s.origin[0] + delta[0], s.origin[1] + delta[1], s.origin[2] + delta[2]];
+              s.origin = newOrigin;
+              return { id: s.id, oldOrigin, newOrigin };
+            });
+            extraFrames = 0;
+            verifiedAt = performance.now();
+            let check = verifyMovedSamplesOnFrame(vp, iterSamples);
+            while (!check.ok && (performance.now() - afterSave) < budget) {
+              const rendered = await waitForNextRender(vp, budget - (performance.now() - afterSave), lifecycleSignal);
+              if (!rendered)
+                break;
+              verifiedAt = performance.now();
+              ++extraFrames;
+              check = verifyMovedSamplesOnFrame(vp, iterSamples);
+            }
+            firstCorrectFrameMs = round3(verifiedAt - afterSave);
+            frameVerified = check.ok;
+            staleHits = check.staleHits;
+            firstCorrectFrameSamples.push(firstCorrectFrameMs);
+            totalStaleHits += check.staleHits;
+            totalExtraFrames += extraFrames;
+            if (check.ok)
+              ++verifiedIterations;
+            else
+              ++failedVerifyIterations;
           }
 
           const transformMs = round3(afterTransform - iterStart);
           const saveMs = round3(afterSave - afterTransform);
-          const totalMs = round3(performance.now() - iterStart);
+          const totalMs = round3((verifiedAt ?? performance.now()) - iterStart);
           saveSamples.push(saveMs);
+          geometryChangeWaitSamples.push(geometryChangeWaitMs);
           saveToFrameSamples.push(round3(saveMs + sceneWaitMs));
           totalSamples.push(totalMs);
 
@@ -404,7 +699,9 @@ export function createWebMcpEditingTools(
             iteration: i + 1,
             transformMs,
             saveMs,
+            geometryChangeWaitMs,
             sceneWaitMs,
+            ...(verifyFrame ? { firstCorrectFrameMs, extraFrames, frameVerified, staleHits } : {}),
             totalMs,
             sceneStatus: sceneWait?.status ?? null,
           });
@@ -423,7 +720,18 @@ export function createWebMcpEditingTools(
           delta,
           iterations,
           saveMs: summarizeSamples(saveSamples),
+          geometryChangeWaitMs: summarizeSamples(geometryChangeWaitSamples),
           saveToFrameMs: summarizeSamples(saveToFrameSamples),
+          ...(verifyFrame ? {
+            firstCorrectFrameMs: summarizeSamples(firstCorrectFrameSamples),
+            frameVerification: {
+              sampleCount: trackedSamples.length,
+              verifiedIterations,
+              failedIterations: failedVerifyIterations,
+              totalStaleHits,
+              totalExtraFrames,
+            },
+          } : {}),
           totalMs: summarizeSamples(totalSamples),
           tileDelta,
           perIteration,
@@ -455,23 +763,7 @@ export function createWebMcpEditingTools(
         const elementIds = requireIdArray(args, "elementIds", MAX_VERIFY_ELEMENTS);
         const checkSelectable = optionalBoolean(args, "checkSelectable") ?? false;
 
-        const found = new Map<string, [number, number, number] | null>();
-        const chunkSize = 200;
-        for (let offset = 0; offset < elementIds.length; offset += chunkSize) {
-          const chunk = elementIds.slice(offset, offset + chunkSize);
-          // Every element ID was validated with Id64.isValid above.
-          const inList = chunk.join(",");
-          const sql = `SELECT ECInstanceId, Origin.X, Origin.Y, Origin.Z FROM bis.GeometricElement3d WHERE ECInstanceId IN (${inList})`;
-          for await (const row of iModel.createQueryReader(sql)) {
-            const id = row[0] as string;
-            const ox = row[1];
-            const oy = row[2];
-            const oz = row[3];
-            const origin: [number, number, number] | null =
-              ("number" === typeof ox && "number" === typeof oy && "number" === typeof oz) ? [ox, oy, oz] : null;
-            found.set(id, origin);
-          }
-        }
+        const found = await queryElementOrigins(iModel, elementIds);
 
         const missingIds = elementIds.filter((id) => !found.has(id));
         let pickChecks: Array<{ id: string; inView: boolean; pickedId: string | null; matched: boolean }> | undefined;
@@ -495,29 +787,7 @@ export function createWebMcpEditingTools(
               continue;
             }
 
-            let pickedId: string | null = null;
-            let matched = false;
-            vp.readPixels(queryRect, Pixel.Selector.Feature, (pixels) => {
-              if (!pixels)
-                return;
-              const left = vp.cssPixelsToDevicePixels(queryRect.left);
-              const right = vp.cssPixelsToDevicePixels(queryRect.right);
-              const top = vp.cssPixelsToDevicePixels(queryRect.top);
-              const bottom = vp.cssPixelsToDevicePixels(queryRect.bottom);
-              for (let px = left; px < right && !matched; ++px) {
-                for (let py = top; py < bottom && !matched; ++py) {
-                  const data = pixels.getPixel(px, py);
-                  if (data.elementId && Id64.isValid(data.elementId)) {
-                    pickedId = pickedId ?? data.elementId;
-                    if (data.elementId === id) {
-                      pickedId = id;
-                      matched = true;
-                    }
-                  }
-                }
-              }
-            });
-
+            const { pickedId, matched } = rectContainsElement(vp, queryRect, id);
             pickChecks.push({ id, inView: true, pickedId, matched });
           }
         }

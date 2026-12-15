@@ -393,6 +393,7 @@ function createHarness(opts = {}) {
     window: windowObj,
     syncedPairs,
     insertedElements,
+    basicManipulationIpc,
     get saveCalls() { return saveCalls; },
     get transformCalls() { return transformCalls; },
     get syncDisconnects() { return syncDisconnects; },
@@ -996,6 +997,102 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
 
   const exited = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "exit" }));
   assert.equal(exited.inEditingScope, false);
+});
+
+test("dta_edit_move_elements waits for onGeometryChanges before scene completion and verifies moved frames", async () => {
+  const geomListeners = new Set();
+  const renderListeners = new Set();
+  let editingScope;
+  let renderedX = 20;
+  let staleAtOld = true;
+  const order = [];
+
+  const dispIModel = {
+    name: "verify-disposable.bim",
+    key: "/tmp/verify-disposable.bim",
+    isReadonly: false,
+    isBriefcaseConnection: () => true,
+    projectExtents: new MockRange3d(0, 0, 0, 100, 100, 100),
+    editorToolSettings: { model: "0x20", category: "0x30" },
+    get editingScope() { return editingScope; },
+    async enterEditingScope() {
+      editingScope = {
+        onGeometryChanges: {
+          addListener(fn) {
+            geomListeners.add(fn);
+            return () => geomListeners.delete(fn);
+          },
+        },
+        async exit() { editingScope = undefined; },
+      };
+      return editingScope;
+    },
+    async *createQueryReader() {
+      yield ["0x500", 20, 30, 0];
+    },
+  };
+
+  const vp = makeViewport(1, {
+    iModel: dispIModel,
+    worldToView: (pt) => new MockPoint3d(pt.x, pt.y, pt.z),
+    onRender: {
+      addListener(fn) {
+        renderListeners.add(fn);
+        return () => renderListeners.delete(fn);
+      },
+    },
+    invalidateScene() {
+      // Simulate the next rendered frame catching up to the moved position and clearing stale geometry.
+      setTimeout(() => {
+        renderedX = 40;
+        staleAtOld = false;
+        for (const fn of [...renderListeners])
+          fn();
+      }, 5);
+    },
+    async waitForSceneCompletion() {
+      order.push("waitForSceneCompletion");
+    },
+    pixelLookup: (px, py) => {
+      if (staleAtOld && Math.abs(px - 20) <= 2 && Math.abs(py - 30) <= 2)
+        return { elementId: "0x500", type: MockPixel.GeometryType.Surface };
+      if (Math.abs(px - renderedX) <= 2 && Math.abs(py - 30) <= 2)
+        return { elementId: "0x500", type: MockPixel.GeometryType.Surface };
+      return { elementId: undefined, type: MockPixel.GeometryType.None };
+    },
+  });
+
+  const h = createHarness({ viewports: [vp], selectedView: vp });
+  const origSave = h.basicManipulationIpc.saveChanges;
+  h.basicManipulationIpc.saveChanges = async () => {
+    await origSave();
+    order.push("saveResolved");
+    // Deliver geometry changes asynchronously AFTER saveChanges resolves (Electron IPC race).
+    setTimeout(() => {
+      order.push("geomDelivered");
+      for (const fn of [...geomListeners])
+        fn([{ id: "0x20", elements: [{ id: "0x500" }] }]);
+    }, 10);
+  };
+
+  await h.mod.registerWebMcpTools({ enableWebMcp: true, enableWebMcpEditing: true });
+  const moved = JSON.parse(await h.getTool("dta_edit_move_elements").execute({
+    elementIds: ["0x500"],
+    delta: [20, 0, 0],
+    iterations: 1,
+    verifyFrame: true,
+    timeoutMs: 2000,
+  }));
+
+  assert.deepEqual(order, ["saveResolved", "geomDelivered", "waitForSceneCompletion"]);
+  assert.equal(moved.frameVerification.verifiedIterations, 1);
+  assert.equal(moved.frameVerification.failedIterations, 0);
+  assert.equal(moved.frameVerification.totalStaleHits, 0);
+  assert.equal(moved.frameVerification.totalExtraFrames, 1);
+  assert.equal(moved.perIteration[0].frameVerified, true);
+  assert.equal(moved.perIteration[0].extraFrames, 1);
+  assert.ok(moved.perIteration[0].geometryChangeWaitMs >= 5);
+  assert.ok(moved.perIteration[0].firstCorrectFrameMs >= moved.perIteration[0].sceneWaitMs);
 });
 
 test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {
