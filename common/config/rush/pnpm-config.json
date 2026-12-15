@@ -173,7 +173,8 @@
     "ws@>=8.0.0 <8.23.0": "^8.23.0", // https://github.com/advisories/GHSA-37g9-w4hg-h9qr vitest>@vitest/browser>ws, jsdom>ws; latest vitest 4.x and jsdom 26.x still specify ^8.19.0 / ^8.18.0
     "@itwin/eslint-plugin>@typescript-eslint/eslint-plugin": "~8.71.0", // https://github.com/iTwin/itwinjs-core/issues/10119 Temporary pin: 8.75.0 flags deprecated object-literal properties across 16 packages
     "@itwin/eslint-plugin>@typescript-eslint/parser": "~8.71.0", // https://github.com/iTwin/itwinjs-core/issues/10119 Keep parser aligned with pinned @typescript-eslint/eslint-plugin
-    "vitest>vite": "^6.4.4" // Keep vitest on Vite 6; Vite 8 requires Node >=20.19.0 while regression tests run on Node 20.11
+    "vitest>vite": "^6.4.4", // Keep vitest on Vite 6; Vite 8 requires Node >=20.19.0 while regression tests run on Node 20.11
+    "azurite>applicationinsights": "~3.16.0" // Keep Node 20/22.11/24.11 compatibility; 3.17.1 requires Node ^22.23.4 || ^24.22.1 || ^26.12.1
   },
   "minimumReleaseAgeMinutes": 1440,
   "minimumReleaseAgeExclude": [
