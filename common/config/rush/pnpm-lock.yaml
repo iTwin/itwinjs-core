@@ -36,7 +36,7 @@ catalogs:
       version: 7.0.3
     glob:
       specifier: ^14.0.6
-      version: 14.0.7
+      version: 14.0.9
     mkdirp:
       specifier: ^1.0.4
       version: 1.0.4
@@ -45,7 +45,7 @@ catalogs:
       version: 7.0.2
     rimraf:
       specifier: ^6.1.4
-      version: 6.1.4
+      version: 6.1.5
     source-map-support:
       specifier: ^0.5.6
       version: 0.5.21
@@ -299,24 +299,12 @@ catalogs:
     '@types/sinon-chai':
       specifier: ^3.2.0
       version: 3.2.12
-<<<<<<< HEAD
     '@vitest/browser-playwright':
       specifier: ^4.1.10
-      version: 4.1.11
+      version: 4.1.12
     '@vitest/coverage-v8':
       specifier: ^4.1.10
-      version: 4.1.11
-=======
-    '@vitest/browser':
-      specifier: ^4.1.11
       version: 4.1.12
-    '@vitest/browser-playwright':
-      specifier: ^4.1.11
-      version: 4.1.12
-    '@vitest/coverage-v8':
-      specifier: ^4.1.11
-      version: 4.1.12
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
     azurite:
       specifier: ^3.37.0
       version: 3.38.0
@@ -372,13 +360,8 @@ catalogs:
       specifier: ^3.7.0
       version: 3.7.0
     vitest:
-<<<<<<< HEAD
       specifier: ^4.1.10
-      version: 4.1.11
-=======
-      specifier: ^4.1.11
       version: 4.1.12
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
   types:
     '@types/express-ws':
       specifier: ^3.0.3
@@ -491,13 +474,8 @@ importers:
         specifier: catalog:imodels-clients
         version: 3.2.0
       '@opentelemetry/api':
-<<<<<<< HEAD
         specifier: 1.0.4
         version: 1.0.4
-=======
-        specifier: 1.10.0
-        version: 1.10.0
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       '@types/chai':
         specifier: catalog:testing
         version: 4.3.1
@@ -566,13 +544,13 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
       sql-formatter:
         specifier: ^15.4.6
-        version: 15.10.0
+        version: 15.10.1
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -589,13 +567,8 @@ importers:
         specifier: catalog:linting
         version: 6.1.2(eslint@9.39.5)(typescript@5.6.3)
       '@opentelemetry/api':
-<<<<<<< HEAD
         specifier: 1.0.4
         version: 1.0.4
-=======
-        specifier: 1.10.0
-        version: 1.10.0
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       '@types/node':
         specifier: catalog:build
         version: 20.17.58
@@ -607,17 +580,13 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
       vitest:
         specifier: catalog:testing
-<<<<<<< HEAD
-        version: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
-=======
-        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
+        version: 4.1.12(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
 
   ../../core/common:
     dependencies:
@@ -657,7 +626,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -723,7 +692,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -741,7 +710,7 @@ importers:
         version: 8.1.0
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
     devDependencies:
       '@bentley/aec-units-schema':
         specifier: catalog:schemas
@@ -838,7 +807,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -904,7 +873,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -955,7 +924,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -994,7 +963,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1031,7 +1000,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1058,30 +1027,19 @@ importers:
         version: link:../frontend
       '@itwin/eslint-plugin':
         specifier: catalog:linting
-<<<<<<< HEAD
-        version: 6.1.1(eslint@9.39.5)(typescript@5.6.3)
+        version: 6.1.2(eslint@9.39.5)(typescript@5.6.3)
       '@types/chai':
         specifier: catalog:testing
         version: 4.3.1
       '@types/mocha':
         specifier: catalog:testing
         version: 10.0.10
-=======
-        version: 6.1.2(eslint@9.39.5)(typescript@5.6.3)
-      '@itwin/vitest-browser-bridge':
-        specifier: workspace:*
-        version: link:../../tools/vitest-browser-bridge
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       '@types/node':
         specifier: catalog:build
         version: 20.17.58
       chai:
         specifier: catalog:testing
-<<<<<<< HEAD
         version: 4.5.0
-=======
-        version: 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       cpx2:
         specifier: catalog:build
         version: 8.0.2
@@ -1093,31 +1051,25 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       mocha:
         specifier: catalog:testing
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
-        version: 5.0.0(webpack@5.111.1)
+        version: 5.0.0(webpack@5.113.0)
       typescript:
         specifier: catalog:build
         version: 5.6.3
-<<<<<<< HEAD
       webpack:
         specifier: catalog:bundling
-        version: 5.111.1(webpack-cli@5.1.4)
+        version: 5.113.0(webpack-cli@5.1.4)
       webpack-cli:
         specifier: catalog:bundling
-        version: 5.1.4(webpack@5.111.1)
-=======
-      vitest:
-        specifier: catalog:testing
-        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
+        version: 5.1.4(webpack@5.113.0)
 
   ../../core/express-server:
     dependencies:
@@ -1175,7 +1127,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -1203,7 +1155,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1297,7 +1249,7 @@ importers:
         version: 1.64.1
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -1346,7 +1298,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1380,7 +1332,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1438,13 +1390,13 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       mocha:
         specifier: catalog:testing
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.113.0)
@@ -1505,10 +1457,10 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.113.0)
@@ -1575,10 +1527,10 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.113.0)
@@ -1651,7 +1603,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1690,7 +1642,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1720,7 +1672,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       tsx:
         specifier: ~4.22.0
         version: 4.22.5
@@ -1766,13 +1718,13 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       mocha:
         specifier: catalog:testing
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.113.0)
@@ -1829,7 +1781,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       semver:
         specifier: catalog:utilities
         version: 7.8.6
@@ -1883,7 +1835,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1907,7 +1859,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1952,7 +1904,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -1986,7 +1938,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2013,7 +1965,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2053,7 +2005,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2111,7 +2063,7 @@ importers:
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2223,7 +2175,7 @@ importers:
         version: 7.0.2
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2271,7 +2223,7 @@ importers:
         version: 1.64.1
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2334,7 +2286,7 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       internal-tools:
         specifier: workspace:*
         version: link:../../tools/internal
@@ -2343,7 +2295,7 @@ importers:
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -2403,7 +2355,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -2497,7 +2449,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -2531,7 +2483,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -2657,7 +2609,7 @@ importers:
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -2775,17 +2727,13 @@ importers:
         version: 1.6.6(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/core-geometry@..+core+geometry)
       azurite:
         specifier: catalog:testing
-<<<<<<< HEAD
-        version: 3.37.0(@types/node@20.17.58)
+        version: 3.38.0(@types/node@20.17.58)
       chai:
         specifier: catalog:testing
         version: 4.5.0
       chai-as-promised:
         specifier: catalog:testing
         version: 7.1.2(chai@4.5.0)
-=======
-        version: 3.38.0(@types/node@20.17.58)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       electron:
         specifier: catalog:electron
         version: 45.7.0
@@ -2819,20 +2767,13 @@ importers:
         version: 6.2.2(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)(@itwin/service-authorization@2.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common))
       '@itwin/service-authorization':
         specifier: catalog:auth-clients
-<<<<<<< HEAD
-        version: 2.1.3(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)
+        version: 2.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)
       '@types/chai':
         specifier: catalog:testing
         version: 4.3.1
       '@types/chai-as-promised':
         specifier: catalog:testing
         version: 7.1.8
-=======
-        version: 2.2.1(@itwin/core-bentley@..+core+bentley)(@itwin/core-common@..+core+common)
-      '@itwin/vitest-browser-bridge':
-        specifier: workspace:*
-        version: link:../../tools/vitest-browser-bridge
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       '@types/fs-extra':
         specifier: catalog:utilities
         version: 4.0.15
@@ -2844,7 +2785,6 @@ importers:
         version: 20.17.58
       '@types/sinon':
         specifier: catalog:testing
-<<<<<<< HEAD
         version: 17.0.4
       '@types/sinon-chai':
         specifier: catalog:testing
@@ -2854,19 +2794,13 @@ importers:
         version: 2.1.0
       babel-loader:
         specifier: catalog:bundling
-        version: 8.2.5(@babel/core@7.29.7)(webpack@5.111.1)
+        version: 8.2.5(@babel/core@7.29.19)(webpack@5.113.0)
       babel-plugin-istanbul:
         specifier: catalog:testing
         version: 7.0.1
       browserify-zlib:
         specifier: catalog:bundling
         version: 0.2.0
-=======
-        version: 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
-      '@vitest/browser-playwright':
-        specifier: catalog:testing
-        version: 4.1.12(playwright@1.64.1)(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       cross-env:
         specifier: catalog:build
         version: 7.0.3
@@ -2881,7 +2815,7 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       https-browserify:
         specifier: ^1.0.0
         version: 1.0.0
@@ -2899,16 +2833,16 @@ importers:
         version: 7.0.2
       null-loader:
         specifier: catalog:bundling
-        version: 4.0.1(webpack@5.111.1)
+        version: 4.0.1(webpack@5.113.0)
       path-browserify:
         specifier: catalog:bundling
         version: 1.0.1
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
-        version: 5.0.0(webpack@5.111.1)
+        version: 5.0.0(webpack@5.113.0)
       stream-browserify:
         specifier: catalog:bundling
         version: 3.0.0
@@ -2918,18 +2852,12 @@ importers:
       typescript:
         specifier: catalog:build
         version: 5.6.3
-<<<<<<< HEAD
       webpack:
         specifier: catalog:bundling
-        version: 5.111.1(webpack-cli@5.1.4)
+        version: 5.113.0(webpack-cli@5.1.4)
       webpack-cli:
         specifier: catalog:bundling
-        version: 5.1.4(webpack@5.111.1)
-=======
-      vitest:
-        specifier: catalog:testing
-        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
+        version: 5.1.4(webpack@5.113.0)
 
   ../../full-stack-tests/ecschema-rpc-interface:
     dependencies:
@@ -3029,7 +2957,7 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       internal-tools:
         specifier: workspace:*
         version: link:../../tools/internal
@@ -3044,7 +2972,7 @@ importers:
         version: 1.0.1
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.113.0)
@@ -3206,7 +3134,7 @@ importers:
         version: 3.10.3
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sanitize-filename:
         specifier: ^1.6.3
         version: 1.6.5
@@ -3258,14 +3186,7 @@ importers:
         version: link:../../tools/certa
       '@itwin/eslint-plugin':
         specifier: catalog:linting
-<<<<<<< HEAD
-        version: 6.1.1(eslint@9.39.5)(typescript@5.6.3)
-=======
         version: 6.1.2(eslint@9.39.5)(typescript@5.6.3)
-      '@itwin/vitest-browser-bridge':
-        specifier: workspace:*
-        version: link:../../tools/vitest-browser-bridge
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       '@types/chai':
         specifier: catalog:testing
         version: 4.3.1
@@ -3281,15 +3202,6 @@ importers:
       '@types/semver':
         specifier: catalog:utilities
         version: 7.3.10
-<<<<<<< HEAD
-=======
-      '@vitest/browser':
-        specifier: catalog:testing
-        version: 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
-      '@vitest/browser-playwright':
-        specifier: catalog:testing
-        version: 4.1.12(playwright@1.64.1)(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
       assert:
         specifier: catalog:bundling
         version: 2.1.0
@@ -3307,34 +3219,28 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       null-loader:
         specifier: catalog:bundling
-        version: 4.0.1(webpack@5.111.1)
+        version: 4.0.1(webpack@5.113.0)
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
-        version: 5.0.0(webpack@5.111.1)
+        version: 5.0.0(webpack@5.113.0)
       stream-browserify:
         specifier: catalog:bundling
         version: 3.0.0
       typescript:
         specifier: catalog:build
         version: 5.6.3
-<<<<<<< HEAD
       webpack:
         specifier: catalog:bundling
-        version: 5.111.1(webpack-cli@5.1.4)
+        version: 5.113.0(webpack-cli@5.1.4)
       webpack-cli:
         specifier: catalog:bundling
-        version: 5.1.4(webpack@5.111.1)
-=======
-      vitest:
-        specifier: catalog:testing
-        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
+        version: 5.1.4(webpack@5.113.0)
 
   ../../full-stack-tests/rpc-interface:
     dependencies:
@@ -3446,7 +3352,7 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       internal-tools:
         specifier: workspace:*
         version: link:../../tools/internal
@@ -3461,7 +3367,7 @@ importers:
         version: 1.0.1
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-loader:
         specifier: catalog:bundling
         version: 5.0.0(webpack@5.113.0)
@@ -3597,7 +3503,7 @@ importers:
         version: 3.10.3
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -3697,7 +3603,7 @@ importers:
         version: 3.10.3
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -3812,7 +3718,7 @@ importers:
         version: 3.10.3
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -3936,7 +3842,7 @@ importers:
         version: 7.0.2
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       rollup-plugin-external-globals:
         specifier: catalog:bundling
         version: 0.11.0(rollup@4.71.0)
@@ -4120,7 +4026,7 @@ importers:
         version: 7.0.2
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       rollup-plugin-external-globals:
         specifier: catalog:bundling
         version: 0.11.0(rollup@4.71.0)
@@ -4178,7 +4084,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4230,7 +4136,7 @@ importers:
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4276,7 +4182,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4319,7 +4225,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4359,7 +4265,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4386,7 +4292,7 @@ importers:
         version: 2.2.1(mocha@11.8.0)
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       tree-kill:
         specifier: ^1.2.2
         version: 1.2.2
@@ -4484,7 +4390,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -4557,7 +4463,7 @@ importers:
         version: 17.1.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       source-map-support:
         specifier: catalog:build
         version: 0.5.21
@@ -4576,7 +4482,7 @@ importers:
         version: link:../build
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       magic-string:
         specifier: ^1.1.0
         version: 1.4.5
@@ -4604,48 +4510,11 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
 
-<<<<<<< HEAD
-=======
-  ../../tools/vitest-browser-bridge:
-    dependencies:
-      '@vitest/browser':
-        specifier: catalog:testing
-        version: 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
-      electron:
-        specifier: catalog:electron
-        version: 45.7.0
-    devDependencies:
-      '@itwin/build-tools':
-        specifier: workspace:*
-        version: link:../build
-      '@itwin/eslint-plugin':
-        specifier: catalog:linting
-        version: 6.1.2(eslint@9.39.5)(typescript@5.6.3)
-      '@opentelemetry/api':
-        specifier: 1.10.0
-        version: 1.10.0
-      '@types/node':
-        specifier: catalog:build
-        version: 20.17.58
-      eslint:
-        specifier: catalog:linting
-        version: 9.39.5
-      rimraf:
-        specifier: catalog:build
-        version: 6.1.4
-      typescript:
-        specifier: catalog:build
-        version: 5.6.3
-      vitest:
-        specifier: catalog:testing
-        version: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
-
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
   ../../ui/appui-abstract:
     devDependencies:
       '@itwin/build-tools':
@@ -4683,13 +4552,13 @@ importers:
         version: 9.39.5
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       mocha:
         specifier: catalog:testing
         version: 11.8.0
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       sinon:
         specifier: catalog:testing
         version: 17.0.2
@@ -4716,7 +4585,7 @@ importers:
         version: link:../../core/common
       glob:
         specifier: catalog:build
-        version: 14.0.7
+        version: 14.0.9
       yargs:
         specifier: catalog:build
         version: 17.7.3
@@ -4735,7 +4604,7 @@ importers:
         version: 9.39.5
       rimraf:
         specifier: catalog:build
-        version: 6.1.4
+        version: 6.1.5
       typescript:
         specifier: catalog:build
         version: 5.6.3
@@ -5766,17 +5635,12 @@ packages:
     resolution: {integrity: sha512-OlanaW1vv7ufTqQ3/fPLI4arGt5ZoM+P8abOMki6uEYnpRazepSWDwDnnw+la7kE26SHVC18//SMccrDvLKOXQ==}
     engines: {node: '>=8.0.0'}
 
-<<<<<<< HEAD
   '@opentelemetry/api@1.0.4':
     resolution: {integrity: sha512-BuJuXRSJNQ3QoKA6GWWDyuLpOUck+9hAXNMCnrloc1aWVoy6Xq6t9PUV08aBZ4Lutqq2LEHM486bpZqoViScog==}
     engines: {node: '>=8.0.0'}
 
-  '@opentelemetry/api@1.9.1':
-    resolution: {integrity: sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q==}
-=======
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
     engines: {node: '>=8.0.0'}
 
   '@opentelemetry/configuration@0.221.0':
@@ -8430,13 +8294,13 @@ packages:
     engines: {node: 18 || 20 || >=22}
     deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
-  glob@14.0.7:
-    resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
-    engines: {node: 18 || 20 || >=22}
-
   glob@14.0.9:
     resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
     engines: {node: 18 || 20 || >=22}
+
+  glob@15.0.3:
+    resolution: {integrity: sha512-jS0UFLp3y/7+mmgtCmiEx/MVMXZFkDZrXXBOKwRD12dDrFCH6LAu0m1Px+irJN2ZMkS6GDpl+SWNNbujFicajg==}
+    engines: {node: 20 || >=22}
 
   glob@7.2.3:
     resolution: {integrity: sha512-nFR0zLpU2YCaRxwoCJvL6UvCH2JFyFVIvwTLsIf21AuHlMskA1hhTdk+LlYJtOlYt9v6dvszD2BGRqBL+iQK9Q==}
@@ -9804,6 +9668,10 @@ packages:
     resolution: {integrity: sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==}
     engines: {node: 18 || 20 || >=22}
 
+  path-scurry@4.1.2:
+    resolution: {integrity: sha512-oq4e9nNEdqaaFQVKfx2agcXj8kQbUq0R3dHXYuI5vOUfDKgCamsNKqvpeEaCTJa2MkYSvsfH9s2RH0CSIzoBug==}
+    engines: {node: 20 || >=22}
+
   path-to-regexp@0.1.13:
     resolution: {integrity: sha512-A/AGNMFN3c8bOlvV9RreMdrv7jsmF9XIfDeCd87+I8RNg6s78BhJxMu69NEMHBSJFxKidViTEdruRwEk/WIKqA==}
 
@@ -10115,8 +9983,8 @@ packages:
     resolution: {integrity: sha512-l0OE8wL34P4nJH/H2ffoaniAokM2qSmrtXHmlpvYr5AVVX8msAyW0l8NVJFDxlSK4u3Uh/f41cQheDVdnYijwQ==}
     hasBin: true
 
-  rimraf@6.1.4:
-    resolution: {integrity: sha512-Fk3reQDVPZUMbEm7Zwxz03BWQMW3V5buSk9aU8OckTrO8A1nQtbqvYsAantGNermwsIsXcuOBqcoJ3HuMELctw==}
+  rimraf@6.1.5:
+    resolution: {integrity: sha512-gcNfGUwu0LdM82sEP6J43BqBEtmPXbUEFRqLx44N5QuWI/juZWh78V6op/0LAO0oEZF11+4niWgJqpzKdmpQVw==}
     engines: {node: 20 || >=22}
     hasBin: true
 
@@ -10439,8 +10307,8 @@ packages:
     resolution: {integrity: sha512-DotNgN3M23/3vqZnryYwphKRx5gzKLgc/9jVQ73ZaD3JkgTvqLJh2dc+pXH//EbLbvORU9ibedWFbKUN389EFg==}
     engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
 
-  sql-formatter@15.10.0:
-    resolution: {integrity: sha512-9cdsDFzPQukym8i9Eedc72L9y/2wEi2pQZVE/3eXthFjDOnvvmzCIk+N6miWbBixdWXU2qdV92V7PLnvlNgEfA==}
+  sql-formatter@15.10.1:
+    resolution: {integrity: sha512-27Jm3FNVyxE9eDBqCamhUv841pPUs9cZDOdhQ19hHQD+9DTrJH2TkYvN63BDnnhJBShQumKIzD5yKUeYdrjP0Q==}
     hasBin: true
 
   stack-trace@0.0.10:
@@ -10994,8 +10862,8 @@ packages:
     resolution: {integrity: sha512-o8qghlI8NZHU1lLPrpi2+Uq7abh4GGPpYANlalzWxyWteJOCsr/P+oPBA49TOLu5FTZO4d3F9MnWJfiMo4BkmA==}
     engines: {node: '>=18'}
 
-  watchpack@2.6.4:
-    resolution: {integrity: sha512-5H3Tce2GfzWbcr9VnSqyak2whFaONw4BdmI5BDnMXold4qSlCFd64XaMQESRh2vkDKmdUkv6rUo17UvZ9f9nXw==}
+  watchpack@2.8.0:
+    resolution: {integrity: sha512-4FxpPce9Z1mlqDKSKJDmsFrnlkQnWW41Ne3AnLGV1jQFNgzp4YJOw78Em68PiuWVPIzyc/4NwjU556BImZCT3w==}
     engines: {node: '>=10.13.0'}
 
   web-streams-polyfill@3.3.3:
@@ -12465,13 +12333,9 @@ snapshots:
     dependencies:
       '@opentelemetry/api': 1.10.0
 
-<<<<<<< HEAD
   '@opentelemetry/api@1.0.4': {}
 
-  '@opentelemetry/api@1.9.1': {}
-=======
   '@opentelemetry/api@1.10.0': {}
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
 
   '@opentelemetry/configuration@0.221.0(@opentelemetry/api@1.10.0)':
     dependencies:
@@ -13513,7 +13377,7 @@ snapshots:
   '@typescript-eslint/project-service@8.71.2(typescript@5.6.3)':
     dependencies:
       '@typescript-eslint/tsconfig-utils': 8.71.2(typescript@5.6.3)
-      '@typescript-eslint/types': 8.75.0
+      '@typescript-eslint/types': 8.71.2
       debug: 4.4.3(supports-color@8.1.1)
       typescript: 5.6.3
     transitivePeerDependencies:
@@ -13588,13 +13452,8 @@ snapshots:
       '@vitest/browser': 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
       '@vitest/mocker': 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))
       playwright: 1.64.1
-<<<<<<< HEAD
-      tinyrainbow: 3.2.0
-      vitest: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
-=======
       tinyrainbow: 3.2.1
-      vitest: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
+      vitest: 4.1.12(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -13609,15 +13468,9 @@ snapshots:
       magic-string: 0.30.21
       pngjs: 7.0.0
       sirv: 3.0.2
-<<<<<<< HEAD
-      tinyrainbow: 3.2.0
-      vitest: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
-      ws: 8.23.1
-=======
       tinyrainbow: 3.2.1
-      vitest: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
+      vitest: 4.1.12(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
       ws: 8.23.2
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -13635,13 +13488,8 @@ snapshots:
       magicast: 0.5.5
       obug: 2.2.1
       std-env: 4.3.0
-<<<<<<< HEAD
-      tinyrainbow: 3.2.0
-      vitest: 4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
-=======
       tinyrainbow: 3.2.1
-      vitest: 4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
+      vitest: 4.1.12(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
     optionalDependencies:
       '@vitest/browser': 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
 
@@ -15660,17 +15508,16 @@ snapshots:
       minipass: 7.1.3
       path-scurry: 2.0.2
 
-  glob@14.0.7:
-    dependencies:
-      minimatch: 11.0.13
-      minipass: 7.1.3
-      path-scurry: 3.0.3
-
   glob@14.0.9:
     dependencies:
       minimatch: 11.0.13
       minipass: 7.1.3
       path-scurry: 3.0.3
+
+  glob@15.0.3:
+    dependencies:
+      minimatch: 11.0.13
+      path-scurry: 4.1.2
 
   glob@7.2.3:
     dependencies:
@@ -17083,6 +16930,8 @@ snapshots:
       lru-cache: 11.6.0
       minipass: 7.1.3
 
+  path-scurry@4.1.2: {}
+
   path-to-regexp@0.1.13: {}
 
   path-to-regexp@6.3.0: {}
@@ -17385,9 +17234,9 @@ snapshots:
     dependencies:
       glob: 10.5.0
 
-  rimraf@6.1.4:
+  rimraf@6.1.5:
     dependencies:
-      glob: 14.0.9
+      glob: 15.0.3
       package-json-from-dist: 1.0.1
 
   rollup-plugin-external-globals@0.11.0(rollup@4.71.0):
@@ -17772,7 +17621,7 @@ snapshots:
 
   sql-escaper@1.10.5: {}
 
-  sql-formatter@15.10.0:
+  sql-formatter@15.10.1:
     dependencies:
       argparse: 2.0.1
       nearley: 2.20.1
@@ -18309,16 +18158,15 @@ snapshots:
       tsx: 4.22.5
       yaml: 2.9.1
 
-<<<<<<< HEAD
-  vitest@4.1.11(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1):
+  vitest@4.1.12(@opentelemetry/api@1.0.4)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1):
     dependencies:
-      '@vitest/expect': 4.1.11
-      '@vitest/mocker': 4.1.11(vite@6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1))
-      '@vitest/pretty-format': 4.1.11
-      '@vitest/runner': 4.1.11
-      '@vitest/snapshot': 4.1.11
-      '@vitest/spy': 4.1.11
-      '@vitest/utils': 4.1.11
+      '@vitest/expect': 4.1.12
+      '@vitest/mocker': 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))
+      '@vitest/pretty-format': 4.1.12
+      '@vitest/runner': 4.1.12
+      '@vitest/snapshot': 4.1.12
+      '@vitest/spy': 4.1.12
+      '@vitest/utils': 4.1.12
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
       magic-string: 0.30.21
@@ -18327,16 +18175,16 @@ snapshots:
       picomatch: 4.0.7
       std-env: 4.3.0
       tinybench: 2.9.0
-      tinyexec: 1.3.1
+      tinyexec: 1.5.1
       tinyglobby: 0.2.17
-      tinyrainbow: 3.2.0
-      vite: 6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1)
+      tinyrainbow: 3.2.1
+      vite: 6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@opentelemetry/api': 1.0.4
       '@types/node': 20.17.58
-      '@vitest/browser-playwright': 4.1.11(playwright@1.64.1)(vite@6.4.4(@types/node@20.17.58)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.11)
-      '@vitest/coverage-v8': 4.1.11(@vitest/browser@4.1.11)(vitest@4.1.11)
+      '@vitest/browser-playwright': 4.1.12(playwright@1.64.1)(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))(vitest@4.1.12)
+      '@vitest/coverage-v8': 4.1.12(@vitest/browser@4.1.12)(vitest@4.1.12)
       jsdom: 26.1.0
     transitivePeerDependencies:
       - jiti
@@ -18351,10 +18199,7 @@ snapshots:
       - tsx
       - yaml
 
-  vitest@4.1.11(@opentelemetry/api@1.9.1)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(jsdom@26.1.0)(terser@5.51.2)(tsx@4.22.5)(yaml@2.9.1):
-=======
   vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@20.17.58)(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(jsdom@26.1.0)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1):
->>>>>>> d301d37 (Security Fix: Resolve tedious high-severity vulnerability (GHSA-2mw9-3rwf-qwcg) (#10120))
     dependencies:
       '@vitest/expect': 4.1.12
       '@vitest/mocker': 4.1.12(vite@6.4.6(@types/node@20.17.58)(terser@5.51.4)(tsx@4.22.5)(yaml@2.9.1))
@@ -18404,7 +18249,7 @@ snapshots:
     dependencies:
       xml-name-validator: 5.0.0
 
-  watchpack@2.6.4:
+  watchpack@2.8.0:
     dependencies:
       graceful-fs: 4.2.12
 
@@ -18455,7 +18300,7 @@ snapshots:
       minimizer-webpack-plugin: 5.16.1(webpack@5.113.0)
       schema-utils: 4.8.7(webpack@5.113.0)
       tapable: 2.3.6
-      watchpack: 2.6.4
+      watchpack: 2.8.0
       webpack-sources: 3.8.0
     optionalDependencies:
       webpack-cli: 5.1.4(webpack@5.113.0)
