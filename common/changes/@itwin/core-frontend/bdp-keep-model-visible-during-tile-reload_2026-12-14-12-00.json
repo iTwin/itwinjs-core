@@ -2,7 +2,7 @@
   "changes": [
     {
       "packageName": "@itwin/core-frontend",
-      "comment": "Keep drawing a model's previous tile tree until the tree that replaces it is ready.",
+      "comment": "Keep drawing a model's previous tile tree, and the planar clip masks made from it, until the tree that replaces it is ready.",
       "type": "none"
     }
   ],
