@@ -717,7 +717,7 @@ class Parser {
   }
 
   private parseEdges(imdl: ImdlMeshEdges | undefined, displayParams: DisplayParams, indices: Uint8Array): Imdl.EdgeParams | undefined {
-    if (!imdl)
+    if (!imdl || this._options.omitEdges)
       return undefined;
 
     const segments = imdl.segments ? this.parseSegmentEdges(imdl.segments) : undefined;

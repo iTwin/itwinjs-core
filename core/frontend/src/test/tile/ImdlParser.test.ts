@@ -169,7 +169,7 @@ describe("ImdlParser", () => {
     expect(data.length).toEqual(0);
   });
 
-  it("successfully parses the document", async () => {
+  it.each([false, true])("omits mesh edges only when requested, without changing the surface (noWorker: %s)", async (noWorker) => {
     const tileData = new Uint8Array([
       0x69, 0x4d, 0x64, 0x6c, 0x00, 0x00, 0x02, 0x00, 0x58, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc7, 0x4b, 0x37, 0x89,
       0x41, 0x00, 0x04, 0xc0, 0xc7, 0x4b, 0x37, 0x89, 0x41, 0x00, 0x14, 0xc0, 0x00, 0x00, 0xbd, 0x9a, 0xf2, 0xd7, 0x5a, 0xbe,
@@ -267,17 +267,27 @@ describe("ImdlParser", () => {
       0x02, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x01, 0x02, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00, 0x03,
     ]);
 
-    const parser = acquireImdlParser({});
-    const document = await parser.parse({
-      data: tileData,
-      batchModelId: "0x123",
-      is3d: true,
-      maxVertexTableSize: 4096,
-    });
+    const parser = acquireImdlParser({ noWorker });
+    const parseMesh = async (omitEdges?: boolean) => {
+      const document = await parser.parse({ data: tileData.slice(), batchModelId: "0x123", is3d: true, maxVertexTableSize: 4096, omitEdges });
+      const mesh = typeof document === "object" ? document.nodes[0].primitives?.[0] : undefined;
+      if (mesh?.type !== "mesh")
+        throw new Error("Expected a mesh in the test tile");
 
-    expect(typeof document).toEqual("object");
+      return mesh.params;
+    };
 
-    parser.release();
+    try {
+      const original = await parseMesh();
+      expect(original.edges?.segments).toBeDefined();
+      const surfaceOnly = await parseMesh(true);
+      expect(surfaceOnly.edges).toBeUndefined();
+      expect(surfaceOnly.surface).toEqual(original.surface);
+      expect(surfaceOnly.vertices).toEqual(original.vertices);
+      expect((await parseMesh(false)).edges).toEqual(original.edges);
+    } finally {
+      parser.release();
+    }
   });
 
   it("meshopt compression is supported", async () => {
