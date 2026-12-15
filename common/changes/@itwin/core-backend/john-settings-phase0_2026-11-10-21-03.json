@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "Add versioned organization, iTwin, and iModel settings support to IModelHost.getITwinWorkspace and WorkspaceEditor.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}
