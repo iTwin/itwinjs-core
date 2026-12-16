@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Isolate ArcGIS token caches per access client and user session",
+      "type": "none",
+      "packageName": "@itwin/map-layers-auth"
+    }
+  ],
+  "packageName": "@itwin/map-layers-auth",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}
