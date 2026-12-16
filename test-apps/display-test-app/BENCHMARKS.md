@@ -2,7 +2,7 @@
 
 Repeatable rendering and authoring benchmarks collected with DTA's [WebMCP adapter](./WEBMCP.md) and CDP driver ([`scripts/webmcp-driver.mjs`](./scripts/webmcp-driver.mjs)). Use this ledger to track regressions, document known scaling cliffs, and verify optimizations.
 
-For the opt-in WebGL2 trials at `07fe0e4199e`, see [Track A rendering experiments](#5-track-a-rendering-experiments). The earlier sections use different fixtures and revisions.
+For the opt-in WebGL2 trials at `07fe0e4199e`, see [Track A rendering experiments](#5-track-a-rendering-experiments). For the matched full-branch comparison against `master` across all rendering aspects at `f76b53372b9`, see [Section 6](#6-full-branch-comparison-vs-master-b659791f1f8-vs-f76b53372b9). The earlier sections use different fixtures and revisions.
 
 ## Original test environment
 
@@ -243,3 +243,122 @@ The first run kept fine tiles cached alongside the coarse selection. The second 
 Five runs covered standard, stress, reversed stress, cache-limited stress and a copy of `JoesHouse.bim`. All 75 paired picks agreed, including 70 hits and five misses. All 46 full-detail PNGs matched their respective controls byte for byte. The four explicit budget captures differed as expected. The final Electron logs contained no `GL_INVALID` messages.
 
 The shelf creates substantial occlusion on purpose. Queries culled no draws in the saved JoesHouse view. Neither fixture establishes the result for a dense production mesh export. See [Track A decisions](../../core/frontend/RENDERING-RESEARCH.md#track-a-decisions) before changing defaults.
+
+---
+
+## 6. Full Branch Comparison vs `master` (`b659791f1f8` vs `f76b53372b9`)
+
+Matched head-to-head Electron DTA comparison of `perf/frontend-rendering-reduction` (`f76b53372b9`, 114 commits) against its exact merge-base `master` (`b659791f1f8`).
+
+### Environment & Controls
+
+| Property | Value |
+| --- | --- |
+| Baseline (`master`) | `b659791f1f8` in an isolated temporary worktree; zero SDK changes (DTA WebMCP harness copied into `test-apps/display-test-app` only, preserving `master`'s startup bootstrap) |
+| Candidate (`branch`) | `perf/frontend-rendering-reduction` (`f76b53372b9`) |
+| Runtime & native | Electron `45.0.0`, `@bentley/imodeljs-native` `5.17.31` (identical on both) |
+| Hardware & window | Apple Silicon macOS, 2× Retina, `IMJS_WINDOW_SIZE=1280,900`, fresh `--user-data-dir` per launch, Chromium background throttling disabled for editing/targeted suites |
+| Correctness checks | `0` `GL_INVALID` errors across all runs; 100% element-ID pick parity across every paired grid |
+
+*Measurement note:* `master`'s `FrameStats` records integer ms (`Date.now()`), whereas `branch` records fractional ms (`performance.now()`). Wall-clock FPS, `EXT_disjoint_timer_query_webgl2` GPU timers, `sceneWait`, `saveToFrame`, startup latency, pick latency, and `RenderMemory` are unaffected.
+
+### 6.1 Adaptive LogZ & GPU Overdraw (Read-Only Real iModels)
+
+`House_Model2.bim` (28 MB, `Multi-Model Views - View 4`), `Plant.bim` (12 MB), and `JoesHouse.bim` (1.3 MB). Deep zoom used 24 rapid `mouseWheel` ticks (`deltaY = -120`) into the screen-filling brick wall.
+
+| Workload / Metric | `master` | `branch` | Change |
+| --- | ---: | ---: | --- |
+| `House_Model2` default view GPU Total p50 | 15.55 ms | **7.37 ms** | **2.11× faster GPU (−53%)** |
+| `House_Model2` View 4 pre-zoom GPU Total p50 | 18.20 ms | **12.30 ms** | **1.48× faster GPU (−32%)** |
+| `House_Model2` View 4 zoomed brick-wall GPU Total p50 | 76.45 ms | **10.71 ms** | **7.14× faster GPU (−86%)** |
+| ↳ `Render Opaque` GPU p50 | 13.55 ms | **2.35 ms** | **5.76× faster** |
+| ↳ `Render Translucent` GPU p50 | 13.61 ms | **2.28 ms** | **5.97× faster** |
+| ↳ `Composite` GPU p50 | 13.99 ms | **2.75 ms** | **5.09× faster** |
+| 24-tick rapid wheel-zoom worst stall (`max`) | 51.58 ms | **34.35 ms** | **−33% peak stall** |
+| `Plant.bim` steady GPU Total p50 | 10.53 ms | **6.71 ms** | **1.57× faster GPU (−36%)** |
+| `JoesHouse.bim` steady GPU Total p50 | 15.46 ms | **11.89 ms** | **1.30× faster GPU (−23%)** |
+
+### 6.2 Dense Multi-Model & OIT Stress Scene (64 models, 36,864 spheres, instancing OFF)
+
+Generated `layers-64.bim` (64 models, 576 spheres/layer, shelf occluder, 25% translucent glass), run in interleaved A→B and B→A order with default-on settings (no Track A flags):
+
+| Metric | `master` (#1 / #2) | `branch` (#1 / #2) | Change |
+| --- | ---: | ---: | --- |
+| Cold startup-to-ready | 2,759 / 2,079 ms | **1,832 / 1,886 ms** | **−10% to −34%** |
+| Steady FPS | 56.1 / 56.9 FPS | **100.6 / 98.5 FPS** | **1.76× faster** |
+| Steady GPU Total p50 | 59.20 / 58.30 ms | **22.39 / 22.96 ms** | **2.59× faster GPU (−61%)** |
+| Camera orbit FPS | 62.6 / 63.5 FPS | **111.1 / 110.2 FPS** | **1.76× faster** |
+| GPU memory (`textureAttachments`) | 340.0 MB (196.9 MB) | **324.4 MB (181.8 MB)** | **−15.6 MB** |
+| Cold pick | 111.3 / 199.5 ms | **78.3 / 79.2 ms** | **1.4–2.5× faster** |
+| Unchanged-frame picks p50 (10-pt grid) | 62.9 / 62.8 ms | **31.3 / 31.1 ms** | **2.0× faster (−50%)** |
+
+### 6.3 Cold Startup, Tile Delivery & Decoding
+
+| Model | Metric | `master` | `branch` | Change |
+| --- | --- | ---: | ---: | --- |
+| `Extents_Modelsoutside.bim` (36 MB) | Cold startup-to-ready | 1,819.5 ms | **1,530.2 ms** | **−15.9%** |
+| `Plant.bim` (12 MB) | Cold startup-to-ready | 1,681.2 ms | **1,513.0 ms** | **−10.0%** |
+| `Plant.bim` (12 MB) | `tileAdmin.decoding.total` | 181 ms | **94 ms** | **−48%** |
+| `JoesHouse.bim` (1.3 MB) | Cold startup-to-ready | 1,757.4 ms | **1,606.2 ms** | **−8.6%** |
+| `House_Model2.bim` (28 MB, 3 interleaved pairs) | Cold startup p50 (range) | 1,708.0 ms (1620–1895) | **1,679.8 ms (1673–1761)** | **−1.7% (tighter variance)** |
+| `layers-64.bim` (64 models) | `tileAdmin.decoding.total` | 351–451 ms | 641–1,128 ms | *Higher summed decode despite faster wall startup* |
+
+### 6.4 GPU Memory / VRAM & Compositor FBO Lifecycle
+
+| Scenario | `master` | `branch` | Savings |
+| --- | ---: | ---: | --- |
+| Opaque default view (`Extents_Modelsoutside`) — total (`textureAttachments`) | 197.5 MB (196.9 MB) | **61.1 MB (60.6 MB)** | **−136.4 MB (−69.1% VRAM)** |
+| Translucent default views (`House_Model2`, `Plant`, `JoesHouse`, `layers-64`) — `textureAttachments` | 196.9 MB | **181.8 MB** | **−15.1 MB** (lazy hilite/AO/EDL) |
+| Disable transparency (`layers-64` SmoothShade → HiddenLine) — `textureAttachments` | 196.9 MB → 196.9 MB | 181.8 MB → **60.6 MB** | **−121.2 MB (−66.7% released)** |
+
+### 6.5 Picking & Highlight Sweep
+
+| Workload / Model | `master` | `branch` | Change |
+| --- | ---: | ---: | --- |
+| Unchanged-frame picks p50 — `layers-64` | 62.9 ms | **31.2 ms** | **−50%** |
+| Unchanged-frame picks p50 — `Plant` / `JoesHouse` | 6.3 / 6.3 ms | **4.2 / 4.2 ms** | **−33%** |
+| Unchanged-frame picks p50 — `House_Model2` / `Extents` | 7.1 / 1.5 ms | **5.7 / 1.2 ms** | **−20%** |
+| `highlight_sweep` FPS — `House_Model2` / `JoesHouse` / `Plant` | 101.1 / 105.4 / 110.5 FPS | **111.9 / 114.2 / 116.8 FPS** | **+5.7% to +10.7%** |
+
+### 6.6 Authoring / Graphical Editing & Dynamic Tiles
+
+Disposable copies of `test_ec_4003.bim` inside `GraphicalEditingScope` (`LineString3d` squares at 256–10,000 elements, plus 1,000 solid 3D boxes with visible edges):
+
+| Workload / Scale | Metric | `master` | `branch` | Gain |
+| --- | --- | ---: | ---: | --- |
+| **Lines N=256** | Seed total (`insertMs`) | 217.3 ms (34.6) | **63.7 ms (16.2)** | **3.4× faster** |
+| | `sceneWait` / `saveToFrame` / `totalMove` p50 | 155.6 / 162.0 / 183.7 ms | **25.1 / 29.9 / 47.0 ms** | **6.2× / 5.4× / 3.9×** |
+| **Lines N=1,000** | Seed total (`insertMs`) | 755.0 ms (115.6) | **162.9 ms (57.8)** | **4.6× faster** |
+| | `sceneWait` / `saveToFrame` / `totalMove` p50 | 603.3 / 621.3 / 700.6 ms | **57.7 / 75.7 / 140.6 ms** | **10.5× / 8.2× / 5.0×** |
+| | In-scope FPS (`cpuMean`) | 119.9 FPS (2.10 ms) | **120.1 FPS (0.525 ms)** | **4.0× less CPU** |
+| **Lines N=5,000** | Seed total (`insertMs`) | 6,985.3 ms (586.1) | **651.1 ms (269.1)** | **10.7× faster** |
+| | `transform` p50 | 750.5 ms | **638.2 ms** | **−15.0%** |
+| | `sceneWait` / `saveToFrame` / `totalMove` p50 | 5,664.5 / 5,746.0 / 6,509.1 ms | **247.0 / 325.8 / 964.0 ms** | **22.9× / 17.6× / 6.8×** |
+| | In-scope FPS (`cpuMean` / GPU Total p50) | 46.1 FPS (15.60 / 19.34 ms) | **119.8 FPS (0.585 / 9.53 ms)** | **2.6× FPS / 26.7× less CPU / 2.0× GPU** |
+| **Lines N=10,000** | `transform` p50 | 1,312.1 ms | **1,127.5 ms** | **−14.1%** |
+| | `sceneWait` / `saveToFrame` / `totalMove` p50 | 19,863.4 / 20,108.5 / 21,545.9 ms | **501.9 / 693.3 / 1,926.1 ms** | **39.6× / 29.0× / 11.2×** |
+| | In-scope FPS (`cpuMean` / GPU Total p50) | 21.4 FPS (46.45 / 20.35 ms) | **120.0 FPS (0.61 / 9.22 ms)** | **5.6× FPS / 76.1× less CPU / 2.2× GPU** |
+| **Single edit in 5k batch** | `sceneWait` / `saveToFrame` p50 | 35.9 / 53.5 ms | **8.9 / 13.9 ms** | **4.0× / 3.8× faster** |
+| **Single edit in 10k batch** | `sceneWait` / `saveToFrame` p50 | 83.5 / 113.3 ms | **13.1 / 15.0 ms** | **6.4× / 7.6× faster** |
+| **Solid meshes N=1,000 (w/ edges)** | `sceneWait` / `saveToFrame` / `totalMove` p50 | 624.1 / 644.3 / 741.0 ms | **63.2 / 80.8 / 148.4 ms** | **9.9× / 8.0× / 5.0×** |
+| | In-scope `cpuMean` / GPU Total p50 / VRAM | 4.95 ms / 15.65 ms / 199.0 MB | **0.585 ms / 11.10 ms / 183.5 MB** | **8.5× less CPU / 1.4× GPU / −15.5 MB** |
+| | Single-mesh edit inside 1k batch (`saveToFrame`) | 23.4 ms | **15.4 ms** | **−34%** |
+| **Partial-frustum 12-tick wheel-zoom (5k lines)** | `p50` / `total` / `max` | 59.3 / 780.8 / 114.8 ms | **24.9 / 602.7 / 252.4 ms** | **2.4× faster p50**, *1 higher `max` spike* |
+| **Scope-exit continuity** | Pick hits / 5 across 6 transition samples | `[3, 5, 5, 5, 5, 5]` | **`[5, 5, 5, 5, 5, 5]`** | **Zero dropouts** |
+
+### 6.7 Opt-In Track A Headroom (`layers-64.bim`, vs `branch` default and `master`)
+
+| Opt-In Control | `branch` + flag | vs `branch` default (`100.6 FPS` / `22.4 ms`) | vs `master` (`56.1 FPS` / `59.2 ms`) |
+| --- | --- | --- | --- |
+| `motionLod: true` (orbit) | **125.0 FPS** | +12.5% | **2.0× faster** |
+| `tileBudgetMiB: 64` (steady) | **119.9 FPS** / **8.53 ms GPU** (31.7 vs 142.1 MB selected tiles) | +19% FPS / 2.6× GPU | **2.1× FPS / 6.9× GPU** |
+| `nativeOitClear: true` | 100.7 FPS / 23.7 ms GPU | Neutral on whole frame | 1.8× FPS |
+| `occlusion: true` | 95.1 FPS / 26.9 ms GPU | −5.4% (query overhead on this camera) | 1.7× FPS |
+| `depthPrepass: true` | 46.7 FPS / 46.9 ms GPU | **−54% (regression — keep off)** | Slower than `master` |
+| `asyncRead: true` pick | **9.1 ms** submit (926.9 ms async completion p50 under continuous load) | Lower main-thread block, high completion lag | 6.9–12.2× lower sync stall |
+
+### Caveats & Follow-Ups Observed
+
+1. **Partial-frustum 5k dynamic zoom peak:** Median wheel tick improved 2.4× (`59.3 → 24.9 ms`), but `branch` recorded one `252.4 ms` `max` outlier tick (vs `114.8 ms` on `master`).
+2. **`layers-64` summed tile decode time:** `tileAdmin.decoding.total` increased (`351–451 → 641–1,128 ms`) across 64 concurrent single-tile models even though wall-clock startup was 10–34% faster on `branch`.
+3. **Track A defaults:** Keep `depthPrepass` off (`−54%`), treat `occlusion` as scene-dependent, and note `asyncRead` completion latency under continuous heavy rendering before enabling any Track A flags by default.
