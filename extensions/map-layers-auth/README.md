@@ -45,6 +45,9 @@ More details on how to configure the ArcGis Server can be found in the [ESRI doc
   const enterpriseClientIds = [{
       serviceBaseUrl: SampleAppIModelApp.testAppConfiguration.arcGisEnterpriseBaseUrl,
       clientId: SampleAppIModelApp.testAppConfiguration?.arcGisEnterpriseClientId,
+      // Optional: when a federated ArcGIS Server runs on a different origin than the Enterprise portal,
+      // explicitly list the trusted ArcGIS Server origins allowed to use tokens from this portal:
+      // allowedServiceOrigins: ["https://gisserver.example.com"],
     }];
   const accessClient = new ArcGisAccessClient();
   const initStatus = accessClient.initialize({
@@ -55,3 +58,5 @@ More details on how to configure the ArcGis Server can be found in the [ESRI doc
     }});
   IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", accessClient);
 ```
+
+By default, Enterprise `tokenServicesUrl` metadata must match the map layer URL's origin and match a configured `enterpriseClientIds` entry (and may never point to ArcGIS Online). For split-origin federated ArcGIS Enterprise deployments, configure `allowedServiceOrigins` on the corresponding `ArcGisEnterpriseClientId` entry.

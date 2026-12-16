@@ -8,6 +8,7 @@ publish: false
   - [Frontend](#frontend)
     - [Tooltip HTML formatting](#tooltip-html-formatting)
     - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
+    - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -40,6 +41,20 @@ You can now attach Cesium ion-hosted TMS raster imagery (such as Sentinel-2, ass
 - Authentication is resolved at load time from [TileAdmin.Props.cesiumAccess]($frontend) or [TileAdmin.Props.cesiumIonKey]($frontend).
 - Only Cesium ion-hosted `IMAGERY` assets using Web Mercator (`mercator`) or Geodetic (`geodetic`) tiling profiles are supported; third-party services proxied through Cesium ion and custom projections (`profile="none"`) are not supported.
 - [CesiumAssetEndpoint]($frontend) adds `@alpha` optional metadata fields (`type` and `attributions`) and [ImageryMapLayerFormatId]($common) includes `"CesiumIonImagery"`.
+
+### ArcGIS Enterprise OAuth origin validation
+
+`@itwin/map-layers-auth` now requires ArcGIS Enterprise `tokenServicesUrl` metadata to match a configured `ArcGisEnterpriseClientId` entry, never point to ArcGIS Online, and match the map layer URL's origin by default. Cached OAuth tokens are no longer returned to untrusted cross-origin map servers that advertise another portal's `tokenServicesUrl`.
+
+If your ArcGIS Enterprise deployment federates an ArcGIS Server on a separate origin from the Enterprise portal, list the trusted server origin(s) in `ArcGisEnterpriseClientId.allowedServiceOrigins`:
+
+```ts
+const enterpriseClientIds = [{
+  serviceBaseUrl: "https://portal.example.com/portal",
+  clientId: myPortalClientId,
+  allowedServiceOrigins: ["https://gisserver.example.com"],
+}];
+```
 
 ## Backend
 
