@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Validate ArcGIS Enterprise OAuth tokenServicesUrl origin and clientId before returning cached OAuth tokens",
+      "type": "none",
+      "packageName": "@itwin/map-layers-auth"
+    }
+  ],
+  "packageName": "@itwin/map-layers-auth",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}
