@@ -149,6 +149,29 @@ describe("CesiumIonImageryProvider", () => {
       expect(await provider.constructUrl(1, 2, 1)).toBe("https://assets.ion.cesium.com/3954/1/2/0.png");
     });
 
+    it("honors metadata maximum zoom levels above 22", async () => {
+      const highResXml = `<?xml version="1.0" encoding="utf-8"?>
+<TileMap version="1.0.0">
+  <SRS>EPSG:3857</SRS>
+  <TileSets profile="mercator">
+    <TileSet href="23" order="23"/>
+    <TileSet href="25" order="25"/>
+  </TileSets>
+</TileMap>`;
+
+      const cesiumAccess: CesiumAccessClient = {
+        getAssetEndpoint: vi.fn(async () => makeEndpoint()),
+      };
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess } });
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(highResXml, { status: 200 }));
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      expect(provider.minimumZoomLevel).toBe(23);
+      expect(provider.maximumZoomLevel).toBe(25);
+    });
+
     describe("mercator bounding box units", () => {
       async function initWithXml(xml: string): Promise<CesiumIonImageryProvider> {
         const cesiumAccess: CesiumAccessClient = {

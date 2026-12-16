@@ -385,7 +385,7 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
     const depthOffset = -this.tilingScheme.rootLevel;
     this._minZoom = metadata.minZoom + depthOffset;
     this._maxZoom = metadata.maxZoom !== undefined
-      ? Math.min(metadata.maxZoom + depthOffset, this.defaultMaximumZoomLevel)
+      ? metadata.maxZoom + depthOffset
       : this.defaultMaximumZoomLevel;
     this.cartoRange = metadata.cartoRange;
   }
