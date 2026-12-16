@@ -198,6 +198,9 @@ export enum TextureUnit {
   SurfaceDraping3 = RealityMeshThematicGradient,
   SurfaceDraping4 = WebGLRenderingContext.TEXTURE15,
   SurfaceDraping5 = WebGLRenderingContext.TEXTURE16,
+
+  // Per-batch paper line style table (see PaperStyleTable).
+  PaperStyles = WebGLRenderingContext.TEXTURE17,
 }
 
 /**

@@ -98,7 +98,7 @@ describe("FeatureOverrides", () => {
     return source ? FeatureSymbology.Overrides.withSource(source) : new FeatureSymbology.Overrides();
   }
 
-  it("encodes paper widths as indices into a per-batch table of paper width and fallback weight", () => {
+  it("encodes paper styles as indices into a per-batch paper style table", () => {
     const featureTable = new FeatureTable(100, "0x123");
     for (let i = 0; i < 4; i++)
       featureTable.insertWithIndex(new Feature(`0x${i + 1}`, "0x10"), i);
@@ -120,15 +120,20 @@ describe("FeatureOverrides", () => {
     const tex = new Texture2DDataUpdater(featureOverrides.lutData!);
     const expectFeature = (index: number, expectedFlag: OvrFlags, expectedByte: number) => {
       const flags = tex.getOvrFlagsAtIndex(index * 12);
-      expect(flags & (OvrFlags.Weight | OvrFlags.PaperWidth)).toEqual(expectedFlag);
+      expect(flags & (OvrFlags.Weight | OvrFlags.PaperStyle)).toEqual(expectedFlag);
       expect(tex.getByteAtIndex(index * 12 + 3)).toEqual(expectedByte);
     };
 
-    expectFeature(0, OvrFlags.PaperWidth, 0);
-    expectFeature(1, OvrFlags.PaperWidth, 1);
-    expectFeature(2, OvrFlags.PaperWidth, 0);
+    expectFeature(0, OvrFlags.PaperStyle, 0);
+    expectFeature(1, OvrFlags.PaperStyle, 1);
+    expectFeature(2, OvrFlags.PaperStyle, 0);
     expectFeature(3, OvrFlags.Weight, 3);
-    expect(Array.from(featureOverrides.paperWidths)).toEqual([Math.fround(0.0005), 0, Math.fround(0.001), 4]);
+
+    // Each entry is 2 RGBA texels: (paperWidth, fallbackWeight, reserved, reserved), (reserved).
+    const table = featureOverrides.paperStyles;
+    expect(table.count).toEqual(2);
+    expect(table.entries).toEqual([Math.fround(0.0005), 0, 0, 0, 0, 0, 0, 0, Math.fround(0.001), 4, 0, 0, 0, 0, 0, 0]);
+    expect(table.bytesUsed).toEqual(2 * 2 * 16);
   });
 
   it("converts paper widths to pixels only if the view has a paper scale and is not perspective", () => {

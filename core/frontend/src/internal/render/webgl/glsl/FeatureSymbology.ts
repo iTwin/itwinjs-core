@@ -19,7 +19,7 @@ import { addWindowToTexCoords, assignFragColor, computeLinearDepth } from "./Fra
 import { addLookupTable } from "./LookupTable";
 import { addRenderPass } from "./RenderPass";
 import { addAlpha, addLineWeight, replaceLineCode, replaceLineWeight } from "./Vertex";
-import { maxPaperWidths, OvrFlags } from "../../../../common/internal/render/OvrFlags";
+import { OvrFlags } from "../../../../common/internal/render/OvrFlags";
 
 /* eslint-disable no-restricted-syntax */
 
@@ -56,7 +56,7 @@ export function addOvrFlagConstants(builder: ShaderBuilder): void {
   builder.addBitFlagConstant("kOvrBit_InvisibleDuringPick", 3);
   builder.addBitFlagConstant("kOvrBit_Visibility", 4);
   builder.addBitFlagConstant("kOvrBit_IgnoreMaterial", 5);
-  builder.addBitFlagConstant("kOvrBit_PaperWidth", 6);
+  builder.addBitFlagConstant("kOvrBit_PaperStyle", 6);
 }
 
 const computeLUTFeatureIndex = `g_featureAndMaterialIndex.xyz`;
@@ -117,39 +117,38 @@ vec4 getSecondFeatureRgba(bool isLinear) {
 }
 `;
 
+// Each row of u_paperStyles is one paper style; texel 0 = (paperWidth, fallbackWeight, reserved, reserved). See PaperStyleTable.
 const computeLineWeight = `
 float computeLineWeight() {
   if (linear_feature_overrides.x > 1.5) {
-    int index = int(linear_feature_overrides.y + 0.5);
-    vec4 pair = u_paperWidths[index / 2];
-    vec2 entry = 0 == index % 2 ? pair.xy : pair.zw;
+    vec4 style = texelFetch(u_paperStyles, ivec2(0, int(linear_feature_overrides.y + 0.5)), 0);
     if (u_pixelsPerPaperMeter > 0.0)
-      return max(1.0, entry.x * u_pixelsPerPaperMeter);
+      return max(1.0, style.x * u_pixelsPerPaperMeter);
 
-    return entry.y > 0.0 ? entry.y : g_lineWeight;
+    return style.y > 0.0 ? style.y : g_lineWeight;
   }
 
   return linear_feature_overrides.x > 0.5 ? linear_feature_overrides.y : g_lineWeight;
 }
 `;
 
-// linear_feature_overrides.x: 0 = weight not overridden; 1 = y is pixel weight; 2 = y is index into u_paperWidths.
-// Paper width is ignored if edge settings (e.g., hidden line style) override the weight.
+// linear_feature_overrides.x: 0 = weight not overridden; 1 = y is pixel weight; 2 = y is row index into u_paperStyles.
+// The paper style is ignored if edge settings (e.g., hidden line style) override the weight.
 const computeWeightOverride = `
 float computeWeightOverride(float flags, float emphFlags) {
-  if (nthBitSet(emphFlags, kOvrBit_PaperWidth) && 0u == (u_globalOvrFlags & kOvrBit_Weight))
+  if (nthBitSet(emphFlags, kOvrBit_PaperStyle) && 0u == (u_globalOvrFlags & kOvrBit_Weight))
     return 2.0;
 
   return nthFeatureBitSet(flags, kOvrBit_Weight) ? 1.0 : 0.0;
 }
 `;
 
-function addPaperWidths(vert: VertexShaderBuilder): void {
-  vert.addUniformArray("u_paperWidths", VariableType.Vec4, maxPaperWidths / 2, (prog) => {
-    prog.addGraphicUniform("u_paperWidths", (uniform, params) => {
-      params.target.uniforms.batch.bindPaperWidths(uniform);
+function addPaperStyles(vert: VertexShaderBuilder): void {
+  vert.addUniform("u_paperStyles", VariableType.Sampler2D, (prog) => {
+    prog.addGraphicUniform("u_paperStyles", (uniform, params) => {
+      params.target.uniforms.batch.bindPaperStyles(uniform);
     });
-  });
+  }, VariablePrecision.High);
   vert.addUniform("u_pixelsPerPaperMeter", VariableType.Float, (prog) => {
     prog.addGraphicUniform("u_pixelsPerPaperMeter", (uniform, params) => {
       uniform.setUniform1f(params.target.pixelsPerPaperMeter);
@@ -291,7 +290,7 @@ function addCommon(builder: ProgramBuilder, mode: FeatureMode, opts: FeatureSymb
 
   if (wantWeight) {
     assert(wantGlobalOvrFlags);
-    addPaperWidths(vert);
+    addPaperStyles(vert);
   }
 
   addLookupTable(vert, "feature", "3.0");

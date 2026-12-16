@@ -20,9 +20,10 @@ import { FlashedElem, Hilites, Target } from "./Target";
 import { Texture2DDataUpdater, Texture2DHandle, TextureHandle } from "./Texture";
 import { BatchOptions } from "../../../common/render/BatchOptions";
 import { DisplayParams } from "../../../common/internal/render/DisplayParams";
-import { maxPaperWidths, OvrFlags } from "../../../common/internal/render/OvrFlags";
+import { OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { computeDimensions } from "../../../common/internal/render/VertexTable";
 import { IModelConnection } from "../../../IModelConnection";
+import { PaperStyleTable } from "./PaperStyles";
 
 export function isFeatureHilited(feature: PackedFeature, hilites: Hilites, isModelHilited: boolean): boolean {
   if (hilites.isEmpty)
@@ -57,8 +58,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private _anyOpaque = true;
   private _anyHilited = true;
   private _lutParams = new Float32Array(2);
-  private _paperWidths = new Float32Array(maxPaperWidths * 2);
-  private _numPaperWidths = 0;
+  private _paperStyles = new PaperStyleTable();
   private _uniformSymbologyFlags: EmphasisFlags = EmphasisFlags.None;
   private _cleanup?: FeatureOverridesCleanup;
 
@@ -71,7 +71,7 @@ export class FeatureOverrides implements WebGLDisposable {
 
   /** For tests. */
   public get lutData(): Uint8Array | undefined { return this._lut?.dataBytes; }
-  public get byteLength(): number { return undefined !== this._lut ? this._lut.bytesUsed : 0; }
+  public get byteLength(): number { return (undefined !== this._lut ? this._lut.bytesUsed : 0) + this._paperStyles.bytesUsed; }
   public get isUniform() { return 3 === this._lutParams[0] && 1 === this._lutParams[1]; }
 
   private updateUniformSymbologyFlags(): void {
@@ -173,8 +173,7 @@ export class FeatureOverrides implements WebGLDisposable {
     const prevModelId = { lower: -1, upper: -1 };
 
     this._anyOpaque = this._anyTranslucent = this._anyViewIndependentTranslucent = this._anyHilited = false;
-    this._numPaperWidths = 0;
-    this._paperWidths.fill(0);
+    this._paperStyles.reset();
 
     let nHidden = 0;
     let nOverridden = 0;
@@ -259,10 +258,10 @@ export class FeatureOverrides implements WebGLDisposable {
       }
 
       if (app.paperWidth && ovr.lineWeights) {
-        // The weight byte indexes a per-batch table of (paperWidth, fallbackWeight) pairs; fallbackWeight applies when the view has no paper scale.
-        flags |= OvrFlags.PaperWidth;
+        // The weight byte indexes the batch's paper style table; the entry's fallback weight applies when the view has no paper scale.
+        flags |= OvrFlags.PaperStyle;
         const fallbackWeight = app.overridesWeight && app.weight ? Math.max(1, Math.min(31, app.weight)) : 0;
-        data.setByteAtIndex(dataIndex + 3, this.addPaperWidth(app.paperWidth, fallbackWeight));
+        data.setByteAtIndex(dataIndex + 3, this._paperStyles.add(app.paperWidth, fallbackWeight));
       } else if (app.overridesWeight && app.weight) {
         flags |= OvrFlags.Weight;
         let weight = app.weight;
@@ -296,6 +295,7 @@ export class FeatureOverrides implements WebGLDisposable {
     this._allHidden = (nHidden === map.numFeatures);
     this._anyOverridden = (nOverridden > 0);
 
+    this._paperStyles.upload();
     this.updateUniformSymbologyFlags();
   }
 
@@ -407,6 +407,7 @@ export class FeatureOverrides implements WebGLDisposable {
 
   public [Symbol.dispose]() {
     this._lut = dispose(this._lut);
+    dispose(this._paperStyles);
     if (this._cleanup) {
       this._cleanup();
       this._cleanup = undefined;
@@ -467,41 +468,10 @@ export class FeatureOverrides implements WebGLDisposable {
   }
 
   /** For tests. */
-  public get paperWidths(): Float32Array { return this._paperWidths.subarray(0, this._numPaperWidths * 2); }
+  public get paperStyles(): PaperStyleTable { return this._paperStyles; }
 
-  public bindPaperWidths(uniform: UniformHandle): void {
-    uniform.setUniform4fv(this._paperWidths);
-  }
-
-  /** Returns the index of the (paperWidth, fallbackWeight) pair in the table, adding it if not already present.
-   * If the table is full, returns the index of the entry with the same fallback weight and the closest paper width.
-   */
-  private addPaperWidth(paperWidth: number, fallbackWeight: number): number {
-    const table = this._paperWidths;
-    let closest = 0;
-    let closestDelta = Number.MAX_VALUE;
-    for (let i = 0; i < this._numPaperWidths; i++) {
-      const tableWidth = table[i * 2];
-      if (table[i * 2 + 1] !== fallbackWeight)
-        continue;
-
-      if (tableWidth === Math.fround(paperWidth))
-        return i;
-
-      const delta = Math.abs(expectDefined(tableWidth) - paperWidth);
-      if (delta < closestDelta) {
-        closest = i;
-        closestDelta = delta;
-      }
-    }
-
-    if (this._numPaperWidths >= maxPaperWidths)
-      return closest;
-
-    const index = this._numPaperWidths++;
-    table[index * 2] = paperWidth;
-    table[index * 2 + 1] = fallbackWeight;
-    return index;
+  public bindPaperStyles(uniform: UniformHandle): void {
+    this._paperStyles.bindSampler(uniform);
   }
 
   public bindLUT(uniform: UniformHandle): void {

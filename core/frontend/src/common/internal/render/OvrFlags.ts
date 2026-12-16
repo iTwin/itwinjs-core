@@ -6,11 +6,14 @@
  * @module WebGL
  */
 
-/** The maximum number of distinct (paperWidth, fallbackWeight) pairs in a batch's paper width table.
- * The table is supplied to the shaders as an array of vec4, two pairs per vec4.
- * @see [[OvrFlags.PaperWidth]].
+/** The maximum number of distinct entries in a batch's paper style table, addressable by the one-byte index stored for features with [[OvrFlags.PaperStyle]]. */
+export const maxPaperStyles = 256;
+
+/** The number of RGBA float texels in each row of the paper style table texture.
+ * - Texel 0: (paperWidth, fallbackWeight, lineCode [reserved for dash/gap], patternLength [reserved for dash/gap]).
+ * - Texel 1: reserved for an image pattern's atlas rectangle.
  */
-export const maxPaperWidths = 32;
+export const texelsPerPaperStyle = 2;
 
 /** 16-bit flags indicating what aspects of a feature's symbology are overridden.
  * These are used for FeatureOverrides and InstancedGraphicParams.
@@ -41,8 +44,8 @@ export const enum OvrFlags { // eslint-disable-line no-restricted-syntax
   InvisibleDuringPick = 1 << 11,
   Visibility = 1 << 12,
   IgnoreMaterial = 1 << 13,
-  /** The line weight byte holds an index into the batch's paper width table rather than a pixel weight. */
-  PaperWidth = 1 << 14,
+  /** The feature uses a paper line style: the line weight byte holds an index into the batch's paper style table rather than a pixel weight. */
+  PaperStyle = 1 << 14,
 
   Rgba = Rgb | Alpha,
 }
