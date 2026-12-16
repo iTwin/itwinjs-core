@@ -11,6 +11,7 @@ import { SpatialViewState } from "../SpatialViewState";
 import { DisplayStyle3dState } from "../DisplayStyleState";
 import { PerModelCategoryVisibility } from "../PerModelCategoryVisibility";
 import { ViewRect } from "../common/ViewRect";
+import { _loadModels } from "../common/internal/Symbols";
 import { FeatureSymbology } from "../render/FeatureSymbology";
 import { createBlankConnection } from "./createBlankConnection";
 import { openBlankViewport } from "./openBlankViewport";
@@ -603,7 +604,7 @@ describe("Legacy display compatibility", () => {
       await vi.waitFor(() => expect(ref.isLoadingComplete).toBe(true));
     }
     const categories = vi.spyOn(vp.iModel.subcategories, "load");
-    const models = vi.spyOn(vp.iModel.models, "load").mockResolvedValue();
+    const models = vi.spyOn(vp.iModel.models, _loadModels).mockImplementation(() => ({ promise: Promise.resolve() }));
     view.categorySelector.categories.add("0x10");
     view.modelSelector.models.add("0x20");
     await Promise.resolve();

@@ -1112,6 +1112,105 @@ describe("ArcGisFeatureProvider", () => {
     expect(readAndRenderSpy.getCalls().length).to.equals(4);
   });
 
+  it("bounds refinement recursion when server always returns exceedTransferLimit", async () => {
+    const settings = ImageMapLayerSettings.fromJSON({
+      ...esriFeatureSampleSource,
+      subLayers: [{ id: 0, name: "layer1", visible: true }],
+    });
+    sandbox.stub((ArcGisFeatureProvider.prototype as any), "getLayerMetadata").callsFake(async function (_id: unknown) {
+      return {
+        defaultVisibility: true,
+        supportedQueryFormats: "json",
+        geometryType: "esriGeometryPolygon",
+        drawingInfo: PhillyLandmarksDataset.phillySimplePolyDrawingInfo.drawingInfo,
+      };
+    });
+    stubGetServiceJson(sandbox, () => ({ accessTokenRequired: false, content: { capabilities: "Query" } }));
+
+    sandbox.stub(HTMLCanvasElement.prototype, "getContext").callsFake(function _() {
+      return {} as RenderingContext;
+    });
+    sandbox.stub(HTMLCanvasElement.prototype, "toDataURL").callsFake(function _() {
+      return `data:image/png;base64,${pngTransparent1x1}`;
+    });
+
+    const rootEnvelope: ArcGisExtent = {
+      xmin: 0,
+      ymin: 0,
+      xmax: 2048,
+      ymax: 1024,
+      spatialReference: { wkid: 102100, latestWkid: 3857 },
+    };
+    const fetchTileStub = sandbox.stub((ArcGisFeatureProvider.prototype as any), "fetchTile").callsFake(
+      async function _(_r: unknown, _c: unknown, _z: unknown, env?: unknown) {
+        return new ArcGisFeatureResponse(arcgisFeatureFormats.json, Promise.resolve({} as Response), (env as ArcGisExtent | undefined) ?? rootEnvelope);
+      },
+    );
+    sandbox.stub((ArcGisFeatureResponse.prototype as any), "getResponseData").callsFake(async function _() {
+      return { exceedTransferLimit: true, data: { toObject: () => undefined } };
+    });
+    const logErrorSpy = sandbox.spy(Logger, "logError");
+    const readAndRenderSpy = sandbox.spy(ArcGisJsonFeatureReader.prototype, "readAndRender");
+
+    const provider = new ArcGisFeatureProvider(settings);
+    await provider.initialize();
+    await provider.loadTile(1, 1, 2);
+
+    // Depth capped at 2 -> at most 1 + 4 + 16 = 21 requests, rectangular Y extent preserved, error logged once.
+    expect(fetchTileStub.callCount).to.equal(21);
+    expect(fetchTileStub.getCall(1).args[3]).to.eql({
+      xmin: 0, ymin: 0, xmax: 1024, ymax: 512,
+      spatialReference: { wkid: 102100, latestWkid: 3857 },
+    });
+    expect(readAndRenderSpy.called).to.be.false;
+    expect(logErrorSpy.calledOnce).to.be.true;
+    expect(logErrorSpy.firstCall.args[1]).to.contain("Request exceeded transfer limit, could not refine request");
+  });
+
+  it("stops refinement immediately when response envelope is degenerate", async () => {
+    const settings = ImageMapLayerSettings.fromJSON({
+      ...esriFeatureSampleSource,
+      subLayers: [{ id: 0, name: "layer1", visible: true }],
+    });
+    sandbox.stub((ArcGisFeatureProvider.prototype as any), "getLayerMetadata").callsFake(async function (_id: unknown) {
+      return {
+        defaultVisibility: true,
+        supportedQueryFormats: "json",
+        geometryType: "esriGeometryPolygon",
+        drawingInfo: PhillyLandmarksDataset.phillySimplePolyDrawingInfo.drawingInfo,
+      };
+    });
+    stubGetServiceJson(sandbox, () => ({ accessTokenRequired: false, content: { capabilities: "Query" } }));
+    sandbox.stub(HTMLCanvasElement.prototype, "getContext").callsFake(function _() {
+      return {} as RenderingContext;
+    });
+    sandbox.stub(HTMLCanvasElement.prototype, "toDataURL").callsFake(function _() {
+      return `data:image/png;base64,${pngTransparent1x1}`;
+    });
+
+    const degenerateEnvelope: ArcGisExtent = {
+      xmin: 100,
+      ymin: 100,
+      xmax: 100,
+      ymax: 100,
+      spatialReference: { wkid: 102100, latestWkid: 3857 },
+    };
+    const fetchTileStub = sandbox.stub((ArcGisFeatureProvider.prototype as any), "fetchTile").callsFake(async function _() {
+      return new ArcGisFeatureResponse(arcgisFeatureFormats.json, Promise.resolve({} as Response), degenerateEnvelope);
+    });
+    sandbox.stub((ArcGisFeatureResponse.prototype as any), "getResponseData").callsFake(async function _() {
+      return { exceedTransferLimit: true, data: { toObject: () => undefined } };
+    });
+    const logErrorSpy = sandbox.spy(Logger, "logError");
+
+    const provider = new ArcGisFeatureProvider(settings);
+    await provider.initialize();
+    await provider.loadTile(0, 0, 0);
+
+    expect(fetchTileStub.callCount).to.equal(1);
+    expect(logErrorSpy.calledOnce).to.be.true;
+  });
+
   it("fetchTile should return undefined when to format defined", async () => {
 
     const settings = ImageMapLayerSettings.fromJSON({
