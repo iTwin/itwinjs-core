@@ -276,7 +276,10 @@ export class ArcGisUtilities {
    * Fetches an ArcGIS service metadata, and returns its JSON representation.
    * If an access client has been configured for the specified formatId,
    * it will be used to apply required security token.
-   * By default, response for each URL are cached.
+   * A response is cached only when it was obtained anonymously and without error: no user name, password, or
+   * token was supplied or required, no SSO retry or [[MapLayerFetchHandler]] was involved, and neither the request
+   * nor the final response URL is on the application's own origin. Cache entries are keyed by `formatId` and the
+   * request URL, including `queryParams`.
    * @param url URL of the ArcGIS service
    * @param formatId Format ID of the service
    * @param userName Username to use for legacy token based security
