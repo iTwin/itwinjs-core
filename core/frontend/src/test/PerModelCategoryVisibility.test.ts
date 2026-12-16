@@ -121,6 +121,18 @@ describe("PerModelCategoryVisibility", () => {
       expect(collectEntries(ovrs).size).toBe(4);
     });
 
+    it("accepts read-only model and category collections", () => {
+      const { ovrs, vp } = createOverrides();
+      const models: ReadonlySet<string> = new Set(["0x1", "0x2"]);
+      const categories = ["0x10", "0x20"] as const;
+      ovrs.setOverride(models, categories, PerModelCategoryVisibility.Override.Show);
+      expect(collectEntries(ovrs).size).toBe(4);
+      expect((vp.view.iModelRefs.subcategories.push as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(categories);
+
+      ovrs.clearOverrides(models);
+      expect(collectEntries(ovrs).size).toBe(0);
+    });
+
     it("updates override to Hide when changed from Show", () => {
       const { ovrs } = createOverrides();
       ovrs.setOverride("0x1", "0x10", PerModelCategoryVisibility.Override.Show);
