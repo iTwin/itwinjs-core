@@ -7,7 +7,7 @@
  * @module Elements
  */
 
-import { Id64String } from "@itwin/core-bentley";
+import { Id64, Id64String } from "@itwin/core-bentley";
 import { Point3d } from "@itwin/core-geometry";
 import {
   BisCodeSpec, Code, CodeScopeSpec, EntityReferenceSet, ExternalSourceAttachmentProps, ExternalSourceAttachmentRole, ExternalSourceProps, IModel, RelatedElement,
@@ -111,6 +111,12 @@ export class ExternalSourceAttachment extends InformationReferenceElement {
 
   public override toJSON(): ExternalSourceAttachmentProps { // This override only specializes the return type
     return super.toJSON(); // Entity.toJSON takes care of auto-handled properties
+  }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (this.attaches && Id64.isValidId64(this.attaches.id))
+      referenceIds.addElement(this.attaches.id);
   }
   /** Ensure the [[CodeSpec]] for ExternalSourceAttachment elements exists, using an explicit transaction.
    * @param txn The active EditTxn.
