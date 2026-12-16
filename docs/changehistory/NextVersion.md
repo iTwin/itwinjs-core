@@ -7,6 +7,7 @@ publish: false
 - [NextVersion](#nextversion)
   - [Frontend](#frontend)
     - [Tooltip HTML formatting](#tooltip-html-formatting)
+    - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -31,6 +32,20 @@ Map-layer tooltips and element tooltips built by `IModelApp.formatElementToolTip
 WMS `GetFeatureInfo` responses are displayed as formatted HTML only when the response `Content-Type` is `text/html` or `application/xhtml+xml`. Responses with any other or no `Content-Type`, such as `text/plain` or GML, are displayed as literal text.
 
 [IModelApp.makeLogoCard]($frontend) is unchanged. See [Server-supplied text](../learning/frontend/MapLayersAndBasemaps.md#server-supplied-text) for details.
+
+### ArcGIS Enterprise OAuth origin validation
+
+`@itwin/map-layers-auth` now requires ArcGIS Enterprise `tokenServicesUrl` metadata to match a configured `ArcGisEnterpriseClientId` entry, never point to ArcGIS Online, and match the map layer URL's origin by default. Cached OAuth tokens are no longer returned to untrusted cross-origin map servers that advertise another portal's `tokenServicesUrl`.
+
+If your ArcGIS Enterprise deployment federates an ArcGIS Server on a separate origin from the Enterprise portal, list the trusted server origin(s) in `ArcGisEnterpriseClientId.allowedServiceOrigins`:
+
+```ts
+const enterpriseClientIds = [{
+  serviceBaseUrl: "https://portal.example.com/portal",
+  clientId: myPortalClientId,
+  allowedServiceOrigins: ["https://gisserver.example.com"],
+}];
+```
 
 ## Backend
 
