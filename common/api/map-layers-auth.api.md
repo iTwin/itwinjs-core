@@ -39,6 +39,8 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     removeEnterpriseClientId(clientId: ArcGisEnterpriseClientId): void;
     // (undocumented)
     setEnterpriseClientId(serviceBaseUrl: string, clientId: string, allowedServiceOrigins?: string[]): void;
+    get trustedTokenServiceOrigins(): readonly string[] | undefined;
+    set trustedTokenServiceOrigins(origins: readonly string[] | undefined);
     // (undocumented)
     unInitialize(): void;
     // @internal (undocumented)
@@ -64,6 +66,8 @@ export interface ArcGisGenerateTokenOptions {
     ip?: string;
     // (undocumented)
     referer?: string;
+    // (undocumented)
+    trustedTokenServiceOrigins?: readonly string[];
 }
 
 // @internal (undocumented)
@@ -112,6 +116,7 @@ export interface ArcGisOAuthConfig {
     redirectUri: string;
     // (undocumented)
     tokenExpiration?: number;
+    trustedTokenServiceOrigins?: string[];
 }
 
 // @internal (undocumented)
@@ -135,6 +140,8 @@ export enum ArcGisTokenClientType {
 // @internal (undocumented)
 export class ArcGisTokenGenerator {
     // (undocumented)
+    static clearTokenServiceUrlCache(): void;
+    // (undocumented)
     static fetchTokenServiceUrl(arcGisRestServiceUrl: string): Promise<string | undefined>;
     // (undocumented)
     static formEncode(str: string): string;
@@ -145,11 +152,14 @@ export class ArcGisTokenGenerator {
     // (undocumented)
     getTokenServiceUrl(baseUrl: string): Promise<string | undefined>;
     // (undocumented)
+    static isTokenServiceUrlAllowed(tokenServicesUrl: string, arcGisRestServiceUrl: string, trustedTokenServiceOrigins?: readonly string[]): boolean;
+    // (undocumented)
     static rfc1738Encode(str: string): string;
 }
 
 // @internal (undocumented)
 export class ArcGisTokenManager {
+    static clearLegacyTokens(): void;
     // (undocumented)
     static getOAuth2Token(key: string): ArcGisOAuth2Token | undefined;
     // (undocumented)

@@ -9,7 +9,7 @@
 import { assert, BeEvent } from "@itwin/core-bentley";
 import { MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerTokenEndpoint } from "@itwin/core-frontend";
 import { ArcGisOAuth2Endpoint, ArcGisOAuth2EndpointType } from "./ArcGisOAuth2Endpoint.js";
-import { ArcGisOAuth2Token, ArcGisTokenClientType } from "./ArcGisTokenGenerator.js";
+import { ArcGisOAuth2Token, ArcGisTokenClientType, ArcGisTokenGenerator } from "./ArcGisTokenGenerator.js";
 import { ArcGisTokenManager } from "./ArcGisTokenManager.js";
 import { ArcGisUrl } from "./ArcGisUrl.js";
 
@@ -54,6 +54,12 @@ export interface ArcGisOAuthConfig {
 
   /* Application client Ids */
   clientIds: ArcGisOAuthClientIds;
+
+  /** Optional list of trusted token-service origins (for example `"https://portal.example.com"`) permitted to receive
+   * cross-origin ArcGIS `generateToken` credential POST requests when a federated server advertises a separate portal origin.
+   * When omitted, `tokenServicesUrl` must share the map layer URL's origin and use `https:` (or loopback `http:` when the map layer URL also uses `http:`).
+   */
+  trustedTokenServiceOrigins?: string[];
 }
 
 type MapLayerUrl = string;
@@ -64,11 +70,46 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   private _redirectUri: string | undefined;
   private _expiration: number | undefined;
   private _clientIds: ArcGisOAuthClientIds | undefined;
+  private _trustedTokenServiceOrigins: string[] | undefined;
 
   // Should be kept to 'false'. Debugging purposes only.
   private _forceLegacyToken = false;
 
   public constructor() {
+  }
+
+  private static normalizeTrustedOrigins(origins: readonly string[] | undefined): string[] | undefined {
+    if (origins === undefined) {
+      return undefined;
+    }
+
+    const normalized: string[] = [];
+    for (const entry of origins) {
+      try {
+        const parsed = new URL(entry);
+        if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !normalized.includes(parsed.origin)) {
+          normalized.push(parsed.origin);
+        }
+      } catch {
+        // Ignore malformed origin entries.
+      }
+    }
+    return normalized;
+  }
+
+  /** Origins explicitly trusted to receive cross-origin ArcGIS `generateToken` credential POST requests. */
+  public get trustedTokenServiceOrigins(): readonly string[] | undefined {
+    return this._trustedTokenServiceOrigins;
+  }
+
+  public set trustedTokenServiceOrigins(origins: readonly string[] | undefined) {
+    const normalized = ArcGisAccessClient.normalizeTrustedOrigins(origins);
+    const previous = this._trustedTokenServiceOrigins ?? [];
+    const changed = previous.length !== (normalized?.length ?? 0) || previous.some((origin) => !normalized?.includes(origin));
+    this._trustedTokenServiceOrigins = normalized;
+    // Tokens obtained under the previous list must not outlive it.
+    if (changed)
+      ArcGisTokenManager.clearLegacyTokens();
   }
 
   public initialize(oAuthConfig?: ArcGisOAuthConfig): boolean {
@@ -77,6 +118,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       this._redirectUri = oAuthConfig.redirectUri;
       this._expiration = oAuthConfig.tokenExpiration;
       this._clientIds = oAuthConfig.clientIds;
+      this.trustedTokenServiceOrigins = oAuthConfig.trustedTokenServiceOrigins;
 
       this.initOauthCallbackFunction();
     }
@@ -128,6 +170,8 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     this._expiration = undefined;
     this._clientIds = undefined;
     this._endPointsCache.clear();
+    this.trustedTokenServiceOrigins = undefined;
+    ArcGisTokenGenerator.clearTokenServiceUrlCache();
     (globalThis as any).arcGisOAuth2Callback = undefined;
   }
 
@@ -141,7 +185,10 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     }
 
     if (params.userName && params.password) {
-      return ArcGisTokenManager.getToken(params.mapLayerUrl.toString(), params.userName, params.password, { client: ArcGisTokenClientType.referer });
+      return ArcGisTokenManager.getToken(params.mapLayerUrl.toString(), params.userName, params.password, {
+        client: ArcGisTokenClientType.referer,
+        trustedTokenServiceOrigins: this._trustedTokenServiceOrigins,
+      });
     }
 
     return undefined;

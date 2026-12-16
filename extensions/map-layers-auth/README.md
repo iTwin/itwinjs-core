@@ -55,8 +55,13 @@ More details on how to configure the ArcGis Server can be found in the [ESRI doc
     clientIds: {
       arcgisOnlineClientId: SampleAppIModelApp?.testAppConfiguration?.arcGisOnlineClientId,
       enterpriseClientIds,
-    }});
+    },
+    // Optional: when a federated ArcGIS Server advertises a separate portal origin for legacy generateToken POSTs:
+    // trustedTokenServiceOrigins: ["https://portal.example.com"],
+  });
   IModelApp.mapLayerFormatRegistry.setAccessClient("ArcGIS", accessClient);
 ```
 
 By default, Enterprise `tokenServicesUrl` metadata must match the map layer URL's origin and match a configured `enterpriseClientIds` entry (and may never point to ArcGIS Online). For split-origin federated ArcGIS Enterprise deployments, configure `allowedServiceOrigins` on the corresponding `ArcGisEnterpriseClientId` entry.
+
+By default, legacy ArcGIS `generateToken` credential `POST` requests require `tokenServicesUrl` to use `https:` (except same-origin loopback `http://localhost` / `127.0.0.1` / `[::1]` during local development) and match the map layer URL's origin. For federated deployments where `/rest/info` advertises a separate portal origin, configure `trustedTokenServiceOrigins` on `ArcGisAccessClient` or `ArcGisOAuthConfig`.
