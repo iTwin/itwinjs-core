@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { Angle, Constant } from "@itwin/core-geometry";
 import { MapLayerProviderProperties, MapSubLayerProps } from "@itwin/core-common";
-import { credentialedFetchRedirect, fetchMapLayerRequest, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, tryGetOrigin, ValidateSourceArgs} from "../../../tile/internal";
+import { credentialedFetchRedirect, fetchMapLayerRequest, isLayerOrTrustedOrigin, MapCartoRectangle, MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerSource, MapLayerSourceStatus, MapLayerSourceValidation, MapLayerUntrustedOriginError, tryGetOrigin, ValidateSourceArgs} from "../../../tile/internal";
 import { IModelApp } from "../../../IModelApp";
 import { headersIncludeAuthMethod } from "../../../request/utils";
 
@@ -305,34 +305,12 @@ export class ArcGisUtilities {
       }
     };
 
-    const canShareCustomParams = () => {
-      const targetOrigin = tryGetOrigin(url);
-      const layerOrigin = tryGetOrigin(layerUrl);
-      if (targetOrigin === undefined || layerOrigin === undefined)
-        return false;
-      if (targetOrigin === layerOrigin)
-        return true;
-      return (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(targetOrigin);
-    };
-
     const createUrlObj = () => {
       const tmpUrl = new URL(url);
       tmpUrl.searchParams.append("f", "json");
-      if (canShareCustomParams())
+      if (isLayerOrTrustedOrigin(url, layerUrl))
         appendParams(tmpUrl, queryParams);
       return tmpUrl;
-    };
-
-    const urlHasTokenParam = (urlString: string) => {
-      try {
-        const parsed = new URL(urlString, typeof document !== "undefined" ? document.baseURI : undefined);
-        for (const key of parsed.searchParams.keys()) {
-          if (key.toLowerCase() === "token")
-            return true;
-        }
-      } catch {
-      }
-      return false;
     };
 
     let cacheKey: string | undefined;
@@ -347,7 +325,7 @@ export class ArcGisUtilities {
         layerUrl,
         layerProperties,
         send: async (request, credentialed) => {
-          const hasToken = urlHasTokenParam(request.url);
+          const hasToken = ArcGisUtilities.urlHasTokenParam(request.url);
           const isCredentialed = credentialed || hasToken;
           // Sends carrying handler-injected secrets or an ArcGIS token query parameter share the same redirect policy.
           let rsp = await fetch(request.url, { method: "GET", headers: request.headers, redirect: isCredentialed ? credentialedFetchRedirect() : undefined });
@@ -389,7 +367,7 @@ export class ArcGisUtilities {
       const appOrigin = tryGetOrigin(globalThis.location?.origin ?? globalThis.location?.href ?? "");
       const requestSharesAppOrigin = appOrigin !== undefined && tryGetOrigin(tmpUrl.toString()) === appOrigin;
       const hasFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
-      const hasCredentials = Boolean(userName || password) || Boolean(requireToken) || urlHasTokenParam(tmpUrl.toString());
+      const hasCredentials = Boolean(userName || password) || Boolean(requireToken) || ArcGisUtilities.urlHasTokenParam(tmpUrl.toString());
       if (!ignoreCache && !hasFetchHandler && !hasCredentials && !requestSharesAppOrigin) {
         const cached = ArcGisUtilities._serviceCache.get(cacheKey);
         if (cached !== undefined)
@@ -470,16 +448,24 @@ export class ArcGisUtilities {
     return undefined;
   }
 
+  /** Returns true if the URL carries a `token` query parameter, whatever the casing of its name. */
+  public static urlHasTokenParam(urlString: string): boolean {
+    try {
+      const parsed = new URL(urlString, typeof document !== "undefined" ? document.baseURI : undefined);
+      for (const key of parsed.searchParams.keys()) {
+        if (key.toLowerCase() === "token")
+          return true;
+      }
+    } catch {
+    }
+    return false;
+  }
+
   // return the appended access token if available.
   public static async appendSecurityToken(url: URL, accessClient: MapLayerAccessClient, accessTokenParams: MapLayerAccessTokenParams): Promise<MapLayerAccessToken|undefined> {
-    const targetOrigin = tryGetOrigin(url.toString());
-    const layerOrigin = tryGetOrigin(accessTokenParams.mapLayerUrl.toString());
-    if (targetOrigin === undefined || layerOrigin === undefined)
-      return undefined;
-
-    // A token obtained for `mapLayerUrl` is scoped to `layerOrigin`; never attach it to a cross-origin request
+    // A token obtained for `mapLayerUrl` is scoped to that layer's origin; never attach it to a cross-origin request
     // unless the application explicitly listed the destination origin in `trustedCredentialsOrigins`.
-    if (targetOrigin !== layerOrigin && !IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins.includes(targetOrigin))
+    if (!isLayerOrTrustedOrigin(url.toString(), accessTokenParams.mapLayerUrl.toString()))
       return undefined;
 
     // Append security token if available
