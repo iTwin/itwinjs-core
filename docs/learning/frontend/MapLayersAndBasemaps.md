@@ -119,9 +119,11 @@ IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://tiles.cor
 
 When `restrictCredentialsToTrustedOrigins` is enabled:
 
-- Basic-auth credentials are attached only to requests targeting the origin of the layer's settings URL, or an origin listed in `trustedCredentialsOrigins`. ArcGIS access-client `token` query parameters are always restricted to the layer's origin unless the destination origin is listed in `trustedCredentialsOrigins`.
+- Basic-auth credentials are attached only to requests targeting the origin of the layer's settings URL, or an origin listed in `trustedCredentialsOrigins`.
 - SSO retries after an NTLM/Negotiate challenge are performed only for origins explicitly listed in `trustedCredentialsOrigins`. Unlike basic-auth, the settings-URL origin is *not* implicitly trusted for SSO, because SSO shares the user's ambient identity while the settings URL itself may come from untrusted input.
 - Tooltip HTML responses whose final origin is outside both the layer's settings-URL origin and `trustedCredentialsOrigins` (for example, after a cross-origin redirect) are escaped to literal text before tooltip HTML sanitization (see [Server-supplied text](#server-supplied-text) below).
+
+One rule applies whether or not `restrictCredentialsToTrustedOrigins` is enabled: an ArcGIS access-client `token` query parameter is attached only to requests targeting the origin of the layer's settings URL, or an origin listed in `trustedCredentialsOrigins`.
 
 Entries in `trustedCredentialsOrigins` are normalized to their origin (scheme + host + port); entries that are not `http:` or `https:` URLs are ignored and logged. Opaque schemes - `file:`, `data:`, `about:`, `blob:null` and the custom protocols an Electron host may register - are rejected because they all share the same serialized origin (`"null"`), so trusting one of them would trust every other. For the same reason, a request or settings URL using one of those schemes is never considered to match any origin, and credentials are withheld from it.
 
