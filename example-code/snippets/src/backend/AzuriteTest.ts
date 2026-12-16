@@ -119,6 +119,12 @@ export namespace AzuriteTest {
   }
 
   const fakeUser = () => `token ${Guid.createValue()}`;
+  /** Maps a child iTwinId to its account iTwinId, to simulate an organization. An iTwin with no entry is its own account. */
+  const accountITwins = new Map<string, string>();
+  export const setAccountITwin = (childITwinId: string, accountITwinId: string) => accountITwins.set(childITwinId, accountITwinId);
+  export const clearAccountITwins = () => accountITwins.clear();
+  const getAccountITwinId = (iTwinId: string): string => accountITwins.get(iTwinId) ?? iTwinId;
+
   export const service: BlobContainer.ContainerService & { userToken: { admin: string, readOnly: string, readWrite: string } } = {
     userToken: {
       admin: fakeUser(), // just unique strings
@@ -179,7 +185,11 @@ export namespace AzuriteTest {
         const md = container.metadata;
         if (!md)
           continue;
-        if (args.iTwinId && md.itwinid !== args.iTwinId)
+        const includeAccountITwin = typeof args.includeParentITwins === "object" && args.includeParentITwins.filter === "accountOnly";
+        const accountITwinId = includeAccountITwin ? getAccountITwinId(args.iTwinId) : undefined;
+        if (args.iTwinId && md.itwinid !== args.iTwinId && md.itwinid !== accountITwinId)
+          continue;
+        if (args.iModelId && md.imodelid !== args.iModelId)
           continue;
         if (args.containerType && md.containertype !== args.containerType)
           continue;
@@ -189,6 +199,8 @@ export namespace AzuriteTest {
           description: md.description,
           containerType: md.containertype ?? "",
           iTwinId: md.itwinid ?? args.iTwinId,
+          iModelId: md.imodelid,
+          accountITwinId,
         });
       }
       return results;
