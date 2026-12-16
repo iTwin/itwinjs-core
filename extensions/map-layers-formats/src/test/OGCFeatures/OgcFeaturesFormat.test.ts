@@ -410,4 +410,25 @@ describe("OgcApiFeaturesMapLayerFormat", () => {
     expect(getAuthorization(fetchCalls[1].init)).to.not.be.null;
     expect(validation.status).to.equals(MapLayerSourceStatus.Valid);
   });
+
+  it("withholds saved and unsaved query params from an unlisted cross-origin collections link unless trusted", async () => {
+    const source = createSource();
+    source.queryParams = { saved: "1" };
+    source.unsavedQueryParams = { unsaved: "2" };
+    stubFetch({
+      [`${sourceUrl}?saved=1&unsaved=2`]: makeLandingPage(crossOriginCollectionsUrl),
+      [crossOriginCollectionsUrl]: collectionsDoc,
+      [`${crossOriginCollectionsUrl}?saved=1&unsaved=2`]: collectionsDoc,
+    });
+
+    let validation = await OgcApiFeaturesMapLayerFormat.validate({ source });
+    expect(fetchCalls[1].url).to.equals(crossOriginCollectionsUrl);
+    expect(validation.status).to.equals(MapLayerSourceStatus.Valid);
+
+    registry.trustedCredentialsOrigins = ["https://third-party.example.org"];
+    fetchCalls.length = 0;
+    validation = await OgcApiFeaturesMapLayerFormat.validate({ source });
+    expect(fetchCalls[1].url).to.equals(`${crossOriginCollectionsUrl}?saved=1&unsaved=2`);
+    expect(validation.status).to.equals(MapLayerSourceStatus.Valid);
+  });
 });

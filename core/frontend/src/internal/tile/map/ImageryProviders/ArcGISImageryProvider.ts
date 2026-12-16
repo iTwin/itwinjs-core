@@ -164,15 +164,7 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
   protected async fetch(url: URL, options?: RequestInit) {
 
     let errorCode: number | undefined;
-    const queryParams = this._settings.collectQueryParams();
-    const buildRequestUrl = (): URL => {
-      const requestUrl = new URL(url);
-      Object.keys(queryParams).forEach((paramKey) => {
-        if (!requestUrl.searchParams.has(paramKey))
-          requestUrl.searchParams.append(paramKey, queryParams[paramKey]);
-      });
-      return requestUrl;
-    };
+    const buildRequestUrl = (): URL => new URL(this.appendCustomParams(url.toString()));
     const accessTokenParams = {
       mapLayerUrl: new URL(this._settings.url),
       portal: typeof this._settings.properties?.portal === "string" ? this._settings.properties.portal : undefined,

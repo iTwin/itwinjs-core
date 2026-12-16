@@ -11,6 +11,7 @@ publish: false
     - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
     - [ArcGIS token generator origin and HTTPS validation](#arcgis-token-generator-origin-and-https-validation)
     - [ArcGIS token cache isolation across clients and user sessions](#arcgis-token-cache-isolation-across-clients-and-user-sessions)
+    - [Map layer custom query parameter origin scoping](#map-layer-custom-query-parameter-origin-scoping)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -77,6 +78,18 @@ accessClient.trustedTokenServiceOrigins = ["https://portal.example.com"];
 - Legacy username/password token lookups now verify the supplied password against a per-instance salted SHA-256 verifier before returning a cached token, and invalidate the cached entry if a different password is supplied.
 - OAuth2 tokens are now cached strictly in memory for the owning `ArcGisAccessClient` instance (never persisted to `sessionStorage` or `localStorage`), and OAuth2 redirect `state` values are bound to a per-initialization session nonce so delayed popups from an earlier session are ignored.
 - `ArcGisAccessClient.initialize`, `ArcGisAccessClient.unInitialize`, and the new `@beta` `ArcGisAccessClient.clearTokens` method clear all legacy and OAuth2 tokens owned by the client (including in-flight token requests) and purge any legacy `"arcGisOAuth"` browser storage entries. Call `unInitialize` or `clearTokens` when signing out or switching application accounts.
+
+### Map layer custom query parameter origin scoping
+
+Custom query parameters configured on a map layer ([ImageMapLayerSettings.queryParams]($common) and the deprecated `unsavedQueryParams`) are now appended only when the request URL uses `http:` or `https:` and shares the configured map layer URL's origin, or when the destination origin is explicitly listed in [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend).
+
+Previously, metadata-advertised cross-origin URLs — such as WMTS `ResourceURL` templates, OGC API Features `collections` links, or cross-origin ArcGIS service sub-URLs — received the layer's custom query parameters automatically, which could disclose API keys or tokens embedded in `queryParams` to untrusted hosts.
+
+If a legitimate deployment serves tiles or collections from a separate CDN or federated host that requires the layer's custom query parameters, add that origin to [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend):
+
+```ts
+IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://tiles-cdn.example.com"];
+```
 
 ## Backend
 

@@ -310,10 +310,21 @@ export class ArcGisUtilities {
       }
     };
 
+    const canShareCustomParams = () => {
+      const targetOrigin = tryGetOrigin(url);
+      const layerOrigin = tryGetOrigin(layerUrl);
+      if (targetOrigin === undefined || layerOrigin === undefined)
+        return false;
+      if (targetOrigin === layerOrigin)
+        return true;
+      return (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(targetOrigin);
+    };
+
     const createUrlObj = () => {
       const tmpUrl = new URL(url);
       tmpUrl.searchParams.append("f", "json");
-      appendParams(tmpUrl, queryParams);
+      if (canShareCustomParams())
+        appendParams(tmpUrl, queryParams);
       return tmpUrl;
     };
 

@@ -99,6 +99,29 @@ describe("ArcGISImageryProvider", () => {
     expect(urlObj.toString()).toEqual(`${testUrl}&${saved.toString()}&${unsaved.toString()}`);
   });
 
+  it("should not inject custom parameters into a request to another origin unless it is trusted", async () => {
+    await IModelApp.startup({ localization: new EmptyLocalization() });
+    try {
+      const settings = ImageMapLayerSettings.fromJSON(sampleSource);
+      settings.unsavedQueryParams = { unsavedKey: "unsavedValue" };
+      settings.queryParams = { savedKey: "savedValue" };
+      const provider = new TestArcGISProvider(settings, true);
+      const fetchStub = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response());
+      const requestedUrl = (index: number) => new URL(fetchStub.mock.calls[index][0] as string);
+
+      const otherOriginUrl = "https://other.example.net/arcgis/rest/services/Sample/MapServer?testParam=test";
+      await provider.fetch(new URL(otherOriginUrl), { method: "GET" });
+      expect(requestedUrl(0).toString()).toEqual(otherOriginUrl);
+
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://other.example.net"];
+      await provider.fetch(new URL(otherOriginUrl), { method: "GET" });
+      expect(requestedUrl(1).searchParams.get("savedKey")).toEqual("savedValue");
+      expect(requestedUrl(1).searchParams.get("unsavedKey")).toEqual("unsavedValue");
+    } finally {
+      await IModelApp.shutdown();
+    }
+  });
+
   it("headersIncludeAuthMethod", async () => {
     const headers1 = new Headers([["WWW-authenticate", "ntlm"]]);
     expect(headersIncludeAuthMethod(headers1, ["ntlm", "negotiate"])).toBe(true);
