@@ -94,6 +94,7 @@ beta;interface;CatalogConnection
 beta;namespace;CatalogConnection
 public;class;CategorySelectorState
 beta;interface;CesiumAccessClient
+alpha;interface;CesiumAssetAttribution
 beta;interface;CesiumAssetEndpoint
 beta;interface;ChangeCategoryDisplayArgs
 public;enum;ChangeFlag

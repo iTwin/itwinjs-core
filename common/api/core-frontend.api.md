@@ -2059,10 +2059,19 @@ export interface CesiumAccessClient {
     getAssetEndpoint(assetId: string, iTwinId?: GuidString): Promise<CesiumAssetEndpoint | undefined>;
 }
 
+// @alpha
+export interface CesiumAssetAttribution {
+    html: string;
+}
+
 // @beta
 export interface CesiumAssetEndpoint {
     accessToken: string;
+    // @alpha
+    attributions?: CesiumAssetAttribution[];
     expiresAt?: Date;
+    // @alpha
+    type?: string;
     url: string;
 }
 

@@ -11,7 +11,7 @@ import { ScreenViewport, Viewport } from "../../Viewport";
 import { MockRender } from "../../internal/render/MockRender";
 import { RenderGraphic } from "../../render/RenderGraphic";
 import { RenderMemory } from "../../render/RenderMemory";
-import { CesiumEndpointFailure, computeCesiumTokenTimeoutInterval, getCesiumAccessClient, getCesiumAccessTokenAndEndpointUrl, getCesiumOSMBuildingsUrl, getCesiumTerrainEndpointErrorDescription, getCesiumTerrainProvider, GpuMemoryLimit, GpuMemoryLimits, resolveCesiumTerrainEndpoint, Tile, TileAdmin, TileContent, TiledGraphicsProvider, TileDrawArgs, TileLoadPriority, TileRequest, TileTree, TileTreeOwner, TileTreeReference, TileTreeSupplier } from "../../tile/internal";
+import { CesiumEndpointFailure, computeCesiumTokenTimeoutInterval, getCesiumAccessClient, getCesiumAccessTokenAndEndpointUrl, getCesiumOSMBuildingsUrl, getCesiumTerrainEndpointErrorDescription, getCesiumTerrainProvider, GpuMemoryLimit, GpuMemoryLimits, resolveCesiumAssetEndpoint, Tile, TileAdmin, TileContent, TiledGraphicsProvider, TileDrawArgs, TileLoadPriority, TileRequest, TileTree, TileTreeOwner, TileTreeReference, TileTreeSupplier } from "../../tile/internal";
 import { createBlankConnection } from "../createBlankConnection";
 import { CesiumAccessClient, CesiumAssetEndpoint } from "../../CesiumAccessClient";
 
@@ -775,7 +775,7 @@ describe("TileAdmin", () => {
     });
   });
 
-  describe("resolveCesiumTerrainEndpoint", () => {
+  describe("resolveCesiumAssetEndpoint", () => {
     afterEach(async () => {
       if (IModelApp.initialized)
         await MockRender.App.shutdown();
@@ -783,7 +783,7 @@ describe("TileAdmin", () => {
 
     it("reports a missing key when no Cesium access is configured", async () => {
       await MockRender.App.startup({ tileAdmin: {} });
-      expect(await resolveCesiumTerrainEndpoint("1")).toEqual({ failure: "missingKey" });
+      expect(await resolveCesiumAssetEndpoint("1")).toEqual({ failure: "missingKey" });
     });
 
     it("reports the service as unavailable when a custom access client fails", async () => {
@@ -793,7 +793,7 @@ describe("TileAdmin", () => {
         },
       };
       await MockRender.App.startup({ tileAdmin: { cesiumIonKey: "my-ion-key", cesiumAccess: mockAccess } });
-      expect(await resolveCesiumTerrainEndpoint("1")).toEqual({ failure: "unavailable" });
+      expect(await resolveCesiumAssetEndpoint("1")).toEqual({ failure: "unavailable" });
     });
 
     it("reports the service as unavailable when a custom access client throws", async () => {
@@ -803,7 +803,7 @@ describe("TileAdmin", () => {
         },
       };
       await MockRender.App.startup({ tileAdmin: { cesiumAccess: mockAccess } });
-      expect(await resolveCesiumTerrainEndpoint("1")).toEqual({ failure: "unavailable" });
+      expect(await resolveCesiumAssetEndpoint("1")).toEqual({ failure: "unavailable" });
     });
 
     it("returns the endpoint from a custom access client", async () => {
@@ -814,7 +814,7 @@ describe("TileAdmin", () => {
         },
       };
       await MockRender.App.startup({ tileAdmin: { cesiumAccess: mockAccess } });
-      expect(await resolveCesiumTerrainEndpoint("1")).toEqual({ endpoint });
+      expect(await resolveCesiumAssetEndpoint("1")).toEqual({ endpoint });
     });
   });
 
@@ -862,6 +862,54 @@ describe("TileAdmin", () => {
       await MockRender.App.startup({ tileAdmin: { cesiumIonKey: "my-ion-key" } });
       vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ accessToken: "tok", url: "https://example.com/" }), { status: 200 }));
       expect(await getCesiumAccessTokenAndEndpointUrl("1")).toEqual({ endpoint: { accessToken: "tok", url: "https://example.com/" } });
+    });
+
+    it("populates optional metadata fields when present in the endpoint response", async () => {
+      await MockRender.App.startup({ tileAdmin: { cesiumIonKey: "my-ion-key" } });
+      const expiresAt = "2030-01-02T03:04:05.000Z";
+      const body = {
+        accessToken: "tok",
+        url: "https://assets.ion.cesium.com/3954/",
+        type: "IMAGERY",
+        expiresAt,
+        attributions: [
+          { html: "Sentinel-2 cloudless", collapsible: true },
+          { html: "<a href=\"https://example.com\">Attribution</a>" },
+          { html: "", collapsible: false },
+          { notHtml: "ignored" },
+        ],
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
+      expect(await getCesiumAccessTokenAndEndpointUrl("3954")).toEqual({
+        endpoint: {
+          accessToken: "tok",
+          url: "https://assets.ion.cesium.com/3954/",
+          type: "IMAGERY",
+          expiresAt: new Date(expiresAt),
+          attributions: [
+            { html: "Sentinel-2 cloudless" },
+            { html: "<a href=\"https://example.com\">Attribution</a>" },
+          ],
+        },
+      });
+    });
+
+    it("ignores invalid optional metadata fields", async () => {
+      await MockRender.App.startup({ tileAdmin: { cesiumIonKey: "my-ion-key" } });
+      const body = {
+        accessToken: "tok",
+        url: "https://assets.ion.cesium.com/3954/",
+        type: "",
+        expiresAt: "not-a-date",
+        attributions: [{ html: "" }, null],
+      };
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
+      expect(await getCesiumAccessTokenAndEndpointUrl("3954")).toEqual({
+        endpoint: {
+          accessToken: "tok",
+          url: "https://assets.ion.cesium.com/3954/",
+        },
+      });
     });
   });
 });

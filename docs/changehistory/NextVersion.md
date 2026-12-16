@@ -7,8 +7,10 @@ publish: false
 - [NextVersion](#nextversion)
   - [Frontend](#frontend)
     - [Tooltip HTML formatting](#tooltip-html-formatting)
+    - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
     - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
     - [ArcGIS token generator origin and HTTPS validation](#arcgis-token-generator-origin-and-https-validation)
+    - [ArcGIS token cache isolation across clients and user sessions](#arcgis-token-cache-isolation-across-clients-and-user-sessions)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -33,6 +35,14 @@ Map-layer tooltips and element tooltips built by `IModelApp.formatElementToolTip
 WMS `GetFeatureInfo` responses are displayed as formatted HTML only when the response `Content-Type` is `text/html` or `application/xhtml+xml`. Responses with any other or no `Content-Type`, such as `text/plain` or GML, are displayed as literal text.
 
 [IModelApp.makeLogoCard]($frontend) is unchanged. See [Server-supplied text](../learning/frontend/MapLayersAndBasemaps.md#server-supplied-text) for details.
+
+### Cesium ion imagery map layers
+
+You can now attach Cesium ion-hosted TMS raster imagery (such as Sentinel-2, asset `3954`) as a map layer using `formatId: "CesiumIonImagery"` and `url: "$CesiumIonAsset=<assetId>:"`.
+
+- Authentication is resolved at load time from [TileAdmin.Props.cesiumAccess]($frontend) or [TileAdmin.Props.cesiumIonKey]($frontend).
+- Only Cesium ion-hosted `IMAGERY` assets using Web Mercator (`mercator`) or Geodetic (`geodetic`) tiling profiles are supported; third-party services proxied through Cesium ion and custom projections (`profile="none"`) are not supported.
+- [CesiumAssetEndpoint]($frontend) adds `@alpha` optional metadata fields (`type` and `attributions`) and [ImageryMapLayerFormatId]($common) includes `"CesiumIonImagery"`.
 
 ### ArcGIS Enterprise OAuth origin validation
 
@@ -59,6 +69,14 @@ const enterpriseClientIds = [{
 const accessClient = new ArcGisAccessClient();
 accessClient.trustedTokenServiceOrigins = ["https://portal.example.com"];
 ```
+
+### ArcGIS token cache isolation across clients and user sessions
+
+`ArcGisAccessClient` in `@itwin/map-layers-auth` now isolates cached legacy and OAuth2 bearer tokens per client instance instead of sharing process-global static caches across clients:
+
+- Legacy username/password token lookups now verify the supplied password against a per-instance salted SHA-256 verifier before returning a cached token, and invalidate the cached entry if a different password is supplied.
+- OAuth2 tokens are now cached strictly in memory for the owning `ArcGisAccessClient` instance (never persisted to `sessionStorage` or `localStorage`), and OAuth2 redirect `state` values are bound to a per-initialization session nonce so delayed popups from an earlier session are ignored.
+- `ArcGisAccessClient.initialize`, `ArcGisAccessClient.unInitialize`, and the new `@beta` `ArcGisAccessClient.clearTokens` method clear all legacy and OAuth2 tokens owned by the client (including in-flight token requests) and purge any legacy `"arcGisOAuth"` browser storage entries. Call `unInitialize` or `clearTokens` when signing out or switching application accounts.
 
 ## Backend
 
