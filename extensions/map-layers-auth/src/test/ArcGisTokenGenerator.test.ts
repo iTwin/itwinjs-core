@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "chai";
 import sinon from "sinon";
-import { ArcGisAccessClient, ArcGisTokenClientType, ArcGisTokenGenerator, ArcGisTokenManager } from "../map-layers-auth.js";
+import { ArcGisAccessClient, ArcGisTokenClientType, ArcGisTokenGenerator } from "../map-layers-auth.js";
 
 describe("ArcGisTokenGenerator", () => {
   const sandbox = sinon.createSandbox();
@@ -16,7 +16,6 @@ describe("ArcGisTokenGenerator", () => {
   afterEach(async () => {
     delete (globalThis as any).location;
     ArcGisTokenGenerator.clearTokenServiceUrlCache();
-    (ArcGisTokenManager as any)._cache.clear();
     sandbox.restore();
   });
 
