@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Prevent caching protected ArcGIS service metadata across user sessions",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}
