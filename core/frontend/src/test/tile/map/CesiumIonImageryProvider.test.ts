@@ -566,6 +566,8 @@ describe("CesiumIonImageryProvider", () => {
       expect(imgs[0].getAttribute("src")).toContain("images/cesium-ion.svg");
       const link = cards.querySelector("a");
       expect(link?.getAttribute("href")).toBe("https://s2maps.eu");
+      expect(link?.getAttribute("target")).toBe("_blank");
+      expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
       expect(link?.textContent).toBe("Sentinel-2 cloudless");
       expect(cards.textContent).toContain("Safe text");
       expect(cards.querySelector("script")).toBeNull();

@@ -205,6 +205,12 @@ function sanitizeCesiumAttributionHtml(html: string): HTMLElement | undefined {
   for (const img of Array.from(fragment.querySelectorAll("img")))
     img.remove();
 
+  // sanitizeHtml strips `target`, so reopen links in a new tab to keep the viewer open.
+  for (const anchor of Array.from(fragment.querySelectorAll("a"))) {
+    anchor.setAttribute("target", "_blank");
+    anchor.setAttribute("rel", "noopener noreferrer");
+  }
+
   const text = fragment.textContent?.trim();
   if (!text)
     return undefined;
