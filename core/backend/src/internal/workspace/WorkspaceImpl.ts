@@ -9,21 +9,21 @@
 import { createHash } from "crypto";
 import * as fs from "fs-extra";
 import { dirname, extname, join } from "path";
-import { AccessToken, assert, BeEvent, DbResult, Mutable, OpenMode, ProcessDetector } from "@itwin/core-bentley";
-import { CloudSqliteError, FilePropertyProps, LocalDirName, LocalFileName, WorkspaceError } from "@itwin/core-common";
+import { AccessToken, assert, BeEvent, DbResult, Guid, Mutable, OpenMode, ProcessDetector } from "@itwin/core-bentley";
+import { CloudSqliteError, FilePropertyProps, ITwinSettingsError, LocalDirName, LocalFileName, WorkspaceError } from "@itwin/core-common";
 import { CloudSqlite } from "../../CloudSqlite";
 import { IModelHost, KnownLocations } from "../../IModelHost";
 import { IModelJsFs } from "../../IModelJsFs";
 import { SQLiteDb } from "../../SQLiteDb";
 import { SqliteStatement } from "../../SqliteStatement";
-import { SettingName, Settings, SettingsContainer, SettingsDictionaryProps, SettingsPriority } from "../../workspace/Settings";
+import { Setting, SettingName, Settings, SettingsContainer, SettingsDictionary, SettingsDictionaryProps, SettingsPriority } from "../../workspace/Settings";
 import { isSettingsDb, queryStringResourceNames } from "../../workspace/SettingsDb";
-import { settingsResourceName } from "../../workspace/SettingsEditor";
+import { SettingsContainers, settingsResourceName } from "../../workspace/SettingsEditor";
 import type { IModelJsNative } from "@bentley/imodeljs-native";
 import {
-  GetWorkspaceContainerArgs, Workspace, WorkspaceContainer, WorkspaceContainerId, WorkspaceContainerProps, WorkspaceDb, WorkspaceDbCloudProps,
-  WorkspaceDbFullName, WorkspaceDbLoadError, WorkspaceDbLoadErrors, WorkspaceDbManifest, WorkspaceDbName, WorkspaceDbNameAndVersion, WorkspaceDbProps,
-  WorkspaceDbQueryResourcesArgs, WorkspaceDbSettingsProps, WorkspaceDbVersion, WorkspaceOpts, WorkspaceResourceName, WorkspaceSettingNames,
+  GetITwinWorkspaceArgs, GetWorkspaceContainerArgs, OwnedWorkspace, Workspace, WorkspaceContainer, WorkspaceContainerId, WorkspaceContainerProps, WorkspaceDb, WorkspaceDbCloudProps, WorkspaceDbFullName, WorkspaceDbLoadError,
+  WorkspaceDbLoadErrors, WorkspaceDbManifest, WorkspaceDbName, WorkspaceDbNameAndVersion, WorkspaceDbProps, WorkspaceDbQueryResourcesArgs,
+  WorkspaceDbSettingsProps, WorkspaceDbVersion, WorkspaceOpts, WorkspaceResourceName, WorkspaceSettingNames,
 } from "../../workspace/Workspace";
 import { CreateNewWorkspaceContainerArgs, CreateNewWorkspaceDbVersionArgs, EditableWorkspaceContainer, EditableWorkspaceDb, WorkspaceEditor, WorkspaceEditor as WorkspaceEditorNs } from "../../workspace/WorkspaceEditor";
 import { WorkspaceSqliteDb } from "./WorkspaceSqliteDb";
@@ -107,6 +107,25 @@ function getWorkspaceCloudContainer(props: CloudSqlite.ContainerAccessProps, cac
   return cloudContainer;
 }
 
+function checkForContainerChanges(cloudContainer: CloudSqlite.CloudContainer): void {
+  try {
+    if (ProcessDetector.isMobileAppBackend || ProcessDetector.isElectronAppBackend) {
+      // Even though we've already confirmed that we are running in a native app backend,
+      // having code here that references NativeHost causes a runtime exception. So we use
+      // getOnlineStatus to determine whether we're online, which NativeHost keeps up to date.
+      if (!getOnlineStatus()) {
+        // If running in a native app and we're offline, don't check for changes.
+        // Doing so will fail and be caught below, but it has to wait for the network
+        // timeout.
+        return;
+      }
+    }
+    cloudContainer.checkForChanges();
+  } catch {
+    // must be offline
+  }
+}
+
 class WorkspaceContainerImpl implements WorkspaceContainer {
   public readonly [_implementationProhibited] = undefined;
   public readonly workspace: WorkspaceImpl;
@@ -145,24 +164,8 @@ class WorkspaceContainerImpl implements WorkspaceContainer {
       return;
 
     // sharedConnect returns true if we just connected (if the container is shared, it may have already been connected)
-    if (newlyConnected && false !== props.syncOnConnect) {
-      try {
-        if (ProcessDetector.isMobileAppBackend || ProcessDetector.isElectronAppBackend) {
-          // Even though we've already confirmed that we are running in a native app backend,
-          // having code here that references NativeHost causes a runtime exception. So we use
-          // getOnlineStatus to determine whether we're online, which NativeHost keeps up to date.
-          if (!getOnlineStatus()) {
-            // If running in a native app and we're offline, don't check for changes.
-            // Doing so will fail and be caught below, but it has to wait for the network
-            // timeout.
-            return;
-          }
-        }
-        cloudContainer.checkForChanges();
-      } catch {
-        // must be offline
-      }
-    }
+    if (newlyConnected && false !== props.syncOnConnect)
+      checkForContainerChanges(cloudContainer);
   }
 
   public resolveDbFileName(props: WorkspaceDbProps): WorkspaceDbFullName {
@@ -354,14 +357,16 @@ class WorkspaceDbImpl implements WorkspaceDb {
 }
 
 /** Implementation of Workspace */
-class WorkspaceImpl implements Workspace {
+class WorkspaceImpl implements OwnedWorkspace {
   public readonly [_implementationProhibited] = undefined;
   private _containers = new Map<WorkspaceContainerId, WorkspaceContainerImpl>();
+  public settingsSources?: WorkspaceDbSettingsProps | WorkspaceDbSettingsProps[];
   public readonly containerDir: LocalDirName;
   public readonly settings: Settings;
   protected _cloudCache?: WorkspaceCloudCache;
+  protected get cloudCacheName(): string { return "Workspace"; }
   public getCloudCache(): WorkspaceCloudCache {
-    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: "Workspace", cacheSize: "20G" });
+    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: this.cloudCacheName, cacheSize: "20G" });
   }
 
   public constructor(settings: Settings, opts?: WorkspaceOpts) {
@@ -474,6 +479,10 @@ class WorkspaceImpl implements Workspace {
     this._containers.clear();
   }
 
+  public [Symbol.dispose](): void {
+    this.close();
+  }
+
   public resolveWorkspaceDbSetting(settingName: SettingName, filter?: Workspace.DbListFilter): WorkspaceDbCloudProps[] {
     const settingDef = IModelHost.settingsSchemas.settingDefs.get(settingName);
     const combine = settingDef?.combineArray === true;
@@ -522,32 +531,41 @@ class WorkspaceImpl implements Workspace {
 
 const workspaceEditorName = "WorkspaceEditor"; // name of the cache for the editor workspace
 class EditorWorkspaceImpl extends WorkspaceImpl {
-  public override getCloudCache(): WorkspaceCloudCache {
-    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: workspaceEditorName, cacheSize: "20G" });
-  }
+  protected override get cloudCacheName(): string { return workspaceEditorName; }
 }
 
 class EditorImpl implements WorkspaceEditor {
   public readonly [_implementationProhibited] = undefined;
   public workspace = new EditorWorkspaceImpl(new SettingsImpl(), { containerDir: join(IModelHost.cacheDir, workspaceEditorName) });
 
-  public async initializeContainer(args: CreateNewWorkspaceContainerArgs) {
-    class CloudAccess extends CloudSqlite.DbAccess<WorkspaceSqliteDb> {
-      protected static override _cacheName = workspaceEditorName;
-      public static async initializeWorkspace(args: CreateNewWorkspaceContainerArgs) {
-        const props = await this.createBlobContainer({ scope: args.scope, metadata: { ...args.metadata, containerType: args.containerType ?? "workspace" } });
-        const dbFullName = CloudSqlite.makeSemverName(workspaceDbNameWithDefault(args.dbName), "0.0.0");
-        await super._initializeDb({ ...args, props, dbName: dbFullName, dbType: WorkspaceSqliteDb, blockSize: "4M" });
-        return props;
-      }
-    }
-    return CloudAccess.initializeWorkspace(args);
-  }
-
   public async createNewCloudContainer(args: CreateNewWorkspaceContainerArgs): Promise<EditableWorkspaceContainer> {
-    const cloudContainer = await this.initializeContainer(args);
-    const userToken = await IModelHost.authorizationClient?.getAccessToken();
+    if (undefined === BlobContainer.service)
+      throw new Error("BlobContainer service is not configured");
+    if (undefined === IModelHost.authorizationClient)
+      throw new Error("Authorization Client is not configured");
+
+    const userToken = await IModelHost.authorizationClient.getAccessToken();
+    const created = await BlobContainer.service.create({ scope: args.scope, metadata: { ...args.metadata, containerType: args.containerType ?? "workspace" }, userToken });
+    const cloudContainer: CloudSqlite.ContainerProps = { baseUri: created.baseUri, containerId: created.containerId, storageType: created.provider };
     const accessToken = await CloudSqlite.requestToken({ ...cloudContainer, accessLevel: "write", userToken });
+    const container = CloudSqlite.createCloudContainer({ ...cloudContainer, writeable: true, accessToken });
+    container.initializeContainer({ blockSize: 4 * 1024 * 1024 });
+    container.connect(this.workspace.getCloudCache());
+    try {
+      const dbFullName = CloudSqlite.makeSemverName(workspaceDbNameWithDefault(args.dbName), "0.0.0");
+      await CloudSqlite.withWriteLock({ user: "initialize", container }, async () => {
+        const localFileName = join(KnownLocations.tmpdir, `blank-${Guid.createValue()}.db`);
+        try {
+          WorkspaceSqliteDb.createNewDb(localFileName, args);
+          await CloudSqlite.uploadDb(container, { dbName: dbFullName, localFileName });
+        } finally {
+          if (fs.existsSync(localFileName))
+            fs.unlinkSync(localFileName);
+        }
+      });
+    } finally {
+      container.disconnect({ detach: true });
+    }
     return this.getContainer({ accessToken, ...cloudContainer, writeable: true, description: args.metadata.description });
   }
 
@@ -829,6 +847,55 @@ export function constructWorkspace(settings: Settings, opts?: WorkspaceOpts): Ow
   return new WorkspaceImpl(settings, opts);
 }
 
+/** Find the settings containers of a scope: organization and iTwin, plus the iModel when you supply `scope.iModelId`. */
+async function discoverSettingsSources(scope: GetITwinWorkspaceArgs): Promise<WorkspaceDbSettingsProps[]> {
+  const [iTwinSources, iModelSource] = await Promise.all([
+    SettingsContainers.getITwinSettingsSources(scope.iTwinId),
+    undefined === scope.iModelId ? undefined : SettingsContainers.getIModelSettingsSource(scope.iTwinId, scope.iModelId),
+  ]);
+  return [...(iTwinSources ?? []), ...(undefined === iModelSource ? [] : [iModelSource])];
+}
+
+/** Settings of a scope workspace: organization, iTwin, and iModel priorities. Lookups continue into [[IModelHost.appWorkspace]].
+ * @internal
+ */
+export class ScopeWorkspaceSettings extends SettingsImpl {
+  protected override verifyPriority(priority: SettingsPriority) {
+    if (priority <= SettingsPriority.application || priority > SettingsPriority.iModel)
+      ITwinSettingsError.throwError("invalid-priority", { message: `Settings with priority ${priority} cannot be added to a settings scope workspace.` });
+  }
+
+  public override * getSettingEntries<T extends Setting>(name: string): Iterable<{ value: T, dictionary: SettingsDictionary }> {
+    yield* super.getSettingEntries(name);
+    yield* IModelHost.appWorkspace.settings.getSettingEntries(name);
+  }
+}
+
+/** Implementation of [[IModelHost.getITwinWorkspace]]. */
+export async function getScopeWorkspace(args: GetITwinWorkspaceArgs): Promise<OwnedWorkspace> {
+  const workspace = new WorkspaceImpl(new ScopeWorkspaceSettings());
+  try {
+    const sources = await discoverSettingsSources(args);
+    workspace.settingsSources = sources;
+    // Sync any container already held open by another workspace in this process so we resolve its latest published version.
+    for (const source of sources) {
+      if (source.accessToken && false !== source.syncOnConnect) {
+        const cloudContainer = workspace.getContainer({ ...source, accessToken: source.accessToken }).cloudContainer as WorkspaceCloudContainer | undefined;
+        if (undefined !== cloudContainer && cloudContainer.connectCount > 1)
+          checkForContainerChanges(cloudContainer);
+      }
+    }
+    const problems: WorkspaceDbLoadError[] = [];
+    await workspace.loadSettingsDictionary(sources, problems);
+    if (problems.length > 0)
+      throwWorkspaceDbLoadErrors(`attempting to load settings for iTwin '${args.iTwinId}'${undefined === args.iModelId ? "" : ` and iModel '${args.iModelId}'`}`, problems);
+    return workspace;
+  } catch (error) {
+    workspace.close();
+    throw error;
+  }
+}
+
 export function constructWorkspaceEditor(): WorkspaceEditor {
   return new EditorImpl();
 }
@@ -854,9 +921,4 @@ function throwWorkspaceDbLoadError(message: string, wsDbProps: WorkspaceDbProps 
 
 export function throwWorkspaceDbLoadErrors(message: string, wsLoadErrors: WorkspaceDbLoadError[]): never {
   WorkspaceError.throwError<WorkspaceDbLoadErrors>("load-errors", { message, wsLoadErrors });
-}
-
-export interface OwnedWorkspace extends Workspace {
-  /** Only the owner of a Workspace may close it. */
-  close(): void;
 }

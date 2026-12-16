@@ -10,7 +10,7 @@ import {
   AnalysisStyle, Cartographic, ClipStyle, Code, ColorDef, ContourDisplay, ContourGroup, EmptyLocalization, Feature, FeatureAppearance, FrustumPlanes, GeometryClass, HiddenLine, ImageBuffer, ImageBufferFormat, ImageMapLayerSettings, ModelClipGroup, ModelClipGroups, PlanProjectionSettings, RealityModelDisplaySettings, RenderMode, SubCategoryAppearance, SubCategoryOverride,
 } from "@itwin/core-common";
 import { ViewRect } from "../common/ViewRect";
-import { _getModelClip } from "../common/internal/Symbols";
+import { _getModelClip, _loadModels } from "../common/internal/Symbols";
 import { OffScreenViewport, ReadImageToCanvasOptions, ReadPixelsArgs, ScreenViewport, Viewport } from "../Viewport";
 import { FeatureOverrideProvider } from "../FeatureOverrideProvider";
 import { EmphasizeElements, EmphasizeIModelElements } from "../EmphasizeElements";
@@ -1918,7 +1918,7 @@ describe("Viewport", () => {
           throw new Error("Expected a spatial viewport");
 
         const modelId = "0x123";
-        const loadModels = vi.spyOn(ref.iModel.models, "load").mockResolvedValue();
+        const loadModels = vi.spyOn(ref.iModel.models, _loadModels).mockImplementation(() => ({ promise: Promise.resolve() }));
         try {
           await ref.addAndLoadViewedModels([modelId]);
           expect(ref.viewedModels.has(modelId)).toBe(true);
@@ -1938,7 +1938,7 @@ describe("Viewport", () => {
         const modelId = "0x123";
         // Mock load so the viewedModels auto-load listener does not reach the real filterLoaded;
         // the only direct filterLoaded call is then the one made by addAndLoadViewedModels itself.
-        const loadModels = vi.spyOn(ref.iModel.models, "load").mockResolvedValue();
+        const loadModels = vi.spyOn(ref.iModel.models, _loadModels).mockImplementation(() => ({ promise: Promise.resolve() }));
         const filterLoaded = vi.spyOn(ref.iModel.models, "filterLoaded");
         try {
           function* modelIds() { yield modelId; }
@@ -1966,7 +1966,7 @@ describe("Viewport", () => {
 
         // Hold the linked iModel's model-metadata loading unresolved.
         let resolveLoad!: () => void;
-        const loadModels = vi.spyOn(linkedIModel.models, "load").mockReturnValue(new Promise<void>((resolve) => resolveLoad = resolve));
+        const loadModels = vi.spyOn(linkedIModel.models, _loadModels).mockReturnValue({ promise: new Promise<void>((resolve) => resolveLoad = resolve) });
 
         const linkedRef = refs.link({ iModel: linkedIModel, viewedModels: ["0x123"] });
         expect(linkedRef.isLoadingComplete).toBe(false);
@@ -2035,7 +2035,7 @@ describe("Viewport", () => {
 
         // The first load fails; the model Id remains in viewedModels.
         const modelId = "0x123";
-        const loadModels = vi.spyOn(linkedIModel.models, "load").mockRejectedValue(new Error("load failed"));
+        const loadModels = vi.spyOn(linkedIModel.models, _loadModels).mockImplementation(() => ({ promise: Promise.reject(new Error("load failed")) }));
         await expect(linkedRef.addAndLoadViewedModels([modelId])).rejects.toThrow("load failed");
         expect(linkedRef.viewedModels.has(modelId)).toBe(true);
 
@@ -2046,7 +2046,7 @@ describe("Viewport", () => {
         // tile-tree references to refresh and the scene to be invalidated.
         let loaded = 0;
         const removeListener = linkedRef.onViewedModelsLoaded.addListener(() => loaded++);
-        loadModels.mockResolvedValue(undefined);
+        loadModels.mockImplementation(() => ({ promise: Promise.resolve() }));
         await linkedRef.addAndLoadViewedModels([modelId]);
         expect(loaded).toBe(1);
 
