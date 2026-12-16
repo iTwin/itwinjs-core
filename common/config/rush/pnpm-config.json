@@ -59,7 +59,7 @@
     },
     "linting": {
       "@itwin/eslint-plugin": "^6.0.0",
-      "@typescript-eslint/parser": "~8.71.0",
+      "@typescript-eslint/parser": "^8.75.0",
       "eslint": "^9.31.0",
       "eslint-config-prettier": "^9.1.2",
       "prettier": "^3.2.5"
