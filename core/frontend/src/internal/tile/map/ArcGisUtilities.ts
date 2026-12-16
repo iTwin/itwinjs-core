@@ -276,7 +276,10 @@ export class ArcGisUtilities {
    * Fetches an ArcGIS service metadata, and returns its JSON representation.
    * If an access client has been configured for the specified formatId,
    * it will be used to apply required security token.
-   * By default, response for each URL are cached.
+   * A response is cached only when it was obtained anonymously and without error: no user name, password, or
+   * token was supplied or required, no SSO retry or [[MapLayerFetchHandler]] was involved, and neither the request
+   * nor the final response URL is on the application's own origin. Cache entries are keyed by `formatId` and the
+   * request URL, including `queryParams`.
    * @param url URL of the ArcGIS service
    * @param formatId Format ID of the service
    * @param userName Username to use for legacy token based security
@@ -293,14 +296,6 @@ export class ArcGisUtilities {
   public static async getServiceJson(args: ArcGisGetServiceJsonArgs): Promise<ArcGISServiceMetadata|undefined> {
     const {url, layerUrl = url, layerProperties, formatId, userName, password, queryParams, ignoreCache, requireToken} = args;
     const accessClient = IModelApp.mapLayerFormatRegistry?.getAccessClient(formatId);
-    // The cache is keyed by URL only, so responses customized by the fetch handler (e.g.
-    // header-authenticated) must not be shared with or served from differently-customized requests.
-    const hasFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
-    if (!ignoreCache && !hasFetchHandler) {
-      const cached = ArcGisUtilities._serviceCache.get(url);
-      if (cached !== undefined)
-        return cached;
-    }
     const appendParams = (urlObj: URL, params?: {[key: string]: string}) => {
       if (params) {
         Object.keys(params).forEach((paramKey) => {
@@ -340,6 +335,9 @@ export class ArcGisUtilities {
       return false;
     };
 
+    let cacheKey: string | undefined;
+    let usedSsoCredentials = false;
+
     // Routes each request through the registered fetch handler (if any); handler failures propagate.
     // The NTLM/SSO retry applies only to the initial request, and never to sends the handler modified.
     const requestJson = async (target: URL, allowSsoRetry: boolean): Promise<MapLayerFetchResult> => {
@@ -365,6 +363,7 @@ export class ArcGisUtilities {
               throw new MapLayerUntrustedOriginError(challengedUrl);
 
             IModelApp.mapLayerFormatRegistry.logUntrustedOriginUse(challengedUrl);
+            usedSsoCredentials = true;
 
             // We got a http 401 challenge, lets try again with SSO enabled (i.e. Windows Authentication).
             rsp = await fetch(challengedUrl, {
@@ -381,6 +380,21 @@ export class ArcGisUtilities {
     let accessTokenRequired = false;
     try {
       let tmpUrl = createUrlObj();
+      const cacheUrl = new URL(tmpUrl.toString());
+      cacheUrl.searchParams.sort();
+      cacheKey = `${formatId}\0${cacheUrl.toString()}`;
+
+      // Only proven-public responses are cached, keyed by format and effective URL (including query parameters).
+      // Credentialed, token-bearing, SSO-challenged, fetch-handler-managed, or same-origin (ambient cookie) requests neither read nor write the cache.
+      const appOrigin = tryGetOrigin(globalThis.location?.origin ?? globalThis.location?.href ?? "");
+      const requestSharesAppOrigin = appOrigin !== undefined && tryGetOrigin(tmpUrl.toString()) === appOrigin;
+      const hasFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
+      const hasCredentials = Boolean(userName || password) || Boolean(requireToken) || urlHasTokenParam(tmpUrl.toString());
+      if (!ignoreCache && !hasFetchHandler && !hasCredentials && !requestSharesAppOrigin) {
+        const cached = ArcGisUtilities._serviceCache.get(cacheKey);
+        if (cached !== undefined)
+          return cached;
+      }
 
       // In some cases, caller might already know token is required, so append it immediately
       if (requireToken) {
@@ -408,14 +422,28 @@ export class ArcGisUtilities {
       // Classified from the parsed body regardless of the Content-Type the server labelled it with.
       const contentErrorCode: ArcGisErrorCode | undefined = json?.error?.code;
       const info: ArcGISServiceMetadata = {content: json, accessTokenRequired, errorCode: managedByHandler ? undefined : contentErrorCode};
-      // Cache the response only if it doesn't contain any error, and never when a fetch handler managed it or
-      // is registered (the cache is keyed by URL only, so protected data must not be cached).
-      if (!hasFetchHandler && !managedByHandler)
-        ArcGisUtilities._serviceCache.set(url, (contentErrorCode === undefined ? info : undefined));
+      const hasCurrentFetchHandler = (IModelApp.mapLayerFormatRegistry?.mapLayerFetchHandlers.length ?? 0) > 0;
+      const mayUseSameOriginCookies = requestSharesAppOrigin || (appOrigin !== undefined && tryGetOrigin(response.url) === appOrigin);
+      if (
+        response.ok
+        && !hasCredentials
+        && !accessTokenRequired
+        && !usedSsoCredentials
+        && !hasFetchHandler
+        && !hasCurrentFetchHandler
+        && !managedByHandler
+        && !mayUseSameOriginCookies
+        && contentErrorCode === undefined
+      ) {
+        ArcGisUtilities._serviceCache.set(cacheKey, info);
+      } else if (accessTokenRequired || usedSsoCredentials || (!hasCredentials && (!response.ok || contentErrorCode !== undefined))) {
+        ArcGisUtilities._serviceCache.delete(cacheKey);
+      }
       return info;  // Always return json, even though it contains an error code.
 
     } catch (err) {
-      ArcGisUtilities._serviceCache.set(url, undefined);
+      if (cacheKey !== undefined)
+        ArcGisUtilities._serviceCache.delete(cacheKey);
       if (err instanceof MapLayerUntrustedOriginError || err instanceof MapLayerAuthenticationFailedError)
         throw err;    // propagate so callers can report the blocked origin / authentication failure
       return undefined;
