@@ -214,6 +214,7 @@ export namespace AzuriteTest {
             description: m?.description,
             json: m?.json ? JSON.parse(m.json) : undefined,
             iTwinId: ownerITwinId ?? args.iTwinId,
+            iModelId: m?.imodelid,
             accountITwinId: includeAccountITwin ? accountITwinId : undefined,
           });
       }
