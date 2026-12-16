@@ -7,6 +7,7 @@ publish: false
 - [NextVersion](#nextversion)
   - [Frontend](#frontend)
     - [Tooltip HTML formatting](#tooltip-html-formatting)
+    - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
     - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
     - [ArcGIS token generator origin and HTTPS validation](#arcgis-token-generator-origin-and-https-validation)
   - [Backend](#backend)
@@ -33,6 +34,14 @@ Map-layer tooltips and element tooltips built by `IModelApp.formatElementToolTip
 WMS `GetFeatureInfo` responses are displayed as formatted HTML only when the response `Content-Type` is `text/html` or `application/xhtml+xml`. Responses with any other or no `Content-Type`, such as `text/plain` or GML, are displayed as literal text.
 
 [IModelApp.makeLogoCard]($frontend) is unchanged. See [Server-supplied text](../learning/frontend/MapLayersAndBasemaps.md#server-supplied-text) for details.
+
+### Cesium ion imagery map layers
+
+You can now attach Cesium ion-hosted TMS raster imagery (such as Sentinel-2, asset `3954`) as a map layer using `formatId: "CesiumIonImagery"` and `url: "$CesiumIonAsset=<assetId>:"`.
+
+- Authentication is resolved at load time from [TileAdmin.Props.cesiumAccess]($frontend) or [TileAdmin.Props.cesiumIonKey]($frontend).
+- Only Cesium ion-hosted `IMAGERY` assets using Web Mercator (`mercator`) or Geodetic (`geodetic`) tiling profiles are supported; third-party services proxied through Cesium ion and custom projections (`profile="none"`) are not supported.
+- [CesiumAssetEndpoint]($frontend) adds `@alpha` optional metadata fields (`type` and `attributions`) and [ImageryMapLayerFormatId]($common) includes `"CesiumIonImagery"`.
 
 ### ArcGIS Enterprise OAuth origin validation
 
