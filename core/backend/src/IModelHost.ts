@@ -12,7 +12,7 @@ import "./IModelDb"; // DO NOT REMOVE OR MOVE THIS LINE!
 import { IModelNative, loadNativePlatform } from "./internal/NativePlatform";
 import * as os from "node:os";
 import { NativeLibrary } from "@bentley/imodeljs-native";
-import { AccessToken, assert, BeEvent, BentleyStatus, DbResult, Guid, GuidString, IModelStatus, Logger, Mutable, ProcessDetector } from "@itwin/core-bentley";
+import { AccessToken, assert, BeEvent, BentleyError, BentleyStatus, DbResult, Guid, GuidString, IModelStatus, Logger, Mutable, ProcessDetector } from "@itwin/core-bentley";
 import { AuthorizationClient, IModelError, LocalDirName, SessionProps } from "@itwin/core-common";
 import { AzureServerStorage, AzureServerStorageConfig, BlobServiceClientWrapper } from "@itwin/object-storage-azure";
 import { BlobServiceClient, StorageSharedKeyCredential } from "@azure/storage-blob";
@@ -586,9 +586,8 @@ export class IModelHost {
     this._settingsSchemas.addDirectory(join(settingAssets, "Schemas"));
     this._appWorkspace = constructWorkspace(new ApplicationSettings(), configuration.workspace);
 
-    // Create the CloudCache for Workspaces. This will fail if another process is already using the same profile.
     try {
-      this.appWorkspace.getCloudCache();
+      this.openWorkspaceCache(configuration.workspace);
     } catch (e: any) {
       throw (e.errorNumber === DbResult.BE_SQLITE_BUSY) ? new IModelError(DbResult.BE_SQLITE_BUSY, `Profile [${this.profileDir}] is already in use by another process`) : e;
     }
@@ -598,6 +597,21 @@ export class IModelHost {
     GeoCoordConfig.onStartup();
     // allow applications to load their default settings
     this.onWorkspaceStartup.raiseEvent();
+  }
+
+  private static openWorkspaceCache(options?: WorkspaceOpts) {
+    try {
+      this.appWorkspace.getCloudCache();
+    } catch (error) {
+      if (!options?.recoverCorruptCloudCache || typeof error !== "object" || error === null || !("errorNumber" in error)
+        || (error.errorNumber !== DbResult.BE_SQLITE_CORRUPT && error.errorNumber !== DbResult.BE_SQLITE_NOTADB))
+        throw error;
+
+      const cacheDir = join(this.profileDir, "CloudCaches", "Workspace");
+      Logger.logWarning(loggerCategory, `Recreating corrupt workspace cache at ${cacheDir}`, { errorNumber: error.errorNumber, ...BentleyError.getErrorProps(error) });
+      IModelJsFs.removeSync(cacheDir);
+      this.appWorkspace.getCloudCache();
+    }
   }
 
   private static _isValid = false;

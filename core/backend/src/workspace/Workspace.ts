@@ -303,6 +303,11 @@ export interface WorkspaceDb {
   * @beta
   */
 export interface WorkspaceOpts {
+  /** If true, startup deletes a corrupt application workspace cloud cache and retries opening it once.
+   * Does not affect the workspace editor or local workspace databases. Defaults to false.
+   */
+  recoverCorruptCloudCache?: boolean;
+
   /** The local directory for non-cloud-based [[WorkspaceDb]] files. The [[Workspace]] API will look in this directory
    * for files named `${containerId}/${dbId}.itwin-workspace`.
    * @note if not supplied, defaults to "iTwin/Workspace" in the user-local folder.

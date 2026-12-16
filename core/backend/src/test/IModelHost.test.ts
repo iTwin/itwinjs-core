@@ -3,6 +3,8 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { assert, expect } from "chai";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "path";
 import * as sinon from "sinon";
 import { DbQueryResponse, DbResponseKind, DbResponseStatus, EditTxnError, RpcRegistry } from "@itwin/core-common";
@@ -17,7 +19,8 @@ import { AzureServerStorage } from "@itwin/object-storage-azure";
 import type { ServerStorage } from "@itwin/object-storage-core";
 import { TestUtils } from "./TestUtils";
 import { IModelTestUtils } from "./IModelTestUtils";
-import { Logger, LogLevel } from "@itwin/core-bentley";
+import { DbResult, Logger, LogLevel } from "@itwin/core-bentley";
+import { CloudSqlite } from "../CloudSqlite";
 import { overrideSyncNativeLogLevels } from "../internal/NativePlatform";
 import { _getHubAccess, _hubAccess, _nativeDb } from "../internal/Symbols";
 import { ECDbTestHelper } from "./ecdb/ECDbTestHelper";
@@ -50,6 +53,41 @@ describe("IModelHost", () => {
     expect(Schemas.getRegisteredSchema("Generic")).to.exist;
     expect(Schemas.getRegisteredSchema("Functional")).to.exist;
     expect(EditTxn.implicitWriteEnforcement).to.equal("allow");
+  });
+
+  for (const [offset, code] of [[0, DbResult.BE_SQLITE_NOTADB], [100, DbResult.BE_SQLITE_CORRUPT]] as const) {
+    it(`recovers a corrupt workspace cache only when requested (SQLite ${code})`, async () => {
+      const cacheDir = mkdtempSync(path.join(tmpdir(), "workspace-cache-"));
+      try {
+        await IModelHost.startup({ cacheDir });
+        const caches = path.join(IModelHost.profileDir, "CloudCaches");
+        const db = path.join(caches, "Workspace", "blocksdb.bcv");
+        await IModelHost.shutdown();
+        const bytes = readFileSync(db);
+        // Byte 0 starts the SQLite header; byte 100 is the first page type.
+        bytes[offset] = 0;
+        writeFileSync(db, bytes);
+        const sibling = path.join(caches, "other");
+        writeFileSync(sibling, "untouched");
+        await expect(IModelHost.startup({ cacheDir })).to.be.rejected.then((error) => {
+          expect(error.errorNumber).to.equal(code);
+        });
+        await IModelHost.shutdown();
+        await IModelHost.startup({ cacheDir, workspace: { recoverCorruptCloudCache: true } });
+        expect(readFileSync(sibling, "utf8")).to.equal("untouched");
+        expect(CloudSqlite.CloudCaches.findCache("Workspace")).to.exist;
+      } finally {
+        await IModelHost.shutdown();
+        IModelJsFs.removeSync(cacheDir);
+      }
+    });
+  }
+
+  it("does not remove a busy workspace cache", async () => {
+    const remove = sinon.stub(IModelJsFs, "removeSync");
+    sinon.stub(CloudSqlite.CloudCaches, "getCache").throws(Object.assign(new Error("busy"), { errorNumber: DbResult.BE_SQLITE_BUSY }));
+    await expect(IModelHost.startup({ ...opts, workspace: { recoverCorruptCloudCache: true } })).to.be.rejectedWith("already in use");
+    expect(remove.called).to.be.false;
   });
 
   it("should allow configuring explicit transaction behavior", async () => {

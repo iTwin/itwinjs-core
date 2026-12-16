@@ -9128,6 +9128,7 @@ export interface WorkspaceEditor {
 // @beta
 export interface WorkspaceOpts {
     containerDir?: LocalDirName;
+    recoverCorruptCloudCache?: boolean;
     settingsFiles?: LocalFileName | LocalFileName[];
 }
 
