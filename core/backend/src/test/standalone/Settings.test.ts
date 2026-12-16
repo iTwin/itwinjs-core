@@ -453,4 +453,12 @@ describe("Settings", () => {
     settings.dropDictionary({ name: "shared-name", workspaceDb: fakeWorkspaceDb2 });
   });
 
+  it("Setting.areEqual handles null values without throwing", () => {
+    expect(Setting.areEqual(null as any, null as any)).to.be.true;
+    expect(Setting.areEqual(null as any, {})).to.be.false;
+    expect(Setting.areEqual({}, null as any)).to.be.false;
+    expect(Setting.areEqual({ a: null }, { a: {} })).to.be.false;
+    expect(Setting.areEqual({ a: null }, { a: null })).to.be.true;
+  });
+
 });
