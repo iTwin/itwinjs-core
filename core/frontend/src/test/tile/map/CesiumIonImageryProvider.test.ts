@@ -273,6 +273,47 @@ describe("CesiumIonImageryProvider", () => {
       expect(headers.get("Authorization")).toBe("Bearer token-2");
     });
 
+    it("re-resolves endpoint on 401 after a proactive refresh succeeds", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2030-01-01T00:00:00.000Z"));
+
+      const getAssetEndpoint = vi.fn()
+        .mockResolvedValueOnce(makeEndpoint({
+          accessToken: "token-1",
+          expiresAt: new Date("2030-01-01T00:05:00.000Z"),
+        }))
+        .mockResolvedValueOnce(makeEndpoint({
+          accessToken: "token-2",
+          expiresAt: new Date("2030-01-01T01:00:00.000Z"),
+        }))
+        .mockResolvedValueOnce(makeEndpoint({
+          accessToken: "token-3",
+          expiresAt: new Date("2030-01-01T02:00:00.000Z"),
+        }));
+
+      await IModelApp.startup({ localization: new EmptyLocalization(), tileAdmin: { cesiumAccess: { getAssetEndpoint } } });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response(mercatorXml, { status: 200 }))
+        .mockResolvedValueOnce(new Response("Unauthorized", { status: 401 }))
+        .mockResolvedValueOnce(makePngResponse());
+
+      const provider = new CesiumIonImageryProvider(createSettings());
+      await provider.initialize();
+
+      vi.advanceTimersByTime(6 * 60 * 1000);
+
+      const tile = await provider.loadTile(0, 0, 0);
+      expect(tile).toBeDefined();
+      expect(provider.status).toBe(MapLayerImageryProviderStatus.Valid);
+      expect(getAssetEndpoint).toHaveBeenCalledTimes(3);
+
+      const firstTileHeaders = new Headers((fetchSpy.mock.calls[1][1] as RequestInit).headers);
+      const retryTileHeaders = new Headers((fetchSpy.mock.calls[2][1] as RequestInit).headers);
+      expect(firstTileHeaders.get("Authorization")).toBe("Bearer token-2");
+      expect(retryTileHeaders.get("Authorization")).toBe("Bearer token-3");
+    });
+
     it("refreshes once and retries once on HTTP 401", async () => {
       const getAssetEndpoint = vi.fn()
         .mockResolvedValueOnce(makeEndpoint({ accessToken: "expired-token" }))

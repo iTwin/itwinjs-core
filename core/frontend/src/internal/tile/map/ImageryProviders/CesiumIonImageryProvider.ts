@@ -328,7 +328,9 @@ export class CesiumIonImageryProvider extends MapLayerImageryProvider {
       const endpointUpdated = this._accessToken !== tokenUsed || this._baseUrl !== baseUrlUsed;
       const refreshResult: TokenRefreshResult = endpointUpdated
         ? "refreshed"
-        : (proactiveRefreshResult ?? await this.refreshToken());
+        : (proactiveRefreshResult && proactiveRefreshResult !== "refreshed"
+          ? proactiveRefreshResult
+          : await this.refreshToken());
 
       if (refreshResult === "unavailable")
         throw new Error(`Cesium ion endpoint refresh for asset '${this._assetId}' is temporarily unavailable.`);
