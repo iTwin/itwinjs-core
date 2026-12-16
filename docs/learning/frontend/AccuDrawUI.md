@@ -141,7 +141,18 @@ When a non-letter key is pressed the value of the currently focused field is rep
 ### Expression Support
 
 Simple expressions using +, -, \*, and / can be written when entering values. For + and - the characters after the operator are treated as a quantity value, and for \* and / are treated as a real number.
-To use an expression, first enter a space before the desired operator. This avoids any ambiguity with entering a formatted quantity value such as 20'-6 1/2". The space is not required before entering \* or / when the text insertion cursor is not present. The space is always required for + or - as they can be used to specify the sign of a new quantity value.
+A space before the operator avoids any ambiguity with entering a formatted quantity value such as 20'-6 1/2".
+
+Space required:
+
+- Before + or - as they can be used to specify the sign of a new quantity value (ex. 100 + 5).
+- Before / when it follows a digit as it could be a fraction (ex. 100 / 2).
+
+Space optional:
+
+- Before \* (ex. 100\*4).
+- Before / when it doesn't follow a digit (ex. 100ft/2).
+- Before \* or / to modify the current dynamic value when the text insertion cursor is not present (ex. /2).
 
 ![accudraw expressions](./accudraw-expressions.png "Showing how to choose a point halfway between 2 points")
 
