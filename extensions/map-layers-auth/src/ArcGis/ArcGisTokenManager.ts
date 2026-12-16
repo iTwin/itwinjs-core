@@ -38,13 +38,18 @@ export class ArcGisTokenManager {
 
     // Nothing in cache, generate a new token
     const newToken = await ArcGisTokenManager._generator.generate(arcGisRestServiceUrl, userName, password, options);
-    if (newToken.token) {
+    if (newToken?.token) {
       const token = newToken as ArcGisToken;
       ArcGisTokenManager._cache.set(tokenCacheKey, token);
       return token;
     }
 
     return undefined;
+  }
+
+  /** Discards every cached legacy (username/password) token. */
+  public static clearLegacyTokens(): void {
+    ArcGisTokenManager._cache.clear();
   }
 
   public static invalidateToken(token: MapLayerAccessToken): boolean {

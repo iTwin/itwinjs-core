@@ -57,4 +57,26 @@ describe("ArcGisUrl", () => {
     chai.expect(urlArg?.toString()).to.equals(`${sampleRestUrl}info?f=json`);
   });
 
+  it("should reject unsafe or downgraded tokenServicesUrl values", async () => {
+    const fetchJsonStub = sandbox.stub(ArcGisUrl, "fetchJson" as any);
+
+    // Protocol downgrade from https -> http
+    fetchJsonStub.resolves({
+      authInfo: { tokenServicesUrl: "http://dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken" },
+    });
+    chai.expect(await ArcGisUrl.getRestUrlFromGenerateTokenUrl(new URL(sampleRestUrl))).to.be.undefined;
+
+    // Non-HTTP(S) scheme
+    fetchJsonStub.resolves({
+      authInfo: { tokenServicesUrl: "javascript:alert(1)//rest/generateToken" },
+    });
+    chai.expect(await ArcGisUrl.getRestUrlFromGenerateTokenUrl(new URL(sampleRestUrl))).to.be.undefined;
+
+    // Embedded credentials
+    fetchJsonStub.resolves({
+      authInfo: { tokenServicesUrl: "https://user:pass@dtlgeoarcgis.adtl.com/portal/sharing/rest/generateToken" },
+    });
+    chai.expect(await ArcGisUrl.getRestUrlFromGenerateTokenUrl(new URL(sampleRestUrl))).to.be.undefined;
+  });
+
 });
