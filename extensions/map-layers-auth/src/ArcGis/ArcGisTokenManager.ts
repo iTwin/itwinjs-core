@@ -105,6 +105,12 @@ export class ArcGisTokenManager {
     return undefined;
   }
 
+  /** Discards every cached legacy (username/password) token, and any still being generated. */
+  public clearLegacyTokens(): void {
+    this._cache.clear();
+    this._cacheGeneration++;
+  }
+
   public invalidateClientToken(token: MapLayerAccessToken): boolean {
     for (const [key, entry] of this._cache) {
       if (entry.token.token === token.token) {
