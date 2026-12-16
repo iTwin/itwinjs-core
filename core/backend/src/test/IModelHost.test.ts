@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { assert, expect } from "chai";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "path";
 import * as sinon from "sinon";
@@ -88,6 +88,39 @@ describe("IModelHost", () => {
     sinon.stub(CloudSqlite.CloudCaches, "getCache").throws(Object.assign(new Error("busy"), { errorNumber: DbResult.BE_SQLITE_BUSY }));
     await expect(IModelHost.startup({ ...opts, workspace: { recoverCorruptCloudCache: true } })).to.be.rejectedWith("already in use");
     expect(remove.called).to.be.false;
+  });
+
+  it("preserves local workspace databases inside a corrupt cloud cache", async () => {
+    const cacheDir = mkdtempSync(path.join(tmpdir(), "workspace-cache-"));
+    try {
+      await IModelHost.startup({ cacheDir });
+      const root = IModelHost.appWorkspace.getCloudCache().rootDir;
+      await IModelHost.shutdown();
+      const containerDir = path.join(root, "local");
+      mkdirSync(containerDir);
+      const localFile = path.join(containerDir, "model.itwin-workspace");
+      writeFileSync(localFile, "local data");
+      const db = path.join(root, "blocksdb.bcv");
+      const bytes = readFileSync(db);
+      bytes[100] = 0;
+      writeFileSync(db, bytes);
+      await expect(IModelHost.startup({ cacheDir, workspace: { containerDir, recoverCorruptCloudCache: true } }))
+        .to.be.rejectedWith("BE_SQLITE_CORRUPT");
+      expect(readFileSync(localFile, "utf8")).to.equal("local data");
+    } finally {
+      await IModelHost.shutdown();
+      IModelJsFs.removeSync(cacheDir);
+    }
+  });
+
+  it("propagates a failed retry without deleting the cache again", async () => {
+    const remove = sinon.stub(IModelJsFs, "removeSync");
+    const open = sinon.stub(CloudSqlite.CloudCaches, "getCache");
+    open.onFirstCall().throws(Object.assign(new Error("first open"), { errorNumber: DbResult.BE_SQLITE_CORRUPT }));
+    open.onSecondCall().throws(Object.assign(new Error("retry"), { errorNumber: DbResult.BE_SQLITE_NOTADB }));
+    await expect(IModelHost.startup({ ...opts, workspace: { recoverCorruptCloudCache: true } })).to.be.rejectedWith("retry");
+    expect(remove.calledOnce).to.be.true;
+    expect(open.calledTwice).to.be.true;
   });
 
   it("should allow configuring explicit transaction behavior", async () => {

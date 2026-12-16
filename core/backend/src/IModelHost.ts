@@ -10,6 +10,7 @@
 import "./IModelDb"; // DO NOT REMOVE OR MOVE THIS LINE!
 
 import { IModelNative, loadNativePlatform } from "./internal/NativePlatform";
+import { realpathSync } from "node:fs";
 import * as os from "node:os";
 import { NativeLibrary } from "@bentley/imodeljs-native";
 import { AccessToken, assert, BeEvent, BentleyError, BentleyStatus, DbResult, Guid, GuidString, IModelStatus, Logger, Mutable, ProcessDetector } from "@itwin/core-bentley";
@@ -38,7 +39,7 @@ import { SettingsContainer, SettingsPriority } from "./workspace/Settings";
 import { WorkspaceEditor } from "./workspace/WorkspaceEditor";
 import { SettingsSchemas } from "./workspace/SettingsSchemas";
 import { GetITwinWorkspaceArgs, OwnedWorkspace, Workspace, WorkspaceDbLoadError, WorkspaceDbSettingsProps, WorkspaceOpts } from "./workspace/Workspace";
-import { join, normalize as normalizeDir } from "path";
+import { isAbsolute, join, normalize as normalizeDir, relative, sep } from "node:path";
 import { constructWorkspace, getScopeWorkspace, ScopeWorkspaceSettings, throwWorkspaceDbLoadErrors } from "./internal/workspace/WorkspaceImpl";
 import { SettingsImpl } from "./internal/workspace/SettingsImpl";
 import { constructSettingsSchemas } from "./internal/workspace/SettingsSchemasImpl";
@@ -608,6 +609,12 @@ export class IModelHost {
         throw error;
 
       const cacheDir = join(this.profileDir, "CloudCaches", "Workspace");
+      if (options.containerDir && IModelJsFs.existsSync(options.containerDir)) {
+        const localPath = relative(realpathSync(cacheDir), realpathSync(options.containerDir));
+        if (!isAbsolute(localPath) && localPath !== ".." && !localPath.startsWith(`..${sep}`))
+          throw error;
+      }
+
       Logger.logWarning(loggerCategory, `Recreating corrupt workspace cache at ${cacheDir}`, { errorNumber: error.errorNumber, ...BentleyError.getErrorProps(error) });
       IModelJsFs.removeSync(cacheDir);
       this.appWorkspace.getCloudCache();

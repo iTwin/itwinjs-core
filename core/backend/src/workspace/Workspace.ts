@@ -304,7 +304,8 @@ export interface WorkspaceDb {
   */
 export interface WorkspaceOpts {
   /** If true, startup deletes a corrupt application workspace cloud cache and retries opening it once.
-   * Does not affect the workspace editor or local workspace databases. Defaults to false.
+   * Recovery is skipped if [[Workspace.containerDir]] is in the cache. The workspace editor cache is unaffected.
+   * Defaults to false.
    */
   recoverCorruptCloudCache?: boolean;
 
