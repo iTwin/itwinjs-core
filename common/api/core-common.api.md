@@ -5313,7 +5313,7 @@ export interface ImagePrimitive {
 }
 
 // @public
-export type ImageryMapLayerFormatId = "ArcGIS" | "BingMaps" | "MapboxImagery" | "TileURL" | "WMS" | "WMTS";
+export type ImageryMapLayerFormatId = "ArcGIS" | "BingMaps" | "CesiumIonImagery" | "MapboxImagery" | "TileURL" | "WMS" | "WMTS";
 
 // @public
 export class ImageSource {

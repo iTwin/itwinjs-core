@@ -9,7 +9,7 @@
 import { assert, BeEvent } from "@itwin/core-bentley";
 import { MapLayerAccessClient, MapLayerAccessToken, MapLayerAccessTokenParams, MapLayerTokenEndpoint } from "@itwin/core-frontend";
 import { ArcGisOAuth2Endpoint, ArcGisOAuth2EndpointType } from "./ArcGisOAuth2Endpoint.js";
-import { ArcGisOAuth2Token, ArcGisTokenClientType } from "./ArcGisTokenGenerator.js";
+import { ArcGisOAuth2Token, ArcGisTokenClientType, ArcGisTokenGenerator } from "./ArcGisTokenGenerator.js";
 import { ArcGisTokenManager } from "./ArcGisTokenManager.js";
 import { ArcGisUrl } from "./ArcGisUrl.js";
 
@@ -54,6 +54,12 @@ export interface ArcGisOAuthConfig {
 
   /* Application client Ids */
   clientIds: ArcGisOAuthClientIds;
+
+  /** Optional list of trusted token-service origins (for example `"https://portal.example.com"`) permitted to receive
+   * cross-origin ArcGIS `generateToken` credential POST requests when a federated server advertises a separate portal origin.
+   * When omitted, `tokenServicesUrl` must share the map layer URL's origin and use `https:` (or loopback `http:` when the map layer URL also uses `http:`).
+   */
+  trustedTokenServiceOrigins?: string[];
 }
 
 type MapLayerUrl = string;
@@ -64,6 +70,10 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   private _redirectUri: string | undefined;
   private _expiration: number | undefined;
   private _clientIds: ArcGisOAuthClientIds | undefined;
+  private _tokenManager = new ArcGisTokenManager();
+  private _oauthCallback: ((redirectLocation?: Location) => void) | undefined;
+  private _oauthStateNonce: string | undefined;
+  private _trustedTokenServiceOrigins: string[] | undefined;
 
   // Should be kept to 'false'. Debugging purposes only.
   private _forceLegacyToken = false;
@@ -71,20 +81,85 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   public constructor() {
   }
 
+  private static createOAuthStateNonce(): string {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    let hex = "";
+    for (const byte of bytes) {
+      hex += byte.toString(16).padStart(2, "0");
+    }
+    return hex;
+  }
+
+  private static normalizeTrustedOrigins(origins: readonly string[] | undefined): string[] | undefined {
+    if (origins === undefined) {
+      return undefined;
+    }
+
+    const normalized: string[] = [];
+    for (const entry of origins) {
+      try {
+        const parsed = new URL(entry);
+        if ((parsed.protocol === "https:" || parsed.protocol === "http:") && !normalized.includes(parsed.origin)) {
+          normalized.push(parsed.origin);
+        }
+      } catch {
+        // Ignore malformed origin entries.
+      }
+    }
+    return normalized;
+  }
+
+  /** Origins explicitly trusted to receive cross-origin ArcGIS `generateToken` credential POST requests. */
+  public get trustedTokenServiceOrigins(): readonly string[] | undefined {
+    return this._trustedTokenServiceOrigins;
+  }
+
+  public set trustedTokenServiceOrigins(origins: readonly string[] | undefined) {
+    const normalized = ArcGisAccessClient.normalizeTrustedOrigins(origins);
+    const previous = this._trustedTokenServiceOrigins ?? [];
+    const changed = previous.length !== (normalized?.length ?? 0) || previous.some((origin) => !normalized?.includes(origin));
+    this._trustedTokenServiceOrigins = normalized;
+    // Tokens obtained under the previous list must not outlive it.
+    if (changed)
+      this._tokenManager.clearLegacyTokens();
+  }
+
   public initialize(oAuthConfig?: ArcGisOAuthConfig): boolean {
+    this._tokenManager.clearAll();
     this._endPointsCache.clear();
+
     if (oAuthConfig) {
       this._redirectUri = oAuthConfig.redirectUri;
       this._expiration = oAuthConfig.tokenExpiration;
       this._clientIds = oAuthConfig.clientIds;
+      this._oauthStateNonce = ArcGisAccessClient.createOAuthStateNonce();
+      this.trustedTokenServiceOrigins = oAuthConfig.trustedTokenServiceOrigins;
 
       this.initOauthCallbackFunction();
+    } else {
+      this._redirectUri = undefined;
+      this._expiration = undefined;
+      this._clientIds = undefined;
+      this._oauthStateNonce = undefined;
+      this.releaseOAuthCallback();
     }
     return true;
   }
 
+  private releaseOAuthCallback(): void {
+    if ((globalThis as any).arcGisOAuth2Callback === this._oauthCallback) {
+      (globalThis as any).arcGisOAuth2Callback = undefined;
+    }
+    this._oauthCallback = undefined;
+  }
+
   private initOauthCallbackFunction() {
-    (globalThis as any).arcGisOAuth2Callback = (redirectLocation?: Location) => {
+    const callback = (redirectLocation?: Location) => {
+      if (this._oauthCallback !== callback || this._oauthStateNonce === undefined) {
+        return;
+      }
+
       let eventSuccess = false;
       let stateData;
 
@@ -99,21 +174,25 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
         const persist = hashParams.get("persist") === "true";
         if (token !== undefined && expiresInStr !== undefined && userName !== undefined && stateStr !== undefined) {
           let normalizedOrigin: string | undefined;
+          let stateNonceMatches = false;
           try {
             const state = JSON.parse(stateStr);
-            stateData = state?.customData;
-            if (typeof state?.endpointOrigin === "string" && state.endpointOrigin.length > 0) {
-              const parsedOriginUrl = new URL(state.endpointOrigin);
-              if (parsedOriginUrl.protocol === "https:" || parsedOriginUrl.protocol === "http:") {
-                normalizedOrigin = parsedOriginUrl.origin;
+            stateNonceMatches = typeof state?.sessionNonce === "string" && state.sessionNonce === this._oauthStateNonce;
+            if (stateNonceMatches) {
+              stateData = state?.customData;
+              if (typeof state?.endpointOrigin === "string" && state.endpointOrigin.length > 0) {
+                const parsedOriginUrl = new URL(state.endpointOrigin);
+                if (parsedOriginUrl.protocol === "https:" || parsedOriginUrl.protocol === "http:") {
+                  normalizedOrigin = parsedOriginUrl.origin;
+                }
               }
             }
           } catch {
           }
           const expiresIn = Number(expiresInStr);
-          if (normalizedOrigin !== undefined && Number.isFinite(expiresIn) && expiresIn > 0) {
+          if (stateNonceMatches && normalizedOrigin !== undefined && Number.isFinite(expiresIn) && expiresIn > 0) {
             const expiresAt = (expiresIn * 1000) + (+new Date());   // Converts the token expiration delay (seconds) into a timestamp (UNIX time)
-            ArcGisTokenManager.setOAuth2Token(normalizedOrigin, { token, expiresAt, ssl, userName, persist });
+            this._tokenManager.setClientOAuth2Token(normalizedOrigin, { token, expiresAt, ssl, userName, persist });
             eventSuccess = true;
           }
 
@@ -121,14 +200,28 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       }
       this.onOAuthProcessEnd.raiseEvent(eventSuccess, stateData);
     };
+    this._oauthCallback = callback;
+    (globalThis as any).arcGisOAuth2Callback = callback;
+  }
+
+  /** Clears all cached legacy and OAuth2 tokens owned by this access client, and purges any legacy unpartitioned browser storage entries. */
+  public clearTokens(): void {
+    this._tokenManager.clearAll();
+    this._endPointsCache.clear();
+    if (this._oauthCallback !== undefined) {
+      this._oauthStateNonce = ArcGisAccessClient.createOAuthStateNonce();
+    }
   }
 
   public unInitialize() {
+    this.clearTokens();
     this._redirectUri = undefined;
     this._expiration = undefined;
     this._clientIds = undefined;
-    this._endPointsCache.clear();
-    (globalThis as any).arcGisOAuth2Callback = undefined;
+    this._oauthStateNonce = undefined;
+    this.releaseOAuthCallback();
+    this.trustedTokenServiceOrigins = undefined;
+    ArcGisTokenGenerator.clearTokenServiceUrlCache();
   }
 
   public async getAccessToken(params: MapLayerAccessTokenParams): Promise<MapLayerAccessToken | undefined> {
@@ -141,7 +234,10 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     }
 
     if (params.userName && params.password) {
-      return ArcGisTokenManager.getToken(params.mapLayerUrl.toString(), params.userName, params.password, { client: ArcGisTokenClientType.referer });
+      return this._tokenManager.getClientToken(params.mapLayerUrl.toString(), params.userName, params.password, {
+        client: ArcGisTokenClientType.referer,
+        trustedTokenServiceOrigins: this._trustedTokenServiceOrigins,
+      });
     }
 
     return undefined;
@@ -162,9 +258,9 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
   }
 
   public invalidateToken(token: MapLayerAccessToken): boolean {
-    let found = ArcGisTokenManager.invalidateToken(token);
+    let found = this._tokenManager.invalidateClientToken(token);
     if (!found) {
-      found = ArcGisTokenManager.invalidateOAuth2Token(token);
+      found = this._tokenManager.invalidateClientOAuth2Token(token);
     }
     return found;
   }
@@ -292,7 +388,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
           return undefined;
         }
 
-        const cachedToken = ArcGisTokenManager.getOAuth2Token(oauthEndpointUrl.origin);
+        const cachedToken = this._tokenManager.getClientOAuth2Token(oauthEndpointUrl.origin);
         if (cachedToken?.ssl && mapLayerUrlObj.protocol !== "https:") {
           return undefined;
         }
@@ -333,7 +429,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
     }
 
     // Validate the URL we just composed
-    const oauthEndpoint = new ArcGisOAuth2Endpoint(oauthEndpointUrl, this.constructLoginUrl(oauthEndpointUrl, false), false);
+    const oauthEndpoint = new ArcGisOAuth2Endpoint(oauthEndpointUrl, this.constructLoginUrl(oauthEndpointUrl, false), false, this._oauthStateNonce);
     this.cacheEndpoint(mapLayerUrl, endpointType, oauthEndpoint);
     return oauthEndpoint;
   }
@@ -428,7 +524,7 @@ export class ArcGisAccessClient implements MapLayerAccessClient {
       }
 
       const oauth2Url = `https://www.arcgis.com/sharing/rest/oauth2/${endpointStr}`;
-      return new ArcGisOAuth2Endpoint(oauth2Url, this.constructLoginUrl(oauth2Url, true), true);
+      return new ArcGisOAuth2Endpoint(oauth2Url, this.constructLoginUrl(oauth2Url, true), true, this._oauthStateNonce);
     } else {
 
       // First attempt: derive the Oauth2 token URL from the 'tokenServicesUrl', exposed by the 'info request'

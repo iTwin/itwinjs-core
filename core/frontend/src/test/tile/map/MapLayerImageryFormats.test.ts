@@ -10,6 +10,7 @@ import {
   ArcGISMapLayerImageryProvider,
   ArcGisUtilities,
   BingMapsImageryLayerProvider,
+  CesiumIonImageryProvider,
   internalMapLayerImageryFormats,
   MapBoxLayerImageryProvider,
   MapLayerFormatRegistry,
@@ -73,6 +74,10 @@ describe("MapLayerImageryFormats", () => {
 
           case "TileURL":
             expect(provider instanceof TileUrlImageryProvider).toBe(true);
+            break;
+
+          case "CesiumIonImagery":
+            expect(provider instanceof CesiumIonImageryProvider).toBe(true);
             break;
 
           default:

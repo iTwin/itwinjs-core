@@ -427,7 +427,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected isCredentialsSharingAllowed(url: string): boolean {
-    return IModelApp.mapLayerFormatRegistry.isCredentialsSharingAllowed(url, this._settings.url);
+    return IModelApp.mapLayerFormatRegistry?.isCredentialsSharingAllowed(url, this._settings.url) ?? true;
   }
 
   /** Returns true if a request to the given URL may be retried with browser credentials included
@@ -436,7 +436,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected isSsoAllowed(url: string): boolean {
-    return IModelApp.mapLayerFormatRegistry.isSsoAllowed(url);
+    return IModelApp.mapLayerFormatRegistry?.isSsoAllowed(url) ?? true;
   }
 
   /** @internal */
@@ -486,7 +486,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected logUntrustedOriginUse(url: string): void {
-    IModelApp.mapLayerFormatRegistry.logUntrustedOriginUse(url);
+    IModelApp.mapLayerFormatRegistry?.logUntrustedOriginUse(url);
   }
 
   /** Detects that a request carrying browser credentials (see [[includeUserCredentials]]) was transparently
@@ -834,10 +834,25 @@ export abstract class MapLayerImageryProvider {
     }
   }
 
-  /** Append custom parameters for settings to provided URL object.
+  private isCustomParamsSharingAllowed(url: string): boolean {
+    const origin = tryGetOrigin(url);
+    const settingsOrigin = tryGetOrigin(this._settings.url);
+    if (origin === undefined || settingsOrigin === undefined)
+      return false;
+
+    if (origin === settingsOrigin)
+      return true;
+
+    return (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(origin);
+  }
+
+  /** Append custom parameters for settings to provided URL object when targeting the layer's origin or a trusted origin.
    * @internal
    */
   protected appendCustomParams(url: string) {
+    if (!this.isCustomParamsSharingAllowed(url))
+      return url;
+
     return appendQueryParams(url, this._settings.collectQueryParams());
   }
 }
