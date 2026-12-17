@@ -188,8 +188,21 @@ describe("Map feature info", { timeout: 60000 }, () => {
     });
   });
 
-  it("preserves formatted WMS GetFeatureInfo content without inserting unsupported markup", async () => {
-    const markup = '<h3>Feature info</h3><table style="color: red"><tr><th>Parcel</th><td><strong>42</strong></td></tr></table><svg><title>Not tooltip HTML</title></svg>';
+  it("preserves static formatting in WMS GetFeatureInfo tooltips while stripping interactive and resource markup", async () => {
+    const resourcePrefix = `${location.origin}/__unexpected-tooltip-resource-`;
+    const markup = [
+      '<h3 onclick="window.__wmsXss = true" tabindex="0" data-extra="1">Feature info</h3>',
+      `<table style="background-image: url(${resourcePrefix}css.png)" background="${resourcePrefix}bg.png">`,
+      '<tr><th scope="row" onmouseover="window.__wmsXss = true">Parcel</th><td colspan="1" onfocus="window.__wmsXss = true"><strong onclick="window.__wmsXss = true">42</strong></td></tr>',
+      "</table>",
+      `<a href="${resourcePrefix}link" tabindex="0" ping="${resourcePrefix}ping">View record</a>`,
+      '<details open ontoggle="window.__wmsXss = true"><summary>More</summary>Parcel note</details>',
+      `<img src="${resourcePrefix}beacon.png" onerror="window.__wmsXss = true">`,
+      `<video poster="${resourcePrefix}poster.png"><source src="${resourcePrefix}v.mp4"></video>`,
+      `<form action="${resourcePrefix}collect"><input name="token"><button>Submit</button></form>`,
+      "<script>window.__wmsXss = true;</script>",
+      "<svg onload=\"window.__wmsXss = true\"><title>Not tooltip HTML</title></svg>",
+    ].join("");
     const capabilities = vi.spyOn(WmsCapabilities, "create").mockResolvedValue(new WmsCapabilities({
       version: "1.1.1",
       /* eslint-disable @typescript-eslint/naming-convention -- Match the WMS capabilities parser's property names. */
@@ -202,13 +215,27 @@ describe("Map feature info", { timeout: 60000 }, () => {
     const loadTile = vi.spyOn(WmsMapLayerImageryProvider.prototype, "loadTile").mockResolvedValue(solidTile);
     const originalFetch = globalThis.fetch.bind(globalThis);
     const featureInfo = vi.fn((_queryLayers: string | null) => new Response(markup, { headers: { "Content-Type": "text/html" } }));
+    const unexpectedRequests: string[] = [];
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.href.startsWith(resourcePrefix))
+        unexpectedRequests.push(url.href);
       if (url.origin === "https://test.invalid" && url.searchParams.get("REQUEST") === "GetFeatureInfo")
         return featureInfo(url.searchParams.get("QUERY_LAYERS"));
 
       return originalFetch(input, init);
     });
+    const showToolTip = vi.spyOn(IModelApp.notifications as any, "_showToolTip").mockImplementation(((el: HTMLElement, message: HTMLElement | string) => {
+      el.replaceChildren(message);
+    }) as any);
+    performance.clearResourceTimings();
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (entry.name.startsWith(resourcePrefix))
+          unexpectedRequests.push(entry.name);
+      }
+    });
+    observer.observe({ entryTypes: ["resource"] });
 
     try {
       await testBlankViewportAsync(async (vp) => {
@@ -218,10 +245,76 @@ describe("Map feature info", { timeout: 60000 }, () => {
         if (!(tooltip instanceof HTMLElement))
           throw new Error("Expected an HTML map tooltip");
 
-        expect(tooltip.querySelector("h3")?.textContent).toBe("Feature info");
-        expect(tooltip.querySelector("th")?.textContent).toBe("Parcel");
-        expect(tooltip.querySelector("td strong")?.textContent).toBe("42");
-        expect(tooltip.querySelector("[style], svg")).toBeNull();
+        vp.openToolTip(tooltip);
+        expect(showToolTip).toHaveBeenCalledOnce();
+        expect(document.body.contains(tooltip)).toBe(true);
+
+        const heading = tooltip.querySelector("h3");
+        const headerCell = tooltip.querySelector("th");
+        const dataCell = tooltip.querySelector("td");
+        const strong = tooltip.querySelector("td strong");
+        expect(heading?.textContent).toBe("Feature info");
+        expect(heading?.getAttributeNames()).toEqual([]);
+        expect(headerCell?.textContent).toBe("Parcel");
+        expect(headerCell?.getAttributeNames()).toEqual(["scope"]);
+        expect(dataCell?.getAttributeNames()).toEqual(["colspan"]);
+        expect(strong?.textContent).toBe("42");
+        expect(strong?.getAttributeNames()).toEqual([]);
+        expect(tooltip.textContent).toContain("View record");
+        expect(tooltip.textContent).toContain("Parcel note");
+        expect(tooltip.querySelector(
+          "a, details, summary, svg, script, img, video, source, form, input, button, [href], [tabindex], [data-extra], [style], [background], [src], [poster], [action], [ping], [onclick], [onmouseover], [onfocus], [ontoggle]",
+        )).toBeNull();
+
+        // Element resource loads such as <img src> bypass fetch, so give the mounted tooltip a frame to start any.
+        await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 25)));
+
+        for (const entry of performance.getEntriesByType("resource")) {
+          if (entry.name.startsWith(resourcePrefix))
+            unexpectedRequests.push(entry.name);
+        }
+        expect((window as any).__wmsXss).toBeUndefined();
+        expect(unexpectedRequests).toEqual([]);
+      });
+    } finally {
+      observer.disconnect();
+      showToolTip.mockRestore();
+      fetchMock.mockRestore();
+      loadTile.mockRestore();
+      capabilities.mockRestore();
+    }
+  });
+
+  it("renders non-HTML WMS GetFeatureInfo responses as literal text", async () => {
+    const plainBody = "Parcel <42> & Owner <img src=x onerror=1>";
+    const capabilities = vi.spyOn(WmsCapabilities, "create").mockResolvedValue(new WmsCapabilities({
+      version: "1.1.1",
+      /* eslint-disable @typescript-eslint/naming-convention -- Match the WMS capabilities parser's property names. */
+      Capability: {
+        Request: { GetFeatureInfo: { Format: ["text/plain"] } },
+        Layer: { Name: "Parcels", queryable: true, SRS: ["EPSG:3857"] },
+      },
+      /* eslint-enable @typescript-eslint/naming-convention */
+    }));
+    const loadTile = vi.spyOn(WmsMapLayerImageryProvider.prototype, "loadTile").mockResolvedValue(solidTile);
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (url.origin === "https://test.invalid" && url.searchParams.get("REQUEST") === "GetFeatureInfo")
+        return new Response(plainBody, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+
+      return originalFetch(input, init);
+    });
+
+    try {
+      await testBlankViewportAsync(async (vp) => {
+        const hit = await pickMap(vp, { backgroundBase: layer("Parcels", {}, { formatId: "WMS" }) });
+        const tooltip = await vp.getToolTip(hit);
+        if (!(tooltip instanceof HTMLElement))
+          throw new Error("Expected an HTML map tooltip");
+
+        expect(tooltip.querySelector("img")).toBeNull();
+        expect(tooltip.textContent).toContain(plainBody);
       });
     } finally {
       fetchMock.mockRestore();

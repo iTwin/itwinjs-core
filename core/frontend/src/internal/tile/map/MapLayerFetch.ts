@@ -123,5 +123,5 @@ export async function fetchMapLayerRequest(args: {
  * @internal
  */
 export function credentialedFetchRedirect(): RequestRedirect | undefined {
-  return IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins ? "error" : undefined;
+  return IModelApp.mapLayerFormatRegistry?.restrictCredentialsToTrustedOrigins ? "error" : undefined;
 }

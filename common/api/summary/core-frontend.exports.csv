@@ -94,6 +94,7 @@ beta;interface;CatalogConnection
 beta;namespace;CatalogConnection
 public;class;CategorySelectorState
 beta;interface;CesiumAccessClient
+alpha;interface;CesiumAssetAttribution
 beta;interface;CesiumAssetEndpoint
 beta;interface;ChangeCategoryDisplayArgs
 public;enum;ChangeFlag
@@ -487,7 +488,6 @@ public;enum;ModifyElementSource
 beta;class;MultiIModelElementAgenda
 beta;interface;MultiIModelElementAgendaEntry
 beta;class;MultiIModelElementSetTool
-beta;class;MultiIModelSelectionTool
 beta;interface;MultiIModelTransformedElementSet
 public;class;MutableChangeFlags
 public;class;NativeApp
@@ -647,7 +647,6 @@ public;class;SelectionSet
 public;type;SelectionSetEvent
 public;enum;SelectionSetEventType
 public;class;SelectionTool
-public;class;SelectionToolBase
 public;interface;SelectRemoveEvent
 public;interface;SelectReplaceEvent
 internal;function;setBasicAuthorization

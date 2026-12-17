@@ -11,6 +11,7 @@ import {
   ArcGISMapLayerImageryProvider,
   ArcGisUtilities,
   BingMapsImageryLayerProvider,
+  CesiumIonImageryProvider,
   ImageryMapLayerTreeReference,
   MapBoxLayerImageryProvider,
   MapLayerAuthenticationFailedError,
@@ -264,6 +265,22 @@ class TileUrlMapLayerFormat extends ImageryMapLayerFormat {
   public static override createImageryProvider(settings: ImageMapLayerSettings): MapLayerImageryProvider | undefined { return new TileUrlImageryProvider(settings); }
 }
 
+class CesiumIonImageryMapLayerFormat extends ImageryMapLayerFormat {
+  public static override formatId = "CesiumIonImagery";
+
+  public static override createImageryProvider(settings: ImageMapLayerSettings): MapLayerImageryProvider | undefined {
+    return new CesiumIonImageryProvider(settings);
+  }
+
+  public static override async validateSource(url: string): Promise<MapLayerSourceValidation> {
+    return CesiumIonImageryProvider.validateSource(url);
+  }
+
+  public static override async validate(args: ValidateSourceArgs): Promise<MapLayerSourceValidation> {
+    return CesiumIonImageryProvider.validateSource(args.source.url);
+  }
+}
+
 /** @internal */
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- BingMapsMapLayerFormat is deprecated but must remain registered for legacy persisted styles.
-export const internalMapLayerImageryFormats = [WmsMapLayerFormat, WmtsMapLayerFormat, ArcGISMapLayerFormat, BingMapsMapLayerFormat, MapBoxImageryMapLayerFormat, TileUrlMapLayerFormat];
+export const internalMapLayerImageryFormats = [WmsMapLayerFormat, WmtsMapLayerFormat, ArcGISMapLayerFormat, BingMapsMapLayerFormat, MapBoxImageryMapLayerFormat, TileUrlMapLayerFormat, CesiumIonImageryMapLayerFormat];

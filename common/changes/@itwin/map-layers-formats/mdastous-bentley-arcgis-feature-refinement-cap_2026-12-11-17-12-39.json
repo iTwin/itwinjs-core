@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Bound ArcGisFeatureProvider tile refinement recursion and request budget",
+      "type": "none",
+      "packageName": "@itwin/map-layers-formats"
+    }
+  ],
+  "packageName": "@itwin/map-layers-formats",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}

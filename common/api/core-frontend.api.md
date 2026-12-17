@@ -2059,10 +2059,19 @@ export interface CesiumAccessClient {
     getAssetEndpoint(assetId: string, iTwinId?: GuidString): Promise<CesiumAssetEndpoint | undefined>;
 }
 
+// @alpha
+export interface CesiumAssetAttribution {
+    html: string;
+}
+
 // @beta
 export interface CesiumAssetEndpoint {
     accessToken: string;
+    // @alpha
+    attributions?: CesiumAssetAttribution[];
     expiresAt?: Date;
+    // @alpha
+    type?: string;
     url: string;
 }
 
@@ -7838,22 +7847,6 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
 }
 
 // @beta
-export class MultiIModelSelectionTool extends SelectionToolBase {
-    // (undocumented)
-    protected get allowExternalIModels(): boolean;
-    // (undocumented)
-    processSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-    // (undocumented)
-    updateSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): boolean;
-}
-
-// @beta
 export interface MultiIModelTransformedElementSet {
     readonly elementIds: Set<Id64String>;
     readonly transformToParent?: Transform;
@@ -10325,21 +10318,7 @@ export enum SelectionSetEventType {
 }
 
 // @public
-export class SelectionTool extends SelectionToolBase {
-    // (undocumented)
-    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
-    // @beta (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-    // (undocumented)
-    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
-}
-
-// @public
-export abstract class SelectionToolBase extends PrimitiveTool {
+export class SelectionTool extends PrimitiveTool {
     // (undocumented)
     protected get allowExternalIModels(): boolean;
     // @beta
@@ -10401,9 +10380,12 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     // (undocumented)
     protected processMiss(_ev: BeButtonEvent): boolean;
     // @beta
+    processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
+    // @beta
     protected processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean>;
     // @beta
-    protected abstract processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     requireWriteableTarget(): boolean;
     // (undocumented)
@@ -10424,10 +10406,17 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     set selectionMode(mode: SelectionMode_2);
     // (undocumented)
     protected showPrompt(mode: SelectionMode_2, method: SelectionMethod): void;
+    // (undocumented)
+    static startTool(): Promise<boolean>;
     // @beta
     supplyToolSettingsProperties(): DialogItem[] | undefined;
     // @internal (undocumented)
     protected syncSelectionMode(): void;
+    // (undocumented)
+    static toolId: string;
+    // @beta
+    updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean;
+    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
     // (undocumented)
     protected useOverlapSelection(ev: BeButtonEvent): boolean;
     // (undocumented)
@@ -12804,6 +12793,8 @@ export class ToolSettings {
     static maxOnMotionSnapCallPerSecond: number;
     static preserveWorldUp: boolean;
     static scrollSpeed: number;
+    // @beta
+    static selectionToolAllowExternalIModels: boolean;
     static startDragDelay: BeDuration;
     static startDragDistanceInches: number;
     static touchMoveDelay: BeDuration;
