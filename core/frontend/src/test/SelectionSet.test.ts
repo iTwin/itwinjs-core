@@ -12,7 +12,8 @@ import { ViewManager } from "../ViewManager";
 
 describe("SelectionSet", () => {
   const viewManagerMock = {
-    onSelectionSetChanged: vi.fn(),
+    invalidateSelectionSetAllViews: vi.fn(),
+    onSelectionSetChanged: { emit: vi.fn() },
   };
   const imodelMock = {};
 
@@ -51,7 +52,7 @@ describe("SelectionSet", () => {
       });
       expect(result).to.be.true;
 
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Add,
@@ -63,6 +64,8 @@ describe("SelectionSet", () => {
           subcategories: expect.toBeId64Arg(["0x3"]),
         },
       });
+      expect(viewManagerMock.onSelectionSetChanged.emit).toHaveBeenCalledOnce();
+      expect(viewManagerMock.onSelectionSetChanged.emit).lastCalledWith(onChangedSpy.mock.lastCall![0]);
 
       expect(ss.size).to.eq(3);
       expect(ss.isActive).to.be.true;
@@ -87,7 +90,7 @@ describe("SelectionSet", () => {
       // add an element using SelectableIds structure
       const resultSelectableIds = ss.add({ elements: ["0x123"] });
       expect(resultSelectableIds).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Add,
@@ -106,7 +109,7 @@ describe("SelectionSet", () => {
       // add an element using Id64Arg
       const resultId64Arg = ss.add("0x456");
       expect(resultId64Arg).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Add,
@@ -140,7 +143,7 @@ describe("SelectionSet", () => {
       // add a model using SelectableIds structure
       const result = ss.add({ models: ["0x123"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Add,
@@ -168,7 +171,7 @@ describe("SelectionSet", () => {
       // add a subcategory using SelectableIds structure
       const result = ss.add({ subcategories: ["0x123"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Add,
@@ -192,7 +195,7 @@ describe("SelectionSet", () => {
         models: ["0x2"],
         subcategories: new Set(["0x3"]),
       });
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       vi.clearAllMocks();
 
@@ -202,7 +205,7 @@ describe("SelectionSet", () => {
         subcategories: ["0x3"],
       });
       expect(result).to.be.false;
-      expect(viewManagerMock.onSelectionSetChanged).not.toHaveBeenCalled();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).not.toHaveBeenCalled();
       expect(onChangedSpy).not.toHaveBeenCalled();
     });
   });
@@ -227,7 +230,7 @@ describe("SelectionSet", () => {
         subcategories: new Set(["0x5"]),
       });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Remove,
@@ -263,7 +266,7 @@ describe("SelectionSet", () => {
       // remove an element using SelectableIds structure
       const resultSelectableIds = ss.remove({ elements: ["0x1"] });
       expect(resultSelectableIds).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Remove,
@@ -282,7 +285,7 @@ describe("SelectionSet", () => {
       // remove an element using Id64Arg
       const resultId64Arg = ss.remove("0x2");
       expect(resultId64Arg).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Remove,
@@ -314,7 +317,7 @@ describe("SelectionSet", () => {
       // remove a model using SelectableIds structure
       const result = ss.remove({ models: ["0x3"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Remove,
@@ -346,7 +349,7 @@ describe("SelectionSet", () => {
       // remove a subcategory using SelectableIds structure
       const result = ss.remove({ subcategories: ["0x5"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Remove,
@@ -381,7 +384,7 @@ describe("SelectionSet", () => {
         subcategories: ["0x7"],
       });
       expect(result).to.be.false;
-      expect(viewManagerMock.onSelectionSetChanged).not.toHaveBeenCalled();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).not.toHaveBeenCalled();
       expect(onChangedSpy).not.toHaveBeenCalled();
     });
   });
@@ -402,7 +405,7 @@ describe("SelectionSet", () => {
         subcategories: new Set(["0x6"]),
       });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -440,7 +443,7 @@ describe("SelectionSet", () => {
       // replace an element using SelectableIds structure
       const resultSelectableIds = ss.replace({ elements: ["0x4", "0x5"], models: [...ss.models], subcategories: [...ss.subcategories] });
       expect(resultSelectableIds).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -463,7 +466,7 @@ describe("SelectionSet", () => {
       // replace an element using Id64Arg
       const resultId64Arg = ss.replace("0x6");
       expect(resultId64Arg).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -497,7 +500,7 @@ describe("SelectionSet", () => {
       // replace a model using SelectableIds structure
       const result = ss.replace({ elements: [...ss.elements], models: ["0x4", "0x5"], subcategories: [...ss.subcategories] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -529,7 +532,7 @@ describe("SelectionSet", () => {
       // replace a subcategory using SelectableIds structure
       const result = ss.replace({ elements: [...ss.elements], models: [...ss.models], subcategories: ["0x4", "0x5"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -561,7 +564,7 @@ describe("SelectionSet", () => {
       // replace selection with empty SelectableIds structure
       const result = ss.replace({});
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -596,7 +599,7 @@ describe("SelectionSet", () => {
         subcategories: ["0x3"],
       });
       expect(result).to.be.false;
-      expect(viewManagerMock.onSelectionSetChanged).not.toHaveBeenCalled();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).not.toHaveBeenCalled();
       expect(onChangedSpy).not.toHaveBeenCalled();
     });
   });
@@ -617,7 +620,7 @@ describe("SelectionSet", () => {
         subcategories: new Set(["0x3", "0x6"]),
       });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -655,7 +658,7 @@ describe("SelectionSet", () => {
       // invert an element using SelectableIds structure
       const resultSelectableIds = ss.invert({ elements: ["0x1", "0x4"] });
       expect(resultSelectableIds).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -678,7 +681,7 @@ describe("SelectionSet", () => {
       // invert an element using Id64Arg
       const resultId64Arg = ss.invert(["0x4", "0x5"]);
       expect(resultId64Arg).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).toHaveBeenCalledTimes(2);
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -710,7 +713,7 @@ describe("SelectionSet", () => {
       // invert a model using SelectableIds structure
       const result = ss.invert({ models: ["0x2", "0x4"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -742,7 +745,7 @@ describe("SelectionSet", () => {
       // invert a subcategory using SelectableIds structure
       const result = ss.invert({ subcategories: ["0x3", "0x4"] });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Replace,
@@ -778,7 +781,7 @@ describe("SelectionSet", () => {
         subcategories: ["0x6"],
       });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Add,
@@ -812,7 +815,7 @@ describe("SelectionSet", () => {
         subcategories: ["0x3"],
       });
       expect(result).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Remove,
@@ -841,7 +844,7 @@ describe("SelectionSet", () => {
 
       const result = ss.invert({});
       expect(result).to.be.false;
-      expect(viewManagerMock.onSelectionSetChanged).not.toHaveBeenCalled();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).not.toHaveBeenCalled();
       expect(onChangedSpy).not.toHaveBeenCalled();
     });
   });
@@ -857,7 +860,7 @@ describe("SelectionSet", () => {
 
       // test
       ss.emptyAll();
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
       expect(onChangedSpy).toHaveBeenCalledOnce();
       expect(onChangedSpy).lastCalledWith({
         type: SelectionSetEventType.Clear,
@@ -882,7 +885,7 @@ describe("SelectionSet", () => {
       const { ss, onChangedSpy } = createSelectionSet();
       expect(ss.isActive).to.be.false;
       ss.emptyAll();
-      expect(viewManagerMock.onSelectionSetChanged).not.toHaveBeenCalled();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).not.toHaveBeenCalled();
       expect(onChangedSpy).not.toHaveBeenCalled();
     });
   });
@@ -890,7 +893,7 @@ describe("SelectionSet", () => {
 
 describe("HiliteSet", () => {
   const viewManagerMock = {
-    onSelectionSetChanged: vi.fn(),
+    invalidateSelectionSetAllViews: vi.fn(),
   };
   const imodelMock = {
     selectionSet: {
@@ -954,43 +957,43 @@ describe("HiliteSet", () => {
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x1"]);
       expect(hilite.models.toId64Array()).toBeId64Arg(["0x2"]);
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x3"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("removes ids from hilite set", () => {
       const { hilite } = createHiliteSet(false);
       hilite.add({ elements: "0x1", models: "0x2", subcategories: "0x3" });
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       hilite.remove({ elements: "0x1", models: "0x2", subcategories: "0x3" });
       expect(hilite.elements.isEmpty).to.be.true;
       expect(hilite.models.isEmpty).to.be.true;
       expect(hilite.subcategories.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("replaces ids in hilite set", () => {
       const { hilite } = createHiliteSet(false);
       hilite.add({ elements: "0x1", models: "0x2", subcategories: "0x3" });
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       hilite.replace({ elements: "0x4", models: "0x5", subcategories: "0x6" });
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x4"]);
       expect(hilite.models.toId64Array()).toBeId64Arg(["0x5"]);
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x6"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("clears hilite set", () => {
       const { hilite } = createHiliteSet(false);
       hilite.add({ elements: "0x1", models: "0x2", subcategories: "0x3" });
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       hilite.clear();
       expect(hilite.elements.isEmpty).to.be.true;
       expect(hilite.models.isEmpty).to.be.true;
       expect(hilite.subcategories.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("sets elements hilite", () => {
@@ -998,45 +1001,45 @@ describe("HiliteSet", () => {
       // eslint-disable-next-line @typescript-eslint/no-deprecated
       hilite.setHilite("0x1", true);
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x1"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(1);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(1);
 
       // eslint-disable-next-line @typescript-eslint/no-deprecated
       hilite.setHilite(["0x1"], false);
       expect(hilite.elements.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
     });
 
     it("changes elements hilite directly", () => {
       const { hilite } = createHiliteSet(false);
       hilite.elements.addId("0x1");
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x1"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(1);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(1);
 
       hilite.elements.deleteIds(["0x1"]);
       expect(hilite.elements.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
     });
 
     it("changes models hilite directly", () => {
       const { hilite } = createHiliteSet(false);
       hilite.models.addId("0x1");
       expect(hilite.models.toId64Array()).toBeId64Arg(["0x1"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(1);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(1);
 
       hilite.models.deleteIds(["0x1"]);
       expect(hilite.models.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
     });
 
     it("changes subcategories hilite directly", () => {
       const { hilite } = createHiliteSet(false);
       hilite.subcategories.addId("0x1");
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x1"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(1);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(1);
 
       hilite.subcategories.deleteIds(["0x1"]);
       expect(hilite.subcategories.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledTimes(2);
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -1079,7 +1082,7 @@ describe("HiliteSet", () => {
     it("initializes hilite set from selection set when `wantSyncWithSelectionSet` is set to `true`", () => {
       const { hilite } = createHiliteSet(false);
       hilite.add({ elements: "0x1", models: "0x2", subcategories: "0x3" });
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       imodelMock.selectionSet.active = {
         elements: new Set(["0x4"]),
@@ -1090,12 +1093,12 @@ describe("HiliteSet", () => {
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x1", "0x4"]);
       expect(hilite.models.toId64Array()).toBeId64Arg(["0x2", "0x5"]);
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x3", "0x6"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("adds ids from selection set addition event", () => {
       const { hilite } = createHiliteSet(true);
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
@@ -1110,7 +1113,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x1"]);
       expect(hilite.models.toId64Array()).toBeId64Arg(["0x2"]);
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x3"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("removes ids from selection set removal event", () => {
@@ -1119,7 +1122,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.isEmpty).to.be.false;
       expect(hilite.models.isEmpty).to.be.false;
       expect(hilite.subcategories.isEmpty).to.be.false;
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
@@ -1134,7 +1137,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.isEmpty).to.be.true;
       expect(hilite.models.isEmpty).to.be.true;
       expect(hilite.subcategories.isEmpty).to.be.true;
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("adds and removes ids from selection set replace event", () => {
@@ -1143,7 +1146,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.isEmpty).to.be.false;
       expect(hilite.models.isEmpty).to.be.false;
       expect(hilite.subcategories.isEmpty).to.be.false;
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
@@ -1162,7 +1165,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.toId64Array()).toBeId64Arg(["0x4"]);
       expect(hilite.models.toId64Array()).toBeId64Arg(["0x2"]);
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x5"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
 
     it("removes ids from selection set clear event", () => {
@@ -1171,7 +1174,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.isEmpty).to.be.false;
       expect(hilite.models.isEmpty).to.be.false;
       expect(hilite.subcategories.isEmpty).to.be.false;
-      viewManagerMock.onSelectionSetChanged.mockClear();
+      viewManagerMock.invalidateSelectionSetAllViews.mockClear();
 
       imodelMock.selectionSet.onChanged.raiseEvent({
         set: imodelMock.selectionSet as SelectionSet,
@@ -1185,7 +1188,7 @@ describe("HiliteSet", () => {
       expect(hilite.elements.isEmpty).to.be.true;
       expect(hilite.models.isEmpty).to.be.true;
       expect(hilite.subcategories.toId64Array()).toBeId64Arg(["0x3"]);
-      expect(viewManagerMock.onSelectionSetChanged).toHaveBeenCalledOnce();
+      expect(viewManagerMock.invalidateSelectionSetAllViews).toHaveBeenCalledOnce();
     });
   });
 });
