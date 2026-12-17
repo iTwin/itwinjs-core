@@ -3,35 +3,55 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { BeEvent } from "@itwin/core-bentley";
-import { Code, EmptyLocalization } from "@itwin/core-common";
+import { BeEvent, OnUnexpectedError, UnexpectedErrors } from "@itwin/core-bentley";
+import { Code, EmptyLocalization, ModelIdAndGeometryGuid } from "@itwin/core-common";
 import { CategorySelectorState } from "../CategorySelectorState";
 import { DisplayStyle2dState } from "../DisplayStyleState";
 import { IModelApp } from "../IModelApp";
 import { BlankConnection } from "../IModelConnection";
 import { SheetViewState } from "../SheetViewState";
-import { TxnEntityChanges } from "../TxnEntityChanges";
+import { EntityChanges, TxnEntityChanges } from "../TxnEntityChanges";
 import { createBlankConnection } from "./createBlankConnection";
 
 describe("SheetViewState", () => {
   describe("listening for changes to its view attachments", () => {
     let iModel: BlankConnection;
     let onElementsChanged: BeEvent<(changes: TxnEntityChanges) => void>;
+    let unexpectedErrors: unknown[];
+    let previousErrorHandler: OnUnexpectedError;
 
     beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
     afterAll(async () => IModelApp.shutdown());
 
     beforeEach(() => {
+      // An event swallows whatever its listeners throw and reports it here, so record it for `afterEach` to check.
+      unexpectedErrors = [];
+      previousErrorHandler = UnexpectedErrors.setHandler((error) => unexpectedErrors.push(error));
+
       // A sheet view only listens for changes to an iModel that can be edited, so present the blank connection as one.
+      // `onModelGeometryChanged` is the other event the iModel itself listens to on a briefcase's `txns`.
       onElementsChanged = new BeEvent<(changes: TxnEntityChanges) => void>();
+      const onModelGeometryChanged = new BeEvent<(changes: readonly ModelIdAndGeometryGuid[]) => void>();
       iModel = createBlankConnection();
       Object.defineProperties(iModel, {
-        isBriefcaseConnection: { value: () => true },
-        txns: { value: { onElementsChanged } },
+        isBriefcaseConnection: { value: () => true, configurable: true },
+        txns: { value: { onElementsChanged, onModelGeometryChanged }, configurable: true },
       });
     });
 
-    afterEach(async () => iModel.close());
+    afterEach(async () => {
+      // Stop presenting the connection as a briefcase before closing it: code that reacts to this or any later
+      // connection opening or closing must not find a briefcase whose `txns` is only the stand-in above.
+      Reflect.deleteProperty(iModel, "isBriefcaseConnection");
+      Reflect.deleteProperty(iModel, "txns");
+      try {
+        await iModel.close();
+      } finally {
+        UnexpectedErrors.setHandler(previousErrorHandler);
+      }
+
+      expect(unexpectedErrors).toEqual([]);
+    });
 
     function createSheetView(): SheetViewState {
       const props = { model: "0x1", code: Code.createEmpty().toJSON() };
@@ -51,7 +71,7 @@ describe("SheetViewState", () => {
     });
 
     // A view has no end of life at which to stop listening, so the iModel must not keep it alive through its listener.
-    it("can be garbage-collected while the iModel remains open, which removes its listener", async () => {
+    it("can be garbage-collected while the iModel remains open, leaving no listener once the event is next raised", async () => {
       const gc = (globalThis as { gc?: () => void }).gc;
       expect(gc, "vitest.config.mts must launch the browser with --js-flags=--expose-gc").toBeTypeOf("function");
 
@@ -73,7 +93,10 @@ describe("SheetViewState", () => {
         expect(numAlive()).toBe(0);
       }, { timeout: 10_000, interval: 50 });
 
-      await vi.waitFor(() => expect(onElementsChanged.numberOfListeners).toBe(0), { timeout: 10_000, interval: 50 });
+      // A collected view's listener is also removed by a finalizer, but forcing a collection does not control when
+      // finalizers run. Whichever listeners remain remove themselves the next time the event is raised, so raise it.
+      onElementsChanged.raiseEvent(new EntityChanges({ insertedMeta: [], updatedMeta: [], deletedMeta: [], meta: [] }));
+      expect(onElementsChanged.numberOfListeners).toBe(0);
     });
   });
 });
