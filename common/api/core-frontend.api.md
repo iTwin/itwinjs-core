@@ -7846,20 +7846,14 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
     protected get selectionIModels(): Iterable<IModelConnection>;
 }
 
-// @beta
-export class MultiIModelSelectionTool extends SelectionToolBase {
+// @beta @deprecated
+export class MultiIModelSelectionTool extends SelectionTool {
     // (undocumented)
     protected get allowExternalIModels(): boolean;
-    // (undocumented)
-    processSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     static startTool(): Promise<boolean>;
     // (undocumented)
     static toolId: string;
-    // (undocumented)
-    updateSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): boolean;
 }
 
 // @beta
@@ -10336,14 +10330,18 @@ export enum SelectionSetEventType {
 // @public
 export class SelectionTool extends SelectionToolBase {
     // (undocumented)
+    protected get allowExternalIModels(): boolean;
+    // @beta
+    processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
-    // @beta (undocumented)
+    // @beta
     protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     static startTool(): Promise<boolean>;
     // (undocumented)
     static toolId: string;
-    // (undocumented)
+    // @beta
+    updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean;
     updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
 }
 
@@ -12813,6 +12811,8 @@ export class ToolSettings {
     static maxOnMotionSnapCallPerSecond: number;
     static preserveWorldUp: boolean;
     static scrollSpeed: number;
+    // @beta
+    static selectionToolAllowExternalIModels: boolean;
     static startDragDelay: BeDuration;
     static startDragDistanceInches: number;
     static touchMoveDelay: BeDuration;

@@ -489,6 +489,7 @@ beta;class;MultiIModelElementAgenda
 beta;interface;MultiIModelElementAgendaEntry
 beta;class;MultiIModelElementSetTool
 beta;class;MultiIModelSelectionTool
+deprecated;class;MultiIModelSelectionTool
 beta;interface;MultiIModelTransformedElementSet
 public;class;MutableChangeFlags
 public;class;NativeApp

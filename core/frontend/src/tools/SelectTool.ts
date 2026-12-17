@@ -6,7 +6,7 @@
  * @module SelectionSet
  */
 
-import { Id64, Id64Arg, Id64String } from "@itwin/core-bentley";
+import { Id64, Id64Arg, Id64Set, Id64String } from "@itwin/core-bentley";
 import { Point3d } from "@itwin/core-geometry";
 import { ColorDef } from "@itwin/core-common";
 import {
@@ -21,6 +21,7 @@ import { PrimitiveTool } from "./PrimitiveTool";
 import { BeButton, BeButtonEvent, BeModifierKeys, BeTouchEvent, CoordinateLockOverrides, CoreTools, EventHandled, InputSource } from "./Tool";
 import { ManipulatorToolEvent } from "./ToolAdmin";
 import { ToolAssistance, ToolAssistanceImage, ToolAssistanceInputMethod, ToolAssistanceInstruction, ToolAssistanceSection } from "./ToolAssistance";
+import { ToolSettings } from "./ToolSettings";
 import { IModelConnection } from "../IModelConnection";
 import { IModelDisplayReference } from "../IModelDisplayReference";
 import { getAreaOrVolumeSelectionCandidates, getElementIdsForIModelConnection } from "../internal/DragSelection";
@@ -664,11 +665,17 @@ export abstract class SelectionToolBase extends PrimitiveTool {
 }
 
 /** Tool for picking a set of elements of interest, selected by the user.
+ * Elements from iModels linked to the view are selectable when [[ToolSettings.selectionToolAllowExternalIModels]] is true.
  * @public
  */
 export class SelectionTool extends SelectionToolBase {
   public static override toolId = "Select";
 
+  protected override get allowExternalIModels(): boolean { return ToolSettings.selectionToolAllowExternalIModels; }
+
+  /** Updates the selection set of the view's primary iModel.
+   * When replacing the selection, the selection sets of the view's other iModels are cleared.
+   */
   public updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean {
     let returnValue = false;
     switch (process) {
@@ -701,10 +708,81 @@ export class SelectionTool extends SelectionToolBase {
     return returnValue;
   }
 
+  /** Updates the selection sets of the specified iModels.
+   * When replacing the selection, the selection sets of the view's other iModels are cleared.
+   * @beta
+   */
+  public updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean {
+    let returnValue = false;
+    for (const [iModel, ids] of elementIds) {
+      switch (process) {
+        case SelectionProcessing.AddElementToSelection:
+          if (iModel.selectionSet.add(ids))
+            returnValue = true;
+          break;
+        case SelectionProcessing.RemoveElementFromSelection:
+          if (iModel.selectionSet.remove(ids))
+            returnValue = true;
+          break;
+        case SelectionProcessing.InvertElementInSelection:
+          if (iModel.selectionSet.invert(ids))
+            returnValue = true;
+          break;
+        case SelectionProcessing.ReplaceSelectionWithElement:
+          iModel.selectionSet.replace(ids);
+          returnValue = true;
+          break;
+        default:
+          return false;
+      }
+    }
+
+    if (SelectionProcessing.ReplaceSelectionWithElement === process) {
+      for (const iModel of this.iModels) {
+        if (!elementIds.has(iModel) && iModel.selectionSet.isActive) {
+          iModel.selectionSet.emptyAll();
+          returnValue = true;
+        }
+      }
+    }
+
+    if (returnValue)
+      this.syncSelectionMode();
+
+    return returnValue;
+  }
+
+  /** Applies a selection operation to elements from the view's primary iModel.
+   * Called instead of [[processMultiSelections]] when [[allowExternalIModels]] is false.
+   */
   public async processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean> { return this.updateSelection(ids, process); }
 
-  /** @beta */
+  /** Applies a selection operation to elements from the view's primary and linked iModels.
+   * Called instead of [[processSelection]] when [[allowExternalIModels]] is true.
+   * @beta
+   */
+  public async processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean> { return this.updateMultiSelections(elementIds, process); }
+
+  /** Applies a complete selection operation across display references.
+   * If [[allowExternalIModels]] is true, the Ids are grouped by iModel and passed to [[processMultiSelections]].
+   * Otherwise, the primary iModel's Ids are passed to [[processSelection]].
+   * @beta
+   */
   protected override async processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
+    if (this.allowExternalIModels) {
+      const byIModel = new Map<IModelConnection, Id64Set>();
+      for (const [ref, refIds] of elementIds) {
+        let selectedIds = byIModel.get(ref.iModel);
+        if (!selectedIds)
+          byIModel.set(ref.iModel, selectedIds = new Set());
+
+        for (const id of Id64.iterable(refIds))
+          selectedIds.add(id);
+      }
+
+      return this.processMultiSelections(byIModel, process);
+    }
+
     const ids = getElementIdsForIModelConnection(elementIds, this.iModel);
     if (0 === Id64.sizeOf(ids))
       return false;
