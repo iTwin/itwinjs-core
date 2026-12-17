@@ -746,7 +746,8 @@ describe("mirukuru TileTree", () => {
 });
 
 // Temporarily skipped while we investigate sporadic apparent crash during Linux CI jobs. Occurs in Electron only, not Chrome.
-describe("TileAdmin", () => {
+// EXPERIMENT (backlog #2802): skipped to test whether TileAdmin's rapid open/request/close cycles trigger the native Viz::Tile::Cache save-thread abort.
+describe.skip("TileAdmin", () => {
   let theIModel: IModelConnection | undefined;
 
   const cleanup = async () => {
