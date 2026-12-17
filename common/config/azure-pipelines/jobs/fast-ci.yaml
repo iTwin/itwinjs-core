@@ -193,20 +193,25 @@ jobs:
         "Windows_Node_26":
           platform: Windows_NT
           name: $(win_pool)
+          agentDemand: Agent.Name
         "LinuxX64_Node_26":
           platform: Linux
           name: $(linuxX64_pool)
+          agentDemand: Agent.Name
         "LinuxARM64_Node_26":
           platform: Linux
           name: $(linuxARM64_pool)
+          agentDemand: Agent.Name
         "MacOS_Node_26":
           platform: Darwin
           name: $(mac_pool)
+          agentDemand: Agent.Name -equals BuildMacM1Minion57-A
 
     pool:
       name: $(name)
       demands:
         - Agent.OS -equals $(platform)
+        - $(agentDemand)
 
     timeoutInMinutes: 60
 
