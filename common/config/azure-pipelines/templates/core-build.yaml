@@ -111,6 +111,25 @@ steps:
     retryCountOnTaskFailure: 1
 
   # MacOS and Windows agents work without any virtual display
+  # EXPERIMENT (#2802): capture Windows crash dumps of native test backends (node.exe / electron.exe).
+  - powershell: |
+      $dumps = "$(Agent.TempDirectory)\crashdumps"
+      New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+      foreach ($exe in @("node.exe", "electron.exe")) {
+        $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$exe"
+        New-Item -Path $key -Force | Out-Null
+        New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value $dumps -Force | Out-Null
+        New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 20 -Force | Out-Null
+        New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 1 -Force | Out-Null
+      }
+      Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" -ErrorAction SilentlyContinue | Format-List | Out-String
+      Get-Service WerSvc | Format-List Name,Status,StartType | Out-String
+      [System.Environment]::OSVersion.VersionString
+      (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,InstallDate,LastBootUpTime | Format-List | Out-String)
+    displayName: "EXPERIMENT (#2802): enable WER crash dumps"
+    condition: and(succeeded(), eq(variables['Agent.OS'], 'Windows_NT'))
+    continueOnError: true
+
   - script: node common/scripts/install-run-rush.js cover --verbose
     displayName: rush cover
     workingDirectory: ${{ parameters.workingDir }}
@@ -118,3 +137,16 @@ steps:
       NODE_ENV: development
     condition: and(succeeded(), ne(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
+
+  - powershell: Get-ChildItem "$(Agent.TempDirectory)\crashdumps" -ErrorAction SilentlyContinue | Format-Table Name,Length,LastWriteTime -AutoSize | Out-String
+    displayName: "EXPERIMENT (#2802): list crash dumps"
+    condition: and(always(), eq(variables['Agent.OS'], 'Windows_NT'))
+    continueOnError: true
+
+  - task: PublishPipelineArtifact@1
+    displayName: "EXPERIMENT (#2802): publish crash dumps"
+    condition: and(always(), eq(variables['Agent.OS'], 'Windows_NT'))
+    continueOnError: true
+    inputs:
+      targetPath: $(Agent.TempDirectory)\crashdumps
+      artifact: crashdumps-$(System.JobName)-$(System.JobAttempt)

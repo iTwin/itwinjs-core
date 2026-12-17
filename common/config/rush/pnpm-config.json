@@ -43,7 +43,7 @@
       "webpack-cli": "^5.0.1"
     },
     "electron": {
-      "electron": "^45.0.0"
+      "electron": "45.0.0" // EXPERIMENT (#2802): pin back from 45.7.0
     },
     // The iModels clients and object-storage repositories share a maintaining team.
     "imodels-clients": {
