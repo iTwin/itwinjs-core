@@ -297,6 +297,9 @@ async function init() {
   RpcConfiguration.developmentMode = true;
 
   const iModelHost: IModelHostOptions = { implicitWriteEnforcement: "throw" };
+  // EXPERIMENT (backlog #2802): disable the local SQLite tile cache (<asset>.Tiles next to the shared test assets).
+  // A crash dump shows the native Viz::Tile::Cache::ScheduleSave thread calling abort() while TileIO's TileAdmin tests open and close iModels.
+  iModelHost.maxTileCacheDbSize = 0;
   const iModelClient = new IModelsClient({ cloudStorage: new AzureClientStorage(new BlockBlobClientWrapperFactory()), api: { baseUrl: `https://${process.env.IMJS_URL_PREFIX ?? ""}api.bentley.com/imodels` } });
   iModelHost.hubAccess = new BackendIModelsAccess(iModelClient);
   iModelHost.cacheDir = process.env.VITEST_BACKEND_CACHE_DIR ?? path.join(__dirname, ".cache");
