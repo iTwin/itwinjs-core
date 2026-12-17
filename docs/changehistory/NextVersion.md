@@ -213,7 +213,6 @@ The following legacy classes are deprecated in favor of `@beta` replacements:
 | [TransformElementsTool]($editor-frontend) | [TransformElementsToolBase]($editor-frontend) |
 | [ModifyElementTool]($editor-frontend) | [ModifyElementToolBase]($editor-frontend) |
 | [ModifyElementWithDynamicsTool]($editor-frontend) | [ModifyElementWithDynamicsToolBase]($editor-frontend) |
-| [MultiIModelSelectionTool]($frontend) | [SelectionTool]($frontend) with [ToolSettings.selectionToolAllowExternalIModels]($frontend) |
 
 The new tool bases select only the primary iModel by default. Override `allowExternalIModels` to accept linked inputs, for example to copy from a link or use a linked element as a read-only cutting element. Linked iModels are not assumed writable; tools that edit them must validate that explicitly. The default transform and modify dynamics operate on primary-iModel elements.
 
@@ -223,7 +222,7 @@ When migrating editor tools, manage edit-command startup and saving through `beg
 
 When group selection is enabled, assembly query failures now propagate instead of returning a potentially incomplete group.
 
-[SelectionTool]($frontend) selects elements from linked iModels when the `@beta` [ToolSettings.selectionToolAllowExternalIModels]($frontend) is `true`; it is `false` by default, so existing behavior is unchanged. When enabled, the tool calls the `@beta` [SelectionTool.processMultiSelections]($frontend), which receives the Ids grouped by iModel and calls [SelectionTool.updateMultiSelections]($frontend), instead of [SelectionTool.processSelection]($frontend) and [SelectionTool.updateSelection]($frontend). Subclasses that customize selection should override `processMultiSelections`. The deprecated `MultiIModelSelectionTool` now extends [SelectionTool]($frontend) and always selects linked iModels. Its map-based `processSelection` and `updateSelection` methods were replaced by `processMultiSelections` and `updateMultiSelections`.
+[SelectionTool]($frontend) selects elements from linked iModels when the `@beta` [ToolSettings.selectionToolAllowExternalIModels]($frontend) is `true`; it is `false` by default, so existing behavior is unchanged. When enabled, the tool calls the `@beta` [SelectionTool.processMultiSelections]($frontend), which receives the Ids grouped by iModel and calls [SelectionTool.updateMultiSelections]($frontend), instead of [SelectionTool.processSelection]($frontend) and [SelectionTool.updateSelection]($frontend). Subclasses that customize selection should override `processMultiSelections`. The `@beta` `MultiIModelSelectionTool` was removed; enable the setting and use [SelectionTool]($frontend) instead. Its map-based `processSelection` and `updateSelection` methods correspond to `processMultiSelections` and `updateMultiSelections`.
 
 ### IModelHost settings workspace methods
 

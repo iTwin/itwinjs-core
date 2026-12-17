@@ -69,10 +69,12 @@ export enum SelectionProcessing {
   ReplaceSelectionWithElement,
 }
 
-/** Shared interaction and tool settings for element selection tools.
+/** Tool for picking a set of elements of interest, selected by the user.
+ * Elements from iModels linked to the view are selectable when [[ToolSettings.selectionToolAllowExternalIModels]] is true.
  * @public
  */
-export abstract class SelectionToolBase extends PrimitiveTool {
+export class SelectionTool extends PrimitiveTool {
+  public static override toolId = "Select";
   public static override hidden = false;
   public static override iconSpec = "icon-cursor";
   protected _isSelectByPoints = false;
@@ -88,7 +90,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   protected wantEditManipulators(): boolean { return SelectionMethod.Pick === this.selectionMethod; }
   protected wantPickableDecorations(): boolean { return this.wantEditManipulators(); } // Allow pickable decorations selection to be independent of manipulators...
   protected wantToolSettings(): boolean { return true; }
-  protected get allowExternalIModels(): boolean { return false; }
+  protected get allowExternalIModels(): boolean { return ToolSettings.selectionToolAllowExternalIModels; }
   protected get selectionIModels(): Iterable<IModelConnection> { return this.allowExternalIModels ? this.iModels : [this.iModel]; }
   protected get isAnySelectionSetActive(): boolean {
     for (const iModel of this.selectionIModels)
@@ -112,11 +114,6 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     return this.processSelections(new Map([[ref, ids]]), process);
   }
 
-  /** Applies a complete selection operation across display references.
-   * @beta
-   */
-  protected abstract processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-
   public get selectionMethod(): SelectionMethod { return this._selectionMethodValue.value as SelectionMethod; }
   public set selectionMethod(method: SelectionMethod) { this._selectionMethodValue.value = method; }
   public get selectionMode(): SelectionMode { return this._selectionModeValue.value as SelectionMode; }
@@ -127,7 +124,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   /* The property descriptions used to generate ToolSettings UI. */
   private static _getMethodsDescription(): PropertyDescription {
     return {
-      name: SelectionToolBase._methodsName,
+      name: SelectionTool._methodsName,
       displayLabel: "",
       typename: "enum",
       editor: {
@@ -147,9 +144,9 @@ export abstract class SelectionToolBase extends PrimitiveTool {
       },
       enum: {
         choices: [
-          { label: SelectionToolBase.methodsMessage("Pick"), value: SelectionMethod.Pick },
-          { label: SelectionToolBase.methodsMessage("Line"), value: SelectionMethod.Line },
-          { label: SelectionToolBase.methodsMessage("Box"), value: SelectionMethod.Box },
+          { label: SelectionTool.methodsMessage("Pick"), value: SelectionMethod.Pick },
+          { label: SelectionTool.methodsMessage("Line"), value: SelectionMethod.Line },
+          { label: SelectionTool.methodsMessage("Box"), value: SelectionMethod.Box },
         ],
       },
     };
@@ -160,7 +157,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
   /* The property descriptions used to generate ToolSettings UI. */
   private static _getModesDescription(): PropertyDescription {
     return {
-      name: SelectionToolBase._modesName,
+      name: SelectionTool._modesName,
       displayLabel: "",
       typename: "enum",
       editor: {
@@ -174,7 +171,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
               iconSpec: "icon-select-minus",
               isEnabledFunction: () => {
                 const tool = IModelApp.toolAdmin.activeTool;
-                return tool instanceof SelectionToolBase ? tool.isAnySelectionSetActive : false;
+                return tool instanceof SelectionTool ? tool.isAnySelectionSetActive : false;
               },
             },
           ],
@@ -186,9 +183,9 @@ export abstract class SelectionToolBase extends PrimitiveTool {
       },
       enum: {
         choices: [
-          { label: SelectionToolBase.modesMessage("Replace"), value: SelectionMode.Replace },
-          { label: SelectionToolBase.modesMessage("Add"), value: SelectionMode.Add },
-          { label: SelectionToolBase.modesMessage("Remove"), value: SelectionMode.Remove },
+          { label: SelectionTool.modesMessage("Replace"), value: SelectionMode.Replace },
+          { label: SelectionTool.modesMessage("Add"), value: SelectionMode.Add },
+          { label: SelectionTool.modesMessage("Remove"), value: SelectionMode.Remove },
         ],
       },
     };
@@ -603,7 +600,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
       this.initSelectTool();
     }
     if (this.wantToolSettings()) {
-      const syncMode: DialogPropertySyncItem = { value: this._selectionModeValue, propertyName: SelectionToolBase._modesName };
+      const syncMode: DialogPropertySyncItem = { value: this._selectionModeValue, propertyName: SelectionTool._modesName };
       IModelApp.toolAdmin.toolSettingsState.saveToolSettingProperty(this.toolId, syncMode);
       this.syncToolSettingsProperties([syncMode]);
     }
@@ -617,21 +614,21 @@ export abstract class SelectionToolBase extends PrimitiveTool {
       return undefined;
 
     // load latest values from session
-    IModelApp.toolAdmin.toolSettingsState.getInitialToolSettingValues(this.toolId, [SelectionToolBase._modesName])?.forEach((value) => {
-      if (value.propertyName === SelectionToolBase._modesName)
+    IModelApp.toolAdmin.toolSettingsState.getInitialToolSettingValues(this.toolId, [SelectionTool._modesName])?.forEach((value) => {
+      if (value.propertyName === SelectionTool._modesName)
         this._selectionModeValue = value.value;
     });
 
     // Make sure a mode of SelectionMode.Remove is valid
     if (SelectionMode.Remove === this.selectionMode && !this.isAnySelectionSetActive) {
       this.selectionMode = SelectionMode.Replace;
-      IModelApp.toolAdmin.toolSettingsState.saveToolSettingProperty(this.toolId, { propertyName: SelectionToolBase._modesName, value: this._selectionModeValue });
+      IModelApp.toolAdmin.toolSettingsState.saveToolSettingProperty(this.toolId, { propertyName: SelectionTool._modesName, value: this._selectionModeValue });
     }
 
     const toolSettings = new Array<DialogItem>();
     // generate 3 columns - label will be placed in column 0 and button group editors in columns 1 and 2.
-    toolSettings.push({ value: this._selectionMethodValue, property: SelectionToolBase._getMethodsDescription(), editorPosition: { rowPriority: 0, columnIndex: 1 } });
-    toolSettings.push({ value: this._selectionModeValue, property: SelectionToolBase._getModesDescription(), editorPosition: { rowPriority: 0, columnIndex: 2 } });
+    toolSettings.push({ value: this._selectionMethodValue, property: SelectionTool._getMethodsDescription(), editorPosition: { rowPriority: 0, columnIndex: 1 } });
+    toolSettings.push({ value: this._selectionModeValue, property: SelectionTool._getModesDescription(), editorPosition: { rowPriority: 0, columnIndex: 2 } });
     return toolSettings;
   }
 
@@ -640,7 +637,7 @@ export abstract class SelectionToolBase extends PrimitiveTool {
    */
   public override async applyToolSettingPropertyChange(updatedValue: DialogPropertySyncItem): Promise<boolean> {
     let changed = false;
-    if (updatedValue.propertyName === SelectionToolBase._methodsName) {
+    if (updatedValue.propertyName === SelectionTool._methodsName) {
       const saveWantManipulators = this.wantEditManipulators();
       this._selectionMethodValue = updatedValue.value;
       if (this._selectionMethodValue) {
@@ -650,11 +647,11 @@ export abstract class SelectionToolBase extends PrimitiveTool {
         changed = true;
       }
     }
-    if (updatedValue.propertyName === SelectionToolBase._modesName) {
+    if (updatedValue.propertyName === SelectionTool._modesName) {
       this._selectionModeValue = updatedValue.value;
       if (this._selectionModeValue) {
         if (this.wantToolSettings())
-          IModelApp.toolAdmin.toolSettingsState.saveToolSettingProperty(this.toolId, { propertyName: SelectionToolBase._modesName, value: this._selectionModeValue });
+          IModelApp.toolAdmin.toolSettingsState.saveToolSettingProperty(this.toolId, { propertyName: SelectionTool._modesName, value: this._selectionModeValue });
         changed = true;
       }
     }
@@ -662,16 +659,6 @@ export abstract class SelectionToolBase extends PrimitiveTool {
       this.initSelectTool();
     return true; // return true if change is valid
   }
-}
-
-/** Tool for picking a set of elements of interest, selected by the user.
- * Elements from iModels linked to the view are selectable when [[ToolSettings.selectionToolAllowExternalIModels]] is true.
- * @public
- */
-export class SelectionTool extends SelectionToolBase {
-  public static override toolId = "Select";
-
-  protected override get allowExternalIModels(): boolean { return ToolSettings.selectionToolAllowExternalIModels; }
 
   /** Updates the selection set of the view's primary iModel.
    * When replacing the selection, the selection sets of the view's other iModels are cleared.
@@ -768,7 +755,7 @@ export class SelectionTool extends SelectionToolBase {
    * Otherwise, the primary iModel's Ids are passed to [[processSelection]].
    * @beta
    */
-  protected override async processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
+  protected async processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
     if (this.allowExternalIModels) {
       const byIModel = new Map<IModelConnection, Id64Set>();
       for (const [ref, refIds] of elementIds) {

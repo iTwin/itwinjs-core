@@ -488,8 +488,6 @@ public;enum;ModifyElementSource
 beta;class;MultiIModelElementAgenda
 beta;interface;MultiIModelElementAgendaEntry
 beta;class;MultiIModelElementSetTool
-beta;class;MultiIModelSelectionTool
-deprecated;class;MultiIModelSelectionTool
 beta;interface;MultiIModelTransformedElementSet
 public;class;MutableChangeFlags
 public;class;NativeApp
@@ -649,7 +647,6 @@ public;class;SelectionSet
 public;type;SelectionSetEvent
 public;enum;SelectionSetEventType
 public;class;SelectionTool
-public;class;SelectionToolBase
 public;interface;SelectRemoveEvent
 public;interface;SelectReplaceEvent
 internal;function;setBasicAuthorization

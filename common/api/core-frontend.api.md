@@ -7846,16 +7846,6 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
     protected get selectionIModels(): Iterable<IModelConnection>;
 }
 
-// @beta @deprecated
-export class MultiIModelSelectionTool extends SelectionTool {
-    // (undocumented)
-    protected get allowExternalIModels(): boolean;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-}
-
 // @beta
 export interface MultiIModelTransformedElementSet {
     readonly elementIds: Set<Id64String>;
@@ -10328,25 +10318,7 @@ export enum SelectionSetEventType {
 }
 
 // @public
-export class SelectionTool extends SelectionToolBase {
-    // (undocumented)
-    protected get allowExternalIModels(): boolean;
-    // @beta
-    processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
-    // @beta
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-    // @beta
-    updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean;
-    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
-}
-
-// @public
-export abstract class SelectionToolBase extends PrimitiveTool {
+export class SelectionTool extends PrimitiveTool {
     // (undocumented)
     protected get allowExternalIModels(): boolean;
     // @beta
@@ -10408,9 +10380,12 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     // (undocumented)
     protected processMiss(_ev: BeButtonEvent): boolean;
     // @beta
+    processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
+    // @beta
     protected processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean>;
     // @beta
-    protected abstract processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     requireWriteableTarget(): boolean;
     // (undocumented)
@@ -10431,10 +10406,17 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     set selectionMode(mode: SelectionMode_2);
     // (undocumented)
     protected showPrompt(mode: SelectionMode_2, method: SelectionMethod): void;
+    // (undocumented)
+    static startTool(): Promise<boolean>;
     // @beta
     supplyToolSettingsProperties(): DialogItem[] | undefined;
     // @internal (undocumented)
     protected syncSelectionMode(): void;
+    // (undocumented)
+    static toolId: string;
+    // @beta
+    updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean;
+    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
     // (undocumented)
     protected useOverlapSelection(ev: BeButtonEvent): boolean;
     // (undocumented)
