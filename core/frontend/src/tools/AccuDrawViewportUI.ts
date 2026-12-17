@@ -264,6 +264,9 @@ export class AccuDrawViewportUI extends AccuDraw {
 
     const operandA = parseResultA.value;
     const newValue = this.evaluateExpression(operatorKey, operandA, operandB);
+    if (!Number.isFinite(newValue))
+      return operandAStr; // Result is invalid (ex. divide by zero), set value to first operand which is valid...
+
     const newValueStr = IModelApp.quantityFormatter.formatQuantity(newValue, formatterSpec);
 
     return newValueStr;
@@ -495,10 +498,20 @@ export class AccuDrawViewportUI extends AccuDraw {
         if (!currentValue.length || !itemField.selectionStart || itemField.selectionStart !== currentValue.length)
           break;
 
-        const haveSpace = (" " === currentValue[itemField.selectionStart - 1]);
-        const requireSpace = ("+" === ev.key || "-" === ev.key); // These are valid for 1st character to replace current value...
+        const prevChar = currentValue[itemField.selectionStart - 1];
+        const haveSpace = (" " === prevChar);
+        let requireSpace = true; // Always require space for + and - as they can specify sign, separate ft-in (20'-6), etc...
 
-        if (!(requireSpace ? haveSpace : (haveSpace || this.isDynamicKeyinStatus(item))))
+        switch (ev.key) {
+          case "*":
+            requireSpace = false; // Never part of a formatted quantity...
+            break;
+          case "/":
+            requireSpace = !this.isDynamicKeyinStatus(item) && (prevChar >= "0" && prevChar <= "9"); // Could be a fraction when following a digit...
+            break;
+        }
+
+        if (requireSpace && !haveSpace)
           break;
 
         const operator = ` ${ev.key} `

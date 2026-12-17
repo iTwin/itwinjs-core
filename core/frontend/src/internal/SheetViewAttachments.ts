@@ -211,7 +211,7 @@ export class SheetViewAttachments implements Disposable {
   private _impl: Attachments;
   private _reload?: Promise<Attachments>;
   private _maxDepth = Frustum2d.minimumZDistance;
-  private _rendererArgs?: { sheetModelId: Id64String, backgroundColor: ColorDef };
+  private _rendererArgs?: { sheetModelId: Id64String, backgroundColor: ColorDef, parent: Viewport };
   private _renderers?: ViewAttachmentRenderer[];
 
   public get maxDepth(): number {
@@ -287,6 +287,7 @@ export class SheetViewAttachments implements Disposable {
   public attachToViewport(args: {
     backgroundColor: ColorDef,
     sheetModelId: Id64String,
+    parent: Viewport,
   }): void {
     assert(undefined === this._renderers);
     assert(undefined === this._rendererArgs);

@@ -2453,6 +2453,15 @@ const meshFeaturesExt: GltfDocument = JSON.parse(`
       expect(urlToFetch).to.be.equal("http://www.sometestsite.com/textures/testTexture.png?someParams=1");
     });
 
+    it("should not apply the base url's query params to another host when origins are opaque", async () => {
+      // Custom schemes all report the origin "null", so equal origins do not imply the same host.
+      const reader = await createTestReader(gltf, "app://tileset-host/models/tileset.json?someParams=1");
+      expect(reader).to.be.not.undefined;
+
+      const otherHostUrl = "app://other-host/textures/testTexture.png";
+      expect(reader?.resolve(otherHostUrl)).to.equal(otherHostUrl);
+    });
+
     it ("should not resolve a relative texture url when a base url is not provided", async () => {
       const reader = await createTestReader(gltf);
       expect(reader).to.be.not.undefined;

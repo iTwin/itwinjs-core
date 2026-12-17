@@ -57,7 +57,7 @@ function logRemoved(items: Array<RemovedElement | RemovedAttribute>): void {
 /** Sanitize `input`, dropping the top-level nodes rejected by `filter`, and log what was removed. */
 function sanitize(input: string, filter: (node: ChildNode, index: number) => boolean): DocumentFragment {
   const instance = getPurifier();
-  const fragment = instance.sanitize(input, svgConfig);
+  const fragment = instance.sanitize(input, svgConfig) ?? document.createDocumentFragment();
   const removed: Array<RemovedElement | RemovedAttribute> = [...instance.removed];
   Array.from(fragment.childNodes).forEach((node, index) => {
     if (!filter(node, index)) {
