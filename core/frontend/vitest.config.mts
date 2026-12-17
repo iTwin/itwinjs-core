@@ -45,7 +45,7 @@ export default defineConfig({
     setupFiles: "./src/test/setupTests.ts",
     // include: ["**/<insert-file-name-here>.test.ts"],
     browser: {
-      // SheetViewState.test.ts forces garbage collection to verify that views are not leaked.
+      // Some tests force garbage collection to verify that objects are not kept alive.
       provider: playwright({ launchOptions: { args: ["--js-flags=--expose-gc"] } }),
       enabled: true,
       instances: [
