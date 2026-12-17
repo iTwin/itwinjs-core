@@ -12,6 +12,7 @@ import { backendOriginFor, backendPortFor, parseFrontendPort } from "@itwin/vite
 import { mobileBackendPortFor } from "../common/BrowserTestPorts";
 import { BackendTestCallbacks } from "../common/SideChannels";
 import { AttachedInterface, MobileTestInterface, MultipleClientsInterface, rpcInterfaces } from "../common/TestRpcInterface";
+import { setupMockMobileFrontend } from "./MockMobileFrontend";
 
 Logger.initializeToConsole();
 Logger.setLevelDefault(LogLevel.Warning);
@@ -27,27 +28,10 @@ async function initializeCloud() {
 
   initializeMultipleClientsTest(config.protocol.pathPrefix);
   initializeAttachedInterfacesTest(config);
-  await setupMockMobileFrontend(mobilePort);
-}
-
-async function setupMockMobileFrontend(port: number) {
-  const rpcToken = await invokeBackendCallback(BackendTestCallbacks.startMockMobileTest) as string;
-  window.location.hash = `port=${port}&rpcToken=${rpcToken}`;
-  const config = MobileRpcManager.initializeClient([MobileTestInterface]);
-
-  // Every test file runs in a new page, which opens its own socket to the mobile backend. Until that socket has
-  // connected, the backend still holds the previous page's socket, which is closed, and cannot send to this page.
-  await waitUntilOpen(config.protocol.socket);
-}
-
-async function waitUntilOpen(socket: WebSocket): Promise<void> {
-  if (socket.readyState === WebSocket.OPEN)
-    return;
-
-  await new Promise<void>((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(), { once: true });
-    socket.addEventListener("error", () => reject(new Error("The mobile RPC socket failed to connect.")), { once: true });
-    socket.addEventListener("close", () => reject(new Error("The mobile RPC socket closed before it connected.")), { once: true });
+  await setupMockMobileFrontend(mobilePort, {
+    requestRpcToken: async () => await invokeBackendCallback(BackendTestCallbacks.startMockMobileTest) as string,
+    setLocationHash: (hash) => { window.location.hash = hash; },
+    initializeClient: () => MobileRpcManager.initializeClient([MobileTestInterface]).protocol.socket,
   });
 }
 
