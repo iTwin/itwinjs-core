@@ -301,6 +301,11 @@ async function init() {
   iModelHost.hubAccess = new BackendIModelsAccess(iModelClient);
   iModelHost.cacheDir = process.env.VITEST_BACKEND_CACHE_DIR ?? path.join(__dirname, ".cache");
 
+  // Opt-in, so CI can capture a dump when this backend dies in native code. IModelHost ignores it for Electron backends.
+  const crashDir = process.env.ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR;
+  if (crashDir)
+    iModelHost.crashReportingConfig = { crashDir, enableCrashDumps: true, enableNodeReport: true };
+
   let shutdown: undefined | (() => Promise<void>);
   let testServer: TestServer | undefined;
 

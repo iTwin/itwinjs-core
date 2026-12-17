@@ -107,6 +107,7 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     env:
       NODE_ENV: development
+      ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
 
@@ -116,5 +117,21 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     env:
       NODE_ENV: development
+      ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
     condition: and(succeeded(), ne(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
+
+  # The full-stack test backend writes a dump here when it dies in native code. A retried "rush cover" can
+  # still pass, so publish whenever dumps exist rather than only when the job fails.
+  - script: node -e "const fs=require('fs');const d=process.env.CRASH_DIR;if(fs.existsSync(d)&&fs.readdirSync(d).length>0)console.log('##vso[task.setvariable variable=fullStackCrashDumpsFound]true')"
+    displayName: Check for full-stack backend crash dumps
+    env:
+      CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
+    condition: succeededOrFailed()
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish full-stack backend crash dumps
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
+      artifact: full-stack-crash-dumps-$(Agent.OS)-$(Agent.OSArchitecture)-attempt$(System.JobAttempt)
+    condition: and(succeededOrFailed(), eq(variables['fullStackCrashDumpsFound'], 'true'))
