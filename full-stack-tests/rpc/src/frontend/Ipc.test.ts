@@ -59,29 +59,25 @@ if (ProcessDetector.isElectronAppFrontend) {
     });
 
     it("should support send/receive", async () => {
-      return new Promise<void>(async (resolve) => {
-        socket.addListener("test", (_evt: Event, ...arg: any[]) => {
-          assert.equal(arg[0], 4);
-          assert.equal(arg[1], 5);
-          assert.equal(arg[2], 6);
-          resolve();
-        });
-
-        socket.send("test", 1, 2, 3);
-
-        assert(await invokeBackendCallback(BackendTestCallbacks.sendIpcMessage));
+      const received = new Promise<any[]>((resolve) => {
+        socket.addListener("test", (_evt: Event, ...args: any[]) => resolve(args));
       });
+
+      socket.send("test", 1, 2, 3);
+      assert(await invokeBackendCallback(BackendTestCallbacks.sendIpcMessage));
+
+      const arg = await received;
+      assert.equal(arg[0], 4);
+      assert.equal(arg[1], 5);
+      assert.equal(arg[2], 6);
     });
 
     it("should support invoke", async () => {
-      return new Promise<void>(async (resolve) => {
-        const invoked = await socket.invoke("testinvoke", "hi", 1, 2, 3);
-        assert.equal(invoked[0], "hi");
-        assert.equal(invoked[1], 1);
-        assert.equal(invoked[2], 2);
-        assert.equal(invoked[3], 3);
-        resolve();
-      });
+      const invoked = await socket.invoke("testinvoke", "hi", 1, 2, 3);
+      assert.equal(invoked[0], "hi");
+      assert.equal(invoked[1], 1);
+      assert.equal(invoked[2], 2);
+      assert.equal(invoked[3], 3);
     });
 
     orderTest(it, () => socket);

@@ -33,7 +33,22 @@ async function initializeCloud() {
 async function setupMockMobileFrontend(port: number) {
   const rpcToken = await invokeBackendCallback(BackendTestCallbacks.startMockMobileTest) as string;
   window.location.hash = `port=${port}&rpcToken=${rpcToken}`;
-  MobileRpcManager.initializeClient([MobileTestInterface]);
+  const config = MobileRpcManager.initializeClient([MobileTestInterface]);
+
+  // Every test file runs in a new page, which opens its own socket to the mobile backend. Until that socket has
+  // connected, the backend still holds the previous page's socket, which is closed, and cannot send to this page.
+  await waitUntilOpen(config.protocol.socket);
+}
+
+async function waitUntilOpen(socket: WebSocket): Promise<void> {
+  if (socket.readyState === WebSocket.OPEN)
+    return;
+
+  await new Promise<void>((resolve, reject) => {
+    socket.addEventListener("open", () => resolve(), { once: true });
+    socket.addEventListener("error", () => reject(new Error("The mobile RPC socket failed to connect.")), { once: true });
+    socket.addEventListener("close", () => reject(new Error("The mobile RPC socket closed before it connected.")), { once: true });
+  });
 }
 
 function initializeMultipleClientsTest(path: string) {
