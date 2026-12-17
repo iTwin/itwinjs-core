@@ -190,28 +190,15 @@ jobs:
     condition: and(succeeded('ParseCommitNotes'), not(canceled()))
     strategy:
       matrix:
-        "Windows_Node_26":
-          platform: Windows_NT
-          name: $(win_pool)
-          agentDemand: Agent.Name
-        "LinuxX64_Node_26":
-          platform: Linux
-          name: $(linuxX64_pool)
-          agentDemand: Agent.Name
-        "LinuxARM64_Node_26":
-          platform: Linux
-          name: $(linuxARM64_pool)
-          agentDemand: Agent.Name
         "MacOS_Node_26":
           platform: Darwin
           name: $(mac_pool)
-          agentDemand: Agent.Name -equals BuildMacM1Minion57-A
 
     pool:
       name: $(name)
       demands:
         - Agent.OS -equals $(platform)
-        - $(agentDemand)
+        - Agent.Name -equals BuildMacM1Minion57-A
 
     timeoutInMinutes: 60
 
@@ -248,7 +235,7 @@ jobs:
     dependsOn:
       - CheckLinkedPR
       - Build
-    condition: and(succeeded(), eq(dependencies.CheckLinkedPR.outputs['checkForPr.POST_STATUS'], 'true'), eq(variables['Build.Reason'], 'PullRequest'))
+    condition: false # Temporarily disabled while testing the Mac agent
     displayName: Post Success
     pool:
       vmImage: ubuntu-latest
