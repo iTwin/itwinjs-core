@@ -193,7 +193,7 @@ export class ViewManager implements Iterable<ScreenViewport> {
   public readonly onSelectionSetChanged = new BeUiEvent<SelectionSetEvent>();
 
   /** Called after the set of [[Viewport.iModels]] displayed by any viewport registered with this ViewManager changes.
-   * This occurs when an iModel is linked to or unlinked from the viewport's [[Viewport.iModelRefs]], and when the viewport's
+   * [[ViewState]] is replaced (e.g., via [[Viewport.changeView]] or [[Viewport.applyViewState]]) by one that displays
    * [[ViewState]] is replaced (e.g., via [[Viewport.changeView]], [[Viewport.applyViewState]], or view undo/redo) by one that displays
    * a different set of iModels.
    * It is not raised when a viewport is added or dropped - use [[onViewOpen]] and [[onViewClose]] for that.
