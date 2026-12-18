@@ -1847,6 +1847,47 @@ describe("Viewport", () => {
       }
     });
 
+    it("notifies ViewManager when the displayed iModels change", async () => {
+      const linkedIModel = createBlankConnection();
+      const changed: Viewport[] = [];
+      const removeListener = IModelApp.viewManager.onViewportIModelsChanged.addListener((vp) => changed.push(vp));
+      try {
+        using viewport = openBlankViewport();
+        const refs = viewport.iModelRefs;
+        if (!refs.isSpatial)
+          throw new Error("Expected a spatial viewport");
+
+        // Unmanaged viewports do not raise the event.
+        refs.unlink(refs.link({ iModel: linkedIModel }));
+        expect(changed).toEqual([]);
+
+        IModelApp.viewManager.addViewport(viewport);
+        const linkedRef = refs.link({ iModel: linkedIModel });
+        expect(changed).toEqual([viewport]);
+        refs.unlink(linkedRef);
+        expect(changed).toEqual([viewport, viewport]);
+
+        // Replacing the view with one displaying the same iModels does not raise the event.
+        viewport.changeView(viewport.view.clone());
+        expect(changed.length).toBe(2);
+
+        // Cloned views do not include linked iModels.
+        const linkedRefs = viewport.iModelRefs;
+        if (!linkedRefs.isSpatial)
+          throw new Error("Expected a spatial viewport");
+        linkedRefs.link({ iModel: linkedIModel });
+        expect(changed.length).toBe(3);
+        viewport.changeView(viewport.view.clone());
+        expect(changed).toEqual([viewport, viewport, viewport, viewport]);
+        expect([...viewport.iModels]).toEqual([viewport.iModel]);
+
+        IModelApp.viewManager.dropViewport(viewport, false);
+      } finally {
+        removeListener();
+        await linkedIModel.close();
+      }
+    });
+
     it("allows feature override providers to replace the default appearance", () => {
       testBlankViewport((viewport) => {
         const ref = viewport.iModelRefs.primary;
