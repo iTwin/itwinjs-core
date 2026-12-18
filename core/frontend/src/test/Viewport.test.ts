@@ -1508,9 +1508,25 @@ describe("Viewport", () => {
 
         // Both references classify a model with the same Id - model Ids are only unique within a single iModel.
         const modelId = "0x123";
+        const makeGraphic = () => {
+          const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+          builder.addPointString([new Point3d(0, 0, 0)]);
+          return builder.finish();
+        };
+
+        // Adds a classifier's graphics to the scene, recording them as ClassifierTreeReference does.
+        const addClassifier = (ctx: SceneContext, classifier: any, graphic: RenderGraphic) => {
+          ctx.setVolumeClassifier(classifier, modelId);
+          ctx.outputGraphic(graphic);
+          ctx.scene.volumeClassifier!.graphics.push(graphic);
+        };
+
         const linkedClassifier = { name: "linked" } as any;
+        const linkedClassifierGraphic = makeGraphic();
+        const linkedRealityGraphic = makeGraphic();
         const linkedTreeRefs = vi.spyOn(linkedRef, "tileTreeRefs", "get").mockReturnValue([
-          { addToScene: (ctx: SceneContext) => ctx.setVolumeClassifier(linkedClassifier, modelId) } as any,
+          { addToScene: (ctx: SceneContext) => addClassifier(ctx, linkedClassifier, linkedClassifierGraphic) } as any,
+          { addToScene: (ctx: SceneContext) => ctx.outputGraphic(linkedRealityGraphic) } as any,
         ]);
 
         try {
@@ -1520,11 +1536,14 @@ describe("Viewport", () => {
           expect(context.scene.volumeClassifier?.classifier).toBe(linkedClassifier);
           expect(context.scene.volumeClassifier?.modelId).toBe(modelId);
           expect(context.scene.volumeClassifier?.iModelRef).toBe(linkedRef);
+          expect(context.scene.foreground).toContain(linkedClassifierGraphic);
+          expect(context.scene.foreground).toContain(linkedRealityGraphic);
 
           // A primary classifier takes precedence and remains associated with the primary reference.
           const primaryClassifier = { name: "primary" } as any;
+          const primaryClassifierGraphic = makeGraphic();
           const primaryTreeRefs = vi.spyOn(view, "getTileTreeRefs").mockReturnValue([
-            { addToScene: (ctx: SceneContext) => ctx.setVolumeClassifier(primaryClassifier, modelId) } as any,
+            { addToScene: (ctx: SceneContext) => addClassifier(ctx, primaryClassifier, primaryClassifierGraphic) } as any,
           ]);
 
           try {
@@ -1533,6 +1552,11 @@ describe("Viewport", () => {
             expect(context.scene.volumeClassifier?.classifier).toBe(primaryClassifier);
             expect(context.scene.volumeClassifier?.modelId).toBe(modelId);
             expect(context.scene.volumeClassifier?.iModelRef).toBe(refs.primary);
+
+            // The losing linked classifier's graphics are omitted so they cannot classify the primary's reality model.
+            expect(context.scene.foreground).toContain(primaryClassifierGraphic);
+            expect(context.scene.foreground).not.toContain(linkedClassifierGraphic);
+            expect(context.scene.foreground).toContain(linkedRealityGraphic);
           } finally {
             primaryTreeRefs.mockRestore();
           }
@@ -1544,6 +1568,61 @@ describe("Viewport", () => {
       } finally {
         await linkedIModel.close();
       }
+    });
+
+    it("records the graphics a volume classifier adds to the scene", async () => {
+      await testBlankViewportAsync(async (vp) => {
+        const makeTreeRef = async () => {
+          const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+          builder.addShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0), new Point3d(0, 0, 0)]);
+          const treeRef = TileTreeReference.createFromRenderGraphic({ iModel: vp.iModel, graphic: builder.finish(), modelId: vp.iModel.transientIds.getNext() });
+          await treeRef.treeOwner.loadTree();
+          return treeRef;
+        };
+
+        const classifierTree = await makeTreeRef();
+        const classifiedTree = await makeTreeRef();
+        const classifiers = {
+          activeClassifier: { tileTreeReference: classifierTree, flags: { isVolumeClassifier: true }, name: "dynamic" },
+        } as unknown as SpatialClassifiersState;
+        const classifierRef = createClassifierTileTreeReference(classifiers, classifiedTree, vp.iModel, vp.iModelRefs.primary);
+
+        const context = new SceneContext(vp);
+        const pointBuilder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+        pointBuilder.addPointString([new Point3d(0, 0, 0)]);
+        const otherGraphic = pointBuilder.finish();
+        context.outputGraphic(otherGraphic);
+
+        classifierRef.addToScene(context);
+        const volumeClassifier = context.scene.volumeClassifier!;
+        expect(volumeClassifier.classifier).toBe(classifiers.activeClassifier);
+        expect(volumeClassifier.graphics.length).toBeGreaterThan(0);
+        expect(context.scene.foreground).toEqual([otherGraphic, ...volumeClassifier.graphics]);
+      });
+    });
+
+    it("omits the graphics of a volume classifier replaced within the same scene", () => {
+      testBlankViewport((vp) => {
+        const makeGraphic = () => {
+          const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+          builder.addPointString([new Point3d(0, 0, 0)]);
+          return builder.finish();
+        };
+
+        const context = new SceneContext(vp);
+        const firstClassifierGraphic = makeGraphic();
+        context.setVolumeClassifier({ name: "first" } as any, "0x1");
+        context.outputGraphic(firstClassifierGraphic);
+        context.scene.volumeClassifier!.graphics.push(firstClassifierGraphic);
+
+        const otherGraphic = makeGraphic();
+        context.outputGraphic(otherGraphic);
+
+        const second = { name: "second" } as any;
+        context.setVolumeClassifier(second, "0x2");
+        expect(context.scene.volumeClassifier?.classifier).toBe(second);
+        expect(context.scene.foreground).toEqual([otherGraphic]);
+      });
     });
   });
 

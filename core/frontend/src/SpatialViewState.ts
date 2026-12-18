@@ -278,12 +278,16 @@ export class SpatialViewState extends ViewState3d {
         context.textureDrapes.set(key, drape);
 
       // Preserve a linked reality model's active volume classifier. Only one volume classifier can be active in the scene -
-      // the primary iModel's (or an earlier linked reference's) takes precedence.
-      context.scene.volumeClassifier ??= linkedContext.scene.volumeClassifier;
+      // the primary iModel's (or an earlier linked reference's) takes precedence. Omit a losing classifier's graphics so
+      // that they cannot classify the winner's reality model.
+      const linkedVolumeClassifier = linkedContext.scene.volumeClassifier;
+      context.scene.volumeClassifier ??= linkedVolumeClassifier;
+      const omit = linkedVolumeClassifier && linkedVolumeClassifier !== context.scene.volumeClassifier ? new Set(linkedVolumeClassifier.graphics) : undefined;
 
       for (const listName of ["foreground", "background", "overlay"] as const) {
         for (const entry of linkedContext.scene[listName])
-          context.scene[listName].push(entry);
+          if (!omit?.has(entry))
+            context.scene[listName].push(entry);
       }
     }
 

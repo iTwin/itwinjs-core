@@ -543,6 +543,16 @@ export class SceneContext extends RenderContext {
 
   /** @internal */
   public setVolumeClassifier(classifier: ActiveSpatialClassifier, modelId: Id64String): void {
-    this.scene.volumeClassifier = { classifier, modelId, iModelRef: this.iModelRef };
+    // Only one volume classifier can be active. Remove the graphics of any classifier this one replaces.
+    const replaced = this.scene.volumeClassifier;
+    if (replaced && replaced.graphics.length > 0) {
+      const omit = new Set(replaced.graphics);
+      const foreground = this.scene.foreground;
+      const kept = foreground.filter((graphic) => !omit.has(graphic));
+      foreground.length = 0;
+      foreground.push(...kept);
+    }
+
+    this.scene.volumeClassifier = { classifier, modelId, iModelRef: this.iModelRef, graphics: [] };
   }
 }
