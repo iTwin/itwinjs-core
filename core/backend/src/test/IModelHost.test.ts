@@ -22,6 +22,7 @@ import { IModelTestUtils } from "./IModelTestUtils";
 import { DbResult, Logger, LogLevel } from "@itwin/core-bentley";
 import { CloudSqlite } from "../CloudSqlite";
 import { WorkspaceEditor } from "../workspace/WorkspaceEditor";
+import { getReadOnlyCloudCache } from "../internal/CloudCache";
 import { overrideSyncNativeLogLevels } from "../internal/NativePlatform";
 import { _getHubAccess, _hubAccess, _nativeDb } from "../internal/Symbols";
 import { ECDbTestHelper } from "./ecdb/ECDbTestHelper";
@@ -126,7 +127,40 @@ describe("IModelHost", () => {
     }
   });
 
+  it("preserves a local directory that differs from the cache only in case", function () {
+    const cacheDir = mkdtempSync(path.join(tmpdir(), "workspace-cache-"));
+    try {
+      const localDir = path.join(path.dirname(cacheDir), path.basename(cacheDir).toUpperCase());
+      if (!IModelJsFs.existsSync(localDir))
+        this.skip();
+
+      const error = Object.assign(new Error("corrupt"), { errorNumber: DbResult.BE_SQLITE_CORRUPT });
+      sinon.stub(CloudSqlite.CloudCaches, "getCache").throws(error);
+      expect(() => getReadOnlyCloudCache({ cacheName: "Workspace", cacheDir }, localDir)).to.throw(error);
+      expect(IModelJsFs.existsSync(localDir)).to.be.true;
+    } finally {
+      IModelJsFs.removeSync(cacheDir);
+    }
+  });
+
+  it("retries without cleanup if the corrupt cache directory has disappeared", () => {
+    const localDir = mkdtempSync(path.join(tmpdir(), "workspace-local-"));
+    try {
+      const cacheDir = path.join(localDir, "missing");
+      const remove = sinon.spy(IModelJsFs, "removeSync");
+      const open = sinon.stub(CloudSqlite.CloudCaches, "getCache");
+      open.onFirstCall().throws(Object.assign(new Error("corrupt"), { errorNumber: DbResult.BE_SQLITE_CORRUPT }));
+      open.onSecondCall().throws(new Error("retry"));
+      expect(() => getReadOnlyCloudCache({ cacheName: "Workspace", cacheDir }, localDir)).to.throw("retry");
+      expect(remove.called).to.be.false;
+    } finally {
+      IModelJsFs.removeSync(localDir);
+    }
+  });
+
   it("propagates a failed retry without deleting the cache again", async () => {
+    await IModelHost.startup(opts);
+    await IModelHost.shutdown();
     const remove = sinon.stub(IModelJsFs, "removeSync");
     const open = sinon.stub(CloudSqlite.CloudCaches, "getCache");
     open.onFirstCall().throws(Object.assign(new Error("first open"), { errorNumber: DbResult.BE_SQLITE_CORRUPT }));

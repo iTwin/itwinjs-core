@@ -23,14 +23,16 @@ export function getReadOnlyCloudCache(args: CloudSqlite.CreateCloudCacheArg, loc
       throw error;
 
     const cacheDir = getCloudCacheDir(args);
-    if (IModelJsFs.existsSync(localDir)) {
-      const localPath = relative(realpathSync(cacheDir), realpathSync(localDir));
+    const cacheExists = IModelJsFs.existsSync(cacheDir);
+    if (cacheExists && IModelJsFs.existsSync(localDir)) {
+      const localPath = relative(realpathSync.native(cacheDir), realpathSync.native(localDir));
       if (!isAbsolute(localPath) && localPath !== ".." && !localPath.startsWith(`..${sep}`))
         throw error;
     }
 
     Logger.logWarning("CloudSqlite", `Recreating corrupt cache at ${cacheDir}`, { errorNumber: error.errorNumber, ...BentleyError.getErrorProps(error) });
-    IModelJsFs.removeSync(cacheDir);
+    if (cacheExists)
+      IModelJsFs.removeSync(cacheDir);
     return CloudSqlite.CloudCaches.getCache(args);
   }
 }
