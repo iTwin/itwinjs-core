@@ -12,6 +12,7 @@ import { backendOriginFor, backendPortFor, parseFrontendPort } from "@itwin/vite
 import { mobileBackendPortFor } from "../common/BrowserTestPorts";
 import { BackendTestCallbacks } from "../common/SideChannels";
 import { AttachedInterface, MobileTestInterface, MultipleClientsInterface, rpcInterfaces } from "../common/TestRpcInterface";
+import { setupMockMobileFrontend } from "./MockMobileFrontend";
 
 Logger.initializeToConsole();
 Logger.setLevelDefault(LogLevel.Warning);
@@ -27,13 +28,11 @@ async function initializeCloud() {
 
   initializeMultipleClientsTest(config.protocol.pathPrefix);
   initializeAttachedInterfacesTest(config);
-  await setupMockMobileFrontend(mobilePort);
-}
-
-async function setupMockMobileFrontend(port: number) {
-  const rpcToken = await invokeBackendCallback(BackendTestCallbacks.startMockMobileTest) as string;
-  window.location.hash = `port=${port}&rpcToken=${rpcToken}`;
-  MobileRpcManager.initializeClient([MobileTestInterface]);
+  await setupMockMobileFrontend(mobilePort, {
+    requestRpcToken: async () => await invokeBackendCallback(BackendTestCallbacks.startMockMobileTest) as string,
+    setLocationHash: (hash) => { window.location.hash = hash; },
+    initializeClient: () => MobileRpcManager.initializeClient([MobileTestInterface]).protocol.socket,
+  });
 }
 
 function initializeMultipleClientsTest(path: string) {
