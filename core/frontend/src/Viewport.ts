@@ -1235,7 +1235,9 @@ export abstract class Viewport implements Disposable, TileUser {
     if (view === this._view)
       return;
 
-    const prevPrimaryRef = (this._view as ViewState | undefined)?.iModelRefs.primary;
+    const prevView = this._view as ViewState | undefined;
+    const prevPrimaryRef = prevView?.iModelRefs.primary;
+    const prevIModels = prevView ? new Set(prevView.iModelRefs.iModels) : undefined;
 
     if (this._mapTiledGraphicsProvider)
       this._mapTiledGraphicsProvider.setView(view);
@@ -1253,6 +1255,9 @@ export abstract class Viewport implements Disposable, TileUser {
     // to the new view's reference when both views display the same iModel, mirroring the provider migration above.
     if (undefined !== prevPrimaryRef && prevPrimaryRef !== primaryRef && prevPrimaryRef.iModel === primaryRef.iModel)
       this.migratePrimaryRefDisplayState(prevPrimaryRef, primaryRef);
+
+    if (prevIModels && !sameEntries(view.iModelRefs.iModels, prevIModels.size, (iModel) => prevIModels.has(iModel)))
+      IModelApp.viewManager.notifyViewportIModelsChanged(this);
   }
 
   /** Replaces the display state of `next` with that of `prev`, emulating the behavior of past versions in which this
@@ -1383,6 +1388,7 @@ export abstract class Viewport implements Disposable, TileUser {
         this.addIModelRefListeners(ref);
         ref[_attachToViewport](this);
         this.invalidateScene();
+        IModelApp.viewManager.notifyViewportIModelsChanged(this);
       }));
 
       removals.push(this.iModelRefs.onUnlinked.addListener((ref) => {
@@ -1392,6 +1398,7 @@ export abstract class Viewport implements Disposable, TileUser {
         ref[_detachFromViewport]();
         this.removeIModelRefListeners(ref);
         this.invalidateScene();
+        IModelApp.viewManager.notifyViewportIModelsChanged(this);
       }));
     }
 

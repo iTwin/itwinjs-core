@@ -12,7 +12,8 @@ import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
 import { DisclosedTileTreeSet, TileTree } from "./tile/internal";
 import { BeButtonEvent, EventHandled } from "./tools/Tool";
-import { ScreenViewport, ViewportDecorator } from "./Viewport";
+import { ScreenViewport, Viewport, ViewportDecorator } from "./Viewport";
+import type { SelectionSetEvent } from "./SelectionSet";
 import { System } from "./internal/render/webgl/System";
 
 /** Interface for drawing [decoration graphics]($docs/learning/frontend/ViewDecorations.md) into, or on top of, the active [[ScreenViewport]]s managed by [[ViewManager]].
@@ -180,6 +181,25 @@ export class ViewManager implements Iterable<ScreenViewport> {
    * or, on a tablet, when the application is moved to the foreground.
    */
   public readonly onViewResume = new BeUiEvent<ScreenViewport>();
+
+  /** Called after the contents of the [[IModelConnection.selectionSet]] of any [[IModelConnection]] change.
+   * This is raised in addition to [[SelectionSet.onChanged]], allowing a single listener to observe selection changes for every
+   * iModel without subscribing to each one - including iModels linked into viewports via [[Viewport.iModelRefs]].
+   * Use `ev.set.iModel` to determine which iModel's selection changed, e.g. by checking whether it is among the [[Viewport.iModels]]
+   * of the [[selectedView]].
+   * @see [[onViewportIModelsChanged]] to be notified when the set of iModels displayed by a viewport changes, which can change the
+   * viewport's effective selection without any selection set changing.
+   */
+  public readonly onSelectionSetChanged = new BeUiEvent<SelectionSetEvent>();
+
+  /** Called after the set of [[Viewport.iModels]] displayed by any viewport registered with this ViewManager changes.
+   * [[ViewState]] is replaced (e.g., via [[Viewport.changeView]] or [[Viewport.applyViewState]]) by one that displays
+   * [[ViewState]] is replaced (e.g., via [[Viewport.changeView]], [[Viewport.applyViewState]], or view undo/redo) by one that displays
+   * a different set of iModels.
+   * It is not raised when a viewport is added or dropped - use [[onViewOpen]] and [[onViewClose]] for that.
+   * @see [[onSelectionSetChanged]] to be notified when any iModel's selection set changes.
+   */
+  public readonly onViewportIModelsChanged = new BeUiEvent<ScreenViewport>();
 
   /** Called at the beginning of each tick of the render loop, before any viewports have been updated.
    * The render loop is typically invoked by a requestAnimationFrame() callback. It will not be invoked if the ViewManager is tracking no viewports.
@@ -374,12 +394,21 @@ export class ViewManager implements Iterable<ScreenViewport> {
       vp.setFeatureOverrideProviderChanged();
   }
 
-  /** @internal */
-  public onSelectionSetChanged(_iModel: IModelConnection) {
+  /** Invoked when the selection set or hilite set of an iModel changes, to refresh viewports' display of it.
+   * @internal
+   */
+  public invalidateSelectionSetAllViews(_iModel: IModelConnection) {
     for (const vp of this)
       vp.markSelectionSetDirty();
 
     IModelApp.requestNextAnimation();
+  }
+
+  /** @internal */
+  public notifyViewportIModelsChanged(vp: Viewport): void {
+    const screenVp = this._viewports.find((x) => x === vp);
+    if (screenVp)
+      this.onViewportIModelsChanged.emit(screenVp);
   }
 
   /** @internal */

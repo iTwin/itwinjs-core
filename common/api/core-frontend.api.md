@@ -13795,6 +13795,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     invalidateCachedDecorationsAllViews(decorator: ViewportDecorator): void;
     invalidateDecorationsAllViews(): void;
     invalidateScenes(): void;
+    // @internal
+    invalidateSelectionSetAllViews(_iModel: IModelConnection): void;
     invalidateSymbologyOverridesAllViews(): void;
     // @internal (undocumented)
     invalidateViewportScenes(): void;
@@ -13802,6 +13804,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     get lookCursor(): string;
     // @internal (undocumented)
     notifySelectedViewportChanged(previous: ScreenViewport | undefined, current: ScreenViewport | undefined): void;
+    // @internal (undocumented)
+    notifyViewportIModelsChanged(vp: Viewport): void;
     readonly onBeginRender: BeEvent<() => void>;
     // @internal
     onDecorationButtonEvent(hit: HitDetail, ev: BeButtonEvent): Promise<EventHandled>;
@@ -13809,12 +13813,12 @@ export class ViewManager implements Iterable<ScreenViewport> {
     // @internal (undocumented)
     onInitialized(): void;
     readonly onSelectedViewportChanged: BeUiEvent<SelectedViewportChangedArgs>;
-    // @internal (undocumented)
-    onSelectionSetChanged(_iModel: IModelConnection): void;
+    readonly onSelectionSetChanged: BeUiEvent<SelectionSetEvent>;
     // @internal (undocumented)
     onShutDown(): void;
     readonly onViewClose: BeUiEvent<ScreenViewport>;
     readonly onViewOpen: BeUiEvent<ScreenViewport>;
+    readonly onViewportIModelsChanged: BeUiEvent<ScreenViewport>;
     readonly onViewResume: BeUiEvent<ScreenViewport>;
     readonly onViewSuspend: BeUiEvent<ScreenViewport>;
     // @internal

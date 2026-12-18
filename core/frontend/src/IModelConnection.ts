@@ -232,7 +232,7 @@ export abstract class IModelConnection extends IModel {
     this.geoServices = GeoServices.createForIModel(this);
 
     this.hilited.onModelSubCategoryModeChanged.addListener(() => {
-      IModelApp.viewManager.onSelectionSetChanged(this);
+      IModelApp.viewManager.invalidateSelectionSetAllViews(this);
     });
   }
 
