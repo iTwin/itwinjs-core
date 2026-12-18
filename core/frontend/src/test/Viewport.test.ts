@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { BeEvent, CompressedId64Set, Id64, Id64String, UnexpectedErrors } from "@itwin/core-bentley";
+import { BeEvent, BeTimePoint, CompressedId64Set, Id64, Id64String, UnexpectedErrors } from "@itwin/core-bentley";
 import { ClipVector, Point2d, Point3d, Range3d, StringifiedClipVector, Transform } from "@itwin/core-geometry";
 import {
   AnalysisStyle, Cartographic, ClipStyle, Code, ColorDef, ContourDisplay, ContourGroup, EmptyLocalization, Feature, FeatureAppearance, FrustumPlanes, GeometryClass, HiddenLine, ImageBuffer, ImageBufferFormat, ImageMapLayerSettings, ModelClipGroup, ModelClipGroups, PlanProjectionSettings, RealityModelDisplaySettings, RenderMode, SubCategoryAppearance, SubCategoryOverride,
@@ -1338,6 +1338,61 @@ describe("Viewport", () => {
           linkedRef.overrides.clipStyle = undefined;
           linkedRef.overrides.viewFlags = { clipVolume: false };
           expect(getViewClips()).toEqual([viewClip, undefined]);
+
+          refs.unlink(linkedRef);
+        });
+      } finally {
+        linkedIModel.closeSync();
+      }
+    });
+
+    it("applies a tree's clip volume to its graphics but does not cull to it if the owning reference colors geometry outside it", async () => {
+      const linkedIModel = createBlankConnection();
+      try {
+        await testBlankViewportAsync(async (vp) => {
+          const refs = vp.iModelRefs;
+          if (!refs.isSpatial)
+            throw new Error("Expected a spatial viewport");
+
+          const linkedRef = refs.link({ iModel: linkedIModel });
+          const makeGraphic = () => {
+            const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+            builder.addPointString([new Point3d(0, 0, 0)]);
+            return builder.finish();
+          };
+
+          const treeRef = TileTreeReference.createFromRenderGraphic({ iModel: linkedIModel, graphic: makeGraphic(), modelId: linkedIModel.transientIds.getNext() });
+          const tree = (await treeRef.treeOwner.loadTree())!;
+
+          const modelClip = ClipVector.createEmpty();
+          modelClip.appendShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0)]);
+          const clipVolume = IModelApp.renderSystem.createClipVolume(modelClip)!;
+
+          const createArgs = () => {
+            const args = new TileDrawArgs({
+              context: new SceneContext(vp),
+              location: Transform.createIdentity(),
+              tree,
+              now: BeTimePoint.now(),
+              viewFlagOverrides: {},
+              clipVolume,
+              parentsAndChildrenExclusive: false,
+              symbologyOverrides: undefined,
+            });
+
+            args.graphics.add(makeGraphic());
+            const branch = args.produceGraphics();
+            expect(branch).toBeInstanceOf(Branch);
+            expect((branch as Branch).clips).toBe(clipVolume);
+            expect(args.clipVolume).toBe(clipVolume);
+            return args;
+          };
+
+          expect(createArgs().clip).toBe(modelClip);
+
+          // Tiles outside the clip are drawn in the outside color, so they must not be culled - but the clip still applies to them.
+          linkedRef.overrides.clipStyle = ClipStyle.fromJSON({ outsideColor: { r: 255, g: 0, b: 0 } });
+          expect(createArgs().clip).toBeUndefined();
 
           refs.unlink(linkedRef);
         });

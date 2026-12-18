@@ -11986,7 +11986,7 @@ export class TileDrawArgs {
     boundingRange?: Range3d;
     // @internal
     protected get _branchIModelRef(): IModelDisplayReference;
-    // @internal (undocumented)
+    // @internal
     get clip(): ClipVector | undefined;
     clipVolume: RenderClipVolume | undefined;
     computePixelSizeInMetersAtClosestPoint(center: Point3d, radius: number): number;

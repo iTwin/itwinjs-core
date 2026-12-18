@@ -89,6 +89,8 @@ export class TileDrawArgs {
   public readonly tree: TileTree;
   /** Optional clip volume applied to the tiles. */
   public clipVolume: RenderClipVolume | undefined;
+  /** False if tiles outside [[clipVolume]] are to be drawn in the clip style's outside color rather than culled. */
+  private readonly _cullToClip: boolean;
   /** The context in which the tiles will be drawn, exposing, e.g., the [[Viewport]] and accepting [[RenderGraphic]]s to be drawn. */
   public readonly context: SceneContext;
   /** Describes the viewed volume. */
@@ -288,9 +290,10 @@ export class TileDrawArgs {
     const iModelRef = this._branchIModelRef;
     const clipStyle = iModelRef.activeClipStyle;
 
-    // Do not cull tiles based on clip volume if tiles outside clip are supposed to be drawn but in a different color.
-    if (undefined !== clipVolume && !clipStyle.outsideColor)
-      this.clipVolume = clipVolume;
+    // Do not cull tiles based on clip volumes if tiles outside them are supposed to be drawn but in a different color.
+    // The clip volume must still be applied to the graphics, to distinguish the geometry inside it from that outside.
+    this.clipVolume = clipVolume;
+    this._cullToClip = undefined === clipStyle.outsideColor;
 
     this.graphics.setViewFlagOverrides(viewFlagOverrides);
     this.graphics.symbologyOverrides = symbologyOverrides;
@@ -305,7 +308,7 @@ export class TileDrawArgs {
 
     // NB: If the tile tree has its own clip, do not also apply the view's clip.
     if (iModelRef.activeViewFlags.clipVolume && false !== viewFlagOverrides.clipVolume && undefined === clipVolume)
-      this.viewClip = undefined === clipStyle.outsideColor ? context.viewport.view.getViewClip() : undefined;
+      this.viewClip = this._cullToClip ? context.viewport.view.getViewClip() : undefined;
 
     this.parentsAndChildrenExclusive = parentsAndChildrenExclusive;
     if (context.viewport.isCameraOn)
@@ -335,9 +338,11 @@ export class TileDrawArgs {
     return 0.5 * range.low.distance(range.high);
   }
 
-  /** @internal */
+  /** The clip against which tiles are culled. Undefined if tiles outside [[clipVolume]] are to be drawn in the clip style's outside color.
+   * @internal
+   */
   public get clip(): ClipVector | undefined {
-    return undefined !== this.clipVolume ? this.clipVolume.clipVector : undefined;
+    return this._cullToClip ? this.clipVolume?.clipVector : undefined;
   }
 
   /** Add a provider to supplement or override the symbology overrides for the view.

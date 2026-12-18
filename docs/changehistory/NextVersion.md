@@ -14,6 +14,7 @@ publish: false
     - [Map layer custom query parameter origin scoping](#map-layer-custom-query-parameter-origin-scoping)
     - [Linked iModel display fixes](#linked-imodel-display-fixes)
     - [View flags required by shadows, masks, and map draping](#view-flags-required-by-shadows-masks-and-map-draping)
+    - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -112,6 +113,10 @@ Solar shadows, planar classification and clip masks, and background map draping 
 - A model whose view flag overrides set the wireframe render mode now casts shadows from its surfaces.
 
 The display of these models in the view itself is unchanged.
+
+### Model clips with an outside clip color
+
+When the [ClipStyle.outsideColor]($common) is defined, geometry outside a [ModelClipGroup]($common)'s clip is now drawn in that color. Previously, the model's clip was not applied at all, so the geometry was drawn as if unclipped.
 
 ## Backend
 
