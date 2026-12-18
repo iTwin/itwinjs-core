@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Guid, Id64Arg } from "@itwin/core-bentley";
+import { Guid, Id64, Id64Arg } from "@itwin/core-bentley";
 import { EmptyLocalization, GeometryClass } from "@itwin/core-common";
 import { Point3d } from "@itwin/core-geometry";
 import { LocateFilterStatus, LocateResponse } from "../../ElementLocateManager";
@@ -18,7 +18,6 @@ import { SelectionSet } from "../../SelectionSet";
 import { SpatialViewState } from "../../SpatialViewState";
 import { ElementSetTool, ModifyElementSource } from "../../tools/ElementSetTool";
 import { MultiIModelElementSetTool } from "../../tools/MultiIModelElementSetTool";
-import { MultiIModelSelectionTool } from "../../tools/MultiIModelSelectionTool";
 import { SelectionMethod, SelectionMode, SelectionProcessing, SelectionTool } from "../../tools/SelectTool";
 import { BeButtonEvent } from "../../tools/Tool";
 import { ToolSettings } from "../../tools/ToolSettings";
@@ -81,15 +80,20 @@ class TestLegacyTool extends ElementSetTool {
   public selectSource() { this.setPreferredElementSource(); }
 }
 
-class TestMultiSelectionTool extends MultiIModelSelectionTool {
-  public async selectBox(vp: ScreenViewport): Promise<boolean> {
-    const ev = new BeButtonEvent();
-    ev.viewport = vp;
-    return this.selectByPointsProcess(new Point3d(0, 0), new Point3d(10, 10), ev, SelectionMethod.Box, true);
-  }
-}
-
 class TestSelectionTool extends SelectionTool {
+  public processed: Id64Arg[] = [];
+  public processedMulti: ReadonlyMap<IModelConnection, Id64Arg>[] = [];
+
+  public override async processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean> {
+    this.processed.push(ids);
+    return super.processSelection(ids, process);
+  }
+
+  public override async processMultiSelections(ids: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
+    this.processedMulti.push(ids);
+    return super.processMultiSelections(ids, process);
+  }
+
   public async processTestSelections(ids: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
     return this.processSelections(ids, process);
   }
@@ -108,6 +112,7 @@ describe("MultiIModelElementSetTool", () => {
   let tool: TestMultiTool;
   let oldVolumeSelection: boolean;
   let oldAllowExternalIModels: boolean;
+  let oldSelectionToolAllowExternalIModels: boolean;
 
   beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
   afterAll(async () => IModelApp.shutdown());
@@ -123,11 +128,13 @@ describe("MultiIModelElementSetTool", () => {
     tool.targetView = vp;
     oldVolumeSelection = ToolSettings.enableVolumeSelection;
     oldAllowExternalIModels = IModelApp.locateManager.options.allowExternalIModels;
+    oldSelectionToolAllowExternalIModels = ToolSettings.selectionToolAllowExternalIModels;
     ToolSettings.enableVolumeSelection = false;
   });
   afterEach(async () => {
     await tool.onCleanup();
     ToolSettings.enableVolumeSelection = oldVolumeSelection;
+    ToolSettings.selectionToolAllowExternalIModels = oldSelectionToolAllowExternalIModels;
     IModelApp.locateManager.options.allowExternalIModels = oldAllowExternalIModels;
     vi.restoreAllMocks();
     vp[Symbol.dispose]();
@@ -297,7 +304,8 @@ describe("MultiIModelElementSetTool", () => {
     if (!vp.iModel.isBlankConnection())
       throw new Error("Expected a blank connection.");
 
-    const selectionTool = kind === "single" ? new SelectionTool() : new MultiIModelSelectionTool();
+    ToolSettings.selectionToolAllowExternalIModels = kind === "multi";
+    const selectionTool = new SelectionTool();
     selectionTool.targetView = vp;
     const foreign = getForeignIModelDisplayReference(vp.iModelRefs, vp.iModel);
     const foreignHit = hit(foreign, "0x1");
@@ -320,7 +328,8 @@ describe("MultiIModelElementSetTool", () => {
 
   it.each(["single", "multi"])("%s selection tool filters hover hits using the interacted viewport", async (kind) => {
     using other = openBlankViewport();
-    const selectionTool = kind === "single" ? new SelectionTool() : new MultiIModelSelectionTool();
+    ToolSettings.selectionToolAllowExternalIModels = kind === "multi";
+    const selectionTool = new SelectionTool();
     selectionTool.targetView = vp;
     expect(selectionTool.isCompatibleViewport(other, false)).toBe(true);
     expect(selectionTool.targetView).toBe(vp);
@@ -337,7 +346,8 @@ describe("MultiIModelElementSetTool", () => {
 
   it("only accepts attachment hits from iModels linked to the target view", async () => {
     tool.linked = true;
-    const selectionTool = new MultiIModelSelectionTool();
+    ToolSettings.selectionToolAllowExternalIModels = true;
+    const selectionTool = new SelectionTool();
     selectionTool.targetView = vp;
     using attached = openBlankViewport({ iModel: linkedIModel });
     const attachmentHit = hit(attached.primaryIModelRef, "0x4", vp, { viewAttachment: { viewport: attached, id: "0x9" } });
@@ -362,7 +372,8 @@ describe("MultiIModelElementSetTool", () => {
 
     using attached = openBlankViewport({ iModel: vp.iModel });
     using unrelated = openBlankViewport();
-    const selectionTool = new TestMultiSelectionTool();
+    ToolSettings.selectionToolAllowExternalIModels = true;
+    const selectionTool = new TestSelectionTool();
     selectionTool.targetView = vp;
     const foreign = getForeignIModelDisplayReference(vp.iModelRefs, linkedIModel);
     const attachedForeign = getForeignIModelDisplayReference(attached.iModelRefs, vp.iModel);
@@ -437,6 +448,24 @@ describe("MultiIModelElementSetTool", () => {
     selectionTool.targetView = vp;
     expect(await selectionTool.selectBox(other)).toBe(true);
     expect([...vp.iModel.selectionSet.elements]).toEqual(["0x1"]);
+  });
+
+  it.each([false, true])("selection tool selects linked iModel elements according to setting: %s", async (allowExternal) => {
+    ToolSettings.selectionToolAllowExternalIModels = allowExternal;
+    const selectionTool = new TestSelectionTool();
+    selectionTool.targetView = vp;
+    linkedIModel.selectionSet.add("0x9");
+    const ids = new Map<IModelDisplayReference, Id64Arg>([[vp.primaryIModelRef, "0x1"], [linked, "0x4"]]);
+    expect(await selectionTool.processTestSelections(ids, SelectionProcessing.ReplaceSelectionWithElement)).toBe(true);
+    expect([...vp.iModel.selectionSet.elements]).toEqual(["0x1"]);
+    expect([...linkedIModel.selectionSet.elements]).toEqual(allowExternal ? ["0x4"] : []);
+    expect(selectionTool.processed.map((processedIds) => [...Id64.iterable(processedIds)])).toEqual(allowExternal ? [] : [["0x1"]]);
+    expect(selectionTool.processedMulti.map((byIModel) => [...byIModel.keys()])).toEqual(allowExternal ? [[vp.iModel, linkedIModel]] : []);
+
+    const linkedOnly = new Map<IModelDisplayReference, Id64Arg>([[linked, "0x5"]]);
+    expect(await selectionTool.processTestSelections(linkedOnly, SelectionProcessing.ReplaceSelectionWithElement)).toBe(allowExternal);
+    expect(vp.iModel.selectionSet.isActive).toBe(!allowExternal);
+    expect([...linkedIModel.selectionSet.elements]).toEqual(allowExternal ? ["0x5"] : []);
   });
 
   it("does not replace the selection when no element IDs are supplied", async () => {

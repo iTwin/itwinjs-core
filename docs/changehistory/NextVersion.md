@@ -222,6 +222,8 @@ When migrating editor tools, manage edit-command startup and saving through `beg
 
 When group selection is enabled, assembly query failures now propagate instead of returning a potentially incomplete group.
 
+[SelectionTool]($frontend) selects elements from linked iModels when the `@beta` [ToolSettings.selectionToolAllowExternalIModels]($frontend) is `true`; it is `false` by default, so existing behavior is unchanged. When enabled, the tool calls the `@beta` [SelectionTool.processMultiSelections]($frontend), which receives the Ids grouped by iModel and calls [SelectionTool.updateMultiSelections]($frontend), instead of [SelectionTool.processSelection]($frontend) and [SelectionTool.updateSelection]($frontend). Subclasses that customize selection should override `processMultiSelections`. The `@beta` `MultiIModelSelectionTool` was removed; enable the setting and use [SelectionTool]($frontend) instead. Its map-based `processSelection` and `updateSelection` methods correspond to `processMultiSelections` and `updateMultiSelections`.
+
 ### IModelHost settings workspace methods
 
 Deprecated `@beta` methods on [IModelHost]($backend):

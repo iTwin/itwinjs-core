@@ -179,7 +179,6 @@ export * from "./tools/IdleTool";
 export * from "./tools/MeasureTool";
 export * from "./tools/PrimitiveTool";
 export * from "./tools/SelectTool";
-export * from "./tools/MultiIModelSelectionTool";
 export * from "./tools/MultiIModelElementAgenda";
 export * from "./tools/MultiIModelElementSetTool";
 export * from "./tools/SetupCameraTools";
