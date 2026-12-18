@@ -303,12 +303,6 @@ export interface WorkspaceDb {
   * @beta
   */
 export interface WorkspaceOpts {
-  /** If true, startup deletes a corrupt application workspace cloud cache and retries opening it once.
-   * Recovery is skipped if [[Workspace.containerDir]] is in the cache. The workspace editor cache is unaffected.
-   * Defaults to false.
-   */
-  recoverCorruptCloudCache?: boolean;
-
   /** The local directory for non-cloud-based [[WorkspaceDb]] files. The [[Workspace]] API will look in this directory
    * for files named `${containerId}/${dbId}.itwin-workspace`.
    * @note if not supplied, defaults to "iTwin/Workspace" in the user-local folder.
@@ -349,7 +343,9 @@ export interface Workspace {
   /** The current [[Settings]] for this Workspace */
   readonly settings: Settings;
 
-  /** Get the cloud cache for cloud-based [[WorkspaceContainer]]s. */
+  /** Get the cloud cache for cloud-based [[WorkspaceContainer]]s.
+   * The application workspace rebuilds a corrupt cache once unless it contains the local workspace directory.
+   */
   getCloudCache(): CloudSqlite.CloudCache;
 
   /** Search for a container previously opened by [[getContainer]] or [[getContainerAsync]].

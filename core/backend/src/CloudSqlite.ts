@@ -19,6 +19,7 @@ import { IModelHost, KnownLocations } from "./IModelHost";
 import { IModelJsFs } from "./IModelJsFs";
 import { RpcTrace } from "./rpc/tracing";
 import { getOnlineStatus } from "./internal/OnlineStatus";
+import { getCloudCacheDir } from "./internal/CloudCache";
 
 import type { SQLiteDb, VersionedSqliteDb } from "./SQLiteDb";
 
@@ -1055,7 +1056,7 @@ export namespace CloudSqlite {
     /** create a new CloudCache */
     private static makeCache(args: CreateCloudCacheArg): CloudCache {
       const cacheName = args.cacheName;
-      const rootDir = args.cacheDir ?? join(IModelHost.profileDir, "CloudCaches", cacheName);
+      const rootDir = getCloudCacheDir(args);
       IModelJsFs.recursiveMkDirSync(rootDir);
       const cache = new NativeLibrary.nativeLib.CloudCache({ rootDir, name: cacheName, cacheSize: args.cacheSize ?? "10G" });
       if (Logger.getLevel("CloudSqlite") === LogLevel.Trace) {

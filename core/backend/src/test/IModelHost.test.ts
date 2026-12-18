@@ -21,6 +21,7 @@ import { TestUtils } from "./TestUtils";
 import { IModelTestUtils } from "./IModelTestUtils";
 import { DbResult, Logger, LogLevel } from "@itwin/core-bentley";
 import { CloudSqlite } from "../CloudSqlite";
+import { WorkspaceEditor } from "../workspace/WorkspaceEditor";
 import { overrideSyncNativeLogLevels } from "../internal/NativePlatform";
 import { _getHubAccess, _hubAccess, _nativeDb } from "../internal/Symbols";
 import { ECDbTestHelper } from "./ecdb/ECDbTestHelper";
@@ -56,7 +57,7 @@ describe("IModelHost", () => {
   });
 
   for (const [offset, code] of [[0, DbResult.BE_SQLITE_NOTADB], [100, DbResult.BE_SQLITE_CORRUPT]] as const) {
-    it(`recovers a corrupt workspace cache only when requested (SQLite ${code})`, async () => {
+    it(`automatically recovers a corrupt application workspace cache (SQLite ${code})`, async () => {
       const cacheDir = mkdtempSync(path.join(tmpdir(), "workspace-cache-"));
       try {
         await IModelHost.startup({ cacheDir });
@@ -69,11 +70,9 @@ describe("IModelHost", () => {
         writeFileSync(db, bytes);
         const sibling = path.join(caches, "other");
         writeFileSync(sibling, "untouched");
-        await expect(IModelHost.startup({ cacheDir })).to.be.rejected.then((error) => {
-          expect(error.errorNumber).to.equal(code);
-        });
-        await IModelHost.shutdown();
-        await IModelHost.startup({ cacheDir, workspace: { recoverCorruptCloudCache: true } });
+        const warning = sinon.spy(Logger, "logWarning");
+        await IModelHost.startup({ cacheDir });
+        expect(warning.calledWith("CloudSqlite", sinon.match.string, sinon.match({ errorNumber: code }))).to.be.true;
         expect(readFileSync(sibling, "utf8")).to.equal("untouched");
         expect(CloudSqlite.CloudCaches.findCache("Workspace")).to.exist;
       } finally {
@@ -86,8 +85,22 @@ describe("IModelHost", () => {
   it("does not remove a busy workspace cache", async () => {
     const remove = sinon.stub(IModelJsFs, "removeSync");
     sinon.stub(CloudSqlite.CloudCaches, "getCache").throws(Object.assign(new Error("busy"), { errorNumber: DbResult.BE_SQLITE_BUSY }));
-    await expect(IModelHost.startup({ ...opts, workspace: { recoverCorruptCloudCache: true } })).to.be.rejectedWith("already in use");
+    await expect(IModelHost.startup(opts)).to.be.rejectedWith("already in use");
     expect(remove.called).to.be.false;
+  });
+
+  it("does not delete a corrupt workspace editor cache", async () => {
+    await IModelHost.startup(opts);
+    const editor = WorkspaceEditor.construct();
+    try {
+      const remove = sinon.stub(IModelJsFs, "removeSync");
+      const error = Object.assign(new Error("editor cache"), { errorNumber: DbResult.BE_SQLITE_CORRUPT });
+      sinon.stub(CloudSqlite.CloudCaches, "getCache").throws(error);
+      expect(() => editor.workspace.getCloudCache()).to.throw(error);
+      expect(remove.called).to.be.false;
+    } finally {
+      editor.close();
+    }
   });
 
   it("preserves local workspace databases inside a corrupt cloud cache", async () => {
@@ -104,7 +117,7 @@ describe("IModelHost", () => {
       const bytes = readFileSync(db);
       bytes[100] = 0;
       writeFileSync(db, bytes);
-      await expect(IModelHost.startup({ cacheDir, workspace: { containerDir, recoverCorruptCloudCache: true } }))
+      await expect(IModelHost.startup({ cacheDir, workspace: { containerDir } }))
         .to.be.rejectedWith("BE_SQLITE_CORRUPT");
       expect(readFileSync(localFile, "utf8")).to.equal("local data");
     } finally {
@@ -118,7 +131,7 @@ describe("IModelHost", () => {
     const open = sinon.stub(CloudSqlite.CloudCaches, "getCache");
     open.onFirstCall().throws(Object.assign(new Error("first open"), { errorNumber: DbResult.BE_SQLITE_CORRUPT }));
     open.onSecondCall().throws(Object.assign(new Error("retry"), { errorNumber: DbResult.BE_SQLITE_NOTADB }));
-    await expect(IModelHost.startup({ ...opts, workspace: { recoverCorruptCloudCache: true } })).to.be.rejectedWith("retry");
+    await expect(IModelHost.startup(opts)).to.be.rejectedWith("retry");
     expect(remove.calledOnce).to.be.true;
     expect(open.calledTwice).to.be.true;
   });
