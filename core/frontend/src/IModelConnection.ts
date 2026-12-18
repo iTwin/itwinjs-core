@@ -37,6 +37,7 @@ import { _loadModels, _requestSnap } from "./common/internal/Symbols";
 import { IpcApp } from "./IpcApp";
 import { type GetSchemaViewArgs, SchemaContext, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, schemaViewFormatVersion, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcLocater, RpcIncrementalSchemaLocater } from '@itwin/ecschema-rpcinterface-common';
+import { createQueryReaderCache } from "./internal/QueryReaderCache";
 
 
 const loggerCategory: string = FrontendLoggerCategory.IModelConnection;
@@ -257,11 +258,11 @@ export abstract class IModelConnection extends IModel {
    * - [ECSQL Row Format]($docs/learning/ECSQLRowFormat)
    *
    * @param params The values to bind to the parameters (if the ECSQL has any).
-   * @param config Allow to specify certain flags which control how query is executed.
+   * @param config Options controlling query execution. Results are not cached unless `cacheResults` is `true`.
    * @returns Returns an [ECSqlReader]($common) which helps iterate over the result set and also give access to metadata.
    * @public
    * */
-  public createQueryReader(ecsql: string, params?: QueryBinder, config?: QueryOptions): ECSqlReader {
+  public createQueryReader(ecsql: string, params?: QueryBinder, config?: IModelConnection.QueryReaderOptions): ECSqlReader {
     const executor = {
       execute: async (request: DbQueryRequest) => {
         // Best-effort guard for the common case where the connection closes before iteration starts.
@@ -271,7 +272,11 @@ export abstract class IModelConnection extends IModel {
         return IModelReadRpcInterface.getClientForRouting(this.routingContext.token).queryRows(this.getRpcProps(), request);
       },
     };
-    return new ECSqlReader(executor, ecsql, params, config);
+    if (!config || !("cacheResults" in config))
+      return new ECSqlReader(executor, ecsql, params, config);
+
+    const { cacheResults, ...options } = config;
+    return new ECSqlReader(cacheResults === true ? createQueryReaderCache(this, executor) : executor, ecsql, params, options);
   }
 
   /**
@@ -913,6 +918,20 @@ export class SnapshotConnection extends IModelConnection {
 
 /** @public */
 export namespace IModelConnection {
+
+  /** Options for [[IModelConnection.createQueryReader]].
+   * @public
+   */
+  export interface QueryReaderOptions extends QueryOptions {
+    /** Opt in to caching complete results with fewer than 100,000 rows in IndexedDB. Defaults to `false`.
+     * Checkpoint results can be reused across sessions. When the query cache opens, it removes results
+     * unused for at least 30 days. Snapshot results are reused only within the same open connection.
+     * Other connections, including read-only briefcases, do not cache results.
+     * Only enable for deterministic queries whose results may be stored unencrypted on the device.
+     * @beta
+     */
+    cacheResults?: boolean;
+  }
 
   /** The id/name/class of a ViewDefinition. Returned by [[IModelConnection.Views.getViewList]] */
   export interface ViewSpec {

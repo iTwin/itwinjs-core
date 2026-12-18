@@ -5403,7 +5403,7 @@ export abstract class IModelConnection extends IModel {
     abstract close(): Promise<void>;
     readonly codeSpecs: IModelConnection.CodeSpecs;
     static connectionTimeout: number;
-    createQueryReader(ecsql: string, params?: QueryBinder, config?: QueryOptions): ECSqlReader;
+    createQueryReader(ecsql: string, params?: QueryBinder, config?: IModelConnection.QueryReaderOptions): ECSqlReader;
     // @internal (undocumented)
     disableGCS(disable: boolean): void;
     readonly elements: IModelConnection.Elements;
@@ -5549,6 +5549,10 @@ export namespace IModelConnection {
         // @internal
         unload(modelId: Id64String): void;
         updateLoadedWithModelProps(modelProps: ModelProps[]): Promise<void>;
+    }
+    export interface QueryReaderOptions extends QueryOptions {
+        // @beta
+        cacheResults?: boolean;
     }
     export class Views {
         // @internal
