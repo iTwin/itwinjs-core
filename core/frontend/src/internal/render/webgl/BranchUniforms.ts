@@ -105,7 +105,7 @@ export class BranchUniforms {
     desync(this);
     this._stack.pushBranch(branch);
 
-    this.setClipStyle();
+    this.applyTopState();
     if (this.top.clipVolume)
       this.clipStack.push(this.top.clipVolume);
 
@@ -116,7 +116,7 @@ export class BranchUniforms {
   public pushState(state: BranchState): void {
     desync(this);
     this._stack.pushState(state);
-    this.setClipStyle();
+    this.applyTopState();
     if (this.top.clipVolume)
       this.clipStack.push(this.top.clipVolume);
 
@@ -130,7 +130,7 @@ export class BranchUniforms {
       this.clipStack.pop();
 
     this._stack.pop();
-    this.setClipStyle();
+    this.applyTopState();
   }
 
   public pushViewClip(): void {
@@ -264,5 +264,11 @@ export class BranchUniforms {
   private setClipStyle(): void {
     const top = this.top;
     this.clipStack.setStyle(top.clipStyle ?? this._target.plan.clipStyle, true === top.disableClipStyle);
+  }
+
+  // Updates uniforms that depend on state that may differ between iModel display references.
+  private applyTopState(): void {
+    this.setClipStyle();
+    this._target.uniforms.contours.update(this._target);
   }
 }

@@ -3532,13 +3532,23 @@ describe("Viewport", () => {
           vp.renderFrame();
           const target = vp.target as Target;
           expect(target.currentContours).toBe(displayStyleContours);
+          expect(target.uniforms.contours.contourDisplay).toBe(displayStyleContours);
 
+          // The contour definitions supplied to the shaders follow the reference being drawn.
+          const contourUniforms = target.uniforms.contours;
+          let syncKey = contourUniforms.syncKey;
           const graphic = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { iModelRef: linkedRef });
           expect(graphic).toBeInstanceOf(Branch);
           target.pushBranch(graphic as Branch);
           expect(target.currentContours).toBe(linkedContours);
+          expect(contourUniforms.contourDisplay).toBe(linkedContours);
+          expect(contourUniforms.syncKey).not.toBe(syncKey);
+
+          syncKey = contourUniforms.syncKey;
           target.popBranch();
           expect(target.currentContours).toBe(displayStyleContours);
+          expect(contourUniforms.contourDisplay).toBe(displayStyleContours);
+          expect(contourUniforms.syncKey).not.toBe(syncKey);
 
           linkedRef.overrides.contours = undefined;
           expect(linkedRef.activeContours).toBe(displayStyleContours);
