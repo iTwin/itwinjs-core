@@ -13,6 +13,7 @@ import { DisclosedTileTreeSet, TileTreeReference } from "./tile/internal";
 import { SceneContext } from "./ViewContext";
 import { Range3d } from "@itwin/core-geometry";
 import { _treeRefs } from "./common/internal/Symbols";
+import { IModelDisplayReference } from "./IModelDisplayReference";
 
 /** The State of Planar Clip Mask applied to a reality model or background map.
  * Handles loading models and their associated tiles for models that are used by masks but may not be otherwise loaded or displayed.
@@ -50,17 +51,36 @@ export class PlanarClipMaskState {
 
   // Returns the TileTreeReferences for the models that need to be drawn to create the planar clip mask, and extend the maskRange if needed.
   public getTileTrees(context: SceneContext, classifiedModelId: Id64String, maskRange: Range3d): TileTreeReference[] | undefined {
+    return this.getTileTreesAndContexts(context, classifiedModelId, maskRange)?.map((entry) => entry.treeRef);
+  }
+
+  /** Like [[getTileTrees]], but pairs each tile tree with a context for the iModel display reference that displays it.
+   * In priority mode, the trees may belong to any reference in the view, not just that of `context`.
+   * @internal
+   */
+  public getTileTreesAndContexts(context: SceneContext, classifiedModelId: Id64String, maskRange: Range3d): Array<{ treeRef: TileTreeReference, context: SceneContext }> | undefined {
     if (this.settings.mode === PlanarClipMaskMode.Priority) {
-      // For priority mode we simply want refs for all viewed models if the priority is higher than the mask priority.
+      // For priority mode we simply want refs for all viewed models in every iModel reference if the priority is higher than the mask priority.
       // For this case, we don't need a maskRange so leave it as null.
-      const viewTrees = new Array<TileTreeReference>();
+      const viewTrees: Array<{ treeRef: TileTreeReference, context: SceneContext }> = [];
       const thisPriority = this.settings.priority === undefined ? PlanarClipMaskPriority.RealityModel : this.settings.priority;
-      for (const ref of context.viewport.getTileTreeRefs()) {
-        const tree = ref.treeOwner.load();
-        const sameClassifiedModel = tree?.modelId === classifiedModelId && ref.treeOwner.iModel === context.iModelRef.iModel;
-        if (tree && !sameClassifiedModel && ref.planarClipMaskPriority > thisPriority)
-          viewTrees.push(ref);
-      }
+      const addTrees = (treeRefs: Iterable<TileTreeReference>, iModelRef: IModelDisplayReference) => {
+        let treeContext: SceneContext | undefined;
+        for (const treeRef of treeRefs) {
+          const tree = treeRef.treeOwner.load();
+          const sameClassifiedModel = tree?.modelId === classifiedModelId && treeRef.treeOwner.iModel === context.iModelRef.iModel;
+          if (tree && !sameClassifiedModel && treeRef.planarClipMaskPriority > thisPriority) {
+            treeContext ??= iModelRef === context.iModelRef ? context : new SceneContext({ viewport: context.viewport, frustum: context.frustum, iModelRef });
+            viewTrees.push({ treeRef, context: treeContext });
+          }
+        }
+      };
+
+      const refs = context.viewport.iModelRefs;
+      addTrees(context.viewport.getTileTreeRefs(), refs.primary);
+      if (refs.isSpatial)
+        for (const linked of refs.linked)
+          addTrees(linked.tileTreeRefs, linked);
 
       return viewTrees;
     }
@@ -78,7 +98,7 @@ export class PlanarClipMaskState {
     } else  // If already loaded, just set the maskRange to the saved maskRange.
       this._maskRange.clone(maskRange);
 
-    return this._allLoaded ? this._tileTreeRefs : undefined;
+    return this._allLoaded ? this._tileTreeRefs?.map((treeRef) => ({ treeRef, context })) : undefined;
   }
 
   // Returns any potential FeatureSymbology overrides for drawing the planar clip mask.

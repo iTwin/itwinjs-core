@@ -3,10 +3,12 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { Matrix4d, Point3d, Range2d, Transform } from "@itwin/core-geometry";
-import { Frustum } from "@itwin/core-common";
+import { Matrix4d, Point3d, Range2d, Range3d, Transform } from "@itwin/core-geometry";
+import { Frustum, PlanarClipMaskPriority, PlanarClipMaskSettings } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
-import { BlankConnection } from "../../../IModelConnection";
+import { BlankConnection, IModelConnection } from "../../../IModelConnection";
+import { GraphicType } from "../../../common/render/GraphicType";
+import { Tile, TileLoadStatus, TileTreeReference } from "../../../tile/internal";
 import { PlanarClipMaskState } from "../../../PlanarClipMaskState";
 import { SpatialViewState } from "../../../SpatialViewState";
 import { OffScreenViewport } from "../../../Viewport";
@@ -161,7 +163,7 @@ describe("PlanarClassifier", () => {
     const getOverrides = vi.fn(() => new FeatureSymbology.Overrides());
     const mask = {
       usingViewportOverrides: true,
-      getTileTrees: () => [],
+      getTileTreesAndContexts: () => [],
       getPlanarClipMaskSymbologyOverrides: getOverrides,
     } as unknown as PlanarClipMaskState;
     classifier.setSource(undefined, mask);
@@ -200,7 +202,7 @@ describe("PlanarClassifier", () => {
       const getOverrides = vi.fn(() => new FeatureSymbology.Overrides());
       classifier.setSource(undefined, {
         usingViewportOverrides: true,
-        getTileTrees: () => [],
+        getTileTreesAndContexts: () => [],
         getPlanarClipMaskSymbologyOverrides: getOverrides,
       } as unknown as PlanarClipMaskState);
 
@@ -226,5 +228,80 @@ describe("PlanarClassifier", () => {
     } finally {
       linkedIModel.closeSync();
     }
+  });
+
+  it("includes every iModel reference's trees in priority masks, each with a context for its own reference", async () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      const linked = refs.link({ iModel: linkedIModel });
+      const makeTreeRef = async (iModel: IModelConnection) => {
+        const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+        builder.addPointString([new Point3d(0, 0, 0)]);
+        const treeRef = TileTreeReference.createFromRenderGraphic({ iModel, graphic: builder.finish(), modelId: iModel.transientIds.getNext() });
+        await treeRef.treeOwner.loadTree();
+        return treeRef;
+      };
+
+      const primaryTree = await makeTreeRef(imodel);
+      const linkedTree = await makeTreeRef(linkedIModel);
+      vp.addTiledGraphicsProvider({ forEachTileTreeRef: (_vp, func) => func(primaryTree) });
+      vi.spyOn(linked, "tileTreeRefs", "get").mockReturnValue([linkedTree]);
+
+      const mask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ priority: PlanarClipMaskPriority.RealityModel }));
+      const getTrees = (context: SceneContext) => mask.getTileTreesAndContexts(context, "0x1c", Range3d.createNull())!;
+
+      // Masking a primary reality model: linked trees are drawn with a context for the linked reference.
+      const primaryContext = vp.createSceneContext();
+      let trees = getTrees(primaryContext);
+      expect(trees.map((entry) => entry.treeRef)).toEqual([primaryTree, linkedTree]);
+      expect(trees[0].context).toBe(primaryContext);
+      expect(trees[1].context.iModelRef).toBe(linked);
+      expect(mask.getTileTrees(primaryContext, "0x1c", Range3d.createNull())).toEqual([primaryTree, linkedTree]);
+
+      // Masking a linked reality model: the primary's trees are drawn with a context for the primary reference.
+      const linkedContext = new SceneContext({ viewport: vp, iModelRef: linked });
+      trees = getTrees(linkedContext);
+      expect(trees.map((entry) => entry.treeRef)).toEqual([primaryTree, linkedTree]);
+      expect(trees[0].context.iModelRef).toBe(refs.primary);
+      expect(trees[1].context).toBe(linkedContext);
+
+      // The masked model itself never contributes to its own mask.
+      expect(mask.getTileTreesAndContexts(linkedContext, linkedTree.treeOwner.load()!.modelId, Range3d.createNull())!.map((entry) => entry.treeRef)).toEqual([primaryTree]);
+
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
+
+  it("requests tiles that the mask needs from other iModel references", () => {
+    using vp = createViewport(100);
+    vp.renderFrame();
+    using classifier = (vp.target as Target).createPlanarClassifier(undefined);
+    vi.spyOn(PlanarTextureProjection, "computePlanarTextureProjection").mockReturnValue({
+      textureFrustum: new Frustum(),
+      projectionMatrix: Matrix4d.createIdentity(),
+      worldToViewMap: {} as any,
+    });
+
+    const otherContext = vp.createSceneContext();
+    const missingTile = { loadStatus: TileLoadStatus.NotLoaded } as Tile;
+    otherContext.insertMissingTile(missingTile);
+    const treeRef = { createDrawArgs: () => undefined } as unknown as TileTreeReference;
+    classifier.setSource(undefined, {
+      usingViewportOverrides: false,
+      getTileTreesAndContexts: () => [{ treeRef, context: otherContext }],
+      getPlanarClipMaskSymbologyOverrides: () => undefined,
+    } as unknown as PlanarClipMaskState);
+
+    const context = vp.createSceneContext();
+    classifier.collectGraphics(context, { modelId: "0x1c", tiles: [], location: Transform.createIdentity(), isPointCloud: false });
+    expect(context.missingTiles.has(missingTile)).toBe(true);
+    expect(context.hasMissingTiles).toBe(true);
   });
 });

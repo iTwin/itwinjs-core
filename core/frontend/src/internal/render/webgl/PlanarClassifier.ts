@@ -445,11 +445,11 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     this._width = requiredWidth;
     this._height = requiredHeight;
     const maskRange = Range3d.createNull();
-    const maskTrees = this._planarClipMask?.getTileTrees(context, target.modelId, maskRange);
+    const maskTrees = this._planarClipMask?.getTileTreesAndContexts(context, target.modelId, maskRange);
     if (!maskTrees && !this._classifierTreeRef)
       return;
 
-    const allTrees = maskTrees ? maskTrees.slice() : new Array<TileTreeReference>();
+    const allTrees = maskTrees ? maskTrees.map((entry) => entry.treeRef) : new Array<TileTreeReference>();
     if (this._classifierTreeRef)
       allTrees.push(this._classifierTreeRef);
 
@@ -482,20 +482,35 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
       this._removeMe = () => removals.forEach((remove) => remove());
     }
 
-    const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[]) => {
+    const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[], treeContext: SceneContext) => {
       this._graphics = graphics;
       const frustumPlanes = this._frustum ? FrustumPlanes.fromFrustum(this._frustum) : FrustumPlanes.createEmpty();
-      const drawArgs = GraphicsCollectorDrawArgs.create(context, this, treeRef, frustumPlanes, expectDefined(projection.worldToViewMap));
+      const drawArgs = GraphicsCollectorDrawArgs.create(treeContext, this, treeRef, frustumPlanes, expectDefined(projection.worldToViewMap));
       if (undefined !== drawArgs)
         treeRef.draw(drawArgs);
 
       this._graphics = undefined;
     };
     if (this._classifierTreeRef)
-      drawTree(this._classifierTreeRef, this._classifierGraphics);
+      drawTree(this._classifierTreeRef, this._classifierGraphics, context);
 
-    if (maskTrees)
-      maskTrees.forEach((maskTree) => drawTree(maskTree, this._maskGraphics));
+    if (maskTrees) {
+      const otherContexts = new Set<SceneContext>();
+      for (const { treeRef, context: treeContext } of maskTrees) {
+        drawTree(treeRef, this._maskGraphics, treeContext);
+        if (treeContext !== context)
+          otherContexts.add(treeContext);
+      }
+
+      // Request any tiles that the mask needs from other iModel references along with this context's.
+      for (const otherContext of otherContexts) {
+        for (const missingTile of otherContext.missingTiles)
+          context.insertMissingTile(missingTile);
+
+        if (otherContext.hasMissingTiles)
+          context.markChildrenLoading();
+      }
+    }
 
     // Shader behaves slightly differently when classifying surfaces vs point clouds.
     this._isClassifyingPointCloud = target.isPointCloud;
