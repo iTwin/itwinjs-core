@@ -616,6 +616,11 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     target.uniforms.frustum.changeProjectionMatrix(PlanarClassifier._postProjectionMatrix.multiplyMatrixMatrix(prevProjMatrix));
     target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
 
+    // Commands are collected on a separate branch stack. Give its root the same state as the target's so that collection
+    // agrees with execution - e.g., about which features are visible and which passes require transparency.
+    this._branchStack.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
+    this._branchStack.setSymbologyOverrides(prevOverrides);
+
     const addCmds = (oldCmds: DrawCommands, newCmds: DrawCommands) => {
       if (undefined === newCmds)
         return oldCmds;

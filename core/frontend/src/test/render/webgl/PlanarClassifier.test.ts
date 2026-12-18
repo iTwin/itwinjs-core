@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Matrix4d, Point3d, Range2d, Range3d, Transform } from "@itwin/core-geometry";
-import { Frustum, PlanarClipMaskPriority, PlanarClipMaskSettings } from "@itwin/core-common";
+import { FeatureAppearance, Frustum, PlanarClipMaskPriority, PlanarClipMaskSettings } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
 import { BlankConnection, IModelConnection } from "../../../IModelConnection";
 import { GraphicType } from "../../../common/render/GraphicType";
@@ -20,6 +20,9 @@ import { PlanarTextureProjection } from "../../../internal/render/webgl/PlanarTe
 import { Target } from "../../../internal/render/webgl/Target";
 import { Texture } from "../../../internal/render/webgl/Texture";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
+import { GraphicBranch } from "../../../render/GraphicBranch";
+import { RenderCommands } from "../../../internal/render/webgl/RenderCommands";
+import { RenderPass } from "../../../internal/render/webgl/RenderFlags";
 import { SceneContext } from "../../../ViewContext";
 import { createBlankConnection } from "../../createBlankConnection";
 
@@ -304,6 +307,55 @@ describe("PlanarClassifier", () => {
       // Each tree in a priority mask supplies its own reference's overrides.
       const priorityMask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ priority: PlanarClipMaskPriority.RealityModel }));
       expect(getOverrides(priorityMask, linkedContext)).toBeUndefined();
+
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
+
+  it("collects mask commands with the state they are drawn with", () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      // The linked reference disables transparency and draws its element translucent; the mask requires transparency.
+      // The transparency is view-dependent, so it only applies if the transparency view flag is enabled.
+      const elementId = "0x10";
+      const linked = refs.link({ iModel: linkedIModel, overrides: { viewFlags: { transparency: false } } });
+      linked.featureOverrideProviders.add({
+        addFeatureOverrides: (ovrs) => ovrs.override({ elementId, appearance: FeatureAppearance.fromJSON({ transparency: 0.5, viewDependentTransparency: true }) }),
+      });
+
+      vp.renderFrame();
+      const target = vp.target as Target;
+      using classifier = target.createPlanarClassifier(undefined);
+
+      // The target's own overrides hide the element, as the primary reference's would if the element's category were hidden there.
+      const primaryOverrides = new FeatureSymbology.Overrides();
+      primaryOverrides.setNeverDrawnSet([elementId]);
+      target.overrideFeatureSymbology(primaryOverrides);
+
+      const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0, pickable: { id: elementId, modelId: "0x20" } });
+      builder.addShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0), new Point3d(0, 0, 0)]);
+      const branch = new GraphicBranch();
+      branch.add(builder.finish());
+      branch.symbologyOverridesSource = linked;
+      const linkedGraphic = IModelApp.renderSystem.createGraphicBranch(branch, Transform.createIdentity(), { iModelRef: linked });
+
+      const internals = classifier as any;
+      internals._maskGraphics.push(linkedGraphic);
+      internals._frustum = vp.getFrustum();
+      internals._width = internals._height = 256;
+      classifier.draw(target);
+
+      // The linked batch is collected using the linked reference's overrides, and with the transparency the mask requires.
+      const renderCommands = internals._renderCommands as RenderCommands;
+      expect(renderCommands.getCommands(RenderPass.Translucent).some((cmd) => cmd.opcode === "pushBatch")).toBe(true);
+      expect(internals._anyTranslucent).toBe(true);
 
       refs.unlink(linked);
     } finally {
