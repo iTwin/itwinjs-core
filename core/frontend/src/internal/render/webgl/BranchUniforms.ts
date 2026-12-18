@@ -21,7 +21,6 @@ import { RenderCommands } from "./RenderCommands";
 import { desync, sync, SyncToken } from "./Sync";
 import { Target } from "./Target";
 import { ClipStack } from "./ClipStack";
-import { IModelApp } from "../../../IModelApp";
 
 function equalXYZs(a: XYZ | undefined, b: XYZ | undefined): boolean {
   if (a === b)
@@ -106,7 +105,7 @@ export class BranchUniforms {
     desync(this);
     this._stack.pushBranch(branch);
 
-    this.setClipStyle(this.top.disableClipStyle);
+    this.setClipStyle();
     if (this.top.clipVolume)
       this.clipStack.push(this.top.clipVolume);
 
@@ -117,6 +116,7 @@ export class BranchUniforms {
   public pushState(state: BranchState): void {
     desync(this);
     this._stack.pushState(state);
+    this.setClipStyle();
     if (this.top.clipVolume)
       this.clipStack.push(this.top.clipVolume);
 
@@ -130,7 +130,7 @@ export class BranchUniforms {
       this.clipStack.pop();
 
     this._stack.pop();
-    this.setClipStyle(this.top.disableClipStyle);
+    this.setClipStyle();
   }
 
   public pushViewClip(): void {
@@ -257,14 +257,9 @@ export class BranchUniforms {
     return true;
   }
 
-  // set the clip style based on disableClipStyle
-  private setClipStyle(disableClipStyle: true | undefined) {
-    const vp = IModelApp.viewManager.selectedView;
-    if (vp) {
-      const style = vp.view.displayStyle.settings.clipStyle;
-      this.clipStack.insideColor.alpha = disableClipStyle ? 0 : (style.insideColor ? 1 : 0);
-      this.clipStack.outsideColor.alpha = disableClipStyle ? 0 : (style.outsideColor ? 1 : 0);
-      this.clipStack.intersectionStyle.alpha = disableClipStyle ? 0 : (style.intersectionStyle ? style.intersectionStyle.width : 0);
-    }
+  // Applies the clip style of the reference being drawn, or the view's if none, unless the branch disables clip styles.
+  private setClipStyle(): void {
+    const top = this.top;
+    this.clipStack.setStyle(top.clipStyle ?? this._target.plan.clipStyle, true === top.disableClipStyle);
   }
 }

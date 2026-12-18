@@ -284,8 +284,12 @@ export class TileDrawArgs {
     this.boundingRange = params.boundingRange;
     this.maximumScreenSpaceError = params.maximumScreenSpaceError ?? 16; // 16 is Cesium's default.
 
+    // The reference that owns the tiles may override the view's clip style and view flags.
+    const iModelRef = this._branchIModelRef;
+    const clipStyle = iModelRef.activeClipStyle;
+
     // Do not cull tiles based on clip volume if tiles outside clip are supposed to be drawn but in a different color.
-    if (undefined !== clipVolume && !context.viewport.view.displayStyle.settings.clipStyle.outsideColor)
+    if (undefined !== clipVolume && !clipStyle.outsideColor)
       this.clipVolume = clipVolume;
 
     this.graphics.setViewFlagOverrides(viewFlagOverrides);
@@ -300,10 +304,8 @@ export class TileDrawArgs {
     this.drape = context.getTextureDrapeForModel(tree.modelId);
 
     // NB: If the tile tree has its own clip, do not also apply the view's clip.
-    if (context.viewFlags.clipVolume && false !== viewFlagOverrides.clipVolume && undefined === clipVolume) {
-      const outsideClipColor = context.viewport.displayStyle.settings.clipStyle.outsideColor;
-      this.viewClip = undefined === outsideClipColor ? context.viewport.view.getViewClip() : undefined;
-    }
+    if (iModelRef.activeViewFlags.clipVolume && false !== viewFlagOverrides.clipVolume && undefined === clipVolume)
+      this.viewClip = undefined === clipStyle.outsideColor ? context.viewport.view.getViewClip() : undefined;
 
     this.parentsAndChildrenExclusive = parentsAndChildrenExclusive;
     if (context.viewport.isCameraOn)

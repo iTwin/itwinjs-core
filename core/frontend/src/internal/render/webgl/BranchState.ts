@@ -9,7 +9,7 @@
 import { expectDefined, Id64String } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
 import {
-  BatchType, ContourDisplay, FeatureAppearance, FeatureAppearanceProvider, GeometryClass, HiddenLine, RealityModelDisplaySettings, RenderMode, ViewFlags,
+  BatchType, ClipStyle, ContourDisplay, FeatureAppearance, FeatureAppearanceProvider, GeometryClass, HiddenLine, RealityModelDisplaySettings, RenderMode, ViewFlags,
 } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { ClipVolume } from "./ClipVolume";
@@ -55,6 +55,8 @@ export interface BranchStateOptions {
    * No [ClipStyle.insideColor]($common), [ClipStyle.outsideColor]($common), or [ClipStyle.intersectionStyle]($common) will be applied.
    */
   disableClipStyle?: true;
+  /** The clip style of the iModel display reference being drawn. If undefined, the target's [[RenderPlan.clipStyle]] applies. */
+  readonly clipStyle?: ClipStyle;
   contourLine?: ContourDisplay;
 }
 
@@ -85,6 +87,7 @@ export class BranchState {
   public get inSectionDrawingAttachment() { return this._opts.inSectionDrawingAttachment; }
   public get groupNodeId() { return this._opts.groupNodeId; }
   public get disableClipStyle() { return this._opts.disableClipStyle; }
+  public get clipStyle() { return this._opts.clipStyle; }
   public get contourLine() { return this._opts.contourLine; }
 
   public get symbologyOverrides() {
@@ -146,6 +149,7 @@ export class BranchState {
       inSectionDrawingAttachment: branch.inSectionDrawingAttachment ?? prev.inSectionDrawingAttachment,
       groupNodeId: branch.branch.groupNodeId ?? prev.groupNodeId,
       disableClipStyle: branch.disableClipStyle ?? prev.disableClipStyle,
+      clipStyle: branchIModelRef?.activeClipStyle ?? prev.clipStyle,
       contourLine: branch.contourLine ?? (branchIModelRef?.isSpatial() ? branchIModelRef.activeContours : prev.contourLine),
     });
   }

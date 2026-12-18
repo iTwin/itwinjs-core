@@ -1299,6 +1299,52 @@ describe("Viewport", () => {
         linkedIModel.closeSync();
       }
     });
+
+    it("culls tiles using the clip style and view flags of the reference that owns them", async () => {
+      const linkedIModel = createBlankConnection();
+      try {
+        await testBlankViewportAsync(async (vp) => {
+          const refs = vp.iModelRefs;
+          if (!refs.isSpatial)
+            throw new Error("Expected a spatial viewport");
+
+          const viewClip = ClipVector.createEmpty();
+          viewClip.appendShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0)]);
+          vp.view.setViewClip(viewClip);
+          vp.viewFlags = vp.viewFlags.with("clipVolume", true);
+
+          const linkedRef = refs.link({ iModel: linkedIModel });
+          const makeTreeRef = async (iModel: IModelConnection) => {
+            const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+            builder.addPointString([new Point3d(0, 0, 0)]);
+            const treeRef = TileTreeReference.createFromRenderGraphic({ iModel, graphic: builder.finish(), modelId: iModel.transientIds.getNext() });
+            await treeRef.treeOwner.loadTree();
+            return treeRef;
+          };
+
+          const primaryTree = await makeTreeRef(vp.iModel);
+          const linkedTree = await makeTreeRef(linkedIModel);
+          const getViewClips = () => {
+            const context = new SceneContext(vp);
+            return [primaryTree.createDrawArgs(context)!.viewClip, linkedTree.createDrawArgs(context)!.viewClip];
+          };
+
+          expect(getViewClips()).toEqual([viewClip, viewClip]);
+
+          // Geometry outside the clip is drawn in the outside color, so it must not be culled.
+          linkedRef.overrides.clipStyle = ClipStyle.fromJSON({ outsideColor: { r: 255, g: 0, b: 0 } });
+          expect(getViewClips()).toEqual([viewClip, undefined]);
+
+          linkedRef.overrides.clipStyle = undefined;
+          linkedRef.overrides.viewFlags = { clipVolume: false };
+          expect(getViewClips()).toEqual([viewClip, undefined]);
+
+          refs.unlink(linkedRef);
+        });
+      } finally {
+        linkedIModel.closeSync();
+      }
+    });
   });
 
   describe("EmphasizeElements change notifications", () => {
