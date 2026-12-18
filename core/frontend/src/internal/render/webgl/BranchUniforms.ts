@@ -8,7 +8,7 @@
 
 import { assert, expectDefined } from "@itwin/core-bentley";
 import { ClipVector, Matrix3d, Matrix4d, Point3d, Transform, XYZ } from "@itwin/core-geometry";
-import { ClipStyle, ContourDisplay, HiddenLine, ViewFlags } from "@itwin/core-common";
+import { ClipStyle, ContourDisplay, HiddenLine, ViewFlagOverrides, ViewFlags } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { BranchState } from "./BranchState";
 import { BranchStack } from "./BranchStack";
@@ -147,8 +147,11 @@ export class BranchUniforms {
     assert((this._target.isReadPixelsInProgress ? 2 : 1) === this._stack.length);
   }
 
-  public changeRenderPlan(vf: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contourLine?: ContourDisplay | undefined): void {
-    this._stack.changeRenderPlan(vf, is3d, hline, contourLine);
+  /** Changes the root branch state.
+   * @param forcedViewFlags Flags required by an auxiliary render pass, which no reference or branch can override.
+   */
+  public changeRenderPlan(vf: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contourLine?: ContourDisplay | undefined, forcedViewFlags?: ViewFlagOverrides): void {
+    this._stack.changeRenderPlan(vf, is3d, hline, contourLine, forcedViewFlags);
   }
 
   public updateViewClip(clip: ClipVector | undefined, style: ClipStyle): void {

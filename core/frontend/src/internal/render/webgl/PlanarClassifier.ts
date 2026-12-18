@@ -586,7 +586,8 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     };
     const prevState = system.currentRenderState.clone(scratchPrevRenderState);
     system.context.viewport(0, 0, this._width, this._height);
-    const vf = target.currentViewFlags.copy(this._classifierTreeRef ? this._classifierTreeRef.viewFlags : maskViewFlags);
+    const forcedViewFlags = this._classifierTreeRef ? this._classifierTreeRef.viewFlags : maskViewFlags;
+    const vf = target.currentViewFlags.copy(forcedViewFlags);
 
     system.applyRenderState(this._renderState);
     const prevPlan = target.plan;
@@ -598,7 +599,7 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
 
     const prevProjMatrix = target.uniforms.frustum.projectionMatrix;
     target.uniforms.frustum.changeProjectionMatrix(PlanarClassifier._postProjectionMatrix.multiplyMatrixMatrix(prevProjMatrix));
-    target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours);
+    target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
 
     const addCmds = (oldCmds: DrawCommands, newCmds: DrawCommands) => {
       if (undefined === newCmds)
