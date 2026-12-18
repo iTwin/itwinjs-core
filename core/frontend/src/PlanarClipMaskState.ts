@@ -7,7 +7,7 @@
  */
 
 import { Id64String } from "@itwin/core-bentley";
-import { FeatureAppearance, PlanarClipMaskMode, PlanarClipMaskPriority, PlanarClipMaskProps, PlanarClipMaskSettings } from "@itwin/core-common";
+import { PlanarClipMaskMode, PlanarClipMaskPriority, PlanarClipMaskProps, PlanarClipMaskSettings } from "@itwin/core-common";
 import { FeatureSymbology } from "./render/FeatureSymbology";
 import { DisclosedTileTreeSet, TileTreeReference } from "./tile/internal";
 import { SceneContext } from "./ViewContext";
@@ -24,7 +24,6 @@ export class PlanarClipMaskState {
   private _tileTreeRefs?: TileTreeReference[];
   private _allLoaded = false;
   private _usingViewportOverrides = false;
-  private _overridesModelVisibility = false;
   private _maskRange: Range3d = Range3d.createNull();
 
   private constructor(settings: PlanarClipMaskSettings) {
@@ -40,9 +39,6 @@ export class PlanarClipMaskState {
   }
 
   public get usingViewportOverrides(): boolean { return this._usingViewportOverrides; };
-
-  /** @internal */
-  public get overridesModelVisibility(): boolean { return this._overridesModelVisibility; }
 
   public discloseTileTrees(trees: DisclosedTileTreeSet): void {
     if (this._tileTreeRefs)
@@ -103,43 +99,20 @@ export class PlanarClipMaskState {
 
   // Returns any potential FeatureSymbology overrides for drawing the planar clip mask.
   public getPlanarClipMaskSymbologyOverrides(context: SceneContext, featureSymbologySource: FeatureSymbology.Source): FeatureSymbology.Overrides | undefined {
-    this._usingViewportOverrides = this._overridesModelVisibility = false;
-    // First obtain a list of models that will need to be turned off for drawing the planar clip mask (only used for batched tile trees).
-    const overrideModels = context.iModelRef.isSpatial()
-      ? context.iModelRef[_treeRefs].getModelsNotInMask(this.settings.modelIds, PlanarClipMaskMode.Priority === this.settings.mode)
-      : undefined;
+    this._usingViewportOverrides = false;
+    if (!this.settings.subCategoryOrElementIds) {
+      // Tiles that supply no overrides of their own are drawn with the target's, which are the primary reference's.
+      // A mask produced from a linked reference's models must use that reference's overrides instead. Priority masks need
+      // no baseline - each of their tile trees is drawn with the overrides of the reference that owns it.
+      if (PlanarClipMaskMode.Priority === this.settings.mode || context.iModelRef === context.viewport.primaryIModelRef)
+        return undefined;
 
-    const noSubCategoryOrElementIds = !this.settings.subCategoryOrElementIds;
-    if (noSubCategoryOrElementIds && !overrideModels)
-      return undefined;
-
-    const ovrBasedOnContext = PlanarClipMaskMode.Priority === this.settings.mode || PlanarClipMaskMode.Models === this.settings.mode || noSubCategoryOrElementIds;
-    const useReferenceOverrides = undefined !== overrideModels && ovrBasedOnContext;
-    const overrides = FeatureSymbology.Overrides.withSource(featureSymbologySource);
-    if (useReferenceOverrides)
-      overrides.initFromIModelDisplayReference(context.iModelRef);
-
-    if (overrideModels) {
-      this._overridesModelVisibility = true;
-      // overrideModels is used for batched models.  For those, we need to create model overrides to turn off models that are
-      // not wanted in the mask (using transparency) no matter what mask mode is being used.
-      const appOff = FeatureAppearance.fromTransparency(1.0);
-      // For Priority or Models mode, we need to start with the current overrides and modify them
-      if (ovrBasedOnContext) {
-        this._usingViewportOverrides = true; // Set flag to use listener since context may change afterwards.
-        overrides.addInvisibleElementOverridesToNeverDrawn();  // need this for fully trans element overrides to not participate in mask
-        overrideModels.forEach((modelId: string) => {
-          overrides.override({ modelId, appearance: appOff, onConflict: "replace" });
-        });
-        return overrides;
-      }
-      // Otherwise, we just start with a default overrides and modify it.
-      overrideModels.forEach((modelId: string) => {
-        overrides.override({ modelId, appearance: appOff, onConflict: "replace" });
-      });
+      this._usingViewportOverrides = true; // Refresh when the reference's overrides change.
+      return context.iModelRef.getSymbologyOverrides();
     }
 
     // Add overrides to turn things on or off based on the subcategories or elements in the mask settings.
+    const overrides = FeatureSymbology.Overrides.withSource(featureSymbologySource);
     switch (this.settings.mode) {
       case PlanarClipMaskMode.IncludeElements: {
         overrides.setAlwaysDrawnSet(this.settings.subCategoryOrElementIds ?? [], true);

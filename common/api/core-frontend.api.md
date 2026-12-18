@@ -8516,8 +8516,6 @@ export class PlanarClipMaskState {
         treeRef: TileTreeReference;
         context: SceneContext;
     }> | undefined;
-    // @internal (undocumented)
-    get overridesModelVisibility(): boolean;
     // (undocumented)
     readonly settings: PlanarClipMaskSettings;
     // (undocumented)
@@ -10850,7 +10848,6 @@ export interface SpatialTileTreeReferences extends Iterable<TileTreeReference> {
     attachToViewport(args: AttachToViewportArgs): void;
     collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
     detachFromViewport(): void;
-    getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
     setDeactivated(modelIds: Id64String | Id64String[] | undefined, deactivated: boolean | undefined, refs: "all" | "animated" | "primary" | "section" | number[]): void;
     update(): void;
 }
@@ -10892,8 +10889,6 @@ export class SpatialViewState extends ViewState3d {
     equals(other: this): boolean;
     // (undocumented)
     forEachModel(func: (model: GeometricModelState) => void): void;
-    // @internal
-    getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
     // @internal (undocumented)
     getModelTreeRefs(): Iterable<TileTreeReference>;
     // (undocumented)

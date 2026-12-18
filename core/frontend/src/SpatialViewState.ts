@@ -326,15 +326,6 @@ export class SpatialViewState extends ViewState3d {
     this._treeRefs.collectMaskRefs(modelIds, maskTreeRefs, maskRange);
   }
 
-  /** For getting a list of modelIds which do not participate in masking for planar classification.
-   * @param maskModels models which DO participate in planar clip masking
-   * @param useVisible when true, use visible models to set flag
-   * @internal
-   */
-  public getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined {
-    return this._treeRefs.getModelsNotInMask(maskModels, useVisible);
-  }
-
   private registerModelSelectorListeners(): void {
     const models = this.modelSelector.observableModels;
     const func = () => {

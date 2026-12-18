@@ -609,8 +609,6 @@ export interface SpatialTileTreeReferences extends Iterable<TileTreeReference> {
   detachFromViewport(): void;
   /** See SpatialViewState.collectMaskRefs */
   collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
-  /** See SpatialViewState.getModelsNotInMask */
-  getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
 }
 
 /** @internal */
@@ -819,11 +817,6 @@ class SpatialRefs implements SpatialTileTreeReferences {
   public collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void {
     collectMaskRefs(this._iModelRef, modelIds, this._excludedModels, maskTreeRefs, maskRange);
   }
-
-  /** For getting a list of modelIds which do not participate in masking, for planar classification.
-   * For non-batched tile trees this is not needed, so just return undefined.
-   */
-  public getModelsNotInMask(_maskModels: OrderedId64Iterable | undefined, _useVisible: boolean): Id64String[] | undefined { return undefined; }
 
   private load(): void {
     if (!this._allLoaded) {

@@ -279,6 +279,38 @@ describe("PlanarClassifier", () => {
     }
   });
 
+  it("bases a models mask's overrides on the reference that owns the mask models", () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      const linked = refs.link({ iModel: linkedIModel });
+      const linkedContext = new SceneContext({ viewport: vp, iModelRef: linked });
+      const source = {} as FeatureSymbology.Source;
+      const getOverrides = (mask: PlanarClipMaskState, context: SceneContext) => mask.getPlanarClipMaskSymbologyOverrides(context, source);
+
+      // The primary reference's overrides are already the target's, so no mask overrides are needed.
+      const modelsMask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ modelIds: ["0x1"] }));
+      expect(getOverrides(modelsMask, vp.createSceneContext())).toBeUndefined();
+      expect(modelsMask.usingViewportOverrides).toBe(false);
+
+      // A linked reference's mask models use that reference's overrides, refreshed when they change.
+      expect(getOverrides(modelsMask, linkedContext)).toBe(linked.getSymbologyOverrides());
+      expect(modelsMask.usingViewportOverrides).toBe(true);
+
+      // Each tree in a priority mask supplies its own reference's overrides.
+      const priorityMask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ priority: PlanarClipMaskPriority.RealityModel }));
+      expect(getOverrides(priorityMask, linkedContext)).toBeUndefined();
+
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
+
   it("requests tiles that the mask needs from other iModel references", () => {
     using vp = createViewport(100);
     vp.renderFrame();
