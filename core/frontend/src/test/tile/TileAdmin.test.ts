@@ -912,4 +912,17 @@ describe("TileAdmin", () => {
       });
     });
   });
+
+  describe("imdlWorkerUrl configuration", () => {
+    it("defaults to undefined when omitted or empty", () => {
+      expect(new TileAdmin(false, undefined).imdlWorkerUrl).toBeUndefined();
+      expect(new TileAdmin(false, undefined, {}).imdlWorkerUrl).toBeUndefined();
+      expect(new TileAdmin(false, undefined, { imdlWorkerUrl: "" }).imdlWorkerUrl).toBeUndefined();
+    });
+
+    it("stores the configured URL", () => {
+      const url = "/assets/parse-imdl-worker.abc123.js";
+      expect(new TileAdmin(false, undefined, { imdlWorkerUrl: url }).imdlWorkerUrl).toEqual(url);
+    });
+  });
 });
