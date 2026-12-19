@@ -23,6 +23,7 @@ import { DisplayParams } from "../../../common/internal/render/DisplayParams";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { computeDimensions } from "../../../common/internal/render/VertexTable";
 import { IModelConnection } from "../../../IModelConnection";
+import type { BranchState } from "./BranchState";
 
 export function isFeatureHilited(feature: PackedFeature, hilites: Hilites, isModelHilited: boolean): boolean {
   if (hilites.isEmpty)
@@ -404,24 +405,28 @@ export class FeatureOverrides implements WebGLDisposable {
     }
   }
 
-  public initFromMap(map: RenderFeatureTable, provider: FeatureAppearanceProvider) {
+  /** Initializes the lookup table from the symbology overrides, iModel reference, and appearance provider of `state` - the
+   * branch state under which the batch is drawn or, during command collection, the state of the collecting branch stack.
+   */
+  public initFromMap(map: RenderFeatureTable, state: BranchState) {
     const nFeatures = map.numFeatures;
     assert(0 < nFeatures);
 
     this._lut = dispose(this._lut);
 
-    const ovrs: FeatureSymbology.Overrides = this.target.currentFeatureSymbologyOverrides;
+    const ovrs: FeatureSymbology.Overrides = state.symbologyOverrides;
     this._mostRecentSymbologyOverrides = ovrs;
     const hilite = this._iModel.hilited;
-    const pickExclusions = this.target.currentBranch.iModelRef ? this.target.getPickExclusions(this.target.currentBranch.iModelRef) : undefined;
-    this._lut = this._initialize(provider, map, ovrs, pickExclusions ?? emptyPickExclusions, hilite, this.target.flashedElem);
+    const pickExclusions = state.iModelRef ? this.target.getPickExclusions(state.iModelRef) : undefined;
+    this._lut = this._initialize(state, map, ovrs, pickExclusions ?? emptyPickExclusions, hilite, this.target.flashedElem);
     this._lastFlashId = undefined;
     this._hiliteSyncObserver = {};
     this._pickExclusionsSyncObserver = {};
   }
 
-  public update(features: RenderFeatureTable, provider: FeatureAppearanceProvider) {
-    let ovrs: FeatureSymbology.Overrides | undefined = this.target.currentFeatureSymbologyOverrides;
+  /** Updates the lookup table for `state`. See [[initFromMap]]. */
+  public update(features: RenderFeatureTable, state: BranchState) {
+    let ovrs: FeatureSymbology.Overrides | undefined = state.symbologyOverrides;
     const ovrsUpdated = ovrs !== this._mostRecentSymbologyOverrides;
     if (ovrsUpdated)
       this._mostRecentSymbologyOverrides = ovrs;
@@ -433,14 +438,14 @@ export class FeatureOverrides implements WebGLDisposable {
     const hilite = this._iModel.hilited;
     const hiliteUpdated = !sync(this.target.hiliteSyncTarget, this._hiliteSyncObserver);
     const pickExcludesUpdated = !sync(this.target.pickExclusionsSyncTarget, this._pickExclusionsSyncObserver);
-    const iModelRef = this.target.currentBranch.iModelRef;
+    const iModelRef = state.iModelRef;
     const pickExclusions = iModelRef ? this.target.getPickExclusions(iModelRef) : undefined;
 
     if (ovrsUpdated || hiliteUpdated || flashedId !== this._lastFlashId || pickExcludesUpdated) {
       // _lut can be undefined if context was lost, (gl.createTexture returns null)
       if (this._lut) {
         this._update(
-          provider,
+          state,
           features,
           this._lut,
           undefined !== ovrs || pickExcludesUpdated ? pickExclusions ?? emptyPickExclusions : undefined,

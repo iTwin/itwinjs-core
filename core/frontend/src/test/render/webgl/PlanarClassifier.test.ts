@@ -3,10 +3,12 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { Matrix4d, Point3d, Range2d, Transform } from "@itwin/core-geometry";
-import { Frustum } from "@itwin/core-common";
+import { Matrix4d, Point3d, Range2d, Range3d, Transform } from "@itwin/core-geometry";
+import { FeatureAppearance, Frustum, PlanarClipMaskPriority, PlanarClipMaskSettings } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
-import { BlankConnection } from "../../../IModelConnection";
+import { BlankConnection, IModelConnection } from "../../../IModelConnection";
+import { GraphicType } from "../../../common/render/GraphicType";
+import { Tile, TileLoadStatus, TileTreeReference } from "../../../tile/internal";
 import { PlanarClipMaskState } from "../../../PlanarClipMaskState";
 import { SpatialViewState } from "../../../SpatialViewState";
 import { OffScreenViewport } from "../../../Viewport";
@@ -18,6 +20,9 @@ import { PlanarTextureProjection } from "../../../internal/render/webgl/PlanarTe
 import { Target } from "../../../internal/render/webgl/Target";
 import { Texture } from "../../../internal/render/webgl/Texture";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
+import { GraphicBranch } from "../../../render/GraphicBranch";
+import { RenderCommands } from "../../../internal/render/webgl/RenderCommands";
+import { RenderPass } from "../../../internal/render/webgl/RenderFlags";
 import { SceneContext } from "../../../ViewContext";
 import { createBlankConnection } from "../../createBlankConnection";
 
@@ -161,7 +166,7 @@ describe("PlanarClassifier", () => {
     const getOverrides = vi.fn(() => new FeatureSymbology.Overrides());
     const mask = {
       usingViewportOverrides: true,
-      getTileTrees: () => [],
+      getTileTreesAndContexts: () => [],
       getPlanarClipMaskSymbologyOverrides: getOverrides,
     } as unknown as PlanarClipMaskState;
     classifier.setSource(undefined, mask);
@@ -200,7 +205,7 @@ describe("PlanarClassifier", () => {
       const getOverrides = vi.fn(() => new FeatureSymbology.Overrides());
       classifier.setSource(undefined, {
         usingViewportOverrides: true,
-        getTileTrees: () => [],
+        getTileTreesAndContexts: () => [],
         getPlanarClipMaskSymbologyOverrides: getOverrides,
       } as unknown as PlanarClipMaskState);
 
@@ -226,5 +231,161 @@ describe("PlanarClassifier", () => {
     } finally {
       linkedIModel.closeSync();
     }
+  });
+
+  it("includes every iModel reference's trees in priority masks, each with a context for its own reference", async () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      const linked = refs.link({ iModel: linkedIModel });
+      const makeTreeRef = async (iModel: IModelConnection) => {
+        const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+        builder.addPointString([new Point3d(0, 0, 0)]);
+        const treeRef = TileTreeReference.createFromRenderGraphic({ iModel, graphic: builder.finish(), modelId: iModel.transientIds.getNext() });
+        await treeRef.treeOwner.loadTree();
+        return treeRef;
+      };
+
+      const primaryTree = await makeTreeRef(imodel);
+      const linkedTree = await makeTreeRef(linkedIModel);
+      vp.addTiledGraphicsProvider({ forEachTileTreeRef: (_vp, func) => func(primaryTree) });
+      vi.spyOn(linked, "tileTreeRefs", "get").mockReturnValue([linkedTree]);
+
+      const mask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ priority: PlanarClipMaskPriority.RealityModel }));
+      const getTrees = (context: SceneContext) => mask.getTileTreesAndContexts(context, "0x1c", Range3d.createNull())!;
+
+      // Masking a primary reality model: linked trees are drawn with a context for the linked reference.
+      const primaryContext = vp.createSceneContext();
+      let trees = getTrees(primaryContext);
+      expect(trees.map((entry) => entry.treeRef)).toEqual([primaryTree, linkedTree]);
+      expect(trees[0].context).toBe(primaryContext);
+      expect(trees[1].context.iModelRef).toBe(linked);
+      expect(mask.getTileTrees(primaryContext, "0x1c", Range3d.createNull())).toEqual([primaryTree, linkedTree]);
+
+      // Masking a linked reality model: the primary's trees are drawn with a context for the primary reference.
+      const linkedContext = new SceneContext({ viewport: vp, iModelRef: linked });
+      trees = getTrees(linkedContext);
+      expect(trees.map((entry) => entry.treeRef)).toEqual([primaryTree, linkedTree]);
+      expect(trees[0].context.iModelRef).toBe(refs.primary);
+      expect(trees[1].context).toBe(linkedContext);
+
+      // The masked model itself never contributes to its own mask.
+      expect(mask.getTileTreesAndContexts(linkedContext, linkedTree.treeOwner.load()!.modelId, Range3d.createNull())!.map((entry) => entry.treeRef)).toEqual([primaryTree]);
+
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
+
+  it("bases a models mask's overrides on the reference that owns the mask models", () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      const linked = refs.link({ iModel: linkedIModel });
+      const linkedContext = new SceneContext({ viewport: vp, iModelRef: linked });
+      const source = {} as FeatureSymbology.Source;
+      const getOverrides = (mask: PlanarClipMaskState, context: SceneContext) => mask.getPlanarClipMaskSymbologyOverrides(context, source);
+
+      // The primary reference's overrides are already the target's, so no mask overrides are needed.
+      const modelsMask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ modelIds: ["0x1"] }));
+      expect(getOverrides(modelsMask, vp.createSceneContext())).toBeUndefined();
+      expect(modelsMask.usingViewportOverrides).toBe(false);
+
+      // A linked reference's mask models use that reference's overrides, refreshed when they change.
+      expect(getOverrides(modelsMask, linkedContext)).toBe(linked.getSymbologyOverrides());
+      expect(modelsMask.usingViewportOverrides).toBe(true);
+
+      // Each tree in a priority mask supplies its own reference's overrides.
+      const priorityMask = PlanarClipMaskState.create(PlanarClipMaskSettings.create({ priority: PlanarClipMaskPriority.RealityModel }));
+      expect(getOverrides(priorityMask, linkedContext)).toBeUndefined();
+
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
+
+  it("collects mask commands with the state they are drawn with", () => {
+    using vp = createViewport(100);
+    const linkedIModel = createBlankConnection("linked");
+    try {
+      const refs = vp.iModelRefs;
+      if (!refs.isSpatial)
+        throw new Error("Expected a spatial viewport");
+
+      // The linked reference disables transparency and draws its element translucent; the mask requires transparency.
+      // The transparency is view-dependent, so it only applies if the transparency view flag is enabled.
+      const elementId = "0x10";
+      const linked = refs.link({ iModel: linkedIModel, overrides: { viewFlags: { transparency: false } } });
+      linked.featureOverrideProviders.add({
+        addFeatureOverrides: (ovrs) => ovrs.override({ elementId, appearance: FeatureAppearance.fromJSON({ transparency: 0.5, viewDependentTransparency: true }) }),
+      });
+
+      vp.renderFrame();
+      const target = vp.target as Target;
+      using classifier = target.createPlanarClassifier(undefined);
+
+      // The target's own overrides hide the element, as the primary reference's would if the element's category were hidden there.
+      const primaryOverrides = new FeatureSymbology.Overrides();
+      primaryOverrides.setNeverDrawnSet([elementId]);
+      target.overrideFeatureSymbology(primaryOverrides);
+
+      const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0, pickable: { id: elementId, modelId: "0x20" } });
+      builder.addShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0), new Point3d(0, 0, 0)]);
+      const branch = new GraphicBranch();
+      branch.add(builder.finish());
+      branch.symbologyOverridesSource = linked;
+      const linkedGraphic = IModelApp.renderSystem.createGraphicBranch(branch, Transform.createIdentity(), { iModelRef: linked });
+
+      const internals = classifier as any;
+      internals._maskGraphics.push(linkedGraphic);
+      internals._frustum = vp.getFrustum();
+      internals._width = internals._height = 256;
+      classifier.draw(target);
+
+      // The linked batch is collected using the linked reference's overrides, and with the transparency the mask requires.
+      const renderCommands = internals._renderCommands as RenderCommands;
+      expect(renderCommands.getCommands(RenderPass.Translucent).some((cmd) => cmd.opcode === "pushBatch")).toBe(true);
+      expect(internals._anyTranslucent).toBe(true);
+
+      refs.unlink(linked);
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
+
+  it("requests tiles that the mask needs from other iModel references", () => {
+    using vp = createViewport(100);
+    vp.renderFrame();
+    using classifier = (vp.target as Target).createPlanarClassifier(undefined);
+    vi.spyOn(PlanarTextureProjection, "computePlanarTextureProjection").mockReturnValue({
+      textureFrustum: new Frustum(),
+      projectionMatrix: Matrix4d.createIdentity(),
+      worldToViewMap: {} as any,
+    });
+
+    const otherContext = vp.createSceneContext();
+    const missingTile = { loadStatus: TileLoadStatus.NotLoaded } as Tile;
+    otherContext.insertMissingTile(missingTile);
+    const treeRef = { createDrawArgs: () => undefined } as unknown as TileTreeReference;
+    classifier.setSource(undefined, {
+      usingViewportOverrides: false,
+      getTileTreesAndContexts: () => [{ treeRef, context: otherContext }],
+      getPlanarClipMaskSymbologyOverrides: () => undefined,
+    } as unknown as PlanarClipMaskState);
+
+    const context = vp.createSceneContext();
+    classifier.collectGraphics(context, { modelId: "0x1c", tiles: [], location: Transform.createIdentity(), isPointCloud: false });
+    expect(context.missingTiles.has(missingTile)).toBe(true);
+    expect(context.hasMissingTiles).toBe(true);
   });
 });

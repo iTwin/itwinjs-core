@@ -8,7 +8,7 @@
 
 import { assert } from "@itwin/core-bentley";
 import { Range3d } from "@itwin/core-geometry";
-import { FeatureAppearanceProvider, Frustum, FrustumPlanes, RenderMode, ViewFlags } from "@itwin/core-common";
+import { Frustum, FrustumPlanes, RenderMode, ViewFlags } from "@itwin/core-common";
 import { Decorations } from "../../../render/Decorations";
 import { SurfaceType } from "../../../common/internal/render/SurfaceParams";
 import { GraphicList, RenderGraphic } from "../../../render/RenderGraphic";
@@ -47,7 +47,6 @@ export class RenderCommands implements Iterable<DrawCommands> {
   private _translucentOverrides = false;
   private _addTranslucentAsOpaque = false; // true when rendering for _ReadPixels to force translucent items to be drawn in opaque pass.
   private readonly _layers: LayerCommandLists;
-  public appearanceProvider?: FeatureAppearanceProvider;
 
   public get target(): Target { return this._target; }
 
@@ -108,7 +107,6 @@ export class RenderCommands implements Iterable<DrawCommands> {
     this._target = target;
     this._stack = stack;
     this._batchState = batchState;
-    this.appearanceProvider = undefined;
     this.clear();
   }
 
@@ -644,7 +642,7 @@ export class RenderCommands implements Iterable<DrawCommands> {
     assert(undefined !== this._stack.top.iModelRef);
 
     // If all features are overridden to be invisible, draw no graphics in this batch
-    const overrides = batch.getOverrides(this._stack.top.iModelRef.iModel, this.target, this.appearanceProvider ?? this._stack.top);
+    const overrides = batch.getOverrides(this._stack.top.iModelRef.iModel, this.target, this._stack.top);
     if (overrides.allHidden)
       return;
 

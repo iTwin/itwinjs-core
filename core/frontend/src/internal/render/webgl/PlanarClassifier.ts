@@ -445,11 +445,11 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     this._width = requiredWidth;
     this._height = requiredHeight;
     const maskRange = Range3d.createNull();
-    const maskTrees = this._planarClipMask?.getTileTrees(context, target.modelId, maskRange);
+    const maskTrees = this._planarClipMask?.getTileTreesAndContexts(context, target.modelId, maskRange);
     if (!maskTrees && !this._classifierTreeRef)
       return;
 
-    const allTrees = maskTrees ? maskTrees.slice() : new Array<TileTreeReference>();
+    const allTrees = maskTrees ? maskTrees.map((entry) => entry.treeRef) : new Array<TileTreeReference>();
     if (this._classifierTreeRef)
       allTrees.push(this._classifierTreeRef);
 
@@ -482,20 +482,35 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
       this._removeMe = () => removals.forEach((remove) => remove());
     }
 
-    const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[]) => {
+    const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[], treeContext: SceneContext) => {
       this._graphics = graphics;
       const frustumPlanes = this._frustum ? FrustumPlanes.fromFrustum(this._frustum) : FrustumPlanes.createEmpty();
-      const drawArgs = GraphicsCollectorDrawArgs.create(context, this, treeRef, frustumPlanes, expectDefined(projection.worldToViewMap));
+      const drawArgs = GraphicsCollectorDrawArgs.create(treeContext, this, treeRef, frustumPlanes, expectDefined(projection.worldToViewMap));
       if (undefined !== drawArgs)
         treeRef.draw(drawArgs);
 
       this._graphics = undefined;
     };
     if (this._classifierTreeRef)
-      drawTree(this._classifierTreeRef, this._classifierGraphics);
+      drawTree(this._classifierTreeRef, this._classifierGraphics, context);
 
-    if (maskTrees)
-      maskTrees.forEach((maskTree) => drawTree(maskTree, this._maskGraphics));
+    if (maskTrees) {
+      const otherContexts = new Set<SceneContext>();
+      for (const { treeRef, context: treeContext } of maskTrees) {
+        drawTree(treeRef, this._maskGraphics, treeContext);
+        if (treeContext !== context)
+          otherContexts.add(treeContext);
+      }
+
+      // Request any tiles that the mask needs from other iModel references along with this context's.
+      for (const otherContext of otherContexts) {
+        for (const missingTile of otherContext.missingTiles)
+          context.insertMissingTile(missingTile);
+
+        if (otherContext.hasMissingTiles)
+          context.markChildrenLoading();
+      }
+    }
 
     // Shader behaves slightly differently when classifying surfaces vs point clouds.
     this._isClassifyingPointCloud = target.isPointCloud;
@@ -586,7 +601,8 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     };
     const prevState = system.currentRenderState.clone(scratchPrevRenderState);
     system.context.viewport(0, 0, this._width, this._height);
-    const vf = target.currentViewFlags.copy(this._classifierTreeRef ? this._classifierTreeRef.viewFlags : maskViewFlags);
+    const forcedViewFlags = this._classifierTreeRef ? this._classifierTreeRef.viewFlags : maskViewFlags;
+    const vf = target.currentViewFlags.copy(forcedViewFlags);
 
     system.applyRenderState(this._renderState);
     const prevPlan = target.plan;
@@ -598,7 +614,12 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
 
     const prevProjMatrix = target.uniforms.frustum.projectionMatrix;
     target.uniforms.frustum.changeProjectionMatrix(PlanarClassifier._postProjectionMatrix.multiplyMatrixMatrix(prevProjMatrix));
-    target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours);
+    target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
+
+    // Commands are collected on a separate branch stack. Give its root the same state as the target's so that collection
+    // agrees with execution - e.g., about which features are visible and which passes require transparency.
+    this._branchStack.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
+    this._branchStack.setSymbologyOverrides(prevOverrides);
 
     const addCmds = (oldCmds: DrawCommands, newCmds: DrawCommands) => {
       if (undefined === newCmds)
@@ -617,17 +638,6 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     const getDrawCommands = (graphics: RenderGraphic[]) => {
       this._batchState.reset();
       renderCommands.reset(target, this._branchStack, this._batchState);
-      if (this._planarClipMask?.overridesModelVisibility) {
-        // We're using batched tiles and the mask is overriding which models are visible versus those visible in the view.
-        // We don't want the BatchedTileTreeReference to hide models that belong in the mask.
-        // The target's root branch's symbology overrides are set up correctly for the mask, and we never push branches to the target
-        // (we have a separate branch stack), so just use the root branch as the appearance provider instead of the branch stack.
-        // NOTE: this doesn't work if we're inside a GraphicalEditingScope displaying temporary graphics for some elements, because those
-        // elements are hidden in the tiles by a FeatureAppearanceProvider. But we'll never use a GraphicalEditingScope with batched tiles,
-        // and non-batched tiles never hide models using symbology overrides.
-        renderCommands.appearanceProvider = target.currentBranch;
-      }
-
       renderCommands.collectGraphicsForPlanarProjection(graphics);
 
       // Draw the classifiers into our attachments.

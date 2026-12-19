@@ -278,12 +278,16 @@ export class SpatialViewState extends ViewState3d {
         context.textureDrapes.set(key, drape);
 
       // Preserve a linked reality model's active volume classifier. Only one volume classifier can be active in the scene -
-      // the primary iModel's (or an earlier linked reference's) takes precedence.
-      context.scene.volumeClassifier ??= linkedContext.scene.volumeClassifier;
+      // the primary iModel's (or an earlier linked reference's) takes precedence. Omit a losing classifier's graphics so
+      // that they cannot classify the winner's reality model.
+      const linkedVolumeClassifier = linkedContext.scene.volumeClassifier;
+      context.scene.volumeClassifier ??= linkedVolumeClassifier;
+      const omit = linkedVolumeClassifier && linkedVolumeClassifier !== context.scene.volumeClassifier ? new Set(linkedVolumeClassifier.graphics) : undefined;
 
       for (const listName of ["foreground", "background", "overlay"] as const) {
         for (const entry of linkedContext.scene[listName])
-          context.scene[listName].push(entry);
+          if (!omit?.has(entry))
+            context.scene[listName].push(entry);
       }
     }
 
@@ -324,15 +328,6 @@ export class SpatialViewState extends ViewState3d {
    */
   public collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void {
     this._treeRefs.collectMaskRefs(modelIds, maskTreeRefs, maskRange);
-  }
-
-  /** For getting a list of modelIds which do not participate in masking for planar classification.
-   * @param maskModels models which DO participate in planar clip masking
-   * @param useVisible when true, use visible models to set flag
-   * @internal
-   */
-  public getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined {
-    return this._treeRefs.getModelsNotInMask(maskModels, useVisible);
   }
 
   private registerModelSelectorListeners(): void {

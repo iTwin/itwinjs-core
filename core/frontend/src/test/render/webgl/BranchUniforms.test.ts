@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dispose } from "@itwin/core-bentley";
-import { ClipVector, Point3d, Transform, Vector3d } from "@itwin/core-geometry";
+import { ClipVector, Point3d, Transform } from "@itwin/core-geometry";
 import { IModelApp } from "../../../IModelApp";
 import { ViewRect } from "../../../common/ViewRect";
 import { createEmptyRenderPlan } from "../../../internal/render/RenderPlan";
@@ -15,8 +15,7 @@ import { ClipStack } from "../../../internal/render/webgl/ClipStack";
 import { Target } from "../../../internal/render/webgl/Target";
 import { ClipStyle, EmptyLocalization } from "@itwin/core-common";
 import { BranchUniforms } from "../../../internal/render/webgl/BranchUniforms";
-import { ScreenViewport } from "../../../Viewport";
-import { SpatialViewState } from "../../../core-frontend";
+import { IModelDisplayReference } from "../../../IModelDisplayReference";
 import { createBlankConnection } from "../../createBlankConnection";
 
 function makeClipVolume(): ClipVolume {
@@ -31,13 +30,24 @@ interface ClipInfo {
   clip?: ClipVolume;
   noViewClip?: boolean; // undefined means inherit from parent on branch stack
   disableClipStyle?: true;
+  iModelRef?: IModelDisplayReference;
 }
+
+const testStyle = ClipStyle.fromJSON({
+  colorizeIntersection: true,
+  insideColor: { r: 255, g: 0, b: 0 },
+  outsideColor: { r: 0, g: 255, b: 0 },
+  intersectionStyle: {
+    color: { r: 0, g: 0, b: 255 },
+    width: 1,
+  },
+});
 
 function makeBranch(info: ClipInfo): Branch {
   const branch = new GraphicBranch();
   if (undefined !== info.noViewClip)
     branch.viewFlagOverrides.clipVolume = !info.noViewClip;
-  const graphic = IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { clipVolume: info.clip, disableClipStyle: info.disableClipStyle });
+  const graphic = IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { clipVolume: info.clip, disableClipStyle: info.disableClipStyle, iModelRef: info.iModelRef });
   expect(graphic).toBeInstanceOf(Branch);
   return graphic as Branch;
 }
@@ -75,10 +85,11 @@ function expectClipStyle(uniforms: BranchUniforms, expectedAlphas: number[]): vo
  * - The expected stack of ClipVolumes on the ClipStack, including the view clip, after pushing all branches.
  * - Whether we expect the view's clip to apply to the top branch.
  * - Optionally, the Clipstack's expected ClipStyle alpha values after the branches are pushed.
- * - Optionally, the viewport's ClipStyle alpha values - what is expected after the branches are popped.
+ * - Optionally, the view's ClipStyle alpha values - what is expected after the branches are popped.
+ * - Optionally, the view's ClipStyle.
  */
-function testBranches(viewClip: ClipInfo, branches: ClipInfo[], expectViewClip: boolean, expectedClips: Array<{ numRows: number }>, branchClipStyleAlphaValues?: number[], viewportClipStyleAlphaValues?: number[]): void {
-  const plan = { ...createEmptyRenderPlan(), clip: viewClip.clip?.clipVector };
+function testBranches(viewClip: ClipInfo, branches: ClipInfo[], expectViewClip: boolean, expectedClips: Array<{ numRows: number }>, branchClipStyleAlphaValues?: number[], viewportClipStyleAlphaValues?: number[], clipStyle = ClipStyle.defaults): void {
+  const plan = { ...createEmptyRenderPlan(), clip: viewClip.clip?.clipVector, clipStyle };
   plan.viewFlags = plan.viewFlags.with("clipVolume", true !== viewClip.noViewClip);
 
   const target = makeTarget();
@@ -159,99 +170,63 @@ describe("BranchUniforms", async () => {
     testBranches({ clip: viewClip }, [{ clip: outerClip }, { clip: innerClip }], true, [viewClip, outerClip, innerClip]);
   });
 
-  it ("should disable clip style", async () => {
+  it ("should disable clip style", () => {
     const viewClip = makeClipVolume();
     const branchClip = makeClipVolume();
 
-    // create a viewport
-    const imodel = createBlankConnection("imodel");
-    const viewDiv = document.createElement("div");
-    viewDiv.style.width = viewDiv.style.height = "100px";
-    document.body.appendChild(viewDiv);
-    const view = SpatialViewState.createBlank(imodel, new Point3d(), new Vector3d(1, 1, 1));
-    const vp = ScreenViewport.create(viewDiv, view);
-    IModelApp.viewManager.addViewport(vp);
-    await IModelApp.viewManager.setSelectedView(vp);
-
-    // create a clip style and assign it to the viewport
-    const testStyle = ClipStyle.fromJSON({
-      insideColor: {r: 255, g: 0, b: 0},
-      outsideColor: {r: 0, g: 255, b: 0},
-      intersectionStyle: {
-        color: {r: 0, g: 0, b: 255},
-        width: 1,
-      },
-    });
-    vp.clipStyle = testStyle;
-
     // disableClipStyle is undefined, so we expect the inside color, outside color, and intersection style width to all be 1
-    testBranches({ clip: viewClip }, [{ clip: branchClip }], true, [viewClip, branchClip], [1,1,1]);
+    testBranches({ clip: viewClip }, [{ clip: branchClip }], true, [viewClip, branchClip], [1,1,1], undefined, testStyle);
 
     // disableClipStyle is true, so we expect the branch to have disabled the inside color, outside color, and intersection style width,
-    // setting all of their alpha values to 0. After the branch is popped, we expect the viewport's clip style to be restored.
-    testBranches({ clip: viewClip }, [{ clip: branchClip, disableClipStyle: true }], true, [viewClip, branchClip], [0,0,0], [1,1,1]);
-
-    IModelApp.viewManager.dropViewport(vp);
+    // setting all of their alpha values to 0. After the branch is popped, we expect the view's clip style to be restored.
+    testBranches({ clip: viewClip }, [{ clip: branchClip, disableClipStyle: true }], true, [viewClip, branchClip], [0,0,0], [1,1,1], testStyle);
   });
 
-  it("should inherit clip style from the top of the stack",async  () => {
+  it("should inherit clip style from the top of the stack", () => {
     const viewClip = makeClipVolume();
     const firstClip = makeClipVolume();
     const secondClip = makeClipVolume();
     const thirdClip = makeClipVolume();
 
-    // create a viewport
-    const imodel = createBlankConnection("imodel");
-    const viewDiv = document.createElement("div");
-    viewDiv.style.width = viewDiv.style.height = "100px";
-    document.body.appendChild(viewDiv);
-    const view = SpatialViewState.createBlank(imodel, new Point3d(), new Vector3d(1, 1, 1));
-    const vp = ScreenViewport.create(viewDiv, view);
-    IModelApp.viewManager.addViewport(vp);
-    await IModelApp.viewManager.setSelectedView(vp);
-
-    // create a clip style and assign it to the viewport
-    const testStyle = ClipStyle.fromJSON({
-      insideColor: {r: 255, g: 0, b: 0},
-      outsideColor: {r: 0, g: 255, b: 0},
-      intersectionStyle: {
-        color: {r: 0, g: 0, b: 255},
-        width: 1,
-      },
-    });
-    vp.clipStyle = testStyle;
-
-    testBranches({ clip: viewClip }, [{ clip: firstClip, disableClipStyle: true }, { clip: secondClip}, {clip: thirdClip}], true, [viewClip, firstClip, secondClip, thirdClip], [0,0,0], [1,1,1]);
-
-    IModelApp.viewManager.dropViewport(vp);
+    testBranches({ clip: viewClip }, [{ clip: firstClip, disableClipStyle: true }, { clip: secondClip}, {clip: thirdClip}], true, [viewClip, firstClip, secondClip, thirdClip], [0,0,0], [1,1,1], testStyle);
   });
 
-  it("should disable clip style in complex scene graphs", async () => {
-
-    // create a viewport
+  it("should apply the clip style of the iModel reference being drawn", () => {
     const imodel = createBlankConnection("imodel");
-    const viewDiv = document.createElement("div");
-    viewDiv.style.width = viewDiv.style.height = "100px";
-    document.body.appendChild(viewDiv);
-    const view = SpatialViewState.createBlank(imodel, new Point3d(), new Vector3d(1, 1, 1));
-    const vp = ScreenViewport.create(viewDiv, view);
-    IModelApp.viewManager.addViewport(vp);
-    await IModelApp.viewManager.setSelectedView(vp);
+    const makeRef = (activeClipStyle: ClipStyle) => ({ iModel: imodel, overrides: { viewFlags: {} }, isSpatial: () => false, activeClipStyle }) as unknown as IModelDisplayReference;
+    const outsideOnly = ClipStyle.fromJSON({ outsideColor: { r: 0, g: 0, b: 255 } });
+    const viewClip = makeClipVolume();
 
-    // create a clip style and assign it to the viewport
-    const testStyle = ClipStyle.fromJSON({
-      insideColor: {r: 255, g: 0, b: 0},
-      outsideColor: {r: 0, g: 255, b: 0},
-      intersectionStyle: {
-        color: {r: 0, g: 0, b: 255},
-        width: 1,
-      },
-    });
-    vp.clipStyle = testStyle;
+    // The reference's clip style replaces the view's, and is inherited by nested branches until popped.
+    testBranches({ clip: viewClip }, [{ iModelRef: makeRef(outsideOnly) }, {}], true, [viewClip], [0,1,0], [1,1,1], testStyle);
+    testBranches({ clip: viewClip }, [{ iModelRef: makeRef(testStyle) }], true, [viewClip], [1,1,1], [0,0,0]);
+    testBranches({ clip: viewClip }, [{ iModelRef: makeRef(testStyle), disableClipStyle: true }], true, [viewClip], [0,0,0], [0,0,0]);
 
+    const plan = { ...createEmptyRenderPlan(), clip: viewClip.clipVector, clipStyle: testStyle };
+    const target = makeTarget();
+    target.changeRenderPlan(plan);
+    target.pushViewClip();
+    const clipStack = target.uniforms.branch.clipStack;
+    expect(clipStack.colorizeIntersection).toBe(true);
+
+    target.pushBranch(makeBranch({ iModelRef: makeRef(outsideOnly) }));
+    expect(clipStack.outsideColor.red).toEqual(0);
+    expect(clipStack.outsideColor.blue).toEqual(1);
+    expect(clipStack.colorizeIntersection).toBe(false);
+
+    target.popBranch();
+    expect(clipStack.outsideColor.green).toEqual(1);
+    expect(clipStack.outsideColor.blue).toEqual(0);
+    expect(clipStack.colorizeIntersection).toBe(true);
+
+    target.popViewClip();
+    dispose(target);
+  });
+
+  it("should disable clip style in complex scene graphs", () => {
     // create target
     const viewClip = makeClipVolume();
-    const plan = { ...createEmptyRenderPlan(), clip: viewClip.clipVector };
+    const plan = { ...createEmptyRenderPlan(), clip: viewClip.clipVector, clipStyle: testStyle };
     plan.viewFlags = plan.viewFlags.with("clipVolume", true);
     const target = makeTarget();
     target.changeRenderPlan(plan);
