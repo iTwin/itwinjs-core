@@ -17,6 +17,7 @@ publish: false
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
     - [Sheet prototypes](#sheet-prototypes)
     - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
+    - [Experimental ECSQL spatial geometry queries](#experimental-ecsql-spatial-geometry-queries)
     - [Versioned settings for organizations, iTwins, and iModels](#versioned-settings-for-organizations-itwins-and-imodels)
   - [Common](#common)
     - [Multiple iModel settings container error](#multiple-imodel-settings-container-error)
@@ -157,6 +158,16 @@ briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
   deleteUnpushedLocalResults(briefcase, parentChangeset);
 });
 ```
+
+### Experimental ECSQL spatial geometry queries
+
+ECSQL can now query element geometry directly. The `GeomVLib` virtual tables expose bounding boxes, geometry streams, individual `GeometryPart` occurrences, spatial candidates, and nearest neighbors. The `ST_*` functions support WKT/WKB and 2D/3D predicates and measurements. Use `iModel_*` for explicit conversion, footprints, solid volume, surface area, clash, and clearance checks.
+
+`GeomVLib.Nearest3d` uses strict OGC distance by default. For mixed geometry, pass a positive `chordTolerance` as the fifth argument. This approximates curves and surfaces and can change the ranking.
+
+Enable these experimental functions per query with `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES` or per connection with `PRAGMA experimental_features_enabled=true`. The default [IModelDb.createQueryReader]($backend) runs queries on workers that read committed data. To query uncommitted edits, use [IModelDb.withQueryReader]($backend) or pass `{ usePrimaryConn: true }` to `createQueryReader`.
+
+See [Spatial geometry queries](../learning/ECSqlReference/GeometryQueries.md) for the full reference and examples.
 
 ### Versioned settings for organizations, iTwins, and iModels
 
