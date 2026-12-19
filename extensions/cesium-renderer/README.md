@@ -21,8 +21,26 @@ See the [iTwin.js](https://www.itwinjs.org) and [CesiumJS](https://cesium.com/le
     2. Press `ctrl` + arrow keys to pan
 6. The default iTwin.js mouse controls (wheel zoom, middle-drag pan, etc.) also drive the Cesium camera.
 
-## Experimental: streaming a 3D Tiles tileset
+## Experimental: drawing an iModel's published tileset
 
-`attachCesiumTileset(viewport, { url, modelMatrix?, zoomTo? })` adds a 3D Tiles tileset directly to the Cesium scene behind a viewport, bypassing iTwin.js tile trees. `modelMatrix` defaults to identity, since published iModel tilesets are already in ECEF. `zoomTo` zooms the viewport to the tileset. An iModel that is not geolocated is placed with the center of its project extents at 0 latitude, 0 longitude, where tilesets published from such iModels are located. It returns a function that removes the tileset.
+With the Cesium render system, `initializeFrontendTiles` from `@itwin/frontend-tiles` can hand each iModel's published tileset to Cesium to stream and draw:
 
-In display-test-app, set both `IMJS_USE_CESIUM=1` and `IMJS_FRONTEND_TILES_URL_TEMPLATE` to stream the published mesh export tileset through Cesium instead of `@itwin/frontend-tiles`.
+```ts
+initializeFrontendTiles({
+  computeSpatialTilesetBaseUrl: async (iModel) => /* base URL of the iModel's tileset, or undefined */,
+  createTilesetGraphic: createCesiumTilesetGraphic, // from @itwin/cesium-renderer
+});
+```
+
+- The tileset must be the one published for CesiumJS: 3D Tiles with glTF tile content, located in ECEF. A tileset published for iTwin.js's own renderer is rejected, and the iModel is drawn as if it had no tileset.
+- `computeSpatialTilesetBaseUrl` is required; the mesh export service is not yet queried for tilesets in this format. Query parameters on the base URL are kept when requesting the tileset and its tiles.
+- The tileset is part of the viewport's scene: it appears in every spatial view of the iModel, and Fit View uses its bounds.
+- The whole tileset is always drawn, regardless of the models and categories the view displays.
+- Elements in the tileset cannot yet be selected, located or snapped to.
+- An iModel that is not geolocated is placed with the center of its project extents at 0 latitude, 0 longitude, where tilesets published from such iModels are located.
+
+In display-test-app, set `IMJS_USE_CESIUM=1` and point `IMJS_FRONTEND_TILES_URL_TEMPLATE` at such a tileset.
+
+### Adding a tileset directly
+
+`attachCesiumTileset(viewport, { url, modelMatrix?, zoomTo? })` adds a 3D Tiles tileset directly to the Cesium scene behind one viewport, outside of the viewport's scene. `modelMatrix` defaults to identity, since published iModel tilesets are already in ECEF. `zoomTo` zooms the viewport to the tileset. It returns a function that removes the tileset.

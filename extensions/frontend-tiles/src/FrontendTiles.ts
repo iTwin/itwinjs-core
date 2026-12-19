@@ -4,8 +4,9 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { AccessToken } from "@itwin/core-bentley";
-import { IModelApp, IModelConnection, SpatialIModelDisplayReference, SpatialTileTreeReferences } from "@itwin/core-frontend";
+import { IModelApp, IModelConnection, RenderGraphic, SpatialIModelDisplayReference, SpatialTileTreeReferences } from "@itwin/core-frontend";
 import { createBatchedSpatialTileTreeReferences } from "./BatchedSpatialTileTreeRefs.js";
+import { createTilesetGraphicTileTreeReferences } from "./TilesetGraphicTileTreeRefs.js";
 import { queryGraphicRepresentations, QueryGraphicRepresentationsArgs } from "./GraphicsProvider/GraphicRepresentationProvider.js";
 import { obtainIModelTilesetUrl, ObtainIModelTilesetUrlArgs } from "./GraphicsProvider/GraphicsProvider.js";
 
@@ -138,6 +139,25 @@ export type ObtainMeshExportTilesetUrlArgs = ObtainIModelTilesetUrlArgs;
 export async function obtainMeshExportTilesetUrl(args: ObtainMeshExportTilesetUrlArgs): Promise<URL | undefined> {
   return obtainIModelTilesetUrl(args);
 }
+/** Arguments supplied to a [[CreateTilesetGraphic]] function.
+ * @alpha
+ */
+export interface CreateTilesetGraphicArgs {
+  /** URL of the tileset.json, including any query parameters required to access it. */
+  url: URL;
+  /** The parsed contents of the tileset.json. It has not been validated. */
+  json: unknown;
+  /** The iModel whose spatial models the tileset represents. */
+  iModel: IModelConnection;
+}
+
+/** Creates a graphic that, when added to a viewport's scene, draws a tileset. Return `undefined` if the tileset cannot be drawn,
+ * in which case the iModel is drawn as if it had no tileset.
+ * @see [[FrontendTilesOptions.createTilesetGraphic]].
+ * @alpha
+ */
+export type CreateTilesetGraphic = (args: CreateTilesetGraphicArgs) => RenderGraphic | undefined;
+
 /** Options supplied to [[initializeFrontendTiles]].
  * @beta
  */
@@ -172,6 +192,13 @@ export interface FrontendTilesOptions {
   * @internal
   */
   useIndexedDBCache?: boolean;
+
+  /** If supplied, each iModel's tileset is drawn by the graphic this function returns, instead of by tiles that this package selects and decodes.
+   * Use it with a render system that streams and draws tilesets itself, like that of `@itwin/cesium-renderer`.
+   * [[computeSpatialTilesetBaseUrl]] is required, because the mesh export service is not queried for tilesets suitable for such a render system.
+   * @alpha
+   */
+  createTilesetGraphic?: CreateTilesetGraphic;
 
   /** If true, an empty tile tree will be used as fallback if the tileset is not found or invalid.
    * If false or not defined, the default tiles will be used as a fallback.
@@ -212,5 +239,15 @@ export function initializeFrontendTiles(options: FrontendTilesOptions): void {
     })
   );
 
-  SpatialTileTreeReferences.create = (ref: SpatialIModelDisplayReference) => createBatchedSpatialTileTreeReferences(ref, computeUrl, options.nopFallback ?? false);
+  const nopFallback = options.nopFallback ?? false;
+  const createGraphic = options.createTilesetGraphic;
+  if (createGraphic) {
+    if (!options.computeSpatialTilesetBaseUrl)
+      throw new Error("FrontendTilesOptions.createTilesetGraphic requires computeSpatialTilesetBaseUrl.");
+
+    SpatialTileTreeReferences.create = (ref: SpatialIModelDisplayReference) => createTilesetGraphicTileTreeReferences(ref, computeUrl, createGraphic, nopFallback);
+    return;
+  }
+
+  SpatialTileTreeReferences.create = (ref: SpatialIModelDisplayReference) => createBatchedSpatialTileTreeReferences(ref, computeUrl, nopFallback);
 }
