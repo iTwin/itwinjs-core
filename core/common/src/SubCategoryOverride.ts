@@ -26,6 +26,10 @@ export class SubCategoryOverride {
   public readonly invisible?: boolean;
   /** See [[SubCategoryAppearance.weight]] */
   public readonly weight?: number;
+  /** See [[SubCategoryAppearance.paperWidth]]. A value of zero removes the subcategory's paper width, reverting to [[weight]].
+   * @beta
+   */
+  public readonly paperWidth?: number;
   /** @internal Overriding with arbitrary custom line style is not supported - overriding with LinePixels enum could be. */
   public readonly style?: Id64String;
   /** See [[SubCategoryAppearance.priority]] */
@@ -37,7 +41,7 @@ export class SubCategoryOverride {
 
   /** Returns true if any aspect of the appearance is overridden (i.e., if any member is not undefined). */
   public get anyOverridden(): boolean {
-    return undefined !== this.invisible || undefined !== this.color || undefined !== this.weight || undefined !== this.style || undefined !== this.priority || undefined !== this.material || undefined !== this.transparency;
+    return undefined !== this.invisible || undefined !== this.color || undefined !== this.weight || undefined !== this.paperWidth || undefined !== this.style || undefined !== this.priority || undefined !== this.material || undefined !== this.transparency;
   }
 
   /** Returns a SubCategoryAppearance overridden to match the properties defined by this SubCategoryOverride. */
@@ -51,6 +55,8 @@ export class SubCategoryOverride {
       props.invisible = ovrProps.invisible;
     if (undefined !== ovrProps.weight)
       props.weight = ovrProps.weight;
+    if (undefined !== ovrProps.paperWidth)
+      props.paperWidth = ovrProps.paperWidth > 0 ? ovrProps.paperWidth : undefined;
     if (undefined !== ovrProps.style)
       props.style = ovrProps.style;
     if (undefined !== ovrProps.material)
@@ -76,6 +82,9 @@ export class SubCategoryOverride {
     if (undefined !== this.weight)
       props.weight = this.weight;
 
+    if (undefined !== this.paperWidth)
+      props.paperWidth = this.paperWidth;
+
     if (undefined !== this.style)
       props.style = this.style;
 
@@ -96,7 +105,7 @@ export class SubCategoryOverride {
 
   /** Perform equality comparison against another SubCategoryOverride. */
   public equals(other: SubCategoryOverride): boolean {
-    if (this.invisible !== other.invisible || this.weight !== other.weight || this.style !== other.style
+    if (this.invisible !== other.invisible || this.weight !== other.weight || this.paperWidth !== other.paperWidth || this.style !== other.style
       || this.priority !== other.priority || this.material !== other.material || this.transparency !== other.transparency)
       return false;
 
@@ -118,6 +127,8 @@ export class SubCategoryOverride {
       this.color = ColorDef.fromJSON(props.color);
     if (undefined !== props.weight)
       this.weight = JsonUtils.asInt(props.weight);
+    if (typeof props.paperWidth === "number")
+      this.paperWidth = Math.max(0, props.paperWidth);
     if (undefined !== props.style)
       this.style = Id64.fromJSON(props.style);
     if (undefined !== props.material)

@@ -72,6 +72,8 @@ export interface RenderPlan {
   readonly lights?: LightSettings;
   readonly whiteOnWhiteReversal: WhiteOnWhiteReversalSettings;
   readonly ellipsoid?: RenderPlanEllipsoid;
+  /** World units per paper unit, if the view has a paper scale (sheets and drawings). Used to convert paper widths to pixels. */
+  readonly paperScale?: number;
 }
 
 export function createEmptyRenderPlan(): RenderPlan {
@@ -186,5 +188,6 @@ export function createRenderPlanFromViewport(vp: Viewport): RenderPlan {
     lights,
     whiteOnWhiteReversal: vp.displayStyle.settings.whiteOnWhiteReversal,
     ellipsoid,
+    paperScale: view.paperScale,
   };
 }

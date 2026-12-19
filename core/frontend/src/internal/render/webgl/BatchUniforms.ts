@@ -8,6 +8,7 @@
 
 import { BatchState } from "./BatchState";
 import { FeatureOverrides } from "./FeatureOverrides";
+import { PaperStyleTable } from "./PaperStyles";
 import { Batch } from "./Graphic";
 import { UniformHandle } from "./UniformHandle";
 import { desync, sync } from "./Sync";
@@ -137,6 +138,14 @@ export class BatchUniforms {
   public bindLUTParams(uniform: UniformHandle): void {
     if (undefined !== this._overrides && !sync(this, uniform))
       this._overrides.bindLUTParams(uniform);
+  }
+
+  public bindPaperStyles(uniform: UniformHandle): void {
+    // Not synced: the table can change when the LUT is rebuilt without the batch changing.
+    if (undefined !== this._overrides)
+      this._overrides.bindPaperStyles(uniform);
+    else
+      PaperStyleTable.bindEmptySampler(uniform);
   }
 
   public bindUniformSymbologyFlags(uniform: UniformHandle): void {

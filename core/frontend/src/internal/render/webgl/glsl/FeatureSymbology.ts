@@ -56,6 +56,7 @@ export function addOvrFlagConstants(builder: ShaderBuilder): void {
   builder.addBitFlagConstant("kOvrBit_InvisibleDuringPick", 3);
   builder.addBitFlagConstant("kOvrBit_Visibility", 4);
   builder.addBitFlagConstant("kOvrBit_IgnoreMaterial", 5);
+  builder.addBitFlagConstant("kOvrBit_PaperStyle", 6);
 }
 
 const computeLUTFeatureIndex = `g_featureAndMaterialIndex.xyz`;
@@ -116,11 +117,44 @@ vec4 getSecondFeatureRgba(bool isLinear) {
 }
 `;
 
+// Each row of u_paperStyles is one paper style; texel 0 = (paperWidth, fallbackWeight, reserved, reserved). See PaperStyleTable.
 const computeLineWeight = `
 float computeLineWeight() {
+  if (linear_feature_overrides.x > 1.5) {
+    vec4 style = texelFetch(u_paperStyles, ivec2(0, int(linear_feature_overrides.y + 0.5)), 0);
+    if (u_pixelsPerPaperMeter > 0.0)
+      return max(1.0, style.x * u_pixelsPerPaperMeter);
+
+    return style.y > 0.0 ? style.y : g_lineWeight;
+  }
+
   return linear_feature_overrides.x > 0.5 ? linear_feature_overrides.y : g_lineWeight;
 }
 `;
+
+// linear_feature_overrides.x: 0 = weight not overridden; 1 = y is pixel weight; 2 = y is row index into u_paperStyles.
+// The paper style is ignored if edge settings (e.g., hidden line style) override the weight.
+const computeWeightOverride = `
+float computeWeightOverride(float flags, float emphFlags) {
+  if (nthBitSet(emphFlags, kOvrBit_PaperStyle) && 0u == (u_globalOvrFlags & kOvrBit_Weight))
+    return 2.0;
+
+  return nthFeatureBitSet(flags, kOvrBit_Weight) ? 1.0 : 0.0;
+}
+`;
+
+function addPaperStyles(vert: VertexShaderBuilder): void {
+  vert.addUniform("u_paperStyles", VariableType.Sampler2D, (prog) => {
+    prog.addGraphicUniform("u_paperStyles", (uniform, params) => {
+      params.target.uniforms.batch.bindPaperStyles(uniform);
+    });
+  }, VariablePrecision.High);
+  vert.addUniform("u_pixelsPerPaperMeter", VariableType.Float, (prog) => {
+    prog.addGraphicUniform("u_pixelsPerPaperMeter", (uniform, params) => {
+      uniform.setUniform1f(params.target.pixelsPerPaperMeter);
+    });
+  });
+}
 
 const computeLineCode = `
 float computeLineCode() {
@@ -250,6 +284,13 @@ function addCommon(builder: ProgramBuilder, mode: FeatureMode, opts: FeatureSymb
         uniform.setUniformBitflags(flags);
       });
     });
+
+    vert.addFunction(computeWeightOverride);
+  }
+
+  if (wantWeight) {
+    assert(wantGlobalOvrFlags);
+    addPaperStyles(vert);
   }
 
   addLookupTable(vert, "feature", "3.0");
@@ -342,7 +383,7 @@ const computeHiliteOverrides = `
 
 const computeHiliteOverridesWithWeight = `${computeHiliteOverrides}
   float flags = value.r * 256.0;
-  linear_feature_overrides = vec4(nthFeatureBitSet(flags, kOvrBit_Weight),
+  linear_feature_overrides = vec4(computeWeightOverride(flags, emphFlags),
   value.a * 256.0,
   nthFeatureBitSet(flags, kOvrBit_LineCode),
   value.b * 256.0);
@@ -650,7 +691,7 @@ const computeFeatureOverrides = `
     }
   }
 
-  linear_feature_overrides = vec4(nthFeatureBitSet(flags, kOvrBit_Weight),
+  linear_feature_overrides = vec4(computeWeightOverride(flags, emphFlags),
                                   value.w * 256.0,
                                   nthFeatureBitSet(flags, kOvrBit_LineCode),
                                   value.z * 256.0);

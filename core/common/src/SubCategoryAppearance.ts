@@ -24,6 +24,13 @@ export class SubCategoryAppearance {
    * @note The renderer will clamp values to the integer range [1, 32].
    */
   public readonly weight: number;
+  /** The width of lines and edges in paper-space meters (e.g., 0.00035 for a 0.35mm pen), or undefined to use [[weight]].
+   * When drawn in a sheet view or a drawing view, the width is converted to pixels using the view's scale, so it appears
+   * at a fixed width on paper regardless of zoom. In other views, [[weight]] is used instead.
+   * @note The paper width applies to all geometry on the subcategory, including geometry whose weight is specified by the element's geometry stream.
+   * @beta
+   */
+  public readonly paperWidth?: number;
   /** The display priority used to control which geometry draws in front of other geometry within a 2D view.
    * The priority is a number in the range [-8388576,8388576].
    * Where two pieces of geometry overlap, the one with the larger priority value draws on top of the one with the smaller priority.
@@ -76,6 +83,8 @@ export class SubCategoryAppearance {
     this.dontPlot = JsonUtils.asBool(props.dontPlot);
     this.color = ColorDef.fromJSON(props.color);
     this.weight = JsonUtils.asInt(props.weight);
+    if (typeof props.paperWidth === "number" && props.paperWidth > 0)
+      this.paperWidth = props.paperWidth;
     this.styleId = Id64.fromJSON(props.style);
     this.priority = JsonUtils.asInt(props.priority);
     this.materialId = Id64.fromJSON(props.material);
@@ -93,6 +102,7 @@ export class SubCategoryAppearance {
       this.dontLocate === other.dontLocate &&
       this.color.equals(other.color) &&
       this.weight === other.weight &&
+      this.paperWidth === other.paperWidth &&
       this.priority === other.priority &&
       this.styleId === other.styleId &&
       this.materialId === other.materialId &&
@@ -118,6 +128,9 @@ export class SubCategoryAppearance {
 
     if (0 !== this.weight)
       val.weight = this.weight;
+
+    if (undefined !== this.paperWidth)
+      val.paperWidth = this.paperWidth;
 
     if (0 !== this.priority)
       val.priority = this.priority;
@@ -165,6 +178,10 @@ export namespace SubCategoryAppearance {
     dontLocate?: boolean;
     /** See [[SubCategoryAppearance.weight]]. Defaults to 0. */
     weight?: number;
+    /** See [[SubCategoryAppearance.paperWidth]]. Defaults to undefined.
+     * @beta
+     */
+    paperWidth?: number;
     /** See [[SubCategoryAppearance.styleId]]. Defaults to an invalid ID indicating "no line style". */
     style?: Id64String;
     /** See [[SubCategoryAppearance.priority]]. Defaults to 0. */

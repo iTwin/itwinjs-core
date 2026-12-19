@@ -120,4 +120,24 @@ describe("SubCategoryAppearance", () => {
     const o3 = SubCategoryOverride.fromJSON(JSON.parse(json));
     assert.deepEqual(o3, o2);
   });
+
+  it("supports paper width", () => {
+    const base = new SubCategoryAppearance({ weight: 2, paperWidth: 0.00035 });
+    assert.equal(base.paperWidth, 0.00035);
+    assert.isTrue(base.equals(new SubCategoryAppearance(base.toJSON())));
+    assert.isFalse(base.equals(new SubCategoryAppearance({ weight: 2 })));
+    assert.isUndefined(new SubCategoryAppearance({ paperWidth: 0 }).paperWidth);
+
+    const ovr = SubCategoryOverride.fromJSON({ paperWidth: 0.0007 });
+    assert.isTrue(ovr.anyOverridden);
+    assert.equal(ovr.override(base).paperWidth, 0.0007);
+    assert.isTrue(ovr.equals(SubCategoryOverride.fromJSON(ovr.toJSON())));
+
+    // Zero removes the base appearance's paper width.
+    const removeOvr = SubCategoryOverride.fromJSON({ paperWidth: 0 });
+    assert.isTrue(removeOvr.anyOverridden);
+    const removed = removeOvr.override(base);
+    assert.isUndefined(removed.paperWidth);
+    assert.equal(removed.weight, 2);
+  });
 });
