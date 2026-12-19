@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350" role="img" aria-labelledby="title desc">
-  <title id="title">2D XY vs 3D XYZ Semantics, DE-9IM Containment, and Footprint Projection</title>
-  <desc id="desc">Three-panel visual illustrating: (A) 2D ST_Intersects vs 3D ST_3DDistance on skew lines at different elevations; (B) 2D ST_Contains segment partitioning against polygon boundaries and holes; and (C) iModel_footprint orthogonal XY projection with zero-area filtering and AreaUnion hole preservation.</desc>
+  <title id="title">2D and 3D distances, containment, and footprint projection</title>
+  <desc id="desc">Two lines cross in XY but are four units apart in 3D. A segment crossing a hole is not contained in the surrounding polygon. A footprint projects the faces of a solid onto XY and preserves holes.</desc>
   <defs>
     <style>
       .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
@@ -20,7 +20,7 @@
   <rect x="1" y="1" width="958" height="348" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="24" y="32" class="font title">OGC 2D vs 3D Semantics, DE-9IM Containment &amp; Footprint Projection</text>
+  <text x="24" y="32" class="font title">OGC 2D vs 3D Semantics, Containment &amp; Footprint Projection</text>
   <text x="24" y="51" class="font subtitle">Visualizing how ST_* (strict XY), ST_3D* (true XYZ), ST_Contains (boundary &amp; hole partitioning), and iModel_footprint compute results.</text>
 
   <!-- PANEL A: 2D XY vs 3D XYZ -->
@@ -50,7 +50,7 @@
 
   <text x="38" y="274" class="mono" fill="#1D4ED8">ST_Intersects = 1, ST_Distance = 0</text>
   <text x="38" y="290" class="mono" fill="#065F46">ST_3DIntersects = 0, ST_3DDistance = 4</text>
-  <text x="38" y="309" class="font small">ST_3D* rejects mixed 2D/3D (never sets Z=0).</text>
+  <text x="38" y="309" class="font small">ST_3DDistance rejects mixed XY and XYZ inputs.</text>
 
   <!-- PANEL B: ST_Contains (DE-9IM & Holes) -->
   <rect x="334" y="68" width="292" height="258" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
@@ -85,7 +85,7 @@
   <text x="348" y="264" class="font body">1. Union polygon atoms of A; find ∂A.</text>
   <text x="348" y="280" class="font body">2. Split B segments at boundary crossings</text>
   <text x="358" y="294" class="font body">&amp; test sub-segment midpoints (L2 fails).</text>
-  <text x="348" y="310" class="font body">3. Polygons: AreaDifference(B, A) == 0.</text>
+  <text x="348" y="310" class="font body">3. Check polygon coverage at the scale of B.</text>
 
   <!-- PANEL C: iModel_footprint -->
   <rect x="644" y="68" width="292" height="258" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
@@ -111,5 +111,5 @@
   <text x="658" y="264" class="font body">1. Facet / stroke with explicit tolerance.</text>
   <text x="658" y="280" class="font body">2. Project faces to Z=0; drop vertical</text>
   <text x="668" y="294" class="font body">zero-area triangles (|area| &lt;= 1e-12).</text>
-  <text x="658" y="310" class="font body">3. AreaUnion + ReduceToCCWAreas.</text>
+  <text x="658" y="310" class="font body">3. Merge projected loops and preserve holes.</text>
 </svg>

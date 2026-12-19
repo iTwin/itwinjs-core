@@ -6,8 +6,8 @@
 
 ECSQL provides a read-only spatial geometry query layer over native iModel geometry streams. It combines:
 
-- **Lazy virtual tables (`GeomVLib.*`)** for reading element geometry metadata, cheap bounding boxes, stream entries (including `GeometryPart` instances), spatial-index candidates, and exact global 3D nearest neighbors.
-- **PostGIS-compatible OGC 2D & 3D functions (`ST_*`)** for WKT/WKB interchange, inspection, strict 2D XY predicates/metrics, and true 3D XYZ predicates/metrics.
+- **Lazy virtual tables (`GeomVLib.*`)** for reading element metadata, bounding boxes, stream entries (including `GeometryPart` instances), spatial candidates, and 3D nearest neighbors.
+- **A subset of PostGIS-style OGC functions (`ST_*`)** for WKT/WKB interchange, inspection, 2D XY predicates and metrics, and 3D XYZ predicates and metrics.
 - **Explicit conversion and strict native solid extensions (`iModel_*`)** for frame association, explicit linearization/tessellation/footprints with caller-supplied tolerances, and engineering solid volume, surface area, clash, and clearance analysis.
 
 Native `GeometryStream` storage remains the single source of truth — no file-format changes or pre-baked sidecar meshes are required, and curved or solid geometry is **never silently tessellated**.
@@ -27,6 +27,8 @@ ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
 -- Per connection (set on the primary connection; propagates dynamically to ConcurrentQuery workers)
 PRAGMA experimental_features_enabled=true
 ```
+
+Use `PRAGMA experimental_features_enabled=false` to disable the connection-level opt-in. Subsequent queries require their own opt-in, even when reusing the same SQL text.
 
 Existing bounding-box and placement functions (`iModel_bbox`, `iModel_point`, `iModel_placement_aabb`, `iModel_spatial_overlap_aabb`, etc.) documented in [ECSQL Built-in Geometry Functions](../GeometrySqlFuncs.md) remain available without the experimental flag.
 
@@ -49,7 +51,7 @@ Every geometry value carries an explicit **frame identity** independently of its
 | `FrameId` Format | Meaning |
 | --- | --- |
 | `spatial3d` | Shared 3D spatial coordinate system of spatially located 3D models (R-tree indexed plus any nonindexed spatial 3D elements). |
-| `model3d:0x<hex>` | Model-local 3D coordinate frame of a non-spatial `GeometricModel3d` (`IsNotSpatiallyLocated = true`). |
+| `model3d:0x<hex>` | Model-local 3D coordinate frame of a `GeometricModel3d` that is a template or has `IsNotSpatiallyLocated = true`. |
 | `model2d:0x<hex>` | Model-local 2D coordinate frame of a specific 2D `DrawingModel` or `SheetModel`. |
 | `unframed` / `unframed:srid:<n>` | Standalone OGC geometry created via `ST_GeomFromText` or `ST_GeomFromWKB` before association with an iModel frame. |
 
@@ -57,7 +59,8 @@ Every geometry value carries an explicit **frame identity** independently of its
 
 - Binary operations (`ST_Intersects`, `ST_3DDistance`, `iModel_solid_distance`, etc.) **reject** mismatched frames with an explicit error — you cannot accidentally compare coordinates from two different 2D drawings, a 2D drawing against 3D spatial data, or an unframed WKT literal against an iModel element.
 - Two unframed OGC literals with matching SRIDs can be compared directly.
-- To compare an imported WKT/WKB geometry whose coordinates are already in an iModel frame against element geometry, explicitly associate it with `iModel_in_frame(ogcGeom, frameId)`. Note that `iModel_in_frame` attaches frame metadata; it does **not** reproject coordinates.
+- Use `iModel_in_frame(ogcGeom, frameId)` only when the coordinates already belong to that frame. It preserves the SRID and does **not** reproject coordinates. Repeating the same association is allowed; switching frames is not.
+- `Candidates2d`, `Candidates3d`, and `Nearest3d` validate a `model3d:...` frame against the database. A missing model or a spatially located model is an error. To search one spatial model, use `spatial3d` with a model filter.
 
 ## Virtual Tables (`GeomVLib`)
 
@@ -79,7 +82,9 @@ Returns one row per geometric element (or 0 rows if `elementId` is `NULL` or ref
 
 ### `GeomVLib.GeometryEntries(elementId)`
 
-Iterates individual geometric entries inside an element's geometry stream, expanding `GeometryPart` instances into query coordinates while preserving occurrence paths and provenance. Supports equality predicate pushdown on `WHERE GeometryClass = ...` and `WHERE SubCategoryId = ...` (skipping decoding/serialization of non-matching entries while preserving deterministic `EntryPath` indices), and serializes `Geometry` and `IGeometry` lazily only when those columns are selected.
+Returns one row per occurrence, including the children of each `GeometryPart` instance. The cursor decompresses the element stream, opens parts as it reaches them, and reuses completed part definitions. It transforms and serializes an occurrence only when SQLite requests `Geometry` or `IGeometry`. A simple `LIMIT 1` can therefore stop before later entries or parts are read; sorting or aggregating may require all rows.
+
+Equality filters on `GeometryClass` and `SubCategoryId` preserve the original `EntryPath` indices. Inline entries can be skipped before decoding. Part entries are matched using their effective symbology, since a child can override its instance.
 
 | Column | Type | Description |
 | --- | --- | --- |
@@ -87,7 +92,7 @@ Iterates individual geometric entries inside an element's geometry stream, expan
 | `ModelId` | `Id` | Element's `ModelId`. |
 | `FrameId` | `string` | Element's coordinate frame string. |
 | `EntryPath` | `string` | Slash-separated occurrence path (for example `'0'`, `'1'`, or `'0/0'` for an entry inside a `GeometryPart` instance). |
-| `NativeType` | `string` | Entry kind: `'Point'`, `'MultiPoint'`, `'LineString'`, `'Polygon'`, `'CurvePrimitive'`, `'CurveVector'`, `'SolidPrimitive'`, `'Polyface'`, `'BsplineSurface'`, `'BRepEntity'`, `'TextString'`, `'Image'`, `'PartInstance'`, or `'Empty'`. |
+| `NativeType` | `string` | Entry kind: `'Point'`, `'MultiPoint'`, `'LineString'`, `'Polygon'`, `'CurvePrimitive'`, `'CurveVector'`, `'SolidPrimitive'`, `'Polyface'`, `'BsplineSurface'`, `'BRepEntity'`, `'TextString'`, or `'Image'`. Part instances emit their children, not a separate wrapper row. |
 | `PartId` | `Id` | Referenced `GeometryPart` ID for expanded part entries, or `NULL` for inline entries. |
 | `SubCategoryId` | `Id` | Effective `SubCategory` ID for the entry, or `NULL`. |
 | `GeometryClass` | `int` | `GeometryClass` integer value (`0` = Primary, `1` = Construction, etc.). |
@@ -96,7 +101,7 @@ Iterates individual geometric entries inside an element's geometry stream, expan
 
 ### `GeomVLib.Candidates3d(queryRangeOrGeometry, distance)`
 
-Conservative 3D broad-phase candidate generator backed by `BisCore.SpatialIndex` (SQLite R-tree) plus a once-per-cursor cached scan of any nonindexed spatial 3D elements in the same frame.
+Returns elements whose bounding boxes may overlap the query box expanded by `distance` along each axis. In `spatial3d`, this includes indexed and nonindexed spatial elements. In `model3d:...`, it scans placements in that model. Use a distance or intersection predicate to rule out false positives.
 
 - `queryRangeOrGeometry` accepts either a cheap `BBox` binary value (from `ElementGeometry.BBox` or [QueryBinder.bindRange3d]($common)) or a framed `Geometry` value.
 - `distance` must be a finite, non-negative number (`0` means range overlap).
@@ -113,26 +118,26 @@ Conservative 3D broad-phase candidate generator backed by `BisCore.SpatialIndex`
 
 Conservative XY-only broad-phase candidate generator ignoring Z separation.
 
-- Uses the XY-only R-tree matcher `iModel_spatial_overlap_aabb_xy` for `spatial3d` elements so elements at different elevations are never dropped.
+- Tests only the X and Y bounds, including when using the R-tree matcher `iModel_spatial_overlap_aabb_xy`. Different elevations do not exclude a candidate.
 - Supports `spatial3d`, `model3d:0x...`, and `model2d:0x...` frames, as well as `WHERE c.ModelId = :modelId` pushdown.
 - Returns the same columns (`ElementId`, `ModelId`, `InSpatialIndex`) as `Candidates3d`.
 
 ### `GeomVLib.Nearest3d(queryGeometry, k [, excludeElementId [, modelId [, chordTolerance]]])`
 
-Exact global 3D nearest-`k` search using SQLite's score-ordered best-first R-tree traversal (`iModel_spatial_distance_aabb`), folding any nonindexed spatial elements into the monotone stopping bound.
+Returns up to `k` nearest elements in the query frame. The optional `chordTolerance` selects the distance calculation and can change the ranking.
 
 - `queryGeometry` must be a **framed** 3D `Geometry` value (`spatial3d` or `model3d:0x...`). Unframed literals must first be wrapped in `iModel_in_frame(...)`; 2D frames are rejected.
-- `k` is a non-negative integer limit.
-- Optional `excludeElementId` (e.g., the seed element itself) and optional `modelId` filters are applied **before** the `k` limit. When `modelId` is specified, nonindexed spatial elements are scanned for that model only via the `ModelId` index rather than scanning the entire database.
-- **Strict OGC mode (4 arguments, or `chordTolerance` is `NULL`):** Exact distances are computed using `ST_3DDistance` semantics. `queryGeometry` is validated upfront as an OGC-compatible 3D geometry, and any non-OGC candidate element encountered in the search (such as solids, meshes, BReps, curves, text, or images) raises an actionable error.
-- **Mixed-geometry mode (5th positive `chordTolerance` argument):** Accepts solids, `Polyface` meshes, curved `SolidPrimitive`s, `BsplineSurface`s, `BRepEntity` solids/sheets, curves, and 3D OGC geometries in both the query and candidates. Curved geometry is stroked/faceted at `chordTolerance`, closed solids use occupied-volume containment semantics (`Distance = 0` when enclosed), and non-mathematical `TextString`/`Image`-only candidate elements are skipped cleanly while a non-mathematical `queryGeometry` still raises an error upfront.
-- Results are ordered deterministically by `(Distance ASC, ElementId ASC)`.
+- `k` must be an integer from `0` through `5,000,000`. A valid empty query or `k = 0` returns no rows.
+- `excludeElementId` (e.g., the seed element itself) and `modelId` restrict the search **before** the `k` limit. Use `NULL` for an unused optional argument. Filtering `n.ModelId` in an outer `WHERE` instead filters the already ranked results and can return fewer neighbors.
+- **Strict OGC mode (tolerance omitted or `NULL`):** Uses `ST_3DDistance` on supported 3D OGC geometry. Here, *exact* means no curve or surface approximation; numerical tolerances still apply. A non-OGC query or a non-OGC candidate that needs distance evaluation raises an error. The search does not validate candidates it can rule out by their boxes.
+- **Mixed-geometry mode (finite, positive fifth argument):** Accepts 3D OGC geometry, curves, solids, meshes, surfaces, and BReps. Curves and surfaces are approximated with line segments and facets at `chordTolerance`. Closed solids represent occupied volumes, so containment gives distance `0`. Text/image-only candidates are skipped; a text/image-only query raises an error. Changing the tolerance can change both distances and which neighbors are returned.
+- The table ranks by `(Distance ASC, ElementId ASC)`. Use `ORDER BY n.Distance, n.ElementId` to preserve that order in the final result, especially after joins.
 
 | Column | Type | Description |
 | --- | --- | --- |
 | `ElementId` | `Id` | Matching element's `ECInstanceId`. |
 | `ModelId` | `Id` | Matching element's `ModelId`. |
-| `Distance` | `double` | Exact 3D Euclidean distance to `queryGeometry`. |
+| `Distance` | `double` | 3D distance in query coordinates: exact for strict OGC input, tolerance-dependent for approximated geometry. |
 
 ### `GeomVLib.Capabilities(kindFilter)`
 
@@ -144,12 +149,14 @@ Queryable runtime catalog of every registered geometry virtual table, scalar fun
 | `Kind` | `string` | `'tvf'`, `'function'`, or `'rtree_match'`. |
 | `Signature` | `string` | Parameter list signature. |
 | `Semantics` | `string` | Summary of behavior and edge cases. |
-| `ApproximationPolicy` | `string` | `'exact'`, `'explicit_tolerance'`, `'conservative_broad_phase'`, or `'metadata'`. |
+| `ApproximationPolicy` | `string` | `'exact'`, `'explicit_tolerance'`, `'exact_or_explicit_tolerance'` (`Nearest3d`), `'conservative_broad_phase'`, or `'metadata'`. |
 | `Status` | `string` | `'experimental'`. |
 
 ## Function Reference
 
 ### OGC Construction, Interchange & Inspection
+
+WKT and WKB accept XY or XYZ coordinates, not measures (`M`/`ZM`) or mixed dimensions. Top-level `EMPTY` values are supported. A `GEOMETRYCOLLECTION` may contain points, linestrings, and polygons, but not nested collections or `MULTI*` members. Empty members of collections or multi-geometries are rejected rather than dropped. For example, `GEOMETRYCOLLECTION EMPTY` is valid; `GEOMETRYCOLLECTION(POINT EMPTY,POINT(1 2))` is not.
 
 | Function | Description |
 | --- | --- |
@@ -164,6 +171,8 @@ Queryable runtime catalog of every registered geometry virtual table, scalar fun
 
 ### 2D OGC Predicates & Metrics (Strict XY, Ignores Z)
 
+Strict 2D and 3D predicates validate the input types before using bounding boxes to rule out a match. For example, two disjoint native solids are still invalid inputs to `ST_Intersects`. Use `iModel_solid_intersects` for occupied volumes or explicitly convert the inputs to OGC geometry. The `ST_DWithin` and `ST_3DDWithin` comparisons allow `1e-9` query units beyond the supplied distance.
+
 | Function | Description |
 | --- | --- |
 | `ST_Intersects(geomA, geomB)` | `1` if geometries intersect in XY, `0` otherwise. |
@@ -176,7 +185,7 @@ Queryable runtime catalog of every registered geometry virtual table, scalar fun
 
 ### 3D OGC Predicates & Metrics (True XYZ)
 
-All `ST_3D*` functions operate in true 3D Cartesian coordinates and reject mixed 2D/3D inputs rather than silently lifting missing Z coordinates to zero.
+`ST_3D*` functions use Cartesian XYZ distances. Binary operations reject a mix of XY and XYZ inputs. Two XY inputs have no elevation difference; use XYZ inputs when comparing elevations.
 
 | Function | Description |
 | --- | --- |
@@ -223,25 +232,23 @@ Understanding how each virtual table and scalar function evaluates geometry help
 
 ### Two-Phase Execution, Lazy Decoding & Caching
 
-![Two-phase execution pipeline showing zero-decode ElementGeometry, R-tree broad-phase pruning, lazy IMGQ decoding, and per-statement caching](./images/geometry-query-pipeline.svg)
+![Placement boxes narrow the candidate set before geometry decoding and predicate evaluation](./images/geometry-query-pipeline.svg)
 
 1. **Zero-decode placement access (`GeomVLib.ElementGeometry`):** Reading `ElementId`, `ModelId`, `FrameId`, `CoordinateDimension`, `Representation`, or `BBox` reads only placement columns — no `GeometryStream` is decompressed. `BBox` emits a raw 48-byte `Range3d` (`iModel_bbox`) for `spatial3d` elements and a 64-byte framed `IMGB` blob for `model3d:...` / `model2d:...` elements. The `Geometry` (`IMGQ`) column is decoded lazily **only when SQLite fetches that column**.
 2. **Conservative broad phase (`Candidates3d` / `Candidates2d`):**
-   - For `spatial3d`, queries drive `BisCore.SpatialIndex` via `CROSS JOIN` (`iModel_spatial_overlap_aabb` in 3D or `iModel_spatial_overlap_aabb_xy` in 2D) so the SQLite R-tree leads the loop, then merge a once-per-cursor cached table of any nonindexed spatial 3D elements (`InSpatialIndex = 0`) so results are never incomplete.
-   - For `model3d:...` and `model2d:...`, candidate scans read only that model's placement table.
-   - `WHERE c.ModelId = :modelId` is pushed directly into the candidate virtual table before joining `ElementGeometry`.
-3. **Bounded LRU caching & `GeometryPart` deduplication:** Scalar functions cache parsed `IMGQ` values — together with lazily constructed `PolyfaceIndexedHeapRangeTree` spatial trees for meshes/solids and derived `iModel_tessellate`, `iModel_footprint`, and `iModel_to_ogc` outputs — in bounded thread-local LRUs (with SQLite `auxdata` fallback for oversized constants). Outer-join geometries and nested `iModel_tessellate(...)` expressions are faceted and indexed once and reused across candidate rows. Shared `GeometryPart` definitions are stored once inside `IMGQ` and expanded into query coordinates on demand.
+   - In `spatial3d`, the usual path starts with `BisCore.SpatialIndex` using `iModel_spatial_overlap_aabb` or `iModel_spatial_overlap_aabb_xy`. It also checks nonindexed spatial elements (`InSpatialIndex = 0`). The full nonindexed list can be reused across cursors on a connection; local edits, rollbacks, and external commits invalidate cached results.
+   - With `WHERE c.ModelId = :modelId`, the cursor can reuse index boxes for a small model instead of traversing the whole spatial index. It probes at most 33 element rows. At most 32 rows means it can buffer the model's indexed boxes; otherwise it uses the R-tree. The cursor remembers the choice for repeated probes. These thresholds are implementation details.
+   - In `model3d:...` and `model2d:...`, the cursor checks placements in the specified model. It does not search the shared spatial index.
+3. **Reuse across rows:** An `IMGQ` value stores each referenced part definition once. Bounded thread-local caches can reuse parsed values, decoded primitives, expanded OGC geometry, mesh range trees, and derived conversion results. SQLite can also retain constant arguments for a statement. Reuse depends on the query and the size of the cached data.
 
-### Global Exact Nearest-`k` (`GeomVLib.Nearest3d`)
+### Nearest-`k` Search (`GeomVLib.Nearest3d`)
 
-![GeomVLib.Nearest3d best-first priority-queue R-tree traversal and monotone BoxDistance3d stopping bound](./images/geometry-nearest3d-algorithm.svg)
+![Nearest3d example with two retained neighbors and an indexed box beyond the stopping distance](./images/geometry-nearest3d-algorithm.svg)
 
-`GeomVLib.Nearest3d` finds exact global 3D nearest neighbors without scanning or decoding the entire model:
-
-1. **Upfront validation:** Validates that `queryGeometry` is in a framed 3D coordinate system (`spatial3d` or `model3d:0x...`; `unframed` and `model2d:...` are rejected). In 4-argument mode, validates that `queryGeometry` is OGC-3D compatible; with an explicit 5th `chordTolerance`, pre-facets/strokes `queryGeometry` once into points, polylines, and indexed meshes (rejecting 2D or non-mathematical queries upfront even when `k = 0`).
-2. **Nonindexed spatial elements first (`spatial3d`):** Scans cached nonindexed spatial elements with `GeometryStream IS NOT NULL` (scoped to `modelId` via the `ModelId` index when `modelId` is supplied, and cached across cursors on the `DgnDb` keyed by SQLite `data_version`, modified-row count, and savepoint/changeset mutation epoch so repeated queries skip rescanning while automatically invalidating on edits or rollbacks) to seed a sorted top-`k` buffer, skipping elements whose placement `BoxDistance3d` already exceeds the current `k`-th best distance.
-3. **Best-first R-tree priority queue:** Queries `BisCore.SpatialIndex` with `MATCH iModel_spatial_distance_aabb(queryBox)`. The R-tree match callback scores every internal node and leaf with `m_score = BoxDistance3d(queryBox, nodeRange)`. Because every child bounding box lies inside its parent, `BoxDistance3d` is a monotone lower bound on true 3D Euclidean distance and SQLite's R-tree priority queue yields leaves in nondecreasing `m_score` order.
-4. **Exact distance, spatial part-BBox pruning & monotone early stop:** Filters (`excludeElementId`, `modelId`) are applied before counting toward `k`. Each surviving candidate is evaluated using exact `ST_3DDistance` (4-arg strict mode) or mixed-geometry 3D distance with occupied-solid containment and top-`k` cutoff pruning (5-arg `chordTolerance` mode, skipping text/image-only candidates). In 5-arg mode, once a finite top-`k` cutoff is established, `GeometryPart` instances, BReps, and inline primitives are pruned against the active cutoff using lightweight part/sub-range bounding boxes (reading only the 6 `BBox` columns of `BisCore.GeometryPart` without decompressing distant part streams); site-spanning multi-part candidates that would exceed the unfiltered part/entry budget are deferred until the R-tree scan establishes the tightest possible cutoff and then re-evaluated under that tight spatial filter. Traversal stops immediately once `k` results are buffered and `lowerBound > topK[k - 1].distance + 1e-12` — farther R-tree subtrees are never opened or decompressed. Results are ordered deterministically by `(Distance ASC, ElementId ASC)`. For `model3d:0x...` frames, the cursor scans that model's `GeometricElement3d` rows (`GeometryStream IS NOT NULL`) with placement-box pruning against the top-`k` bound.
+1. **Prepare the query.** Validate its 3D frame and geometry even when `k = 0`. Use strict OGC distance unless the caller supplies a positive `chordTolerance`. In mixed mode, prepare the query's points, line segments, and meshes once.
+2. **Find candidates in the requested frame.** In `spatial3d`, consider nonindexed spatial elements first. Then visit indexed boxes in increasing order of their minimum possible distance from the query box. SQLite normally supplies this order with `MATCH iModel_spatial_distance_aabb(queryBox)`. For a small filtered model, the cursor sorts its buffered boxes instead. In `model3d:...`, scan the model's placements; they are **not** ordered by distance.
+3. **Keep the best `k` results.** Exclude the specified element and other models before ranking. A max-heap keeps the worst retained `(Distance, ElementId)` pair at its root. Once full, the heap supplies a cutoff for skipping individual boxes. In mixed mode, the cutoff also lets the reader skip distant part streams and primitives with known ranges. An over-budget assembly can be retried with a tighter cutoff; if it still cannot be evaluated or ruled out, the query fails rather than returning partial results.
+4. **Stop only on an ordered bound.** The distance between bounding boxes is a lower bound, not the reported distance. An ordered index scan can stop when the next lower bound exceeds the cutoff, including the allowance for distances that snap to zero. An unordered placement scan must continue checking later rows. Return results by increasing `Distance`, breaking ties by increasing `ElementId`.
 
 ### Occupied-Solid Distance, Containment & Quantity Takeoff (`iModel_solid_*`, `iModel_volume`, `iModel_surface_area`)
 
@@ -264,12 +271,12 @@ Understanding how each virtual table and scalar function evaluates geometry help
 
 ### 2D vs. 3D OGC Predicates, Footprints & Explicit Tessellation
 
-![Comparison of 2D XY versus 3D XYZ OGC semantics, DE-9IM boundary partitioning for ST_Contains, and XY projection in iModel_footprint](./images/geometry-2d-3d-footprint.svg)
+![Lines that cross in XY but not in 3D, a segment crossing a hole, and a footprint that preserves a hole](./images/geometry-2d-3d-footprint.svg)
 
-- **Strict 2D XY (`ST_*`):** Inputs are decomposed into OGC atoms (`Point`, `LineString`, `Polygon`) and pruned by 2D AABB distance (`+ 1e-9`). `ST_Distance` / `ST_Intersects` combine analytic point/segment distance, XY point-in-polygon tests, ring/segment intersection, and curve-curve closest approach. `ST_Contains` and `ST_Within` follow full DE-9IM semantics in local bbox-centered XY coordinates (preserving precision in large State Plane coordinates): polygon atoms of `A` are unioned (`AreaUnion`), odd-degree linear endpoints of `A` define its 1D boundary, every `LineString` segment of `B` is partitioned at every crossing or vertex with `A` so each sub-segment midpoint is tested (correctly rejecting chords spanning an interior hole), and polygon containment verifies both small `AreaDifference(B, A)` and area conservation (`AreaIntersection(B, A) == Area(B)`).
-- **True 3D XYZ (`ST_3D*`):** Never lifts 2D coordinates to `Z = 0` (mixed 2D/3D inputs raise an error). Computes exact 3D point/segment distances and exact zero-approximation triangulation of planar linear polygons. `LineString`-vs-`Polygon` checks ray-facet piercing (so segments piercing a polygon's interior are detected even when far from edges), and `Polygon`-vs-`Polygon` combines transverse facet intersection search with 3D facet closest approach.
+- **Strict 2D XY (`ST_*`):** Operations decompose supported geometry into points, linestrings, and polygons. `ST_Contains(A, B)` requires that no part of `B` lie outside `A` and that their interiors intersect. A point on the boundary alone is not contained. The algorithm works in local XY coordinates, splits lines at boundary crossings, and tests the intervals between them. It scales the fraction tolerance by segment length so a long segment cannot skip a narrow hole. For polygon targets it checks both the uncovered area and the intersection area using the scale of `B`, not the size of its container.
+- **3D XYZ (`ST_3D*`):** Uses point and segment distances and triangulates planar linear polygons without changing their shape. A segment can pierce the interior of a polygon without touching its edges. Polygon pairs use facet intersection and closest-approach tests.
 - **Footprints (`iModel_footprint`) & explicit conversions (`iModel_to_ogc`, `iModel_tessellate`):**
-  - `iModel_footprint` rejects point, linear, open-curve, text, and image entries. Curved regions are stroked and meshes, solids, surfaces, and BReps are faceted with the caller-supplied `chordTolerance`; faces are projected orthogonally onto `Z = 0` centered around the geometry's XY bounding box (preserving full floating-point precision in large State Plane / georeferenced coordinates); vertical or degenerate projections (`|area| <= 1e-12`) are dropped; opposite shared half-edges on triangulated meshes are canceled before extracting boundary loops; and all surviving loops are merged in a single batch winding-number union (`CurveVector::AreaAnalysis`) and translated back to world XY as an OGC `Polygon` or `MultiPolygon` preserving holes (or `POLYGON EMPTY` if all faces are vertical or cancel).
+  - `iModel_footprint` rejects point, linear, open-curve, text, and image entries. It uses the supplied `chordTolerance` to approximate curved regions and surfaces. It projects faces onto XY in local coordinates, drops vertical or degenerate projections (`|area| <= 1e-12`), and cancels opposite shared edges on triangulated meshes. A winding-number union merges the remaining loops and preserves holes. The result is a `Polygon` or `MultiPolygon` in the original XY coordinates, or `POLYGON EMPTY` if no area remains.
   - **Local-origin faceting for large coordinates:** When faceting `SolidPrimitive`s, `BsplineSurface`s, or `CurveVector` regions positioned far from the origin (for example State Plane coordinates `> 1e4` from `(0, 0, 0)`), geometry is temporarily translated to its local bounding-box center before faceting and translated back afterward so closed-mesh vertex stitching and parity-region triangulation stay numerically accurate.
   - **Tolerance scaling & safety check:** When a `GeometryPart` applies a scale transform, the world-space `chordTolerance` is divided by the transform's maximum column magnitude so world-space chord error is preserved. Before allocating facets or stroke points, tolerances finer than `diag * 1e-6` (surfaces/solids) or `diag * 1e-9` (curves) are rejected.
 
@@ -277,15 +284,17 @@ Understanding how each virtual table and scalar function evaluates geometry help
 
 | Parameter / Guardrail | Value / Behavior | Purpose |
 | --- | --- | --- |
-| Geometric touch / snap epsilon | `1e-9` (world units) | Snaps distances `<= 1e-9` to `0.0`, bounds polygon area-difference checks, and cushions AABB pruning |
-| `Nearest3d` tie / stopping epsilon | `1e-12` | Monotone lower-bound stopping cushion (`lowerBound > d_k + 1e-12`) |
+| Geometric touch / snap epsilon | `1e-9` (query coordinate units) | Snaps distances `<= 1e-9` to `0.0` and cushions box pruning |
+| `Nearest3d` cutoff | `1e-9` when the k-th distance is zero; otherwise `d_k + 1e-12` | Preserves ties, including a smaller element ID at a distance that rounds to zero |
 | Degenerate area / volume / determinant epsilon | `1e-12` | Drops vertical footprint faces; rejects zero-volume meshes and singular `GeometryPart` transforms |
 | Containment ray edge-hit deduplication | `1e-7` | Prevents double-counting shared mesh edges/vertices in the 3-ray parity test |
 | Host BRep property tolerance | `1e-6` (relative) | Relative accuracy for `BRepEntity` volume and surface-area evaluation |
 | Minimum relative `chordTolerance` | `diag * 1e-6` (surfaces/solids), `diag * 1e-9` (curves) | Rejects pathological tolerances before tessellation or stroking allocates memory |
-| Serialized geometry value (`IMGQ`) cap | `64 MiB` (`250,000` entries, `50,000` part definitions; up to `4,000,000` scanned ops when spatially pruning in `Nearest3d`) | Bounds single-element decode memory |
+| Serialized geometry value (`IMGQ`) cap | `64 MiB`, `250,000` entries, `50,000` part definitions | Limits the encoded value, not the memory required to expand it |
+| Stream and expansion limits | `4,000,000` operations per stream; `250,000` resolved entries or OGC atoms; `10,000,000` expanded OGC vertices | Bounds work even when a small part is referenced many times |
 | Mesh / stroke cap per operation | `1,000,000` facets (`3,000,000` vertices / points) | Prevents runaway memory allocation during tessellation or mesh extraction |
-| Per-cursor cache & candidate row cap | `64 MiB` cursor cache, `5,000,000` candidate rows | Bounds nonindexed spatial element caching and broad-phase candidate scans |
+| Cache budgets | `64 MiB` for decoded part definitions per cursor; `32 MiB` each for prepared and derived geometry per thread | Estimated retained storage, not a limit on total query or process memory |
+| Candidate row cap | `5,000,000` | Bounds candidate output and nearest-neighbor inspections |
 | Cooperative query cancellation | Checked across R-tree, decode, mesh, raycast, and pairwise loops | Honors SQLite query interrupts (`SQLITE_INTERRUPT`) promptly |
 
 ## Multi-Domain Usage Examples
@@ -300,7 +309,7 @@ Read cheap placement metadata and `BBox` from `GeomVLib.ElementGeometry` without
 
 ### Plant / MEP: Index-Assisted 3D Solid Clash & Clearance
 
-Find all clashes, touches (`Gap = 0`), containment cases, and clearance violations (`Gap <= :clearance`) between cylindrical piping and structural steel. Passing `ga.BBox` (not `ga.Geometry`) into `GeomVLib.Candidates3d` ensures elements with no spatial-index neighbors never decompress their `GeometryStream`, wrapping curved pipe solids in `iModel_tessellate(ga.Geometry, 0.005)` keeps tessellation tolerance explicit (planar steel boxes evaluate directly), and computing `iModel_solid_distance` inside a subquery that ends with `LIMIT -1` evaluates it once per candidate pair (without `LIMIT -1`, SQLite flattens the subquery and evaluates the function in both `WHERE` and `SELECT`):
+Find clashes, touches, containment cases (`Gap = 0`), and clearance violations (`Gap <= :clearance`) between cylindrical piping and structural steel. `Candidates3d` can use `ga.BBox` before reading the pipe geometry. `iModel_tessellate(ga.Geometry, 0.005)` approximates the curved pipe at an explicit tolerance; planar steel boxes need no conversion. The subquery computes the gap for both filtering and display:
 
 ```ts
 [[include:ECSqlGeometryQueries.PlantClashClearance]]
@@ -314,9 +323,9 @@ Project building spaces (including openings/holes) with `iModel_footprint`, test
 [[include:ECSqlGeometryQueries.BuildingFootprintAndVolume]]
 ```
 
-### Civil / Corridor: 3D Alignment Length, Curve Linearization, and Global Nearest-k Assets
+### Civil / Corridor: 3D Alignment Length, Curve Linearization, and Nearest-k Assets
 
-Compare true sloped 3D alignment length (`ST_3DLength`) against plan XY length (`ST_Length`), explicitly linearize curved road/rail arcs with a caller-specified `chordTolerance`, and find the exact `k` nearest 3D assets using `GeomVLib.Nearest3d`:
+Compare sloped 3D alignment length (`ST_3DLength`) against plan XY length (`ST_Length`), explicitly linearize curved road/rail arcs with a caller-specified `chordTolerance`, and find the nearest point assets in the civil model using strict `GeomVLib.Nearest3d`:
 
 ```ts
 [[include:ECSqlGeometryQueries.CivilAlignmentAndNearest]]
@@ -413,12 +422,24 @@ Inspect all supported virtual tables, functions, and approximation policies dyna
 ## Performance Guidelines & Best Practices
 
 1. **Bind element and model IDs with `QueryBinder.bindId`:** Table-valued function parameters (`ElementGeometry(:elementId)`, `GeometryEntries(:elementId)`, `Nearest3d(..., :excludeId, :modelId)`) are untyped at bind time. Always pass `Id64String` values via [QueryBinder.bindId]($common) (not `QueryBinder.from({ elementId })`, which binds a string and yields 0 rows).
-2. **Always prune with `BBox` before decoding `Geometry`:** Pass `g.BBox` (or a bound `Range3d` via `QueryBinder.bindRange3d`) to `GeomVLib.Candidates3d` / `GeomVLib.Candidates2d`. Because `ElementGeometry` decodes `Geometry` lazily only when selected, outer rows with zero candidate hits skip `GeometryStream` decompression completely.
-3. **Push `ModelId` filters onto candidate and nearest TVFs:** Adding `WHERE c.ModelId = :modelId` on `Candidates3d` / `Candidates2d` or passing `:modelId` as the 4th argument to `Nearest3d` restricts both R-tree hits and non-indexed spatial fallback scans to that model. On read-only iModels, cross-model non-indexed scans are also cached per connection (keyed by SQLite's `data_version`) so subsequent queries reuse the cached list without rescanning.
+2. **Prune with `BBox` before decoding `Geometry`:** Pass `g.BBox` or a bound `Range3d` to `Candidates3d` / `Candidates2d`. When inspecting individual entries, select only the metadata you need and use `LIMIT` if you only need a prefix.
+3. **Use `ModelId` to specify scope, not as a universal speedup:** Use `WHERE c.ModelId = :modelId` on candidate tables or the fourth argument of `Nearest3d` when only one model is eligible. An R-tree traversal can still visit boxes belonging to other models. A filter can save substantial work for a small model and a broad range, but add overhead when most hits already belong to the requested model. Measure with representative model sizes and search ranges.
 4. **Use the 5th `chordTolerance` argument on `Nearest3d` for heterogeneous models:** In general-3D mode (`chordTolerance > 0`), `Nearest3d` tessellates solids/curves as needed and prunes distant `GeometryPart` instances by their lightweight part bounding boxes against the active top-`k` distance cutoff — avoiding decoding far-away parts inside site-spanning multi-part elements.
-5. **Avoid evaluating expensive predicates twice:** SQLite does not automatically deduplicate user-defined functions repeated in `SELECT` and `WHERE`, and it flattens plain subqueries into the outer query. When you need both filtering and the numeric distance, compute `iModel_solid_distance` or `ST_3DDistance` in a `FROM` subquery that ends with `LIMIT -1`; the `LIMIT` stops flattening, so the function runs once per row.
-6. **Filter heterogeneous models with capability predicates (`iModel_is_solid`, `iModel_is_ogc`, `iModel_can_footprint`, `iModel_entry_count`):** `iModel_volume`, `iModel_surface_area`, `iModel_footprint`, `iModel_solid_*`, and strict `ST_*` / `ST_3D*` raise errors on unsupported or multi-entry elements rather than returning misleading zeros. Pre-filter elements (or expand entries with `GeomVLib.GeometryEntries`) using these predicates so mixed-geometry queries skip unsupported rows cleanly.
+5. **Avoid repeated distance calculations:** SQLite may evaluate the same function separately in `SELECT` and `WHERE`. In the plant example, `LIMIT -1` on the distance subquery prevents SQLite from flattening it into the outer filtered query.
+6. **Check the representation before applying a strict operation:** Use `iModel_is_ogc` for `ST_*` predicates, `iModel_is_solid(geom, 'exact')` for direct solid distance, and `iModel_can_footprint` for footprints. `iModel_volume` and `iModel_surface_area` also require a single entry. Use `iModel_entry_count` or inspect individual entries with `GeometryEntries`.
 7. **Prefer ConcurrentQuery workers for expensive queries:** Default [IModelDb.createQueryReader]($backend) and frontend [IModelConnection.createQueryReader]($frontend) execute geometry queries on ConcurrentQuery worker threads with active timeout and cancellation interrupts, keeping the Node.js event loop responsive. Reserve `withQueryReader` or `{ usePrimaryConn: true }` for lightweight synchronous reads or queries that must inspect uncommitted local transactions.
+
+### Example: Measuring Model Filters
+
+This synthetic example uses 2,000 indexed points spaced 10 units apart in one model and three assemblies in a second model. Each query uses 50 point elements from the first model as seeds. `Candidates3d` counts hits, including the seed; `Nearest3d` requests one strict OGC neighbor and excludes the seed.
+
+| Query over 50 seeds | All models | Point model only | Assembly model only |
+| --- | ---: | ---: | ---: |
+| `Candidates3d`, distance `1` | 0.15 ms (50 hits) | 0.18 ms (50 hits) | 0.07 ms (0 hits) |
+| `Candidates3d`, distance `25000` | 9.21 ms (100,150 hits) | 10.22 ms (100,000 hits) | 0.08 ms (150 hits) |
+| `Nearest3d`, `k = 1` | 0.52 ms (50 hits) | 0.56 ms (50 hits) | Not measured |
+
+These are illustrative local measurements, not latency guarantees. Each cell is the median of 11 warm samples of three executions each, in milliseconds per query, using `withQueryReader` and a release build on macOS ARM64. In the same setup, reading `EntryPath` and `NativeType` with `LIMIT 1` took about 0.08 ms for both one and 500 instances of a shared 1,000-vertex linestring. Counting all 500 occurrences took about 0.14 ms.
 
 ## Roadmap & Planned Enhancements
 

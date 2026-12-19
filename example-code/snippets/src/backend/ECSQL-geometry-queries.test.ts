@@ -566,7 +566,7 @@ describe("ECSQL spatial geometry query examples", () => {
     assert.approximately(solids[0].SurfaceArea, 8.5, 1e-6);
   });
 
-  it("measures 3D vs 2D civil alignment lengths, linearizes curves, and finds global nearest-k assets", () => {
+  it("measures 3D vs 2D civil alignment lengths, linearizes curves, and finds the nearest assets in one model", () => {
     // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.CivilAlignmentAndNearest
     // 1. Compare true 3D sloped length against plan XY length, and explicitly linearize a curved ramp
     const lengths = iModel.withQueryReader(
@@ -581,7 +581,7 @@ describe("ECSQL spatial geometry query examples", () => {
       { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
     );
 
-    // 2. Exact global nearest-2 assets in the civil model, excluding the seed element itself
+    // 2. Restrict the search to the civil model and exclude the seed before ranking.
     const nearest = iModel.withQueryReader(
       `SELECT n.ElementId, n.Distance
        FROM GeomVLib.ElementGeometry(:seedId) t,
@@ -760,7 +760,7 @@ describe("ECSQL spatial geometry query examples", () => {
       { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
     );
 
-    // 2. Exact global nearest-2 assets around the same ad-hoc 3D point (pass NULL for excludeElementId)
+    // 2. Find the two nearest assets in the civil model. A probe point has no element ID to exclude.
     const nearestToPoint = iModel.withQueryReader(
       `SELECT n.ElementId, n.Distance
        FROM GeomVLib.Nearest3d(
@@ -973,9 +973,8 @@ describe("ECSQL spatial geometry query examples", () => {
 
   it("finds nearest neighbors across mixed solids/parts with 5-arg Nearest3d and pre-filters heterogeneous elements", () => {
     // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.MixedNearestAndPrefilters
-    // 1. Mixed-geometry Nearest3d: pass a positive 5th chordTolerance argument to search across
-    //    curved solids, boxes, meshes, curves, and GeometryPart instances (pruning distant parts
-    //    by their lightweight part BBoxes against the active top-k cutoff).
+    // 1. The fifth argument approximates the curved pipe at a chord tolerance of 0.01.
+    //    Changing that tolerance can change both the distances and the ranking.
     const nearestToPipe = iModel.withQueryReader(
       `SELECT n.ElementId, n.Distance
        FROM GeomVLib.ElementGeometry(:pipeId) t,

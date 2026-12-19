@@ -81,8 +81,10 @@ briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
 
 ### Experimental ECSQL spatial geometry queries
 
-ECSQL can now query element geometry directly. The new `GeomVLib` virtual tables read element geometry, bounding boxes, `GeometryStream` entries (including `GeometryPart` instances), spatial-index candidates and nearest neighbors. PostGIS-compatible `ST_*` functions provide WKT/WKB interchange and 2D/3D predicates and measurements, and `iModel_*` functions add explicit linearization, tessellation and footprints, plus solid volume, surface area, clash and clearance checks. Curved and solid geometry is never tessellated implicitly; the caller always supplies the chord tolerance.
+ECSQL can now query element geometry directly. The `GeomVLib` virtual tables expose bounding boxes, geometry streams, individual `GeometryPart` occurrences, spatial candidates, and nearest neighbors. The `ST_*` functions support WKT/WKB and 2D/3D predicates and measurements. Use `iModel_*` for explicit conversion, footprints, solid volume, surface area, clash, and clearance checks.
 
-These functions are experimental and disabled by default. Enable them with `PRAGMA experimental_features_enabled=true` or per query with `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`. They are currently registered only on the primary connection, so run them with [IModelDb.withQueryReader]($backend), or with [IModelDb.createQueryReader]($backend) and `{ usePrimaryConn: true }`.
+`GeomVLib.Nearest3d` uses strict OGC distance by default. For mixed geometry, pass a positive `chordTolerance` as the fifth argument. This approximates curves and surfaces and can change the ranking.
+
+Enable these experimental functions per query with `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES` or per connection with `PRAGMA experimental_features_enabled=true`. The default [IModelDb.createQueryReader]($backend) runs queries on workers that read committed data. To query uncommitted edits, use [IModelDb.withQueryReader]($backend) or pass `{ usePrimaryConn: true }` to `createQueryReader`.
 
 See [Spatial geometry queries](../learning/ECSqlReference/GeometryQueries.md) for the full reference and examples.

@@ -288,17 +288,20 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       assert.approximately(existing.AreaXY, 12.0, 1e-9);
     });
 
-    it("supports PRAGMA experimental_features_enabled=true on the primary connection", () => {
-      queryRows(`PRAGMA experimental_features_enabled=true`);
-      try {
-        const row = queryOne(`SELECT ST_AsText(ST_GeomFromText('POINT(3 4)')) AS Wkt`);
-        assert.equal(row.Wkt, "POINT(3 4)");
-      } finally {
-        queryRows(`PRAGMA experimental_features_enabled=false`);
+    it("honors repeated PRAGMA toggles for identical cached primary queries", () => {
+      const sql = "SELECT ST_AsText(ST_GeomFromText('POINT(3 4)')) AS Wkt";
+      const tvf = "SELECT ApproximationPolicy FROM GeomVLib.Capabilities('tvf') WHERE Name = 'GeomVLib.Nearest3d'";
+      for (let i = 0; i < 2; ++i) {
+        queryRows("PRAGMA experimental_features_enabled=true");
+        try {
+          assert.equal(queryOne(sql).Wkt, "POINT(3 4)");
+          assert.equal(queryOne(tvf).ApproximationPolicy, "exact_or_explicit_tolerance");
+        } finally {
+          queryRows("PRAGMA experimental_features_enabled=false");
+        }
+        expectQueryError(sql, undefined, /experimental feature/i);
+        expectQueryError(tvf, undefined, /experimental feature/i);
       }
-
-      // Gate is off again after resetting pragma (use a fresh SQL string not in withQueryReader's statement cache)
-      expectQueryError(`SELECT ST_AsText(ST_GeomFromText('POINT(5 6)'))`);
     });
 
     it("executes geometry queries on default ConcurrentQuery workers and primary connection", async () => {
