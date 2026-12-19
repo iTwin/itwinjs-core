@@ -12,7 +12,7 @@ import { CesiumIonAssetId, CesiumTerrainAssetId, nextPoint3d64FromByteStream, Oc
 import { MessageSeverity } from "@itwin/appui-abstract";
 import { HttpResponseError, request, RequestOptions } from "../../request/Request";
 import { ApproximateTerrainHeights } from "../../ApproximateTerrainHeights";
-import { CesiumAccessClient, CesiumAssetEndpoint } from "../../CesiumAccessClient";
+import { CesiumAccessClient, CesiumAssetAttribution, CesiumAssetEndpoint } from "../../CesiumAccessClient";
 import { IModelApp } from "../../IModelApp";
 import { RealityMeshParams, RealityMeshParamsBuilder } from "../../render/RealityMeshParams";
 import {
@@ -85,6 +85,54 @@ export type CesiumEndpointResult = { endpoint: CesiumAssetEndpoint } | { failure
 /** HTTP statuses Cesium Ion returns when the access token is invalid or lacks access to the asset. */
 const cesiumRejectedKeyStatuses = [401, 403, 404];
 
+function parseNonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function parseOptionalDate(value: unknown): Date | undefined {
+  const raw = parseNonEmptyString(value);
+  if (!raw)
+    return undefined;
+
+  const parsed = new Date(raw);
+  return Number.isFinite(parsed.getTime()) ? parsed : undefined;
+}
+
+function parseCesiumAttributions(value: unknown): CesiumAssetAttribution[] | undefined {
+  if (!Array.isArray(value))
+    return undefined;
+
+  const attributions: CesiumAssetAttribution[] = [];
+  for (const entry of value) {
+    const html = parseNonEmptyString(entry?.html);
+    if (html)
+      attributions.push({ html });
+  }
+  return attributions.length > 0 ? attributions : undefined;
+}
+
+function parseCesiumAssetEndpoint(apiResponse: any): CesiumAssetEndpoint | undefined {
+  const url = parseNonEmptyString(apiResponse?.url);
+  const accessToken = parseNonEmptyString(apiResponse?.accessToken);
+  if (!url || !accessToken)
+    return undefined;
+
+  const endpoint: CesiumAssetEndpoint = { accessToken, url };
+  const type = parseNonEmptyString(apiResponse.type);
+  if (type)
+    endpoint.type = type;
+
+  const expiresAt = parseOptionalDate(apiResponse.expiresAt);
+  if (expiresAt)
+    endpoint.expiresAt = expiresAt;
+
+  const attributions = parseCesiumAttributions(apiResponse.attributions);
+  if (attributions)
+    endpoint.attributions = attributions;
+
+  return endpoint;
+}
+
 /** @internal */
 export async function getCesiumAccessTokenAndEndpointUrl(assetId: string, requestKey?: string): Promise<CesiumEndpointResult> {
   if (undefined === requestKey) {
@@ -98,12 +146,8 @@ export async function getCesiumAccessTokenAndEndpointUrl(assetId: string, reques
 
   try {
     const apiResponse = await request(apiUrl, "json");
-    const url: unknown = apiResponse?.url;
-    const accessToken: unknown = apiResponse?.accessToken;
-    if (typeof url !== "string" || !url || typeof accessToken !== "string" || !accessToken)
-      return { failure: "unavailable" };
-
-    return { endpoint: { accessToken, url } };
+    const endpoint = parseCesiumAssetEndpoint(apiResponse);
+    return endpoint ? { endpoint } : { failure: "unavailable" };
   } catch (err) {
     // Expected when offline or when the key is rejected - not a programming error.
     if (err instanceof HttpResponseError && cesiumRejectedKeyStatuses.includes(err.status))
@@ -126,11 +170,11 @@ export function getCesiumTerrainEndpointErrorDescription(failure: CesiumEndpoint
   return IModelApp.localization.getLocalizedString(`iModelJs:BackgroundMap.${terrainFailureMessageKeys[failure]}`);
 }
 
-/** Resolve the terrain asset endpoint. A custom [[CesiumAccessClient]] cannot report why it failed, so its
+/** Resolve a Cesium Ion asset endpoint. A custom [[CesiumAccessClient]] cannot report why it failed, so its
  * failures are reported as `unavailable`; the built-in Cesium Ion client reports the specific reason.
  * @internal
  */
-export async function resolveCesiumTerrainEndpoint(assetId: string, iTwinId?: GuidString): Promise<CesiumEndpointResult> {
+export async function resolveCesiumAssetEndpoint(assetId: string, iTwinId?: GuidString): Promise<CesiumEndpointResult> {
   const customClient = IModelApp.tileAdmin.cesiumAccess;
   if (!customClient)
     return getCesiumAccessTokenAndEndpointUrl(assetId);
@@ -157,7 +201,7 @@ function notifyTerrainError(failure: CesiumEndpointFailure): void {
 /** @internal */
 export async function getCesiumTerrainProvider(opts: TerrainMeshProviderOptions): Promise<TerrainMeshProvider | undefined> {
   const assetId = opts.dataSource || CesiumTerrainAssetId.Default;
-  const result = await resolveCesiumTerrainEndpoint(assetId, opts.iTwinId);
+  const result = await resolveCesiumAssetEndpoint(assetId, opts.iTwinId);
   if ("failure" in result) {
     notifyTerrainError(result.failure);
     return undefined;

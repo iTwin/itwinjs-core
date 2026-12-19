@@ -34,7 +34,7 @@ export interface ILinearElementProps extends GeometricElement3dProps {
     // (undocumented)
     lengthValue: number;
     // (undocumented)
-    source: RelatedElementProps;
+    linearElementSource: RelatedElementProps;
     // (undocumented)
     startValue: number;
 }
@@ -126,7 +126,6 @@ export interface QueryParams {
 // @beta
 export interface ReferentElementProps extends GeometricElement3dProps, IReferentProps {
 }
-
 
 // (No @packageDocumentation comment for this package)
 

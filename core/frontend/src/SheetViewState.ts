@@ -26,6 +26,8 @@ import { DrawingViewState } from "./DrawingViewState";
 import { DisclosedTileTreeSet } from "./tile/internal";
 import { GraphicType } from "./common/render/GraphicType";
 import { SheetViewAttachments } from "./internal/SheetViewAttachments";
+import { addWeakListener } from "./internal/WeakListener";
+import { TxnEntityChanges } from "./TxnEntityChanges";
 
 // cSpell:ignore ovrs
 
@@ -195,24 +197,32 @@ export class SheetViewState extends ViewState2d {
     }
 
     if (iModel.isBriefcaseConnection()) {
-      iModel.txns.onElementsChanged.addListener(async (changes) => {
-        let reload = false;
-        for (const change of changes.filter({ includeMetadata: (meta) => meta.is("BisCore:ViewAttachment") })) {
-          if (change.type === "inserted" || this._viewAttachments.attachmentIds.includes(change.id)) {
-            reload = true;
-            break;
-          }
-        }
-
-        if (reload) {
-          if (await this._viewAttachments.reload(this.baseModelId, iModel)) {
-            this._onViewAttachmentsReloaded();
-            this.onViewAttachmentsReloaded.raiseEvent();
-          }
-        }
-      });
+      // A view has no end of life at which to remove a listener, so the listener must not keep the view alive.
+      // Otherwise every SheetViewState - including each clone - would remain reachable, and keep reloading its
+      // attachments, until the iModel is closed.
+      addWeakListener(iModel.txns.onElementsChanged, this, SheetViewState._onElementsChanged);
     }
   }
+
+  /** Reloads the attachments of `view` if `changes` affect them.
+   * This is registered through `addWeakListener`, so it reaches the view only through its first argument.
+   */
+  private static readonly _onElementsChanged = async (view: SheetViewState, changes: TxnEntityChanges): Promise<void> => {
+    let reload = false;
+    for (const change of changes.filter({ includeMetadata: (meta) => meta.is("BisCore:ViewAttachment") })) {
+      if (change.type === "inserted" || view._viewAttachments.attachmentIds.includes(change.id)) {
+        reload = true;
+        break;
+      }
+    }
+
+    if (reload) {
+      if (await view._viewAttachments.reload(view.baseModelId, view.iModel)) {
+        view._onViewAttachmentsReloaded();
+        view.onViewAttachmentsReloaded.raiseEvent();
+      }
+    }
+  };
 
   public override getOrigin() {
     const origin = super.getOrigin();
@@ -296,6 +306,7 @@ export class SheetViewState extends ViewState2d {
     this._viewAttachments.attachToViewport({
       backgroundColor: this.displayStyle.backgroundColor,
       sheetModelId: this.baseModelId,
+      parent: args,
     });
 
     this._onViewAttachmentsReloaded = () => args.invalidateController();

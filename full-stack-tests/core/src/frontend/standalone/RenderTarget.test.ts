@@ -274,6 +274,7 @@ describe("RenderTarget", () => {
       vp.viewFlags = vp.viewFlags.copy({ visibleEdges: false, hiddenEdges: false, lighting: false });
 
       type AddFeatureOverrides = (overrides: FeatureSymbology.Overrides, viewport: Viewport) => void;
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       class RenderTestOverrideProvider implements FeatureOverrideProvider {
         public ovrFunc?: AddFeatureOverrides;
         public addFeatureOverrides(overrides: FeatureSymbology.Overrides, viewport: Viewport): void {
@@ -282,10 +283,12 @@ describe("RenderTarget", () => {
         }
       }
       const ovrProvider = new RenderTestOverrideProvider();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider(ovrProvider);
 
       // Specify element is never drawn.
       ovrProvider.ovrFunc = (ovrs, _) => ovrs.setNeverDrawn(elemId);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.waitForAllTilesToRender();
 
@@ -299,6 +302,7 @@ describe("RenderTarget", () => {
 
       // Specify element is nonLocatable
       ovrProvider.ovrFunc = (ovrs) => ovrs.override({ elementId: elemId, appearance: FeatureAppearance.fromJSON({ nonLocatable: true }) });
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       pixels = vp.readUniquePixelData(undefined, true); // Exclude non-locatable elements
@@ -310,6 +314,7 @@ describe("RenderTarget", () => {
 
       // Specify element is drawn blue
       ovrProvider.ovrFunc = (ovrs, _) => ovrs.override({ elementId: elemId, appearance: FeatureAppearance.fromRgb(ColorDef.blue) });
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -318,6 +323,7 @@ describe("RenderTarget", () => {
 
       // Specify default overrides
       ovrProvider.ovrFunc = (ovrs, _) => ovrs.setDefaultOverrides(FeatureAppearance.fromRgb(ColorDef.red));
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -329,6 +335,7 @@ describe("RenderTarget", () => {
         ovrs.setDefaultOverrides(FeatureAppearance.fromRgb(ColorDef.green));
         ovrs.override({ elementId: elemId, appearance: FeatureAppearance.fromRgb(ColorDef.create(0x7f0000)) }); // blue = 0x7f...
       };
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -338,6 +345,7 @@ describe("RenderTarget", () => {
 
       // Override by subcategory
       ovrProvider.ovrFunc = (ovrs, _) => ovrs.override({ subCategoryId: subcatId, appearance: FeatureAppearance.fromRgb(ColorDef.red) });
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -348,6 +356,7 @@ describe("RenderTarget", () => {
         ovrs.override({ subCategoryId: subcatId, appearance: FeatureAppearance.fromRgb(ColorDef.blue) });
         ovrs.override({ elementId: elemId, appearance: FeatureAppearance.fromRgb(ColorDef.red) });
       };
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -355,6 +364,7 @@ describe("RenderTarget", () => {
 
       // Override to be fully transparent - element should not draw at all
       ovrProvider.ovrFunc = (ovrs, _) => ovrs.override({ elementId: elemId, appearance: FeatureAppearance.fromTransparency(1.0) });
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -369,6 +379,7 @@ describe("RenderTarget", () => {
       vp.view.displayStyle.backgroundColor = ColorDef.red;
       vp.invalidateRenderPlan();
       ovrProvider.ovrFunc = (ovrs, _) => ovrs.override({ elementId: elemId, appearance: FeatureAppearance.fromJSON({ rgb: new RgbColor(0, 0, 0xff), transparency: 0.5 }) });
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.drawFrame();
       colors = vp.readUniqueColors();
@@ -409,14 +420,17 @@ describe("RenderTarget", () => {
 
       const overrideColor = (color: ColorDef) => () => FeatureAppearance.fromRgb(color);
       const createGraphicBranch = IModelApp.renderSystem.createGraphicBranch;
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const provider: FeatureOverrideProvider = {
         addFeatureOverrides: (overrides) => {
           overrides.setDefaultOverrides(FeatureAppearance.fromRgb(ColorDef.red));
         },
       };
 
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider(provider);
       await expectSurfaceColor(ColorDef.red);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.dropFeatureOverrideProvider(provider);
       await expectSurfaceColor(ColorDef.white);
 
@@ -455,6 +469,7 @@ describe("RenderTarget", () => {
         };
 
         vp.invalidateScene();
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         vp.setFeatureOverrideProviderChanged();
         await expectSurfaceColor(expected);
       };

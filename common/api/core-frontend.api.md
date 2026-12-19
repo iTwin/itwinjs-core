@@ -2059,10 +2059,19 @@ export interface CesiumAccessClient {
     getAssetEndpoint(assetId: string, iTwinId?: GuidString): Promise<CesiumAssetEndpoint | undefined>;
 }
 
+// @alpha
+export interface CesiumAssetAttribution {
+    html: string;
+}
+
 // @beta
 export interface CesiumAssetEndpoint {
     accessToken: string;
+    // @alpha
+    attributions?: CesiumAssetAttribution[];
     expiresAt?: Date;
+    // @alpha
+    type?: string;
     url: string;
 }
 
@@ -3060,7 +3069,7 @@ export namespace EditManipulator {
 // @internal (undocumented)
 export const ELEMENT_MARKED_FOR_REMOVAL: unique symbol;
 
-// @public
+// @public @deprecated
 export class ElementAgenda {
     constructor(iModel: IModelConnection);
     add(arg: Id64Arg): boolean;
@@ -3146,33 +3155,62 @@ export class ElementPicker {
     viewport?: Viewport;
 }
 
-// @public
-export abstract class ElementSetTool extends PrimitiveTool {
+// @public @deprecated
+export abstract class ElementSetTool extends ElementSetToolBase {
+    // @internal (undocumented)
+    protected readonly [_implementationProhibited]: undefined;
     protected get agenda(): ElementAgenda;
+    // (undocumented)
+    protected agendaHasHit(hit: HitDetail): boolean;
+    // (undocumented)
+    protected buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
+    // (undocumented)
+    protected buildLocateAgenda(hit: HitDetail): Promise<boolean>;
+    // (undocumented)
+    protected clearAgenda(): void;
+    protected get currentElementCount(): number;
+    // (undocumented)
+    filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
+    // (undocumented)
+    protected getGroupIds(id: Id64String): Promise<Id64Arg>;
+    // (undocumented)
+    protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
+    // (undocumented)
+    protected get isSelectionSetValid(): boolean;
+}
+
+// @public
+export abstract class ElementSetToolBase extends PrimitiveTool {
+    // @internal
+    protected abstract readonly [_implementationProhibited]: unknown;
+    // @internal
+    protected abstract get agenda(): Pick<ElementAgenda, "isEmpty" | "popGroup" | "add" | "setSource">;
+    protected abstract agendaHasHit(hit: HitDetail): boolean;
     protected get allowDragSelect(): boolean;
     protected get allowGroups(): boolean;
     protected get allowSelectionSet(): boolean;
     protected anchorPoint?: Point3d;
-    protected buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
-    protected buildLocateAgenda(hit: HitDetail): Promise<boolean>;
+    protected abstract buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
+    protected abstract buildLocateAgenda(hit: HitDetail): Promise<boolean>;
     protected buildSelectionSetAgenda(ss: SelectionSet): Promise<boolean>;
     protected chooseNextHit(ev: BeButtonEvent): Promise<EventHandled>;
+    protected abstract clearAgenda(): void;
     protected get clearSelectionSet(): boolean;
     protected get controlKeyContinuesSelection(): boolean;
     protected get controlKeyInvertsSelection(): boolean;
-    protected get currentElementCount(): number;
+    protected abstract get currentElementCount(): number;
     decorate(context: DecorateContext): void;
     protected doLocate(ev: BeButtonEvent, newSearch: boolean): Promise<boolean>;
     protected doProcessSelectionSetImmediate(): Promise<void>;
     protected dragStartPoint?: Point3d;
-    filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
+    abstract filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
     protected gatherElements(ev: BeButtonEvent): Promise<EventHandled | undefined>;
     protected gatherInput(ev: BeButtonEvent): Promise<EventHandled | undefined>;
-    // @internal
-    static getAreaOrVolumeSelectionCandidates(vp: Viewport, origin: XAndY, corner: XAndY, method: SelectionMethod, allowOverlaps: boolean, filter?: (elem: SelectionCandidate) => boolean, includeDecorationsForVolume?: boolean): Promise<Set<Id64String>>;
     protected getDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<Id64Arg>;
-    protected getGroupIds(id: Id64String): Promise<Id64Arg>;
-    protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
+    // @internal
+    protected getElementGroupIds(iModel: IModelConnection, id: Id64String, ids?: Set<string>): Promise<Set<Id64String>>;
+    protected abstract getGroupIds(id: Id64String): Promise<Id64Arg>;
+    protected abstract getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
     protected getSelectionSetCandidates(ss: SelectionSet): Promise<Id64Arg>;
     // (undocumented)
     protected initAgendaDynamics(): Promise<boolean>;
@@ -3180,6 +3218,7 @@ export abstract class ElementSetTool extends PrimitiveTool {
     protected isElementValidForOperation(hit: HitDetail, _out?: LocateResponse): Promise<boolean>;
     protected get isSelectByPoints(): boolean;
     protected get isSelectionSetModify(): boolean;
+    protected abstract get isSelectionSetValid(): boolean;
     protected onAgendaModified(): Promise<void>;
     onCleanup(): Promise<void>;
     // (undocumented)
@@ -3253,7 +3292,7 @@ export class EllipsoidTerrainProvider extends TerrainMeshProvider {
     get tilingScheme(): MapTilingScheme;
 }
 
-// @public
+// @public @deprecated
 export class EmphasizeElements implements FeatureOverrideProvider {
     addFeatureOverrides(overrides: FeatureSymbology.Overrides, vp: Viewport): void;
     static clear(vp: Viewport, inactiveOnly?: boolean): void;
@@ -3538,7 +3577,7 @@ export class FeatureGraphicsRenderer extends FeatureGeometryBaseRenderer impleme
     protected stroke(): Promise<void>;
 }
 
-// @public
+// @public @deprecated
 export interface FeatureOverrideProvider {
     addFeatureOverrides(overrides: FeatureSymbology.Overrides, viewport: Viewport): void;
 }
@@ -4081,7 +4120,7 @@ export interface GetPixelDataWorldPointArgs {
 export function getQuantityTypeKey(type: QuantityTypeArg): QuantityTypeKey;
 
 // @internal
-export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined;
+export function getTileSymbologyOverridesSource(ref: IModelDisplayReference, context: SceneContext): IModelDisplayReference | undefined;
 
 // @public
 export interface GlobalAlignmentOptions {
@@ -4599,6 +4638,8 @@ export class GraphicBranch implements Disposable {
     setViewFlagOverrides(ovr: ViewFlagOverrides): void;
     setViewFlags(flags: ViewFlags): void;
     symbologyOverrides?: FeatureSymbology.Overrides;
+    // @internal
+    symbologyOverridesSource?: IModelDisplayReference;
     viewFlagOverrides: ViewFlagOverrides;
 }
 
@@ -5487,6 +5528,8 @@ export namespace IModelConnection {
         type?: "3d" | "2d";
     }
     export class Models implements Iterable<ModelState> {
+        // @internal
+        [_loadModels](modelIds: Id64Arg, owner?: string): ModelLoadHandle;
         [Symbol.iterator](): Iterator<ModelState>;
         // @internal
         constructor(_iModel: IModelConnection);
@@ -5586,7 +5629,6 @@ export interface IModelDisplayReference {
     readonly linearTransformToParent: Transform;
     readonly modelAppearanceOverrides: ObservableMap<Id64String, FeatureAppearance>;
     modelDisplayTransformProvider: ModelDisplayTransformProvider | undefined;
-    // (undocumented)
     readonly neverDrawnElements: ObservableSet<Id64String>;
     readonly onActiveClipStyleChanged: BeEvent<() => void>;
     readonly onActiveViewFlagsChanged: BeEvent<() => void>;
@@ -7730,19 +7772,84 @@ export enum ModifyElementSource {
 }
 
 // @beta
-export class MultiIModelSelectionTool extends SelectionToolBase {
+export class MultiIModelElementAgenda {
+    constructor(iModel: IModelConnection);
+    add(arg: Id64Arg, iModelRef?: IModelDisplayReference): boolean;
+    add(arg: ReadonlyMap<IModelDisplayReference | undefined, Id64Arg>): boolean;
+    clear(): void;
+    compressIds(iModel?: IModelConnection): CompressedId64Set;
+    get count(): number;
+    readonly elements: Id64Array;
+    find(id: Id64String, iModel?: IModelConnection): boolean;
+    getElementIds(iModel?: IModelConnection): Iterable<Id64String>;
+    getEntries(): MultiIModelElementAgendaEntry[];
+    getEntry(index: number): MultiIModelElementAgendaEntry;
+    getOperationSets(): Map<IModelConnection, MultiIModelTransformedElementSet>;
+    getSource(): ModifyElementSource;
+    getTransformToParent(iModel?: IModelConnection): Transform | undefined;
+    get groupMarks(): ReadonlyArray<Readonly<GroupMark>>;
+    has(id: Id64String, iModel?: IModelConnection): boolean;
     // (undocumented)
+    readonly iModel: IModelConnection;
+    get iModels(): Iterable<IModelConnection>;
+    invert(arg: Id64Arg, iModelRef?: IModelDisplayReference): boolean;
+    invert(arg: ReadonlyMap<IModelDisplayReference | undefined, Id64Arg>): boolean;
+    get isEmpty(): boolean;
+    get length(): number;
+    manageHiliteState: boolean;
+    orderIds(iModel?: IModelConnection): OrderedId64Array;
+    popGroup(): void;
+    remove(arg: Id64Arg, iModel: IModelConnection): boolean;
+    remove(arg: Id64Arg, iModelRef?: IModelDisplayReference): boolean;
+    remove(arg: ReadonlyMap<IModelDisplayReference | undefined, Id64Arg>): boolean;
+    setSource(source: ModifyElementSource): void;
+}
+
+// @beta
+export interface MultiIModelElementAgendaEntry {
+    // (undocumented)
+    readonly elementId: Id64String;
+    readonly iModel: IModelConnection;
+    readonly iModelRef?: IModelDisplayReference;
+}
+
+// @beta
+export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
+    // @internal (undocumented)
+    protected readonly [_implementationProhibited]: undefined;
+    protected get agenda(): MultiIModelElementAgenda;
+    // (undocumented)
+    protected agendaHasHit(hit: HitDetail): boolean;
     protected get allowExternalIModels(): boolean;
     // (undocumented)
-    processSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): Promise<boolean>;
+    protected buildDragSelectAgenda(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<boolean>;
     // (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    protected buildLocateAgenda(hit: HitDetail): Promise<boolean>;
+    protected buildSelectionSetAgenda(ss: SelectionSet): Promise<boolean>;
     // (undocumented)
-    static startTool(): Promise<boolean>;
+    protected clearAgenda(): void;
     // (undocumented)
-    static toolId: string;
+    protected get currentElementCount(): number;
     // (undocumented)
-    updateSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): boolean;
+    filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus>;
+    protected getGroupIds(id: Id64String, iModel?: IModelConnection): Promise<Id64Arg>;
+    // (undocumented)
+    protected getLocateCandidates(hit: HitDetail): Promise<Id64Arg>;
+    protected getMultiIModelDragSelectCandidates(vp: Viewport, origin: Point3d, corner: Point3d, method: SelectionMethod, overlap: boolean): Promise<ReadonlyMap<IModelDisplayReference, Id64Arg>>;
+    // (undocumented)
+    initLocateElements(enableLocate?: boolean, enableSnap?: boolean, cursor?: string, coordLockOvr?: CoordinateLockOverrides): void;
+    // (undocumented)
+    isCompatibleViewport(vp: Viewport | undefined, isSelectedViewChange: boolean): boolean;
+    // (undocumented)
+    protected get isSelectionSetValid(): boolean;
+    // (undocumented)
+    protected get selectionIModels(): Iterable<IModelConnection>;
+}
+
+// @beta
+export interface MultiIModelTransformedElementSet {
+    readonly elementIds: Set<Id64String>;
+    readonly transformToParent?: Transform;
 }
 
 // @public
@@ -8257,11 +8364,11 @@ export namespace PerModelCategoryVisibility {
     export interface Overrides {
         [Symbol.iterator]: () => Iterator<OverrideEntry>;
         addOverrides(fs: FeatureSymbology.Overrides, ovrs: Id64.Uint32Map<Id64.Uint32Set>): void;
-        clearOverrides(modelIds?: Id64Arg): void;
+        clearOverrides(modelIds?: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void;
         getOverride(modelId: Id64String, categoryId: Id64String): Override;
         // (undocumented)
         readonly onChanged: BeEvent<() => void>;
-        setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: Override): void;
+        setOverride(modelIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, override: Override): void;
         // @beta
         setOverrides(perModelCategoryVisibility: Props[]): Promise<void>;
         // @beta @deprecated
@@ -9765,6 +9872,8 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     getTextureDrape(_id: Id64String): RenderTextureDrape | undefined;
     // @internal (undocumented)
     invalidateHilites(): void;
+    // @internal
+    invalidateSymbologyOverrides(_source: IModelDisplayReference): void;
     // @internal (undocumented)
     onBeforeRender(_viewport: Viewport, _setSceneNeedRedraw: (redraw: boolean) => void): void;
     // @internal (undocumented)
@@ -10209,21 +10318,7 @@ export enum SelectionSetEventType {
 }
 
 // @public
-export class SelectionTool extends SelectionToolBase {
-    // (undocumented)
-    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
-    // @beta (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-    // (undocumented)
-    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
-}
-
-// @public
-export abstract class SelectionToolBase extends PrimitiveTool {
+export class SelectionTool extends PrimitiveTool {
     // (undocumented)
     protected get allowExternalIModels(): boolean;
     // @beta
@@ -10285,9 +10380,12 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     // (undocumented)
     protected processMiss(_ev: BeButtonEvent): boolean;
     // @beta
+    processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
+    // @beta
     protected processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean>;
     // @beta
-    protected abstract processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     requireWriteableTarget(): boolean;
     // (undocumented)
@@ -10308,10 +10406,17 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     set selectionMode(mode: SelectionMode_2);
     // (undocumented)
     protected showPrompt(mode: SelectionMode_2, method: SelectionMethod): void;
+    // (undocumented)
+    static startTool(): Promise<boolean>;
     // @beta
     supplyToolSettingsProperties(): DialogItem[] | undefined;
     // @internal (undocumented)
     protected syncSelectionMode(): void;
+    // (undocumented)
+    static toolId: string;
+    // @beta
+    updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean;
+    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
     // (undocumented)
     protected useOverlapSelection(ev: BeButtonEvent): boolean;
     // (undocumented)
@@ -10915,6 +11020,7 @@ export class SubCategoriesCache {
     constructor(imodel: IModelConnection);
     add(categoryId: string, subCategoryId: string, appearance: SubCategoryAppearance, override: boolean): void;
     addChangedListener(listener: () => void): () => void;
+    addLoadedListener(listener: (categoryIds: Iterable<Id64String>) => void): () => void;
     // (undocumented)
     attachToBriefcase(imodel: IModelConnection): void;
     // (undocumented)
@@ -10928,8 +11034,6 @@ export class SubCategoriesCache {
     getSubCategoryInfo(categoryId: Id64String, inputSubCategoryIds: Id64String | Iterable<Id64String>): Promise<Map<Id64String, IModelConnection.Categories.SubCategoryInfo>>;
     load(categoryIds: Id64Arg): SubCategoriesRequest | undefined;
     loadAllUsedSpatialSubCategories(): Promise<void>;
-    loadedSince(ids: Iterable<Id64String>, version: number): boolean;
-    get loadVersion(): number;
     // (undocumented)
     onIModelConnectionClose(): void;
 }
@@ -10940,43 +11044,17 @@ export namespace SubCategoriesCache {
     export class Queue {
         [Symbol.dispose](): void;
         cancel(owner: Owner): void;
-        // (undocumented)
-        protected _current?: QueueEntry;
-        // (undocumented)
-        protected _disposed: boolean;
         hasPending(owner: Owner): boolean;
         // (undocumented)
         get isEmpty(): boolean;
-        // (undocumented)
-        protected _next: QueueEntry[];
         readonly onDrained: BeEvent<() => void>;
-        push(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, options?: {
+        push(cache: SubCategoriesCache, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, func: QueueFunc, options?: {
             owner?: Owner;
             retainOnRetry?: boolean;
         }): void;
         pushSelector(cache: SubCategoriesCache, categoryIds: Id64Arg, func: QueueFunc, owner: Owner): void;
-        // (undocumented)
-        protected _request?: SubCategoriesRequest;
     }
-    // (undocumented)
-    export class QueueEntry {
-        constructor(cache: SubCategoriesCache, categoryIds: Iterable<Id64String>, owner?: Owner);
-        // (undocumented)
-        readonly cache: SubCategoriesCache;
-        // (undocumented)
-        readonly categoryIds: Id64Set;
-        // (undocumented)
-        funcs: Array<{
-            notify: QueueFunc;
-            ids: Id64Set;
-            version: number;
-            retry?: "once" | "queued";
-        }>;
-        // (undocumented)
-        readonly owner: Owner;
-    }
-    // (undocumented)
-    export type QueueFunc = (anySubCategoriesLoaded: boolean) => void;
+    export type QueueFunc = (anySubCategoriesLoaded: boolean, loadedCategoryIds?: Id64Set) => void;
     // (undocumented)
     export class Request {
         constructor(categoryIds: Set<string>, imodel: IModelConnection, maxCategoriesPerQuery?: number);
@@ -11185,6 +11263,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
         name: string;
         count: number;
     }>;
+    getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides;
     // (undocumented)
     getTextureDrape(id: Id64String): RenderTextureDrape | undefined;
     // (undocumented)
@@ -11195,6 +11274,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     get hiliteSyncTarget(): SyncTarget;
     // (undocumented)
     invalidateHilites(): void;
+    // (undocumented)
+    invalidateSymbologyOverrides(source: IModelDisplayReference): void;
     // (undocumented)
     get is2d(): boolean;
     // (undocumented)
@@ -11889,6 +11970,8 @@ export interface TileDrawArgParams {
     now: BeTimePoint;
     parentsAndChildrenExclusive: boolean;
     symbologyOverrides: FeatureSymbology.Overrides | undefined;
+    // @internal
+    symbologyOverridesSource?: IModelDisplayReference;
     tree: TileTree;
     viewFlagOverrides: ViewFlagOverrides;
 }
@@ -11954,6 +12037,8 @@ export class TileDrawArgs {
     // (undocumented)
     get shouldCollectClassifierGraphics(): boolean;
     get symbologyOverrides(): FeatureSymbology.Overrides | undefined;
+    // @internal
+    get symbologyOverridesSource(): IModelDisplayReference | undefined;
     get tileSizeModifier(): number;
     // @internal
     readonly touchedTiles: Set<Tile>;
@@ -12318,6 +12403,8 @@ export abstract class TileTreeReference {
     // @alpha
     getMapFeatureInfo(_hit: HitDetail, _options?: MapFeatureInfoOptions): Promise<MapLayerFeatureInfo[] | undefined>;
     protected getSymbologyOverrides(_tree: TileTree, _context?: SceneContext): FeatureSymbology.Overrides | undefined;
+    // @internal
+    protected getSymbologyOverridesSource(_tree: TileTree, _context: SceneContext): IModelDisplayReference | undefined;
     // @internal (undocumented)
     getTerrainHeight(_terrainHeights: Range1d): void;
     getToolTip(_hit: HitDetail): Promise<HTMLElement | string | undefined>;
@@ -12706,6 +12793,8 @@ export class ToolSettings {
     static maxOnMotionSnapCallPerSecond: number;
     static preserveWorldUp: boolean;
     static scrollSpeed: number;
+    // @beta
+    static selectionToolAllowExternalIModels: boolean;
     static startDragDelay: BeDuration;
     static startDragDistanceInches: number;
     static touchMoveDelay: BeDuration;
@@ -13706,6 +13795,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     invalidateCachedDecorationsAllViews(decorator: ViewportDecorator): void;
     invalidateDecorationsAllViews(): void;
     invalidateScenes(): void;
+    // @internal
+    invalidateSelectionSetAllViews(_iModel: IModelConnection): void;
     invalidateSymbologyOverridesAllViews(): void;
     // @internal (undocumented)
     invalidateViewportScenes(): void;
@@ -13713,6 +13804,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     get lookCursor(): string;
     // @internal (undocumented)
     notifySelectedViewportChanged(previous: ScreenViewport | undefined, current: ScreenViewport | undefined): void;
+    // @internal (undocumented)
+    notifyViewportIModelsChanged(vp: Viewport): void;
     readonly onBeginRender: BeEvent<() => void>;
     // @internal
     onDecorationButtonEvent(hit: HitDetail, ev: BeButtonEvent): Promise<EventHandled>;
@@ -13720,12 +13813,12 @@ export class ViewManager implements Iterable<ScreenViewport> {
     // @internal (undocumented)
     onInitialized(): void;
     readonly onSelectedViewportChanged: BeUiEvent<SelectedViewportChangedArgs>;
-    // @internal (undocumented)
-    onSelectionSetChanged(_iModel: IModelConnection): void;
+    readonly onSelectionSetChanged: BeUiEvent<SelectionSetEvent>;
     // @internal (undocumented)
     onShutDown(): void;
     readonly onViewClose: BeUiEvent<ScreenViewport>;
     readonly onViewOpen: BeUiEvent<ScreenViewport>;
+    readonly onViewportIModelsChanged: BeUiEvent<ScreenViewport>;
     readonly onViewResume: BeUiEvent<ScreenViewport>;
     readonly onViewSuspend: BeUiEvent<ScreenViewport>;
     // @internal
@@ -13887,11 +13980,14 @@ export abstract class ViewManip extends ViewTool {
 
 // @public
 export abstract class Viewport implements Disposable, TileUser {
+    // @internal
+    [_invalidateRenderedSymbologyOverrides](source: IModelDisplayReference): void;
     // (undocumented)
     [Symbol.dispose](): void;
     // @internal
     protected constructor(target: RenderTarget);
     protected addDecorations(_decorations: Decorations): void;
+    // @deprecated
     addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @internal (undocumented)
     addFeatureOverrides(ovrs: FeatureSymbology.Overrides): void;
@@ -13972,6 +14068,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // @internal
     get drawingToSheetTransform(): Transform | undefined;
     set drawingToSheetTransform(_: Transform | undefined);
+    // @deprecated
     dropFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @deprecated
     dropModelAppearanceOverride(id: Id64String): void;
@@ -13980,8 +14077,11 @@ export abstract class Viewport implements Disposable, TileUser {
     dropTiledGraphicsProvider(provider: TiledGraphicsProvider): void;
     get emphasisSettings(): Hilite.Settings;
     set emphasisSettings(settings: Hilite.Settings);
+    // @deprecated
     get featureOverrideProviders(): Iterable<FeatureOverrideProvider>;
+    // @deprecated
     findFeatureOverrideProvider(predicate: (provider: FeatureOverrideProvider) => boolean): FeatureOverrideProvider | undefined;
+    // @deprecated
     findFeatureOverrideProviderOfType<T>(type: Constructor<T>): T | undefined;
     get flashedElement(): IModelAndElementId | undefined;
     set flashedElement(flashed: IModelAndElementId | undefined);
@@ -14167,6 +14267,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // @deprecated
     setAlwaysDrawn(ids: Id64Set, exclusive?: boolean): void;
     setAnimator(animator?: Animator): void;
+    // @deprecated
     setFeatureOverrideProviderChanged(): void;
     // (undocumented)
     setLightSettings(settings: LightSettings): void;

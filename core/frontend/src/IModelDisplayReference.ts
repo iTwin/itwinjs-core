@@ -25,7 +25,11 @@ import type { PlanarClipMaskState } from "./PlanarClipMaskState";
  * @beta
  */
 export interface IModelDisplayFeature extends ModelFeature {
-  /** The iModel reference through which this feature was drawn. */
+  /** The iModel reference through which this feature was drawn.
+   * Graphics from an iModel that is not linked into the view (e.g., tiles supplied by a [[TiledGraphicsProvider]]) are attributed to
+   * a reference that only identifies their iModel: they are styled by the viewport, and changes to that reference's display state have
+   * no effect. To control their display, link the iModel using [[SpatialIModelDisplayReferences.link]].
+   */
   iModelRef: IModelDisplayReference;
 }
 
@@ -117,6 +121,9 @@ export interface IModelDisplayReference {
    */
   readonly [_excludedElements]?: Iterable<Id64String>;
 
+  /** Elements which should never be rendered by this reference.
+   * @note This set takes precedence over [[alwaysDrawnElements]] - if an element is present in both sets, it is never drawn.
+   */
   readonly neverDrawnElements: ObservableSet<Id64String>;
   /** Elements which should always be rendered by this reference, regardless of category and subcategory visibility.
    * If [[isAlwaysDrawnExclusive]] is set to `true` then **only** those elements in this set will be drawn.

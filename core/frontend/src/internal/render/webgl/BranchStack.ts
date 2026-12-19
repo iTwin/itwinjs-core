@@ -10,7 +10,7 @@ import { assert } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
 import { ContourDisplay, HiddenLine, ViewFlags } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
-import { BranchState } from "./BranchState";
+import { BranchState, SymbologyOverridesResolver } from "./BranchState";
 import { Branch } from "./Graphic";
 import { EdgeSettings } from "./EdgeSettings";
 
@@ -24,8 +24,10 @@ import { EdgeSettings } from "./EdgeSettings";
  */
 export class BranchStack {
   private readonly _stack: BranchState[] = [];
+  private readonly _resolveSymbologyOverrides?: SymbologyOverridesResolver;
 
-  public constructor() {
+  public constructor(resolveSymbologyOverrides?: SymbologyOverridesResolver) {
+    this._resolveSymbologyOverrides = resolveSymbologyOverrides;
     const state = new BranchState({
       viewFlags: new ViewFlags(),
       transform: Transform.createIdentity(),
@@ -53,7 +55,7 @@ export class BranchStack {
 
   public pushBranch(branch: Branch): void {
     assert(this.length > 0);
-    this.pushState(BranchState.fromBranch(this.top, branch));
+    this.pushState(BranchState.fromBranch(this.top, branch, this._resolveSymbologyOverrides));
   }
 
   public pushState(state: BranchState) {
