@@ -131,6 +131,7 @@ export function initializeRpcClientBentleyCloud(interfaces: RpcInterfaceDefiniti
 }
 // __PUBLISH_EXTRACT_END__
 
+/* eslint-disable @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager */
 // __PUBLISH_EXTRACT_START__ RpcInterface.initializeFrontendForElectron
 
 export async function initializeElectron(rpcInterfaces: RpcInterfaceDefinition[]) {
@@ -142,3 +143,4 @@ export async function initializeElectron(rpcInterfaces: RpcInterfaceDefinition[]
   });
 }
 // __PUBLISH_EXTRACT_END__
+/* eslint-enable @typescript-eslint/no-deprecated */

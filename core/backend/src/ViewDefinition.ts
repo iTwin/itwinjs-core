@@ -635,9 +635,11 @@ export class SpatialViewDefinition extends ViewDefinition3d {
       classFullName: this.classFullName,
       model: definitionModelId,
       code: this.createCode(iModelDb, definitionModelId, name),
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by SpatialViewDefinitionProps until removal */
       modelSelectorId,
       categorySelectorId,
       displayStyleId,
+      /* eslint-enable @typescript-eslint/no-deprecated */
       origin: rotation.multiplyTransposeXYZ(rotatedRange.low.x, rotatedRange.low.y, rotatedRange.low.z),
       extents: rotatedRange.diagonal(),
       angles,
@@ -695,9 +697,11 @@ export class OrthographicViewDefinition extends SpatialViewDefinition {
       classFullName: this.classFullName,
       model: definitionModelId,
       code: this.createCode(iModelDb, definitionModelId, name),
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by SpatialViewDefinitionProps until removal */
       modelSelectorId,
       categorySelectorId,
       displayStyleId,
+      /* eslint-enable @typescript-eslint/no-deprecated */
       origin: rotation.multiplyTransposeXYZ(rotatedRange.low.x, rotatedRange.low.y, rotatedRange.low.z),
       extents: rotatedRange.diagonal(),
       angles,
@@ -874,9 +878,11 @@ export class DrawingViewDefinition extends ViewDefinition2d {
       classFullName: this.classFullName,
       model: definitionModelId,
       code: this.createCode(iModelDb, definitionModelId, name),
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
       baseModelId,
       categorySelectorId,
       displayStyleId,
+      /* eslint-enable @typescript-eslint/no-deprecated */
       origin: { x: range.low.x, y: range.low.y },
       delta: range.diagonal(),
       angle: 0,
@@ -947,9 +953,11 @@ export class SheetViewDefinition extends ViewDefinition2d {
       classFullName: this.classFullName,
       model: args.definitionModelId,
       code: this.createCode(args.iModel, args.definitionModelId, args.name),
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
       baseModelId,
       categorySelectorId,
       displayStyleId,
+      /* eslint-enable @typescript-eslint/no-deprecated */
       origin: { x: range.low.x, y: range.low.y },
       delta: range.diagonal(),
       angle: 0,

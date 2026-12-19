@@ -40,6 +40,7 @@ describe("ElectronApp tests.", () => {
 
     await ElectronApp.startup({
       iModelApp: {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing ElectronApp.startup forwarding deprecated rpcInterfaces
         rpcInterfaces: [TestRpcInterface],
         localization: new EmptyLocalization(),
       },

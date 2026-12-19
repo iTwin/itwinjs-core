@@ -23,7 +23,6 @@ export interface DtaBooleanConfiguration {
   dpiAwareViewports?: boolean; // default ON
   dpiAwareLOD?: boolean; // default OFF
   disableEdges?: boolean; // default OFF
-  useWebGL2?: boolean; // default ON
   errorOnMissingUniform?: boolean; // default true
   debugShaders?: boolean; // default OFF
   useCesium?: boolean; // default OFF
@@ -251,10 +250,6 @@ export const getConfig = (): DtaConfiguration => {
     if (!Number.isNaN(aaSamples))
       configuration.antialiasSamples = aaSamples;
   }
-
-  const useWebGL2Var = process.env.IMJS_USE_WEBGL2;
-  if (undefined !== useWebGL2Var && ("0" === useWebGL2Var || "false" === useWebGL2Var.toLowerCase()))
-    configuration.useWebGL2 = false;
 
   const extensions = process.env.IMJS_DISABLED_EXTENSIONS;
   if (undefined !== extensions)

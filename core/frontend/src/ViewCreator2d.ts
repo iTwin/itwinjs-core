@@ -197,9 +197,11 @@ export class ViewCreator2d {
     };
 
     const viewDefinitionProps: ViewDefinition2dProps = {
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
       baseModelId: modelId,
       categorySelectorId: "",
       displayStyleId: "",
+      /* eslint-enable @typescript-eslint/no-deprecated */
       origin: { x: originX, y: originY },
       delta: { x: deltaX, y: deltaY },
       angle: { radians: 0 },

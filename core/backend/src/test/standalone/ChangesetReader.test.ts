@@ -603,6 +603,7 @@ describe("ChangesetReader insert-full", () => {
     assert.equal(elem!.$meta.isIndirectChange, false);
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn1 | rowOptions: useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { useJsName: true });
     assert.equal(instances.length, 3);
@@ -696,6 +697,7 @@ describe("ChangesetReader insert-full", () => {
     assert.deepEqual(elem!.$meta.rowOptions, { useJsName: true });
     assert.equal(elem!.$meta.isIndirectChange, false);
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
 
   it("txn1 | rowOptions: abbreviateBlobs", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { abbreviateBlobs: true });
@@ -892,6 +894,7 @@ describe("ChangesetReader insert-full", () => {
     assert.equal(elem!.$meta.isIndirectChange, false);
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn1 | rowOptions: classIdsToClassNames + useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { classIdsToClassNames: true, useJsName: true }, undefined, false);
     assert.equal(instances.length, 3);
@@ -985,6 +988,7 @@ describe("ChangesetReader insert-full", () => {
     assert.deepEqual(elem!.$meta.rowOptions, { classIdsToClassNames: true, useJsName: true });
     assert.equal(elem!.$meta.isIndirectChange, false);
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
 
   it("txn1 insert-full | All_Properties | inMemoryCache vs sqliteBackedCache", () => {
     const inMemoryInstances = readTxn(rwIModel, txnId);
@@ -1560,6 +1564,7 @@ describe("ChangesetReader insert-partial", () => {
     assert.deepEqual(elem!.$meta.rowOptions, { classIdsToClassNames: true });
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn2 insert-partial | rowOptions: useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { useJsName: true });
     assert.equal(instances.length, 3);
@@ -1592,6 +1597,7 @@ describe("ChangesetReader insert-partial", () => {
     assert.equal(elem!.$meta.propFilter, PropertyFilter.All);
     assert.deepEqual(elem!.$meta.rowOptions, { useJsName: true });
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
 
   it("txn2 insert-partial | rowOptions: abbreviateBlobs", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { abbreviateBlobs: true });
@@ -1622,6 +1628,7 @@ describe("ChangesetReader insert-partial", () => {
     assert.deepEqual(elem!.$meta.rowOptions, { abbreviateBlobs: true });
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn2 insert-partial | rowOptions: classIdsToClassNames + useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { classIdsToClassNames: true, useJsName: true });
     assert.equal(instances.length, 3);
@@ -1653,6 +1660,7 @@ describe("ChangesetReader insert-partial", () => {
     assert.equal(elem!.$meta.propFilter, PropertyFilter.All);
     assert.deepEqual(elem!.$meta.rowOptions, { classIdsToClassNames: true, useJsName: true });
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
   it("should throw error if tried to fetch changeset metadata values before stepping", () => {
     using reader = ChangesetReader.openTxn({ db: rwIModel, txnId });
     expect(() => reader.isECTable).to.throw();
@@ -2109,6 +2117,7 @@ describe("ChangesetReader update-full", () => {
     assert.equal(elemOld!.$meta.isIndirectChange, false);
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn3 update-full | rowOptions: useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { useJsName: true }, undefined, false);
     assert.equal(instances.length, 4);
@@ -2164,6 +2173,7 @@ describe("ChangesetReader update-full", () => {
       "StructArrProp", "StructProp.Label", "StructProp.Pt2d", "StructProp.Pt3d", "StructProp.X",
       "StructProp.Y", "StructProp.Z"].sort());
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
 
   it("txn3 update-full | rowOptions: abbreviateBlobs", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { abbreviateBlobs: true }, undefined, false);
@@ -2212,6 +2222,7 @@ describe("ChangesetReader update-full", () => {
       "StructProp.Y", "StructProp.Z"].sort());
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn3 update-full | rowOptions: classIdsToClassNames + useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { classIdsToClassNames: true, useJsName: true }, undefined, false);
     assert.equal(instances.length, 4);
@@ -2263,6 +2274,7 @@ describe("ChangesetReader update-full", () => {
       "StructArrProp", "StructProp.Label", "StructProp.Pt2d", "StructProp.Pt3d", "StructProp.X",
       "StructProp.Y", "StructProp.Z"].sort());
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
 
   it("txn3 update-full | rowOptions: classIdsToClassNames", () => {
 
@@ -2660,6 +2672,7 @@ describe("ChangesetReader delete-partial", () => {
     assert.deepEqual(elem!.$meta.rowOptions, { classIdsToClassNames: true });
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn4 delete-partial | rowOptions: useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { useJsName: true });
     assert.equal(instances.length, 3);
@@ -2693,6 +2706,7 @@ describe("ChangesetReader delete-partial", () => {
     assert.equal(elem!.$meta.propFilter, PropertyFilter.All);
     assert.deepEqual(elem!.$meta.rowOptions, { useJsName: true });
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
 
   it("txn4 delete-partial | rowOptions: abbreviateBlobs", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { abbreviateBlobs: true });
@@ -2724,6 +2738,7 @@ describe("ChangesetReader delete-partial", () => {
     assert.deepEqual(elem!.$meta.rowOptions, { abbreviateBlobs: true });
   });
 
+  /* eslint-disable @typescript-eslint/no-deprecated -- intentionally testing deprecated useJsName option */
   it("txn4 delete-partial | rowOptions: classIdsToClassNames + useJsName", () => {
     const instances = readTxn(rwIModel, txnId, undefined, { classIdsToClassNames: true, useJsName: true });
     assert.equal(instances.length, 3);
@@ -2756,6 +2771,7 @@ describe("ChangesetReader delete-partial", () => {
     assert.equal(elem!.$meta.propFilter, PropertyFilter.All);
     assert.deepEqual(elem!.$meta.rowOptions, { classIdsToClassNames: true, useJsName: true });
   });
+  /* eslint-enable @typescript-eslint/no-deprecated */
   it("should throw error if tried to fetch changeset metadata values before stepping", () => {
     using reader = ChangesetReader.openTxn({ db: rwIModel, txnId });
     expect(() => reader.isECTable).to.throw();

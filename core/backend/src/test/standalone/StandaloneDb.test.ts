@@ -19,6 +19,7 @@ describe("StandaloneDb", () => {
       // Create with allowEdit set to any truthy string value
       const iModel = StandaloneDb.createEmpty(fileName, {
         rootSubject: { name: "Test" },
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         allowEdit: "any string value",
       });
 
@@ -36,6 +37,7 @@ describe("StandaloneDb", () => {
       // Create with allowEdit using the traditional JSON.stringify pattern
       const iModel = StandaloneDb.createEmpty(fileName, {
         rootSubject: { name: "Test" },
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         allowEdit: JSON.stringify({ txns: true }),
       });
 
@@ -70,6 +72,7 @@ describe("StandaloneDb", () => {
       // Create with both flags set
       const iModel = StandaloneDb.createEmpty(fileName, {
         rootSubject: { name: "Test" },
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         allowEdit: "legacy",
         enableTransactions: true,
       });
