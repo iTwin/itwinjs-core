@@ -42,6 +42,7 @@ export {
  ImageryMapTileTree,
  type ImdlDecoder,
  ImdlReader,
+ isLayerOrTrustedOrigin,
  type MapLayerInfoFromTileTree,
  MapTileTreeReference,
  RealityModelTileUtils,
