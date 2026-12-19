@@ -107,6 +107,7 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     env:
       NODE_ENV: development
+      ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
 
@@ -116,5 +117,23 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     env:
       NODE_ENV: development
+      ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
     condition: and(succeeded(), ne(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
+
+  # The full-stack test backend writes a dump here when it dies in native code. A retried "rush cover" can
+  # still pass, so publish whenever dumps exist rather than only when the job fails. The crash handlers create
+  # their database files in the folder as soon as they start, so look for dumps and Node reports specifically.
+  - script: node -e "const fs=require('fs'),path=require('path');const d=process.env.CRASH_DIR;const isDump=(f)=>{const n=path.basename(String(f)).toLowerCase();return n.endsWith('.dmp')||(n.startsWith('report.')&&n.endsWith('.json'));};if(fs.existsSync(d)&&fs.readdirSync(d,{recursive:true}).some(isDump))console.log('##vso[task.setvariable variable=fullStackCrashDumpsFound]true')"
+    displayName: Check for full-stack backend crash dumps
+    env:
+      CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
+    condition: succeededOrFailed()
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish full-stack backend crash dumps
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
+      # Several jobs can share an OS and architecture, for example the Node version matrix, so identify the job too.
+      artifact: full-stack-crash-dumps-$(Agent.OS)-$(Agent.OSArchitecture)-$(System.JobId)-attempt$(System.JobAttempt)
+    condition: and(succeededOrFailed(), eq(variables['fullStackCrashDumpsFound'], 'true'))
