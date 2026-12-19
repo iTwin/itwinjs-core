@@ -592,7 +592,7 @@ export namespace BlobContainer {
         label?: GuidString;
     }
     export type RequestAccessLevel = "write" | "read" | "admin" | "writeIfPossible";
-    export interface RequestTokenProps extends Omit<AccessContainerProps, "baseUri"> {
+    export interface RequestTokenProps extends Optional<AccessContainerProps, "baseUri"> {
         accessLevel?: RequestAccessLevel;
         durationSeconds?: number;
     }

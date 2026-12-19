@@ -6,8 +6,8 @@
 import { BriefcaseDb, BriefcaseManager, ChannelControl, CloudSqlite, DrawingCategory, IModelHost, LineStyle, SchemaSync, SnapshotDb } from "@itwin/core-backend";
 import { HubMock } from "@itwin/core-backend/lib/cjs/internal/HubMock";
 import { IModelTestUtils, KnownTestLocations, withEditTxn } from "@itwin/core-backend/lib/cjs/test";
-import { AccessToken, Guid, GuidString, Id64, Id64String } from "@itwin/core-bentley";
-import { BriefcaseIdValue, IModel } from "@itwin/core-common";
+import { AccessToken, DbConflictResolution, Guid, GuidString, Id64, Id64String } from "@itwin/core-bentley";
+import { BriefcaseIdValue, Code, ElementProps, ExternalSourceAspectProps, IModel, QueryBinder, RelationshipProps } from "@itwin/core-common";
 import { assert, expect } from "chai";
 import { Suite } from "mocha";
 import { AzuriteTest } from "./AzuriteTest";
@@ -459,6 +459,201 @@ describe("SchemaSync element reservations (concurrent users)", function (this: S
         error = e as Error;
       }
       expect(error?.message).to.equal("PRIMARY KEY insert conflict. Aborting rebase.");
+    });
+
+    it("keeps one copy of the aspects and relationships of a reserved element inserted by two briefcases", async () => {
+      const ctx = await createTestIModel();
+      const a = await openBriefcase(ctx, "token 1", "briefcase1");
+      const b = await openBriefcase(ctx, "token 2", "briefcase2");
+      await enableSchemaSyncOnFirst(a, ctx);
+      await enableSchemaSyncViaPull(b, "token 2");
+
+      const element: ElementProps & { federationGuid: GuidString } = {
+        classFullName: "BisCore:DefinitionContainer",
+        model: IModel.dictionaryId,
+        code: Code.createEmpty(),
+        federationGuid: Guid.createValue(),
+      };
+
+      const insertAs = async (db: BriefcaseDb): Promise<Id64String> => {
+        await db.locks.acquireLocks({ shared: IModel.dictionaryId });
+        await db.reservations.reserveElements({ elements: [element] });
+
+        return withEditTxn(db, "insert reserved element", (txn) => {
+          const id = txn.insertElement({ ...element });
+          const aspect: ExternalSourceAspectProps = {
+            classFullName: "BisCore:ExternalSourceAspect",
+            element: { id, relClassName: "BisCore:ElementOwnsExternalSourceAspects" },
+            scope: { id: IModel.rootSubjectId },
+            identifier: "x",
+            kind: "Element",
+          };
+          txn.insertAspect(aspect);
+          const relationship: RelationshipProps = {
+            classFullName: "BisCore:ElementGroupsMembers",
+            sourceId: id,
+            targetId: IModel.dictionaryId,
+          };
+          txn.insertRelationship(relationship);
+          return id;
+        });
+      };
+
+      const count = async (db: BriefcaseDb, id: Id64String, sql: string): Promise<number> => {
+        for await (const row of db.createQueryReader(sql, QueryBinder.from([id])))
+          return row[0] as number;
+        return 0;
+      };
+      const countAspects = async (db: BriefcaseDb, id: Id64String) =>
+        count(db, id, "SELECT COUNT(*) FROM BisCore.ExternalSourceAspect WHERE Element.Id = ?");
+      const countRelationships = async (db: BriefcaseDb, id: Id64String) =>
+        count(db, id, "SELECT COUNT(*) FROM BisCore.ElementGroupsMembers WHERE SourceECInstanceId = ?");
+
+      const elementId = await insertAs(a);
+      expect(await insertAs(b)).to.equal(elementId);
+
+      expect(a.locks.holdsExclusiveLock(elementId)).to.be.true;
+      expect(b.locks.holdsExclusiveLock(elementId)).to.be.true;
+
+      await a.pushChanges({ accessToken: "token 1", description: "A inserts" });
+      await b.pullChanges({ accessToken: "token 2" });
+      await b.pushChanges({ accessToken: "token 2", description: "B inserts" });
+      await a.pullChanges({ accessToken: "token 1" });
+
+      for (const db of [a, b]) {
+        expect(await countAspects(db, elementId)).to.equal(1);
+        expect(await countRelationships(db, elementId)).to.equal(1);
+      }
+    });
+
+    describe("aspects and relationships of a shared reserved element", () => {
+      interface Dependents {
+        /** The identifiers of the ExternalSourceAspects to add to the element. */
+        aspects: string[];
+        /** The elements to relate the element to, as the source of an ElementGroupsMembers relationship. */
+        members: Id64String[];
+        /** The elements to relate to the element, as the target of an ElementGroupsMembers relationship. */
+        groups: Id64String[];
+      }
+
+      const setup = async () => {
+        const ctx = await createTestIModel();
+        const a = await openBriefcase(ctx, "token 1", "briefcase1");
+        const b = await openBriefcase(ctx, "token 2", "briefcase2");
+        await enableSchemaSyncOnFirst(a, ctx);
+        await enableSchemaSyncViaPull(b, "token 2");
+        const element: ElementProps & { federationGuid: GuidString } = {
+          classFullName: "BisCore:DefinitionContainer",
+          model: IModel.dictionaryId,
+          code: Code.createEmpty(),
+          federationGuid: Guid.createValue(),
+        };
+        return { a, b, element };
+      };
+
+      const insertAs = async (db: BriefcaseDb, element: ElementProps, dependents: Dependents): Promise<Id64String> => {
+        await db.locks.acquireLocks({ shared: IModel.dictionaryId });
+        await db.reservations.reserveElements({ elements: [element as ElementProps & { federationGuid: GuidString }] });
+        return withEditTxn(db, "insert reserved element", (txn) => {
+          const id = txn.insertElement({ ...element });
+          for (const identifier of dependents.aspects) {
+            txn.insertAspect({
+              classFullName: "BisCore:ExternalSourceAspect",
+              element: { id, relClassName: "BisCore:ElementOwnsExternalSourceAspects" },
+              scope: { id: IModel.rootSubjectId },
+              identifier,
+              kind: "Element",
+            } as ExternalSourceAspectProps);
+          }
+          for (const targetId of dependents.members)
+            txn.insertRelationship({ classFullName: "BisCore:ElementGroupsMembers", sourceId: id, targetId });
+          for (const sourceId of dependents.groups)
+            txn.insertRelationship({ classFullName: "BisCore:ElementGroupsMembers", sourceId, targetId: id });
+          return id;
+        });
+      };
+
+      const query = async (db: BriefcaseDb, sql: string, id: Id64String): Promise<string[]> => {
+        const values: string[] = [];
+        for await (const row of db.createQueryReader(sql, QueryBinder.from([id])))
+          values.push(row[0] as string);
+        return values.sort();
+      };
+      const dependentsOf = async (db: BriefcaseDb, id: Id64String): Promise<Dependents> => ({
+        aspects: await query(db, "SELECT Identifier FROM BisCore.ExternalSourceAspect WHERE Element.Id = ?", id),
+        members: await query(db, "SELECT TargetECInstanceId FROM BisCore.ElementGroupsMembers WHERE SourceECInstanceId = ?", id),
+        groups: await query(db, "SELECT SourceECInstanceId FROM BisCore.ElementGroupsMembers WHERE TargetECInstanceId = ?", id),
+      });
+
+      // A pushes first; B rebases onto A's changeset and pushes; A pulls B's changeset.
+      const pushAThenB = async (a: BriefcaseDb, b: BriefcaseDb) => {
+        await a.pushChanges({ accessToken: "token 1", description: "A inserts" });
+        await b.pullChanges({ accessToken: "token 2" });
+        await b.pushChanges({ accessToken: "token 2", description: "B inserts" });
+        await a.pullChanges({ accessToken: "token 1" });
+      };
+
+      it("keeps one copy of identical relationships whichever end is the reserved element", async () => {
+        const { a, b, element } = await setup();
+        const dependents: Dependents = { aspects: ["x"], members: [IModel.dictionaryId], groups: [IModel.rootSubjectId] };
+        const id = await insertAs(a, element, dependents);
+        expect(await insertAs(b, element, dependents)).to.equal(id);
+
+        await pushAThenB(a, b);
+
+        for (const db of [a, b])
+          expect(await dependentsOf(db, id)).to.deep.equal(dependents);
+      });
+
+      it("keeps the aspects and relationships that differ between the briefcases", async () => {
+        const { a, b, element } = await setup();
+        const id = await insertAs(a, element, { aspects: ["x"], members: [IModel.dictionaryId], groups: [] });
+        expect(await insertAs(b, element, { aspects: ["x", "y"], members: [IModel.dictionaryId, IModel.rootSubjectId], groups: [IModel.rootSubjectId] })).to.equal(id);
+
+        await pushAThenB(a, b);
+
+        const expected: Dependents = { aspects: ["x", "y"], members: [IModel.dictionaryId, IModel.rootSubjectId].sort(), groups: [IModel.rootSubjectId] };
+        for (const db of [a, b])
+          expect(await dependentsOf(db, id)).to.deep.equal(expected);
+      });
+
+      it("keeps both copies when a briefcase inserts the same aspect twice", async () => {
+        // Only copies from different briefcases are collapsed - a briefcase's own repeated inserts are left alone.
+        const { a, b, element } = await setup();
+        const id = await insertAs(a, element, { aspects: ["x"], members: [], groups: [] });
+        expect(await insertAs(b, element, { aspects: ["y", "y"], members: [], groups: [] })).to.equal(id);
+
+        await pushAThenB(a, b);
+
+        for (const db of [a, b])
+          expect((await dependentsOf(db, id)).aspects).to.deep.equal(["x", "y", "y"]);
+      });
+
+      it("skips the duplicates without reporting them to conflict handlers", async () => {
+        const { a, b, element } = await setup();
+        const dependents: Dependents = { aspects: ["x"], members: [IModel.dictionaryId], groups: [] };
+        const id = await insertAs(a, element, dependents);
+        await insertAs(b, element, dependents);
+
+        // Aborting on any conflict for the shared rows proves none of them reach a handler.
+        const sharedTables = ["bis_Element", "bis_ElementMultiAspect", "bis_ElementRefersToElements"];
+        const conflicts: string[] = [];
+        b.txns.rebaser.addConflictHandler({
+          id: "reject-shared-rows",
+          handler: (args) => {
+            if (!sharedTables.includes(args.tableName))
+              return undefined;
+            conflicts.push(`${args.tableName}:${args.opcode}:${args.cause}`);
+            return DbConflictResolution.Abort;
+          },
+        });
+
+        await a.pushChanges({ accessToken: "token 1", description: "A inserts" });
+        await b.pullChanges({ accessToken: "token 2" });
+
+        expect(conflicts).to.deep.equal([]);
+        expect(await dependentsOf(b, id)).to.deep.equal(dependents);
+      });
     });
   });
 
