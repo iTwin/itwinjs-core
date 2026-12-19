@@ -7,7 +7,7 @@ import { Cartesian3, Color } from "@cesium/core";
 import { PointPrimitive, PointPrimitiveCollection } from "@cesium/engine";
 import { IModelConnection, RenderGeometry } from "@itwin/core-frontend";
 import { Point3d } from "@itwin/core-geometry";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { type DepthOptions, PrimitiveConverter, type RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import type { DecorationPrimitiveEntry, PointString2dEntry, PointStringEntry } from "./DecorationTypes.js";
 
@@ -33,7 +33,7 @@ export class PointPrimitiveConverter extends PrimitiveConverter<PointStringCoord
     this.primitiveType = primitiveType;
   }
 
-  protected override getCollection(scene: CesiumScene): PointPrimitiveCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PointPrimitiveCollection {
     return scene.pointCollection;
   }
 

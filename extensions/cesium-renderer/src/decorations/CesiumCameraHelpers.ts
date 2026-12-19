@@ -7,9 +7,10 @@ export class CesiumCameraHelpers {
    * Ctrl + Arrow keys: Move camera position
    * Ctrl + W/S: Move forward/backward
    * Ctrl + A/D: Rotate view left/right
+   * @returns A function that removes the shortcuts.
    */
-  public static setupKeyboardShortcuts(scene: CesiumScene): void {
-    document.addEventListener('keydown', (event) => {
+  public static setupKeyboardShortcuts(scene: CesiumScene): () => void {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey && event.key === 'ArrowUp') {
         event.preventDefault();
         this.panCameraDown(scene);
@@ -35,7 +36,10 @@ export class CesiumCameraHelpers {
         event.preventDefault();
         this.lookRight(scene);
       }
-    });
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }
 
   private static homeView(scene: CesiumScene): void {
