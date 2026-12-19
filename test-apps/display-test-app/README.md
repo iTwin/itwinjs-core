@@ -218,6 +218,10 @@ You can use these environment variables to alter the default behavior of various
   * If defined, the API key supplying access to Google Photorealistic 3D Tiles.
 * IMJS_IMODEL_ID
   * If defined, the GuidString of the iModel to fetch from the iModel Hub and open.
+* IMJS_FRONTEND_TILES_FROM_MESH_EXPORT
+  * If defined (and IMJS_FRONTEND_TILES_URL_TEMPLATE is not), @itwin/frontend-tiles queries the mesh export service for the tileset of each opened iModel, using IMJS_URL_PREFIX and the signed-in user's access token.
+  * Combine it with the `OpenCheckpoint` key-in (`dta open checkpoint <iModelId> [changeset] [exportId]`), which opens an iModel from its V2 checkpoint without downloading it. The changeset is an id or an index (e.g. `374`). A guid after the iModel id is taken as a mesh export id: the tiles of that export are then used instead of the most recent export of the iModel. Nothing is opened (an error is logged to the backend console and shown in an alert) if the export was not produced from the opened iModel at that changeset.
+  * A checkpoint has no external saved views (ESV) file next to it: load one with the `LoadExternalSavedViews` key-in (`dta load esv <path to _ESV.json>`), then use the "External saved views" toolbar button.
 * IMJS_URL_PREFIX
   * If defined, the URL prefix to use when accessing the iModel hub (eg "qa-").
 * IMJS_OIDC_CLIENT_ID
