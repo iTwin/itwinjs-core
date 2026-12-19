@@ -3,108 +3,34 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Arc3d, Loop, Path, Point2d, Point3d, Polyface, SolidPrimitive } from "@itwin/core-geometry";
 import { ColorDef, LinePixels } from "@itwin/core-common";
+import { Point3d } from "@itwin/core-geometry";
 
-export interface SymbologySnapshot {
-  lineColor?: ColorDef;
-  fillColor?: ColorDef;
-  width?: number;
-  linePixels?: LinePixels;
-}
-
-export interface PointStringEntry {
-  type: "pointstring";
+/** Points, each drawn as a dot `width` pixels across. */
+export interface DecorationPoints {
+  kind: "points";
   points: Point3d[];
-  symbology: SymbologySnapshot;
+  color: ColorDef;
+  width: number;
 }
 
-export interface PointString2dEntry {
-  type: "pointstring2d";
-  points: Point2d[];
-  zDepth: number;
-  symbology: SymbologySnapshot;
-}
-
-export interface LineStringEntry {
-  type: "linestring";
+/** A connected series of line segments, `width` pixels wide. */
+export interface DecorationLine {
+  kind: "line";
   points: Point3d[];
-  symbology: SymbologySnapshot;
+  color: ColorDef;
+  width: number;
+  linePixels: LinePixels;
 }
 
-export interface LineString2dEntry {
-  type: "linestring2d";
-  points: Point2d[];
-  zDepth: number;
-  symbology: SymbologySnapshot;
-}
-
-export interface ShapeEntry {
-  type: "shape";
+/** Triangles. Every three points form one. */
+export interface DecorationMesh {
+  kind: "mesh";
   points: Point3d[];
-  symbology: SymbologySnapshot;
+  color: ColorDef;
 }
 
-export interface Shape2dEntry {
-  type: "shape2d";
-  points: Point2d[];
-  zDepth: number;
-  symbology: SymbologySnapshot;
-}
-
-export interface ArcEntry {
-  type: "arc";
-  arc: Arc3d;
-  isEllipse: boolean;
-  filled: boolean;
-  symbology: SymbologySnapshot;
-}
-
-export interface Arc2dEntry {
-  type: "arc2d";
-  arc: Arc3d;
-  isEllipse: boolean;
-  filled: boolean;
-  zDepth: number;
-  symbology: SymbologySnapshot;
-}
-
-export interface PathEntry {
-  type: "path";
-  path: Path;
-  symbology: SymbologySnapshot;
-}
-
-export interface LoopEntry {
-  type: "loop";
-  loop: Loop;
-  symbology: SymbologySnapshot;
-}
-
-export interface PolyfaceEntry {
-  type: "polyface";
-  polyface: Polyface;
-  filled: boolean;
-  symbology: SymbologySnapshot;
-}
-
-export interface SolidPrimitiveEntry {
-  type: "solidPrimitive";
-  solidPrimitive: SolidPrimitive;
-  symbology: SymbologySnapshot;
-}
-
-export type DecorationPrimitiveEntry =
-  | PointStringEntry
-  | PointString2dEntry
-  | LineStringEntry
-  | LineString2dEntry
-  | ShapeEntry
-  | Shape2dEntry
-  | ArcEntry
-  | Arc2dEntry
-  | PathEntry
-  | LoopEntry
-  | PolyfaceEntry
-  | SolidPrimitiveEntry;
-
+/** Geometry added to a [[CesiumDecorationBuilder]], reduced to what Cesium draws. Points are in the builder's coordinate system: world or view.
+ * @internal
+ */
+export type DecorationEntry = DecorationPoints | DecorationLine | DecorationMesh;
