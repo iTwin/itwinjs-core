@@ -13,6 +13,8 @@ import { getEcefLocation } from "./CesiumScene.js";
 export interface CesiumTilesetSpec {
   /** URL of the tileset.json, including any query parameters required to access it. */
   readonly url: string;
+  /** The iModel whose elements the tileset's features represent, if any. */
+  readonly iModel?: IModelConnection;
 }
 
 /** A placeholder in a viewport's scene for a tileset that Cesium streams and draws itself.

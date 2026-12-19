@@ -5,6 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BeEvent } from "@itwin/core-bentley";
+import { BackgroundMapSettings } from "@itwin/core-common";
 import { IModelApp, RenderTarget, Viewport } from "@itwin/core-frontend";
 import { Cartesian3 } from "@cesium/core";
 import { Primitive } from "@cesium/engine";
@@ -87,7 +88,7 @@ describe("CesiumScene", () => {
   it("follows only its own viewport until disposed", () => {
     createTarget();
     const onViewChanged = new BeEvent<(vp: Viewport) => void>();
-    const vp = { onViewChanged, iModel: {} } as unknown as Viewport;
+    const vp = { onViewChanged, iModel: {}, displayStyle: { settings: { backgroundMap: BackgroundMapSettings.fromJSON() } } } as unknown as Viewport;
     const syncCamera = vi.spyOn(scene, "syncCamera").mockImplementation(() => { });
     const setRedraw = vi.fn();
 

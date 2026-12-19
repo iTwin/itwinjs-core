@@ -3,12 +3,14 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { Cartographic } from "@itwin/core-common";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Logger } from "@itwin/core-bentley";
+import { BackgroundMapProps, Cartographic } from "@itwin/core-common";
 import { BlankConnection, CoordSystem, IModelApp, IModelConnection, ScreenViewport, SpatialViewState, StandardViewId } from "@itwin/core-frontend";
 import { Angle, AxisIndex, Geometry, Matrix3d, Point3d, Range3d, Vector3d } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3 } from "@cesium/core";
-import { getCesiumSceneForCanvas, getEcefLocation } from "../CesiumScene.js";
+import { CustomHeightmapTerrainProvider, EllipsoidTerrainProvider } from "@cesium/engine";
+import { getCesiumSceneForCanvas, getEcefLocation, terrainSource } from "../CesiumScene.js";
 import { createCesiumRenderSystem } from "../System.js";
 import { createCesiumViewManager } from "../ViewManager.js";
 
@@ -71,7 +73,7 @@ describe("ScreenViewport rendered by Cesium", () => {
   });
 
   // The largest distance, in pixels, between where iTwin.js and Cesium each draw points spread across the view.
-  function measureProjectionError(vp: ScreenViewport): number {
+  function measureProjectionError(vp: ScreenViewport, depth = 0): number {
     const scene = getCesiumSceneForCanvas(vp.canvas)!.cesiumScene;
     const toEcef = getEcefLocation(vp.iModel).getTransform();
     const view = vp.view;
@@ -81,7 +83,7 @@ describe("ScreenViewport rendered by Cesium", () => {
 
     let maxError = 0;
     for (const [x, y] of [[0, 0], [-0.3, 0.25], [0.35, -0.3], [-0.4, -0.35], [0.42, 0.4]]) {
-      const world = target.plusScaled(rotation.rowX(), x * extents.x).plusScaled(rotation.rowY(), y * extents.y);
+      const world = target.plusScaled(rotation.rowX(), x * extents.x).plusScaled(rotation.rowY(), y * extents.y).plusScaled(rotation.rowZ(), depth);
       const expected = vp.worldToView(world);
       const ecef = toEcef.multiplyPoint3d(world);
       const actual = scene.cartesianToCanvasCoordinates(new Cartesian3(ecef.x, ecef.y, ecef.z));
@@ -138,6 +140,33 @@ describe("ScreenViewport rendered by Cesium", () => {
     vp[Symbol.dispose]();
     document.body.removeChild(div);
   });
+  it("draws points at any depth where iTwin.js does when the iModel's ECEF transform scales its axes unequally", async () => {
+    const toEcef = iModel.ecefLocation!.getTransform();
+    const scaled = BlankConnection.create({
+      name: "cesium-renderer-test-scaled",
+      location: {
+        origin: toEcef.origin.toJSON(),
+        orientation: iModel.ecefLocation!.orientation.toJSON(),
+        xVector: toEcef.matrix.columnX().scale(0.999).toJSON(),
+        yVector: toEcef.matrix.columnY().scale(0.999).toJSON(),
+      },
+      extents: new Range3d(-100, -100, -100, 100, 100, 100),
+    });
+
+    const div = createViewportDiv(200, 100);
+    const view = SpatialViewState.createBlank(scaled, new Point3d(-5, -5, -5), new Point3d(10, 10, 10));
+    view.setStandardRotation(StandardViewId.Iso);
+    const vp = ScreenViewport.create(div, view);
+    vp.renderFrame();
+    vp.renderFrame();
+    expect(vp.view.is3d() && vp.view.isCameraOn).toBe(false);
+    for (const depth of [-500, 0, 500])
+      expect(measureProjectionError(vp, depth), `depth ${depth}`).toBeLessThan(0.5);
+
+    vp[Symbol.dispose]();
+    document.body.removeChild(div);
+    await scaled.close();
+  });
   it("keeps an orthographic view's contents and the ground in front of the camera when looking toward the horizon", () => {
     const div = createViewportDiv(200, 100);
     const view = SpatialViewState.createBlank(iModel, new Point3d(-50, -50, -50), new Point3d(100, 100, 100));
@@ -172,6 +201,100 @@ describe("ScreenViewport rendered by Cesium", () => {
 
     vp[Symbol.dispose]();
     document.body.removeChild(div);
+  });
+});
+
+describe("The globe", () => {
+  let iModel: BlankConnection;
+  let div: HTMLDivElement;
+  let vp: ScreenViewport;
+  const worldTerrain = new EllipsoidTerrainProvider();
+
+  beforeAll(async () => {
+    await IModelApp.startup({ renderSys: createCesiumRenderSystem(), viewManager: createCesiumViewManager() });
+    iModel = BlankConnection.create({
+      name: "cesium-globe-test",
+      location: Cartographic.fromDegrees({ longitude: -80.118557, latitude: 26.100651, height: -28 }),
+      extents: new Range3d(-100, -100, -25, 100, 100, 35),
+    });
+  });
+
+  afterAll(async () => {
+    await iModel.close();
+    await IModelApp.shutdown();
+  });
+
+  afterEach(() => {
+    vp[Symbol.dispose]();
+    document.body.removeChild(div);
+    vi.restoreAllMocks();
+  });
+
+  function openViewport(backgroundMap: BackgroundMapProps) {
+    div = document.createElement("div");
+    div.style.position = "relative";
+    div.style.width = "200px";
+    div.style.height = "100px";
+    document.body.appendChild(div);
+
+    const view = SpatialViewState.createBlank(iModel, new Point3d(-100, -100, -25), new Point3d(200, 200, 60));
+    view.displayStyle.changeBackgroundMapProps(backgroundMap);
+    vp = ScreenViewport.create(div, view);
+    return getCesiumSceneForCanvas(vp.canvas)!.cesiumScene.globe;
+  }
+
+  it("is smooth, at the map's ground bias, and never hides the model when the view's terrain is off", () => {
+    const createWorldTerrain = vi.spyOn(terrainSource, "createWorldTerrain").mockResolvedValue(worldTerrain);
+    const globe = openViewport({ groundBias: -27.5 });
+    vp.renderFrame();
+
+    const terrain = globe.terrainProvider as CustomHeightmapTerrainProvider;
+    expect(terrain).toBeInstanceOf(CustomHeightmapTerrainProvider);
+    const heights = (terrain as unknown as { _callback: () => Float32Array })._callback(); // eslint-disable-line @typescript-eslint/naming-convention
+    expect(Array.from(new Set(heights))).toEqual([-27.5]);
+    expect(globe.depthTestAgainstTerrain).toBe(false);
+
+    // Unchanged from frame to frame.
+    vp.renderFrame();
+    expect(globe.terrainProvider).toBe(terrain);
+
+    vp.changeBackgroundMapProps({ groundBias: 0, useDepthBuffer: true });
+    vp.renderFrame();
+    expect(globe.terrainProvider).toBeInstanceOf(EllipsoidTerrainProvider);
+    expect(globe.depthTestAgainstTerrain).toBe(true);
+    expect(createWorldTerrain).not.toHaveBeenCalled();
+  });
+
+  it("has terrain, which can hide the model, when the view's terrain is on", async () => {
+    const createWorldTerrain = vi.spyOn(terrainSource, "createWorldTerrain").mockResolvedValue(worldTerrain);
+    const globe = openViewport({ applyTerrain: true });
+    vp.renderFrame();
+    vp.renderFrame();
+    await vi.waitFor(() => expect(globe.terrainProvider).toBe(worldTerrain));
+    expect(createWorldTerrain).toHaveBeenCalledOnce();
+    expect(globe.depthTestAgainstTerrain).toBe(true);
+
+    // Turning terrain off again while it is being requested leaves the globe smooth.
+    createWorldTerrain.mockClear();
+    vp.changeBackgroundMapProps({ applyTerrain: false });
+    vp.renderFrame();
+    vp.changeBackgroundMapProps({ applyTerrain: true });
+    vp.renderFrame();
+    vp.changeBackgroundMapProps({ applyTerrain: false });
+    vp.renderFrame();
+    await createWorldTerrain.mock.results[0].value;
+    expect(globe.terrainProvider).toBeInstanceOf(EllipsoidTerrainProvider);
+    expect(globe.terrainProvider).not.toBe(worldTerrain);
+  });
+
+  it("stays as it was if terrain cannot be loaded", async () => {
+    const logError = vi.spyOn(Logger, "logError").mockImplementation(() => { });
+    vi.spyOn(terrainSource, "createWorldTerrain").mockRejectedValue(new Error("invalid token"));
+    const globe = openViewport({ applyTerrain: true });
+    const before = globe.terrainProvider;
+    vp.renderFrame();
+    await vi.waitFor(() => expect(logError).toHaveBeenCalledOnce());
+    expect(globe.terrainProvider).toBe(before);
   });
 });
 

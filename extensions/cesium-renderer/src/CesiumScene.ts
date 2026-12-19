@@ -3,11 +3,11 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Cartographic, EcefLocation } from "@itwin/core-common";
+import { BackgroundMapSettings, Cartographic, EcefLocation, TerrainHeightOriginMode } from "@itwin/core-common";
 import { CoordSystem, IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
 import { XAndY } from "@itwin/core-geometry";
 import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, IntersectionTests, OrthographicFrustum, PerspectiveFrustum, Ray } from "@cesium/core";
-import { Cesium3DTileset, createWorldImageryAsync, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene } from "@cesium/engine";
+import { Cesium3DTileset, createWorldImageryAsync, createWorldTerrainAsync, CustomHeightmapTerrainProvider, EllipsoidTerrainProvider, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene, TerrainProvider } from "@cesium/engine";
 import { Logger } from "@itwin/core-bentley";
 import { createCesiumCameraProps } from "./CesiumCamera.js";
 import type { CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
@@ -56,6 +56,16 @@ export function getEcefLocation(iModel: IModelConnection): EcefLocation {
   return location;
 }
 
+/** Supplies the terrain drawn when a view's background map has terrain enabled. Replaceable in tests, which must not use the network.
+ * @internal
+ */
+export const terrainSource = {
+  createWorldTerrain: async (): Promise<TerrainProvider> => createWorldTerrainAsync(),
+};
+
+/** The tallest terrain on Earth, with a margin, in meters above the ellipsoid. */
+const maxTerrainHeight = 10000;
+
 const scenesByCanvas = new WeakMap<HTMLCanvasElement, CesiumScene>();
 
 /** Look up the [[CesiumScene]] that renders to `canvas`, if any.
@@ -75,7 +85,11 @@ export class CesiumScene {
   private readonly _tilesets = new PrimitiveCollection();
   private readonly _sceneTilesets = new Map<CesiumTilesetSpec, Cesium3DTileset | undefined>();
   private readonly _decorations = new Map<DecorationBucket, CesiumDecorationCollections>();
+  private readonly _decorationGroups: PrimitiveCollection[] = [];
   private _isDisposed = false;
+  private _groundBias = 0;
+  private _applyTerrain = false;
+  private _terrainRequest = 0;
   private _canvasClientWidth: number = 0;
   private _canvasClientHeight: number = 0;
   private _lastDevicePixelRatio: number = 1;
@@ -87,6 +101,46 @@ export class CesiumScene {
 
   public get isDisposed(): boolean {
     return this._isDisposed;
+  }
+
+  /** Draw the globe as the view's background map settings describe: with terrain, or as a smooth surface `groundBias` meters above the ellipsoid.
+   * As in iTwin.js, a smooth map without [BackgroundMapSettings.useDepthBuffer]($common) is a backdrop that never hides the model.
+   * ###TODO Terrain exaggeration and height origin are not applied, and the map is drawn even if the view's background map is turned off.
+   */
+  public setBackgroundMap(settings: BackgroundMapSettings): void {
+    const globe = this._scene.globe;
+    globe.depthTestAgainstTerrain = settings.applyTerrain || settings.useDepthBuffer;
+    if (settings.applyTerrain === this._applyTerrain && settings.groundBias === this._groundBias)
+      return;
+
+    this._applyTerrain = settings.applyTerrain;
+    this._groundBias = settings.groundBias;
+    const request = ++this._terrainRequest;
+    if (!settings.applyTerrain) {
+      globe.terrainProvider = this.createSmoothTerrain(settings.groundBias);
+      return;
+    }
+
+    const terrain = settings.terrainSettings;
+    if (1 !== terrain.exaggeration || 0 !== terrain.heightOrigin || TerrainHeightOriginMode.Geodetic !== terrain.heightOriginMode)
+      Logger.logWarning(loggerCategory, "Terrain exaggeration and height origin are not supported. Terrain is drawn at its true height.");
+
+    terrainSource.createWorldTerrain().then((provider) => {
+      if (request === this._terrainRequest && !this._isDisposed)
+        globe.terrainProvider = provider;
+    }).catch((err) => {
+      // The globe stays as it was.
+      Logger.logError(loggerCategory, `Failed to load terrain: ${String(err)}`);
+    });
+  }
+
+  private createSmoothTerrain(height: number): TerrainProvider {
+    if (0 === height)
+      return new EllipsoidTerrainProvider();
+
+    const size = 16;
+    const heights = new Float32Array(size * size).fill(height);
+    return new CustomHeightmapTerrainProvider({ width: size, height: size, callback: () => heights });
   }
 
   /** Add a tileset to the scene. The scene takes ownership of it. */
@@ -162,11 +216,57 @@ export class CesiumScene {
     }
   }
 
-  /** The topmost object at `point`, in CSS pixels relative to the canvas, as returned by Cesium's `Scene.pick`: a `Cesium3DTileFeature`,
-   * an object with a `primitive` property, or undefined if nothing is there.
+  /** What Cesium drew nearest the center of a rectangle of pixels, as returned by its `Scene.pick`: a `Cesium3DTileFeature`, an object with a
+   * `primitive` property, or undefined if nothing is there. Each call draws that part of the scene again.
+   * @param point Any point within the pixel at the center of the rectangle, in CSS pixels relative to the canvas.
+   * @param width Width of the rectangle in CSS pixels. Should be odd.
+   * @param height Height of the rectangle in CSS pixels. Should be odd.
    */
-  public pick(point: XAndY): unknown {
-    return this._scene.pick(new Cartesian2(point.x, point.y));
+  public pick(point: XAndY, width = 1, height = 1): unknown {
+    const scale = this._canvas.clientWidth > 0 ? this._canvas.width / this._canvas.clientWidth : 1;
+    return this._scene.pick(this.getPixelCenter(point), width * scale, height * scale);
+  }
+
+  /** The position in ECEF of whatever was most recently drawn at `point`, in CSS pixels relative to the canvas. */
+  public pickPosition(point: XAndY): Cartesian3 | undefined {
+    const center = this.getPixelCenter(point);
+    const camera = this._scene.camera;
+
+    // Cesium's Scene.pickPosition reads the depth of the last frame drawn, which is fast, but for an orthographic frustum it does not return
+    // the position of what was drawn. There, draw what lies along the ray through the pixel instead. Scene.pickFromRay is not public API.
+    if (camera.frustum instanceof PerspectiveFrustum)
+      return this._scene.pickPositionSupported ? this._scene.pickPosition(center) : undefined;
+
+    const ray = camera.getPickRay(center);
+    const scene = this._scene as unknown as { pickFromRay?: (ray: Ray) => { position?: Cartesian3 } | undefined };
+    return ray ? scene.pickFromRay?.(ray)?.position : undefined;
+  }
+
+  private getPixelCenter(point: XAndY): Cartesian2 {
+    return new Cartesian2(Math.floor(point.x) + 0.5, Math.floor(point.y) + 0.5);
+  }
+
+  /** Call `func` with decorations hidden from picking. */
+  public withoutDecorations<T>(func: () => T): T {
+    for (const group of this._decorationGroups)
+      group.show = false;
+
+    try {
+      return func();
+    } finally {
+      for (const group of this._decorationGroups)
+        group.show = true;
+    }
+  }
+
+  /** The spec from which a tileset in the viewport's scene was loaded. */
+  public getTilesetSpec(tileset: unknown): CesiumTilesetSpec | undefined {
+    for (const [spec, loaded] of this._sceneTilesets) {
+      if (loaded === tileset)
+        return spec;
+    }
+
+    return undefined;
   }
 
   public constructor(args: { canvas: HTMLCanvasElement, sceneOptions?: CesiumSceneOptions }) {
@@ -205,6 +305,10 @@ export class CesiumScene {
     this.configureCameraFrustum();
 
     this._scene.globe = new Globe(Ellipsoid.default);
+
+    // The iTwin.js background map is not tinted with distance.
+    this._scene.fog.enabled = false;
+    this._scene.globe.showGroundAtmosphere = false;
     this._scene.backgroundColor = Color.FUCHSIA;
     this._scene.debugShowFramesPerSecond = true;
 
@@ -227,6 +331,7 @@ export class CesiumScene {
         primitivesCollection: group.add(new PrimitiveCollection()),
       };
       this._decorations.set(bucket, collections);
+      this._decorationGroups.push(group);
       this._scene.primitives.add(group);
     }
 
@@ -289,8 +394,11 @@ export class CesiumScene {
     const { position, direction, up } = cesiumCam;
     Cartesian3.fromElements(position.x, position.y, position.z, camera.position);
     Cartesian3.normalize(Cartesian3.fromElements(direction.x, direction.y, direction.z, camera.direction), camera.direction);
-    Cartesian3.normalize(Cartesian3.fromElements(up.x, up.y, up.z, camera.up), camera.up);
+    // An iModel's transform to ECEF may scale its axes unequally, leaving up not quite perpendicular to direction. Cesium assumes it is,
+    // so make it so, or whatever is nearer or farther than the camera's position is drawn shifted up or down.
+    Cartesian3.fromElements(up.x, up.y, up.z, camera.up);
     Cartesian3.normalize(Cartesian3.cross(camera.direction, camera.up, camera.right), camera.right);
+    Cartesian3.cross(camera.right, camera.direction, camera.up);
 
     if (!fov && width !== undefined)
       this.backOffOrthographicCamera(viewport, width, width / aspectRatio);
@@ -315,6 +423,10 @@ export class CesiumScene {
     }
 
     // Where the globe is seen through each corner of the view. Looking toward the horizon, that is far in front of the contents.
+    // With terrain, the surface may be anywhere up to the height of the tallest mountain.
+    const { x: a, y: b, z: c } = Ellipsoid.default.radii;
+    const surface = this._applyTerrain ? maxTerrainHeight : this._groundBias;
+    const ground = new Ellipsoid(a + surface, b + surface, c + surface);
     const farBehind = 4 * Ellipsoid.default.maximumRadius;
     const ray = new Ray(undefined, direction);
     for (const x of [-0.5, 0.5]) {
@@ -323,7 +435,7 @@ export class CesiumScene {
         Cartesian3.add(ray.origin, Cartesian3.multiplyByScalar(up, y * height, offset), ray.origin);
         Cartesian3.add(ray.origin, position, ray.origin);
         Cartesian3.subtract(ray.origin, Cartesian3.multiplyByScalar(direction, farBehind, offset), ray.origin);
-        const hit = IntersectionTests.rayEllipsoid(ray, Ellipsoid.default);
+        const hit = IntersectionTests.rayEllipsoid(ray, ground);
         if (hit)
           backOff = Math.max(backOff, farBehind - hit.start);
       }
