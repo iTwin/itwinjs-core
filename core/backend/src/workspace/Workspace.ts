@@ -343,7 +343,9 @@ export interface Workspace {
   /** The current [[Settings]] for this Workspace */
   readonly settings: Settings;
 
-  /** Get the cloud cache for cloud-based [[WorkspaceContainer]]s. */
+  /** Get the cloud cache for cloud-based [[WorkspaceContainer]]s.
+   * The application workspace rebuilds a corrupt cache once unless it contains the local workspace directory.
+   */
   getCloudCache(): CloudSqlite.CloudCache;
 
   /** Search for a container previously opened by [[getContainer]] or [[getContainerAsync]].

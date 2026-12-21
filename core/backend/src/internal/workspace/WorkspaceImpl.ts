@@ -30,6 +30,7 @@ import { WorkspaceSqliteDb } from "./WorkspaceSqliteDb";
 import { SettingsImpl } from "./SettingsImpl";
 import { _implementationProhibited, _nativeDb } from "../Symbols";
 import { getOnlineStatus } from "../OnlineStatus";
+import { getReadOnlyCloudCache } from "../CloudCache";
 import { BlobContainer } from "../../BlobContainerService";
 
 
@@ -61,8 +62,11 @@ interface WorkspaceCloudCache extends CloudSqlite.CloudCache {
   workspaceContainers: Map<string, WorkspaceCloudContainer>;
 }
 
-function makeWorkspaceCloudCache(arg: CloudSqlite.CreateCloudCacheArg): WorkspaceCloudCache {
-  const cache = CloudSqlite.CloudCaches.getCache(arg) as WorkspaceCloudCache;
+function makeWorkspaceCloudCache(workspace: Workspace, cacheName: string): WorkspaceCloudCache {
+  const args = { cacheName, cacheSize: "20G" };
+  const cache = (workspace === IModelHost.appWorkspace
+    ? getReadOnlyCloudCache(args, workspace.containerDir)
+    : CloudSqlite.CloudCaches.getCache(args)) as WorkspaceCloudCache;
   if (undefined === cache.workspaceContainers) // if we just created this container, add the map.
     CloudSqlite.addHiddenProperty(cache, "workspaceContainers", new Map<string, WorkspaceCloudContainer>());
   return cache;
@@ -361,7 +365,7 @@ class WorkspaceImpl implements Workspace {
   public readonly settings: Settings;
   protected _cloudCache?: WorkspaceCloudCache;
   public getCloudCache(): WorkspaceCloudCache {
-    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: "Workspace", cacheSize: "20G" });
+    return this._cloudCache ??= makeWorkspaceCloudCache(this, "Workspace");
   }
 
   public constructor(settings: Settings, opts?: WorkspaceOpts) {
@@ -523,7 +527,7 @@ class WorkspaceImpl implements Workspace {
 const workspaceEditorName = "WorkspaceEditor"; // name of the cache for the editor workspace
 class EditorWorkspaceImpl extends WorkspaceImpl {
   public override getCloudCache(): WorkspaceCloudCache {
-    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: workspaceEditorName, cacheSize: "20G" });
+    return this._cloudCache ??= makeWorkspaceCloudCache(this, workspaceEditorName);
   }
 }
 
