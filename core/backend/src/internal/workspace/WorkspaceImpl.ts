@@ -365,11 +365,7 @@ class WorkspaceImpl implements Workspace {
   public readonly settings: Settings;
   protected _cloudCache?: WorkspaceCloudCache;
   public getCloudCache(): WorkspaceCloudCache {
-<<<<<<< HEAD
-    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: "Workspace", cacheSize: "20G" });
-=======
-    return this._cloudCache ??= makeWorkspaceCloudCache(this, this.cloudCacheName);
->>>>>>> 529f7fe (Backend: Automatically recover a corrupt workspace cloud cache (#10139))
+    return this._cloudCache ??= makeWorkspaceCloudCache(this, "Workspace");
   }
 
   public constructor(settings: Settings, opts?: WorkspaceOpts) {
@@ -531,7 +527,7 @@ class WorkspaceImpl implements Workspace {
 const workspaceEditorName = "WorkspaceEditor"; // name of the cache for the editor workspace
 class EditorWorkspaceImpl extends WorkspaceImpl {
   public override getCloudCache(): WorkspaceCloudCache {
-    return this._cloudCache ??= makeWorkspaceCloudCache({ cacheName: workspaceEditorName, cacheSize: "20G" });
+    return this._cloudCache ??= makeWorkspaceCloudCache(this, workspaceEditorName);
   }
 }
 
