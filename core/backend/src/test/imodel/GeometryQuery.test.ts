@@ -9,7 +9,7 @@ import {
   Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, Transform, UnionRegion, Vector3d, YawPitchRollAngles,
 } from "@itwin/core-geometry";
 import {
-  Code, GeometricElement2dProps, GeometryPartProps, GeometryStreamBuilder, IModel,
+  Code, GeometricElement2dProps, GeographicCRS, GeometryPartProps, GeometryStreamBuilder, IModel,
   PhysicalElementProps, QueryBinder, QueryRowFormat, SubCategoryAppearance,
 } from "@itwin/core-common";
 import {
@@ -553,11 +553,15 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
         ["GeomVLib.Candidates3d", "tvf"],
         ["GeomVLib.Candidates2d", "tvf"],
         ["GeomVLib.Nearest3d", "tvf"],
+        ["GeomVLib.Nearest2d", "tvf"],
+        ["GeomVLib.RayHits", "tvf"],
+        ["GeomVLib.Corridor", "tvf"],
         ["GeomVLib.Capabilities", "tvf"],
         ["ST_GeomFromText", "function"],
         ["ST_GeomFromWKB", "function"],
         ["ST_AsText", "function"],
         ["ST_AsBinary", "function"],
+        ["ST_Centroid", "function"],
         ["ST_Intersects", "function"],
         ["ST_3DDistance", "function"],
         ["iModel_in_frame", "function"],
@@ -570,6 +574,10 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
         ["iModel_solid_intersects", "function"],
         ["iModel_solid_distance", "function"],
         ["iModel_solid_dwithin", "function"],
+        ["iModel_3d_contains", "function"],
+        ["iModel_3d_within", "function"],
+        ["iModel_3d_penetration_depth", "function"],
+        ["iModel_3d_closest_points", "function"],
         ["iModel_spatial_overlap_aabb_xy", "rtree_match"],
         ["iModel_spatial_distance_aabb", "rtree_match"],
       ];
@@ -586,7 +594,7 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
         FROM GeomVLib.Capabilities('tvf')
         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
       `);
-      assert.equal(tvfRows.length, 6);
+      assert.equal(tvfRows.length, 9);
       assert.isTrue(tvfRows.every((r) => r.Kind === "tvf"));
     });
   });
@@ -1236,6 +1244,29 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       expect(caught!.message).to.match(/WKT|expected|token|geometry/i);
     });
 
+    it("distinguishes partial overlap, containment, and clearance on workers and the primary connection", async () => {
+      const sql = `SELECT iModel_3d_contains(a.Geometry,b.Geometry) AS Enclosed,
+                          iModel_3d_within(b.Geometry,a.Geometry) AS InsideA,
+                          iModel_3d_penetration_depth(a.Geometry,b.Geometry) AS Depth,
+                          ST_3DLength(iModel_3d_closest_points(a.Geometry,b.Geometry)) AS Gap
+                   FROM GeomVLib.ElementGeometry(:a) a, GeomVLib.ElementGeometry(:b) b
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      for (const [id, enclosed, depth, gap] of [
+        [solidBoxContainedId, 1, 1.5, 0], [solidBoxOverlapId, 0, 1, 0],
+        [solidBoxTouchId, 0, 0, 0], [solidBoxGapId, 0, 0, 1.5],
+      ] as const) {
+        const params = new QueryBinder().bindId("a", solidBoxAId).bindId("b", id);
+        const primary = queryOne(sql, params);
+        assert.equal(primary.Enclosed, enclosed);
+        assert.equal(primary.InsideA, enclosed);
+        assert.approximately(primary.Depth, depth, 1e-9);
+        assert.approximately(primary.Gap, gap, 1e-9);
+        const rows = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+        assert.deepEqual(rows, [primary]);
+      }
+      expectQueryError(sql, new QueryBinder().bindId("a", solidBoxAId).bindId("b", solidCylinderId));
+    });
+
     it("supports explicit 5th chordTolerance in GeomVLib.Nearest3d over mixed solids/curves while keeping 4-arg strict", () => {
       // 4-arg Nearest3d still rejects solids strictly
       expectQueryError(
@@ -1608,5 +1639,400 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
         assert.equal(row.SubCategoryId, partTrimSubCategoryId);
       }
     });
+  });
+
+  describe("P1 spatial analytics: ST_Centroid, Nearest2d, pre-limit filters, RayHits, and Corridor", () => {
+    it("computes 2D/3D ST_Centroid on OGC geometries and footprints on primary and worker connections", async () => {
+      const sql = `SELECT ST_AsText(ST_Centroid(g.Geometry)) AS HolePolyCenter,
+                          ST_AsText(ST_Centroid(iModel_footprint(b.Geometry))) AS FootprintCenter,
+                          ST_AsText(ST_Centroid(ST_GeomFromText('LINESTRING Z (0 0 0, 10 0 4)'))) AS Line3dCenter,
+                          ST_IsEmpty(ST_Centroid(ST_GeomFromText('POLYGON EMPTY'))) AS EmptyCenter
+                   FROM GeomVLib.ElementGeometry(:polyId) g,
+                        GeomVLib.ElementGeometry(:boxId) b
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const params = new QueryBinder().bindId("polyId", polygonWithHoleId).bindId("boxId", solidBoxAId);
+      const primary = queryOne(sql, params);
+      assert.equal(primary.HolePolyCenter, "POINT(165 5)");
+      assert.equal(primary.FootprintCenter, "POINT(1 1)");
+      assert.equal(primary.Line3dCenter, "POINT(5 0)");
+      assert.equal(primary.EmptyCenter, 1);
+
+      const workerRows = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(workerRows, [primary]);
+
+      // Non-OGC native solid without iModel_footprint/iModel_to_ogc must fail strictly
+      expectQueryError(
+        `SELECT ST_Centroid(g.Geometry) FROM GeomVLib.ElementGeometry(:boxId) g ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("boxId", solidBoxAId),
+      );
+    });
+
+    it("supports Nearest2d in spatial3d and model2d frames plus pre-limit categoryId and classFilter", async () => {
+      // Nearest2d in spatial3d ignores Z separation: lineLow (z=0) and lineHigh (z=5) cross in XY -> distance 0
+      const xySql = `SELECT n.ElementId, n.Distance
+                     FROM GeomVLib.ElementGeometry(:lowId) t,
+                          GeomVLib.Nearest2d(t.Geometry, 2, :lowId, :modelAId, 0.05) n
+                     ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const xyParams = new QueryBinder().bindId("lowId", lineLowId).bindId("modelAId", modelAId);
+      const xyPrimary = queryRows(xySql, xyParams);
+      assert.isAtLeast(xyPrimary.length, 1);
+      assert.equal(xyPrimary[0].ElementId, lineHighId);
+      assert.approximately(xyPrimary[0].Distance, 0.0, 1e-6);
+
+      const xyWorker = await iModel.createQueryReader(xySql, xyParams, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(xyWorker, xyPrimary);
+
+      // Nearest2d in model2d: searches only that drawing model
+      const d2Rows = queryRows(
+        `SELECT n.ElementId, n.ModelId, n.Distance
+         FROM GeomVLib.ElementGeometry(:d1a) t,
+              GeomVLib.Nearest2d(t.Geometry, 2, :d1a) n
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("d1a", drawing1BoxAId),
+      );
+      assert.equal(d2Rows.length, 1);
+      assert.equal(d2Rows[0].ElementId, drawing1BoxBId);
+      assert.equal(d2Rows[0].ModelId, drawingModel1Id);
+      assert.approximately(d2Rows[0].Distance, 0.0, 1e-6);
+
+      // Pre-limit categoryId + classFilter on Nearest3d: restricts to catPipingId before ranking k=1
+      const filteredSql = `SELECT n.ElementId, n.Distance
+                           FROM GeomVLib.Nearest3d(
+                                  iModel_in_frame(ST_GeomFromText('POINT Z (1 1 1)'), 'spatial3d'),
+                                  1, NULL, :modelAId, 0.05, :catPiping, 'BisCore:PhysicalElement'
+                                ) n
+                           ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const filteredParams = new QueryBinder().bindId("modelAId", modelAId).bindId("catPiping", catPipingId);
+      const filtered = queryRows(filteredSql, filteredParams);
+      assert.equal(filtered.length, 1);
+      assert.equal(filtered[0].ElementId, solidBoxAId);
+      assert.approximately(filtered[0].Distance, 0.0, 1e-6);
+
+      const filteredWorker = await iModel.createQueryReader(filteredSql, filteredParams, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(filteredWorker, filtered);
+
+      // Unknown classFilter fails cleanly
+      expectQueryError(
+        `SELECT ElementId
+         FROM GeomVLib.Nearest3d(
+           iModel_in_frame(ST_GeomFromText('POINT Z (1 1 1)'), 'spatial3d'),
+           1, NULL, NULL, 0.05, NULL, 'BisCore:DoesNotExistClass'
+         )
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+    });
+
+    it("casts 3D rays via GeomVLib.RayHits with ordered hits, HitPoint, maxHits, and pre-filters", async () => {
+      // Ray from (-5, 1, 1) to (10, 1, 1) hits solidBoxA [0..2]^3 at x=0 (dist=5),
+      // solidBoxOverlap [1..3]^3 at x=1 (dist=6), solidBoxTouch [2..4]^3 at x=2 (dist=7),
+      // solidBoxGap [3.5..4.5] at x=3.5 (dist=8.5).
+      const sql = `SELECT ElementId, ModelId, Distance, Fraction,
+                          ST_3DDistance(HitPoint, iModel_in_frame(ST_GeomFromText('POINT Z (0 1 1)'), 'spatial3d')) AS HitErr
+                   FROM GeomVLib.RayHits(
+                          iModel_in_frame(ST_GeomFromText('LINESTRING Z (-5 1 1, 10 1 1)'), 'spatial3d'),
+                          0.05, 10, NULL, :modelAId
+                        )
+                   ORDER BY Distance, ElementId
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const params = new QueryBinder().bindId("modelAId", modelAId);
+      const hits = queryRows(sql, params);
+      assert.isAtLeast(hits.length, 4);
+      assert.equal(hits[0].ElementId, solidBoxAId);
+      assert.approximately(hits[0].Distance, 5.0, 1e-6);
+      assert.approximately(hits[0].Fraction, 5.0 / 15.0, 1e-6);
+      assert.approximately(hits[0].HitErr, 0.0, 1e-9);
+
+      const workerHits = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(workerHits, hits);
+
+      // maxHits = 1 stops at the closest hit (x=0, dist=5) and categoryId restricts to catSteelId
+      const firstSteel = queryRows(
+        `SELECT ElementId, Distance
+         FROM GeomVLib.RayHits(
+                iModel_in_frame(ST_GeomFromText('LINESTRING Z (-5 1 1, 10 1 1)'), 'spatial3d'),
+                0.05, 1, NULL, :modelAId, :catSteel, 'BisCore:PhysicalElement'
+              )
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("modelAId", modelAId).bindId("catSteel", catSteelId),
+      );
+      assert.equal(firstSteel.length, 1);
+      assert.equal(firstSteel[0].ElementId, solidBoxContainedId);
+      assert.approximately(firstSteel[0].Distance, 5.5, 1e-6);
+    });
+
+    it("queries cylindrical corridors along 3D paths via GeomVLib.Corridor with stationing and pre-filters", async () => {
+      // Corridor along Y=1, Z=1 from X=0 to X=10 with radius 0.25 captures boxes around [0..4.5]
+      const sql = `SELECT ElementId, ModelId, Station, Fraction, Distance
+                   FROM GeomVLib.Corridor(
+                          iModel_in_frame(ST_GeomFromText('LINESTRING Z (0 1 1, 10 1 1)'), 'spatial3d'),
+                          0.25, 0.05, NULL, :modelAId
+                        )
+                   ORDER BY Station, Distance, ElementId
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const params = new QueryBinder().bindId("modelAId", modelAId);
+      const hits = queryRows(sql, params);
+      assert.isAtLeast(hits.length, 4);
+      const byId = new Map<Id64String, any>(hits.map((h) => [h.ElementId as Id64String, h]));
+      const gapHit = requireDefined(byId.get(solidBoxGapId), "solidBoxGapId");
+      assert.approximately(gapHit.Distance, 0.0, 1e-6);
+      assert.isAtLeast(gapHit.Station, 3.5 - 1e-6);
+      assert.isAtMost(gapHit.Station, 4.5 + 1e-6);
+      assert.approximately(gapHit.Fraction, gapHit.Station / 10.0, 1e-6);
+
+      const workerHits = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(workerHits, hits);
+
+      // excludeElementId + categoryId filter
+      const steelOnly = queryRows(
+        `SELECT ElementId
+         FROM GeomVLib.Corridor(
+                iModel_in_frame(ST_GeomFromText('LINESTRING Z (0 1 1, 10 1 1)'), 'spatial3d'),
+                0.25, 0.05, :excludeId, :modelAId, :catSteel, 'BisCore:PhysicalElement'
+              )
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("excludeId", solidBoxOverlapId).bindId("modelAId", modelAId).bindId("catSteel", catSteelId),
+      );
+      assert.isAtLeast(steelOnly.length, 3);
+      assert.isFalse(steelOnly.some((r) => r.ElementId === solidBoxAId || r.ElementId === solidBoxOverlapId));
+    });
+  });
+
+  describe("P2 spatial geometry: GeoJSON, ST_ConvexHull, linear referencing, 2D set ops, and ST_Buffer", () => {
+    it("round-trips 2D/3D RFC 7946 GeoJSON via ST_AsGeoJSON and ST_GeomFromGeoJSON on primary and workers", async () => {
+      const sql = `SELECT ST_AsGeoJSON(ST_GeomFromText('POINT Z (1.25 2.5 3.75)')) AS Pt3dJson,
+                          ST_SRID(ST_GeomFromGeoJSON('{"type":"Point","coordinates":[-73.9857,40.7484]}')) AS DefaultSrid,
+                          ST_SRID(ST_GeomFromGeoJSON('{"type":"Point","coordinates":[10,20]}', 3857)) AS ExplicitSrid,
+                          ST_AsText(ST_GeomFromGeoJSON(ST_AsGeoJSON(g.Geometry))) AS RoundTripPoly,
+                          ST_Area(ST_GeomFromGeoJSON(ST_AsGeoJSON(g.Geometry))) AS RoundTripArea,
+                          ST_AsGeoJSON(NULL) AS NullOut,
+                          ST_GeomFromGeoJSON(NULL) AS NullIn
+                   FROM GeomVLib.ElementGeometry(:polyId) g
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const params = new QueryBinder().bindId("polyId", polygonWithHoleId);
+      const primary = queryOne(sql, params);
+      assert.deepEqual(JSON.parse(primary.Pt3dJson), { type: "Point", coordinates: [1.25, 2.5, 3.75] });
+      assert.equal(primary.DefaultSrid, 4326);
+      assert.equal(primary.ExplicitSrid, 3857);
+      assert.approximately(primary.RoundTripArea, 96.0, 1e-6);
+      assert.isUndefined(primary.NullOut);
+      assert.isUndefined(primary.NullIn);
+
+      const workerRows = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(workerRows, [primary]);
+
+      // Non-OGC native solid without iModel_footprint/iModel_to_ogc fails strictly, as does invalid GeoJSON
+      expectQueryError(
+        `SELECT ST_AsGeoJSON(g.Geometry) FROM GeomVLib.ElementGeometry(:boxId) g ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("boxId", solidBoxAId),
+      );
+      expectQueryError(
+        `SELECT ST_GeomFromGeoJSON('{"type":"Feature","geometry":null}') FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+    });
+
+    it("computes 2D ST_ConvexHull and linear referencing (ST_LineLocatePoint / ST_LineInterpolatePoint)", async () => {
+      const sql = `SELECT ST_Area(ST_ConvexHull(ST_GeomFromText('POLYGON((0 0, 4 0, 4 1, 1 1, 1 4, 0 4, 0 0))'))) AS LShapeHullArea,
+                          ST_GeometryType(ST_ConvexHull(ST_GeomFromText('MULTIPOINT((0 0),(2 0),(4 0))'))) AS CollinearType,
+                          ST_IsEmpty(ST_ConvexHull(ST_GeomFromText('POLYGON EMPTY'))) AS EmptyHull,
+                          ST_SRID(ST_ConvexHull(ST_GeomFromText('MULTIPOINT((0 0),(1 0),(0 1))', 3857))) AS HullSrid,
+                          ST_LineLocatePoint(l.Geometry, iModel_in_frame(ST_GeomFromText('POINT(122 5)'), 'spatial3d')) AS MidFrac,
+                          ST_LineLocatePoint(
+                            ST_GeomFromText('LINESTRING(0 0, 10 0, 10 10)'),
+                            ST_GeomFromText('POINT(10 5)')
+                          ) AS BendFrac,
+                          ST_AsText(ST_LineInterpolatePoint(l.Geometry, 0.5)) AS MidPt3d
+                   FROM GeomVLib.ElementGeometry(:lineId) l
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const params = new QueryBinder().bindId("lineId", slopedLineId);
+      const primary = queryOne(sql, params);
+      assert.approximately(primary.LShapeHullArea, 11.5, 1e-9);
+      assert.equal(primary.CollinearType, "ST_LineString");
+      assert.equal(primary.EmptyHull, 1);
+      assert.equal(primary.HullSrid, 3857);
+      assert.approximately(primary.MidFrac, 0.5, 1e-9);
+      assert.approximately(primary.BendFrac, 0.75, 1e-9);
+      assert.equal(primary.MidPt3d, "POINT Z (122 0 1.5)");
+
+      const workerRows = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(workerRows, [primary]);
+
+      // Out-of-range fraction and MultiLineString inputs reject cleanly
+      expectQueryError(
+        `SELECT ST_LineInterpolatePoint(ST_GeomFromText('LINESTRING(0 0, 10 0)'), 1.5) FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+      expectQueryError(
+        `SELECT ST_LineLocatePoint(ST_GeomFromText('MULTILINESTRING((0 0, 1 0),(2 0, 3 0))'), ST_GeomFromText('POINT(0.5 0)')) FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+      expectQueryError(
+        `SELECT ST_LineInterpolatePoint(ST_GeomFromText('MULTILINESTRING((0 0, 1 0),(2 0, 3 0))'), 0.5) FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+    });
+
+    it("evaluates 2D set operations (ST_Intersection, ST_Difference, ST_Union) and ST_Buffer on primary and workers", async () => {
+      const sql = `SELECT ST_Area(ST_Intersection(
+                            ST_GeomFromText('POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))'),
+                            ST_GeomFromText('POLYGON((1 1, 3 1, 3 3, 1 3, 1 1))')
+                          )) AS InterArea,
+                          ST_Area(ST_Difference(
+                            ST_GeomFromText('POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))'),
+                            ST_GeomFromText('POLYGON((1 1, 3 1, 3 3, 1 3, 1 1))')
+                          )) AS DiffArea,
+                          ST_Area(ST_Union(
+                            ST_GeomFromText('POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))'),
+                            ST_GeomFromText('POLYGON((1 1, 3 1, 3 3, 1 3, 1 1))')
+                          )) AS UnionArea,
+                          ST_IsEmpty(ST_Intersection(
+                            ST_GeomFromText('POLYGON((0 0, 1 0, 1 1, 0 1, 0 0))'),
+                            ST_GeomFromText('POLYGON((5 5, 6 5, 6 6, 5 6, 5 5))')
+                          )) AS DisjointEmpty,
+                          ST_Length(ST_Intersection(
+                            ST_GeomFromText('LINESTRING(-1 1, 3 1)'),
+                            ST_GeomFromText('POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))')
+                          )) AS ClippedLineLen,
+                          ST_Area(ST_Buffer(ST_GeomFromText('POINT(0 0)'), 2.0, 0.005)) AS CircleArea,
+                          ST_Area(ST_Buffer(ST_GeomFromText('LINESTRING(0 0, 10 0)'), 1.0, 0.005)) AS StadiumArea,
+                          ST_Area(ST_Buffer(ST_GeomFromText('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))'), 1.0, 0.005)) AS ExpandedPolyArea,
+                          ST_Area(ST_Buffer(ST_GeomFromText('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))'), -2.0)) AS ErodedPolyArea,
+                          ST_IsEmpty(ST_Buffer(ST_GeomFromText('POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))'), -2.0)) AS OverErodedEmpty,
+                          ST_Area(ST_Buffer(ST_GeomFromText('POLYGON((0 0, 10 0, 10 4, 4 4, 4 10, 0 10, 0 0))'), -1.0, 0.005)) AS LShapeErodedArea
+                   FROM BisCore.Subject LIMIT 1
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const primary = queryOne(sql);
+      assert.approximately(primary.InterArea, 1.0, 1e-6);
+      assert.approximately(primary.DiffArea, 3.0, 1e-6);
+      assert.approximately(primary.UnionArea, 7.0, 1e-6);
+      assert.equal(primary.DisjointEmpty, 1);
+      assert.approximately(primary.ClippedLineLen, 2.0, 1e-6);
+      assert.approximately(primary.CircleArea, 4.0 * Math.PI, 0.05);
+      assert.approximately(primary.StadiumArea, 20.0 + Math.PI, 0.05);
+      assert.approximately(primary.ExpandedPolyArea, 140.0 + Math.PI, 0.05);
+      assert.approximately(primary.ErodedPolyArea, 36.0, 1e-6);
+      assert.equal(primary.OverErodedEmpty, 1);
+      assert.approximately(primary.LShapeErodedArea, 29.0 - Math.PI / 4.0, 0.02);
+
+      const workerRows = await iModel.createQueryReader(sql, undefined, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(workerRows, [primary]);
+
+      // Frame mismatch on set operations fails cleanly
+      expectQueryError(
+        `SELECT ST_Union(
+           iModel_in_frame(ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))'), 'spatial3d'),
+           ST_GeomFromText('POLYGON((0 0,1 0,1 1,0 1,0 0))')
+         ) FROM BisCore.Subject LIMIT 1 ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+    });
+
+    it("rejects ST_Transform to 'spatial3d' when an iModel has no GeographicCRS and lists all P2 capabilities", () => {
+      expectQueryError(
+        `SELECT ST_Transform(ST_GeomFromText('POINT(-73.9857 40.7484)', 4326), 'spatial3d')
+         FROM BisCore.Subject LIMIT 1
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+
+      const caps = queryRows(
+        `SELECT Name, Kind, Status
+         FROM GeomVLib.Capabilities('function')
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      );
+      const byName = new Map<string, any>(caps.map((r) => [r.Name as string, r]));
+      for (const fnName of [
+        "ST_AsGeoJSON", "ST_GeomFromGeoJSON", "ST_ConvexHull",
+        "ST_LineLocatePoint", "ST_LineInterpolatePoint",
+        "ST_Intersection", "ST_Difference", "ST_Union",
+        "ST_Buffer", "ST_Transform",
+      ]) {
+        const entry = byName.get(fnName);
+        assert.isDefined(entry, `Expected ${fnName} in GeomVLib.Capabilities`);
+        assert.equal(entry.Kind, "function");
+        assert.equal(entry.Status, "experimental");
+      }
+    });
+  });
+});
+
+describe("ECSQL ST_Transform CRS reprojection", () => {
+  before(async () => {
+    await TestUtils.shutdownBackend();
+    await TestUtils.startBackend({ loadGcsWorkspaces: true });
+  });
+
+  after(async () => {
+    await TestUtils.shutdownBackend();
+    await TestUtils.startBackend();
+  });
+
+  it("reprojects between EPSG SRIDs and iModel 'spatial3d' GCS via ST_Transform on primary and workers", async () => {
+    const gcsDbPath = IModelTestUtils.prepareOutputFile("GeometryQuery", "GeometryQueryGcsTransform.bim");
+    const gcsDb = StandaloneDb.createEmpty(gcsDbPath, {
+      rootSubject: { name: "GcsTransformTest" },
+    });
+    try {
+      withEditTxn(gcsDb, "Set UTM84-18N GCS", (txn) => {
+        gcsDb.setGeographicCoordinateSystem(new GeographicCRS({
+          horizontalCRS: { id: "UTM84-18N" },
+          verticalCRS: { id: "ELLIPSOID" },
+        }));
+        txn.updateIModelProps();
+      });
+
+      // 1. EPSG 4326 <-> 3857 round-trip (2D and 3D)
+      const epsgSql = `SELECT ST_SRID(ST_Transform(ST_GeomFromText('POINT Z (-73.9857 40.7484 100)', 4326), 3857)) AS TargetSrid,
+                              ST_Distance(
+                                ST_GeomFromText('POINT(-73.9857 40.7484)', 4326),
+                                ST_Transform(ST_Transform(ST_GeomFromText('POINT(-73.9857 40.7484)', 4326), 3857), 4326)
+                              ) AS RoundTripErr,
+                              ST_AsText(ST_Transform(ST_Transform(ST_GeomFromText('POINT Z (-73.9857 40.7484 42.5)', 4326), 3857), 4326)) AS RoundTripWkt
+                       FROM BisCore.Subject LIMIT 1
+                       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const epsgPrimary = gcsDb.withQueryReader(
+        epsgSql,
+        (reader) => {
+          assert.isTrue(reader.step());
+          return reader.current.toRow();
+        },
+        undefined,
+        { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+      );
+      assert.equal(epsgPrimary.TargetSrid, 3857);
+      assert.isBelow(epsgPrimary.RoundTripErr, 1e-8);
+      assert.include(epsgPrimary.RoundTripWkt, "42.5");
+
+      const epsgWorker = await gcsDb.createQueryReader(epsgSql, undefined, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(epsgWorker, [epsgPrimary]);
+
+      // 2. Geo-referenced 'spatial3d' <-> EPSG:4326 round-trip on primary and ConcurrentQuery worker
+      const gcsSql = `SELECT ST_SRID(ST_Transform(
+                               iModel_in_frame(ST_GeomFromText('POINT Z (585628.0 4511322.0 25.0)'), 'spatial3d'),
+                               4326
+                             )) AS LonLatSrid,
+                             ST_3DDistance(
+                               iModel_in_frame(ST_GeomFromText('POINT Z (585628.0 4511322.0 25.0)'), 'spatial3d'),
+                               ST_Transform(
+                                 ST_Transform(
+                                   iModel_in_frame(ST_GeomFromText('POINT Z (585628.0 4511322.0 25.0)'), 'spatial3d'),
+                                   4326
+                                 ),
+                                 'spatial3d'
+                               )
+                             ) AS RoundTripMeters
+                      FROM BisCore.Subject LIMIT 1
+                      ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const gcsPrimary = gcsDb.withQueryReader(
+        gcsSql,
+        (reader) => {
+          assert.isTrue(reader.step());
+          return reader.current.toRow();
+        },
+        undefined,
+        { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+      );
+      assert.equal(gcsPrimary.LonLatSrid, 4326);
+      assert.isBelow(gcsPrimary.RoundTripMeters, 1e-4);
+
+      const gcsWorker = await gcsDb.createQueryReader(gcsSql, undefined, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+      assert.deepEqual(gcsWorker, [gcsPrimary]);
+    } finally {
+      gcsDb.close();
+    }
   });
 });

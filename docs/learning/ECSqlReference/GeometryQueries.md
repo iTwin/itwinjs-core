@@ -6,9 +6,9 @@
 
 ECSQL provides a read-only spatial geometry query layer over native iModel geometry streams. It combines:
 
-- **Lazy virtual tables (`GeomVLib.*`)** for reading element metadata, bounding boxes, stream entries (including `GeometryPart` instances), spatial candidates, and 3D nearest neighbors.
+- **Lazy virtual tables (`GeomVLib.*`)** for reading element metadata, bounding boxes, stream entries (including `GeometryPart` instances), spatial candidates, 3D/2D nearest neighbors, 3D ray hits, and corridor stationing.
 - **A subset of PostGIS-style OGC functions (`ST_*`)** for WKT/WKB interchange, inspection, 2D XY predicates and metrics, and 3D XYZ predicates and metrics.
-- **Explicit conversion and strict native solid extensions (`iModel_*`)** for frame association, explicit linearization/tessellation/footprints with caller-supplied tolerances, and engineering solid volume, surface area, clash, and clearance analysis.
+- **Native geometry functions (`iModel_*`)** for frame association, conversion, footprints, volume, surface area, and clash and clearance checks on strict solids or mixed 3D geometry.
 
 Native `GeometryStream` storage remains the single source of truth — no file-format changes or pre-baked sidecar meshes are required, and curved or solid geometry is **never silently tessellated**.
 
@@ -122,13 +122,13 @@ Conservative XY-only broad-phase candidate generator ignoring Z separation.
 - Supports `spatial3d`, `model3d:0x...`, and `model2d:0x...` frames, as well as `WHERE c.ModelId = :modelId` pushdown.
 - Returns the same columns (`ElementId`, `ModelId`, `InSpatialIndex`) as `Candidates3d`.
 
-### `GeomVLib.Nearest3d(queryGeometry, k [, excludeElementId [, modelId [, chordTolerance]]])`
+### `GeomVLib.Nearest3d(queryGeometry, k [, excludeElementId [, modelId [, chordTolerance [, categoryId [, classFilter]]]]])`
 
 Returns up to `k` nearest elements in the query frame. The optional `chordTolerance` selects the distance calculation and can change the ranking.
 
 - `queryGeometry` must be a **framed** 3D `Geometry` value (`spatial3d` or `model3d:0x...`). Unframed literals must first be wrapped in `iModel_in_frame(...)`; 2D frames are rejected.
 - `k` must be an integer from `0` through `5,000,000`. A valid empty query or `k = 0` returns no rows.
-- `excludeElementId` (e.g., the seed element itself) and `modelId` restrict the search **before** the `k` limit. Use `NULL` for an unused optional argument. Filtering `n.ModelId` in an outer `WHERE` instead filters the already ranked results and can return fewer neighbors.
+- `excludeElementId` (e.g., the seed element itself), `modelId`, `categoryId`, and `classFilter` (e.g., `'BisCore:PhysicalElement'` or `'ONLY BisCore:PhysicalElement'`) restrict candidates **before** the `k` limit. Use `NULL` for an unused optional argument. Filtering `n.ModelId` or category in an outer `WHERE` instead filters the already ranked results and can return fewer neighbors.
 - **Strict OGC mode (tolerance omitted or `NULL`):** Uses `ST_3DDistance` on supported 3D OGC geometry. Here, *exact* means no curve or surface approximation; numerical tolerances still apply. A non-OGC query or a non-OGC candidate that needs distance evaluation raises an error. The search does not validate candidates it can rule out by their boxes.
 - **Mixed-geometry mode (finite, positive fifth argument):** Accepts 3D OGC geometry, curves, solids, meshes, surfaces, and BReps. Curves and surfaces are approximated with line segments and facets at `chordTolerance`. Closed solids represent occupied volumes, so containment gives distance `0`. Text/image-only candidates are skipped; a text/image-only query raises an error. Changing the tolerance can change both distances and which neighbors are returned.
 - The table ranks by `(Distance ASC, ElementId ASC)`. Use `ORDER BY n.Distance, n.ElementId` to preserve that order in the final result, especially after joins.
@@ -138,6 +138,34 @@ Returns up to `k` nearest elements in the query frame. The optional `chordTolera
 | `ElementId` | `Id` | Matching element's `ECInstanceId`. |
 | `ModelId` | `Id` | Matching element's `ModelId`. |
 | `Distance` | `double` | 3D distance in query coordinates: exact for strict OGC input, tolerance-dependent for approximated geometry. |
+
+### `GeomVLib.Nearest2d(queryGeometry, k [, excludeElementId [, modelId [, chordTolerance [, categoryId [, classFilter]]]]])`
+
+Plan-view (XY-only, ignoring Z) nearest-`k` search with the same pre-limit filters (`excludeElementId`, `modelId`, `categoryId`, `classFilter`) and strict-OGC vs. explicit-`chordTolerance` modes as `Nearest3d`. Supports `spatial3d`, `model3d:0x...`, and `model2d:0x...` frames. Returns `(ElementId, ModelId, Distance)`.
+
+### `GeomVLib.RayHits(raySegment, chordTolerance [, maxHits [, excludeElementId [, modelId [, categoryId [, classFilter]]]]])`
+
+Casts a finite 3D ray segment (`LINESTRING Z` with 2 distinct points in `spatial3d` or `model3d:0x...`) and returns intersected elements ordered by `(Distance ASC, ElementId ASC)`. Curved surfaces and primitives are approximated at `chordTolerance`. Pass `maxHits` (or `NULL` for all hits) to stop early after the closest hits; optional pre-filters (`excludeElementId`, `modelId`, `categoryId`, `classFilter`) apply before `maxHits`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `ElementId` | `Id` | Hit element's `ECInstanceId`. |
+| `ModelId` | `Id` | Hit element's `ModelId`. |
+| `Distance` | `double` | Distance from the ray origin along the ray segment to the earliest intersection. |
+| `Fraction` | `double` | Normalized ray parameter in `[0, 1]` (`Distance / rayLength`). |
+| `HitPoint` | `binary` | Framed 3D OGC `POINT Z` at the earliest intersection. |
+
+### `GeomVLib.Corridor(centerline, radius, chordTolerance [, excludeElementId [, modelId [, categoryId [, classFilter]]]])`
+
+Returns 3D elements within `radius` (finite, non-negative) of a 3D `LINESTRING Z` (or linear `CurveVector`) `centerline`, ordered by `(Station ASC, Distance ASC, ElementId ASC)`. Curved geometry is approximated at `chordTolerance`. Optional pre-filters (`excludeElementId`, `modelId`, `categoryId`, `classFilter`) narrow candidates before exact distance evaluation.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `ElementId` | `Id` | Matching element's `ECInstanceId`. |
+| `ModelId` | `Id` | Matching element's `ModelId`. |
+| `Distance` | `double` | Shortest 3D distance from the centerline to the element (`<= radius`). |
+| `Station` | `double` | Arc-length distance from the start of `centerline` to the closest point on the centerline. |
+| `Fraction` | `double` | Normalized station fraction in `[0, 1]` (`Station / centerlineLength`). |
 
 ### `GeomVLib.Capabilities(kindFilter)`
 
@@ -162,8 +190,10 @@ WKT and WKB accept XY or XYZ coordinates, not measures (`M`/`ZM`) or mixed dimen
 | --- | --- |
 | `ST_GeomFromText(wkt [, srid])` | Parses 2D/3D OGC WKT (`POINT`, `LINESTRING`, `POLYGON`, `MULTI*`, `GEOMETRYCOLLECTION`, including `Z` and `EMPTY`) into an unframed geometry value. |
 | `ST_GeomFromWKB(wkb [, srid])` | Parses 2D/3D ISO WKB or EWKB binary bytes into an unframed geometry value. |
+| `ST_GeomFromGeoJSON(geojson [, srid])` | Parses RFC 7946 GeoJSON (`Point`, `LineString`, `Polygon`, `Multi*`, `GeometryCollection`; 2D/3D; default SRID `4326`) into an unframed geometry value. |
 | `ST_AsText(geom)` | Exports supported OGC geometry to canonical PostGIS-style WKT. Raises an error on non-OGC native geometry. |
 | `ST_AsBinary(geom)` | Exports supported OGC geometry to ISO WKB binary bytes (`Uint8Array`). Raises an error on non-OGC native geometry. |
+| `ST_AsGeoJSON(geom)` | Exports supported OGC geometry to RFC 7946 GeoJSON text (2D/3D). Raises an error on non-OGC native geometry. |
 | `ST_GeometryType(geom)` | Returns PostGIS type name (`'ST_Point'`, `'ST_LineString'`, `'ST_Polygon'`, `'ST_MultiPoint'`, `'ST_MultiLineString'`, `'ST_MultiPolygon'`, `'ST_GeometryCollection'`). |
 | `ST_CoordDim(geom)` | Returns coordinate dimension (`2` or `3`). |
 | `ST_SRID(geom)` | Returns SRID integer metadata (independent of `FrameId`). |
@@ -182,6 +212,27 @@ Strict 2D and 3D predicates validate the input types before using bounding boxes
 | `ST_Distance(geomA, geomB)` | 2D XY Euclidean distance, or `NULL` if either input is `EMPTY`. |
 | `ST_Length(geom)` | 2D XY length of linear geometries (`0` for non-linear OGC geometries). |
 | `ST_Area(geom)` | 2D XY projected area of polygonal geometries, subtracting holes (`0` for non-areal OGC geometries). |
+| `ST_Centroid(geom)` | 2D XY geometric centroid (`POINT`) of an OGC geometry (area-weighted for polygons respecting holes, length-weighted for linestrings, arithmetic mean for points; `POINT EMPTY` for empty inputs). |
+
+### 2D Constructive, Set & Linear Referencing Operations
+
+These functions operate on OGC geometries in strict 2D XY coordinates (ignoring Z on constructive/set operations, and interpolating Z when present on `ST_LineInterpolatePoint`). Binary operations require both arguments to share a coordinate frame. Convert native solids with `iModel_footprint` or `iModel_to_ogc` before calling them.
+
+| Function | Description |
+| --- | --- |
+| `ST_ConvexHull(geom)` | Returns the 2D XY convex hull (`Point`, `LineString`, `Polygon`, or `EMPTY`), preserving frame and SRID. |
+| `ST_Buffer(geom, distance [, chordTolerance])` | Returns a 2D XY rounded-join/rounded-cap buffer polygon (`distance > 0` expands all OGC types; `distance < 0` erodes polygons and returns `POLYGON EMPTY` if collapsed; `distance = 0` cleans polygons). Optional positive `chordTolerance` controls arc approximation. |
+| `ST_Intersection(geomA, geomB)` | Returns the 2D XY set intersection of two OGC geometries (polygons, linestrings, points, multi-geometries, collections). |
+| `ST_Difference(geomA, geomB)` | Returns the 2D XY set difference `geomA \ geomB`. |
+| `ST_Union(geomA, geomB)` | Returns the 2D XY set union `geomA U geomB`. |
+| `ST_LineLocatePoint(lineGeom, pointGeom)` | Returns the normalized 2D XY fraction in `[0, 1]` of the closest point on a single `LineString` to `pointGeom`. Rejects `MultiLineString`. |
+| `ST_LineInterpolatePoint(lineGeom, fraction)` | Returns the interpolated 2D or 3D `POINT` at normalized fraction `[0, 1]` along a `LineString`. Rejects `MultiLineString` and out-of-range fractions. |
+
+### Coordinate Reprojection (`ST_Transform`)
+
+| Function | Description |
+| --- | --- |
+| `ST_Transform(geom, targetSridOrFrame)` | Reprojects an OGC geometry between EPSG SRIDs (integer target such as `4326`, `3857`, `32618`) and `'spatial3d'` using the iModel's `GeographicCRS`. Preserves Z elevation when present. Works on both primary connections and ConcurrentQuery workers. Raises an error if `'spatial3d'` is requested on an iModel without a `GeographicCRS`, or if an SRID is unknown/unassigned (`0`). |
 
 ### 3D OGC Predicates & Metrics (True XYZ)
 
@@ -202,6 +253,45 @@ Strict 2D and 3D predicates validate the input types before using bounding boxes
 | `iModel_to_ogc(geom, representation [, chordTolerance])` | Explicitly converts native geometry to OGC, expanding `GeometryPart` instances into query-space coordinates: `'exact'` / `'lossless'` (zero approximation; errors on curves/solids), `'linearize'` (strokes curved edges using positive `chordTolerance`), or `'footprint'` (2D XY occupied area; `chordTolerance` required for curved solids/surfaces/BReps). |
 | `iModel_footprint(geom [, chordTolerance])` | Projects occupied 2D XY area as an OGC `Polygon` or `MultiPolygon`, preserving interior holes. Rejects zero-area point/linear entries. |
 | `iModel_tessellate(geom, chordTolerance)` | Explicitly tessellates solid/surface/BRep boundaries into `Polyface` meshes using positive `chordTolerance`. |
+
+### Convex Solid Comparisons
+
+Each argument must represent **one closed, nondegenerate convex polyhedron** in the same 3D frame. Planar solid primitives and closed polyface meshes are supported. A SQL `NULL` argument returns `NULL`. Empty geometry, multiple solids, open meshes, non-convex shapes, curved primitives, and BReps raise errors. `iModel_is_solid` alone does not establish convexity. Explicit tessellation measures the resulting mesh, not the original curved surface.
+
+| Function | Result |
+| --- | --- |
+| `iModel_3d_contains(a, b)` | `1` if all of `b` is inside or on the boundary of `a`, including equality; otherwise `0`. |
+| `iModel_3d_within(a, b)` | Equivalent to `iModel_3d_contains(b, a)`. |
+| `iModel_3d_penetration_depth(a, b)` | Shortest translation distance needed to remove interior overlap without rotation. Touching and separated solids both return `0`. |
+| `iModel_3d_closest_points(a, b)` | A `LINESTRING Z` from a point on or in `a` to a nearest point on or in `b`, in the input frame. For contact or overlap the endpoints coincide. Ties need not yield a unique segment. |
+
+Use `ST_3DLength(iModel_3d_closest_points(a, b))` for the gap and `ST_AsText` to inspect the endpoints. A zero gap with positive depth indicates interior overlap; a zero gap with zero depth indicates contact. For a box fully inside another, depth includes the distance to move the **entire** inner box out, not just the gap between faces.
+
+### Mixed 3D Distance and Clearance
+
+Use `iModel_3d_*` when an element combines different kinds of geometry, such as a pipe surface and a centerline. These functions use the same mixed-geometry calculation as `GeomVLib.Nearest3d` with a positive fifth argument. Unlike `iModel_solid_*`, they accept open surfaces, meshes, curves, and points alongside closed solids. A line entirely inside a closed solid has distance `0`; a line inside an uncapped cylinder need not touch its surface.
+
+| Function | Result |
+| --- | --- |
+| `iModel_3d_distance(geomA, geomB, chordTolerance)` | Minimum 3D distance between the two inputs, in the coordinate frame's units. |
+| `iModel_3d_intersects(geomA, geomB, chordTolerance)` | `1` if the inputs intersect, touch, or one lies inside a closed solid; `0` otherwise. |
+| `iModel_3d_dwithin(geomA, geomB, clearance, chordTolerance)` | `1` if the distance is at most `clearance`, allowing `1e-9` query units for numerical comparisons; `0` otherwise. |
+
+Both inputs must share a frame. A 2D model frame or a nonempty geometry without Z coordinates raises an error. Supply a finite, positive `chordTolerance` to control how finely curves and surfaces are approximated. It is not extra clearance. Changing it can change the result near a boundary. `clearance` must be finite and nonnegative.
+
+Text and images are ignored. If either input is `EMPTY` or contains only annotations, distance returns `NULL` and both predicates return `0`. A SQL `NULL` argument instead makes all three functions return `NULL`. If a BRep cannot be restored or tessellated, the query reports an error rather than treating it as a clearance pass.
+
+To find other elements within `0.1` query units, pass `new QueryBinder().bindId("elementId", elementId)` to `createQueryReader`. Use the colon only in ECSQL, not in the [QueryBinder.bindId]($common) call. `Candidates3d` filters bounding boxes first; `iModel_3d_dwithin` checks the remaining geometry using a chord tolerance of `0.01`.
+
+```sql
+SELECT c.ElementId
+FROM GeomVLib.ElementGeometry(:elementId) a,
+     GeomVLib.Candidates3d(a.BBox, 0.1) c,
+     GeomVLib.ElementGeometry(c.ElementId) b
+WHERE c.ElementId <> a.ElementId
+  AND iModel_3d_dwithin(a.Geometry, b.Geometry, 0.1, 0.01) = 1
+ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
+```
 
 ### Strict Native Engineering Solid Extensions
 
@@ -240,6 +330,7 @@ Understanding how each virtual table and scalar function evaluates geometry help
    - With `WHERE c.ModelId = :modelId`, the cursor can reuse index boxes for a small model instead of traversing the whole spatial index. It probes at most 33 element rows. At most 32 rows means it can buffer the model's indexed boxes; otherwise it uses the R-tree. The cursor remembers the choice for repeated probes. These thresholds are implementation details.
    - In `model3d:...` and `model2d:...`, the cursor checks placements in the specified model. It does not search the shared spatial index.
 3. **Reuse across rows:** An `IMGQ` value stores each referenced part definition once. Bounded thread-local caches can reuse parsed values, decoded primitives, expanded OGC geometry, mesh range trees, and derived conversion results. SQLite can also retain constant arguments for a statement. Reuse depends on the query and the size of the cached data.
+4. **Mixed 3D comparisons:** Keep `chordTolerance` consistent across rows to reuse the prepared geometry. Changing it replaces the cached approximation. When two meshes use different local frames, the calculation keeps the larger mesh's range tree and transforms the smaller mesh. Disjoint boxes rule out intersection and containment, but the distance calculation still measures the gap between the meshes.
 
 ### Nearest-`k` Search (`GeomVLib.Nearest3d`)
 
@@ -411,6 +502,46 @@ In real-world iModels mixing curved solids, meshes, curves, and `GeometryPart` a
 [[include:ECSqlGeometryQueries.MixedNearestAndPrefilters]]
 ```
 
+### Centroids, 2D Plan Nearest-`k`, and Category/Class Pre-Limit Filters
+
+Compute area-weighted 2D centroids with `ST_Centroid` (composing with `iModel_footprint` for 3D solids), rank plan-view neighbors ignoring elevation with `GeomVLib.Nearest2d` (in both `spatial3d` and `model2d:` frames), and apply `categoryId` / `classFilter` arguments on `Nearest3d` / `Nearest2d` so candidates are filtered before applying the `k` limit:
+
+```ts
+[[include:ECSqlGeometryQueries.CentroidNearest2dAndFilters]]
+```
+
+### 3D Ray Casting (`GeomVLib.RayHits`) & Stationed Corridor Envelopes (`GeomVLib.Corridor`)
+
+Cast finite 3D rays for elevation probes, line-of-sight checks, and pick queries with `GeomVLib.RayHits`, or query elements within a cylindrical radius around a 3D centerline with linear stationing (`Station`, `Fraction`, `Distance`) using `GeomVLib.Corridor`:
+
+```ts
+[[include:ECSqlGeometryQueries.RayHitsAndCorridor]]
+```
+
+### GeoJSON Interchange & Coordinate Reprojection (`ST_AsGeoJSON`, `ST_GeomFromGeoJSON`, `ST_Transform`)
+
+Export element footprints directly to RFC 7946 GeoJSON, parse incoming GeoJSON (defaulting to WGS84 EPSG:4326), and reproject between EPSG SRIDs or a geo-referenced iModel's `'spatial3d'` frame:
+
+```ts
+[[include:ECSqlGeometryQueries.GeoJsonAndTransform]]
+```
+
+### 2D Buffers & Boolean Set Operations (`ST_Buffer`, `ST_Intersection`, `ST_Difference`, `ST_Union`)
+
+Expand or erode 2D footprints with positive/negative rounded buffers and compute 2D polygon/line/point set intersections, differences, and unions:
+
+```ts
+[[include:ECSqlGeometryQueries.BufferAndSetOperations]]
+```
+
+### Convex Hulls & Linear Referencing (`ST_ConvexHull`, `ST_LineLocatePoint`, `ST_LineInterpolatePoint`)
+
+Compute 2D convex hulls and locate or interpolate normalized station fractions along alignments:
+
+```ts
+[[include:ECSqlGeometryQueries.ConvexHullAndLinearReferencing]]
+```
+
 ### Runtime Capability Discovery
 
 Inspect all supported virtual tables, functions, and approximation policies dynamically at runtime:
@@ -447,9 +578,8 @@ These are illustrative local measurements, not latency guarantees. Each cell is 
 
 | Area | Planned Capabilities |
 | --- | --- |
-| **Expanded Spatial Search (`GeomVLib`)** | Add `GeomVLib.Nearest2d` (XY nearest-`k` for `spatial3d` and `model2d:0x...`), and introduce ray/corridor broad-phase R-tree traversal for line-of-sight and alignment queries. |
-| **Richer OGC Operations & Interchange** | Expand predicates (`ST_Touches`, `ST_Crosses`, `ST_Overlaps`, `ST_Covers`), witness-point helpers (`ST_ClosestPoint`, `ST_3DClosestPoint`, `ST_Centroid`), 2D constructive/aggregate operations (`ST_Buffer`, `ST_Intersection`, `ST_Difference`, `ST_Union`, `ST_ConvexHull`), linear referencing (`ST_LineLocatePoint`, `ST_LineInterpolatePoint`), and GeoJSON (`ST_AsGeoJSON`, `ST_GeomFromGeoJSON`). |
-| **Native Solids & CRS Integration** | Support direct analytic/BRep solid distance without mandatory pre-tessellation, clash witness points and penetration depth, multi-solid unioned volume, and coordinate reprojection (`ST_Transform`) between external EPSG CRS inputs and the iModel's `GeographicCRS`. |
+| **Richer OGC Predicates & Witness Helpers** | Expand topological predicates (`ST_Touches`, `ST_Crosses`, `ST_Overlaps`, `ST_Covers`) and OGC witness-point helpers (`ST_ClosestPoint`, `ST_3DClosestPoint`). |
+| **Advanced Native Solids** | Support direct analytic/BRep solid distance without mandatory pre-tessellation, extend clash witnesses and penetration depth beyond convex polyhedra, and support multi-solid unioned volume. |
 | **Stabilization & Graduation** | Provide configurable query work budgets/diagnostics and graduate stabilized APIs out of the `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES` opt-in. |
 
 ## Related Documentation

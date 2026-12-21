@@ -794,7 +794,10 @@ describe("ECSQL spatial geometry query examples", () => {
     const clearance = 0.5;
     const violations = iModel.withQueryReader(
       `SELECT eq.ElementId                                      AS EquipmentId,
-              iModel_solid_intersects(zone.Geometry, eq.Geometry) AS IntersectsOrContains
+              iModel_solid_intersects(zone.Geometry, eq.Geometry) AS IntersectsOrContains,
+              iModel_3d_contains(zone.Geometry, eq.Geometry) AS Enclosed,
+              iModel_3d_penetration_depth(zone.Geometry, eq.Geometry) AS Depth,
+              ST_AsText(iModel_3d_closest_points(zone.Geometry, eq.Geometry)) AS Witness
        FROM GeomVLib.ElementGeometry(:zoneId) zone,
             GeomVLib.Candidates3d(zone.BBox, :clearance) c,
             BisCore.PhysicalElement e,
@@ -818,8 +821,13 @@ describe("ECSQL spatial geometry query examples", () => {
     assert.equal(violations.length, 2);
     assert.equal(violations[0].EquipmentId, containedPumpId);
     assert.equal(violations[0].IntersectsOrContains, 1);
+    assert.equal(violations[0].Enclosed, 1);
+    assert.approximately(violations[0].Depth, 2, 1e-9);
     assert.equal(violations[1].EquipmentId, adjacentPanelId);
     assert.equal(violations[1].IntersectsOrContains, 0);
+    assert.equal(violations[1].Enclosed, 0);
+    assert.equal(violations[1].Depth, 0);
+    assert.match(violations[1].Witness, /^LINESTRING Z/);
     assert.isUndefined(violations.find((r) => r.EquipmentId === clearSkidId));
   });
 
@@ -1022,5 +1030,190 @@ describe("ECSQL spatial geometry query examples", () => {
         ["ValveAssembly", 1, 0, 1, 2],
       ],
     );
+  });
+
+  it("computes centroids, finds 2D plan nearest neighbors, and pre-filters Nearest3d by category/class", () => {
+    // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.CentroidNearest2dAndFilters
+    // 1. Compute the geometric centroid of a projected footprint (respecting holes)
+    const roomCentroid = iModel.withQueryReader(
+      `SELECT ST_AsText(ST_Centroid(iModel_footprint(g.Geometry))) AS CentroidWkt
+       FROM GeomVLib.ElementGeometry(:roomId) g
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.step() ? reader.current.toRow() : undefined,
+      new QueryBinder().bindId("roomId", roomWithStairwellId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+
+    // 2. Plan-view nearest-k in XY ignoring Z separation (Nearest2d also works in model2d: frames)
+    const nearestPlan = iModel.withQueryReader(
+      `SELECT n.ElementId, n.Distance
+       FROM GeomVLib.ElementGeometry(:feederId) t,
+            GeomVLib.Nearest2d(t.Geometry, 2, :feederId, :gridModelId, 0.05) n
+       ORDER BY n.Distance, n.ElementId
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.toArray(),
+      new QueryBinder().bindId("feederId", lineLowId).bindId("gridModelId", gridModelId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+
+    // 3. Pre-limit categoryId and classFilter narrow Nearest3d candidates BEFORE ranking top-k
+    const nearestSteel = iModel.withQueryReader(
+      `SELECT n.ElementId, n.Distance
+       FROM GeomVLib.ElementGeometry(:pipeId) t,
+            GeomVLib.Nearest3d(t.Geometry, 2, :pipeId, :plantModelId, 0.01, :steelCat, 'BisCore:PhysicalElement') n
+       ORDER BY n.Distance, n.ElementId
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.toArray(),
+      new QueryBinder()
+        .bindId("pipeId", pipeAId)
+        .bindId("plantModelId", plantModelId)
+        .bindId("steelCat", steelCategoryId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    // __PUBLISH_EXTRACT_END__
+
+    assert.equal(roomCentroid.CentroidWkt, "POINT(105 5)");
+    assert.equal(nearestPlan.length, 1);
+    assert.equal(nearestPlan[0].ElementId, lineHighId);
+    assert.approximately(nearestPlan[0].Distance, 0, 1e-6);
+
+    assert.equal(nearestSteel.length, 2);
+    assert.equal(nearestSteel[0].ElementId, beamClashId);
+    assert.equal(nearestSteel[1].ElementId, beamNearId);
+  });
+
+  it("casts 3D rays with GeomVLib.RayHits and queries stationed envelopes with GeomVLib.Corridor", () => {
+    // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.RayHitsAndCorridor
+    // 1. Cast a 3D ray through the plant model to find hits ordered by distance, with exact HitPoint
+    const rayHits = iModel.withQueryReader(
+      `SELECT ElementId, Distance, Fraction,
+              ST_AsText(HitPoint) AS HitPt
+       FROM GeomVLib.RayHits(
+              iModel_in_frame(ST_GeomFromText('LINESTRING Z (0 0 2, 10 0 2)'), 'spatial3d'),
+              0.01, 5, :pipeId, :plantModelId
+            )
+       ORDER BY Distance, ElementId
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.toArray(),
+      new QueryBinder().bindId("pipeId", pipeAId).bindId("plantModelId", plantModelId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+
+    // 2. Query steel elements within a 1.0 m cylindrical corridor around the pipe centerline, with stationing
+    const corridorHits = iModel.withQueryReader(
+      `SELECT ElementId, Station, Fraction, Distance
+       FROM GeomVLib.Corridor(
+              iModel_in_frame(ST_GeomFromText('LINESTRING Z (0 0 2, 10 0 2)'), 'spatial3d'),
+              1.0, 0.01, :pipeId, :plantModelId, :steelCat, 'BisCore:PhysicalElement'
+            )
+       ORDER BY Station, Distance, ElementId
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.toArray(),
+      new QueryBinder()
+        .bindId("pipeId", pipeAId)
+        .bindId("plantModelId", plantModelId)
+        .bindId("steelCat", steelCategoryId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    // __PUBLISH_EXTRACT_END__
+
+    assert.isAtLeast(rayHits.length, 1);
+    assert.isTrue(rayHits.some((r) => r.ElementId === beamClashId));
+    assert.isAtLeast(corridorHits.length, 2);
+    assert.isTrue(corridorHits.some((r) => r.ElementId === beamClashId));
+    assert.isTrue(corridorHits.some((r) => r.ElementId === beamNearId));
+  });
+
+  it("exports/imports RFC 7946 GeoJSON and reprojects coordinates with ST_Transform", () => {
+    // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.GeoJsonAndTransform
+    // 1. Export an element footprint as RFC 7946 GeoJSON
+    const exported = iModel.withQueryReader(
+      `SELECT ST_AsGeoJSON(iModel_footprint(g.Geometry)) AS FootprintGeoJson
+       FROM GeomVLib.ElementGeometry(:roomId) g
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.step() ? reader.current.toRow() : undefined,
+      new QueryBinder().bindId("roomId", roomWithStairwellId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+
+    // 2. Parse GeoJSON (defaults to WGS84 SRID 4326) and reproject to Web Mercator (EPSG:3857)
+    //    (Pass 'spatial3d' as the target on a geo-referenced iModel to project directly into iModel coordinates.)
+    const geoJsonPoint = JSON.stringify({ type: "Point", coordinates: [-73.9857, 40.7484] });
+    const projected = iModel.withQueryReader(
+      `SELECT ST_SRID(ST_Transform(ST_GeomFromGeoJSON(:geoJson), 3857)) AS ProjectedSrid,
+              ST_AsText(ST_Transform(ST_GeomFromGeoJSON(:geoJson), 3857)) AS ProjectedWkt
+       FROM BisCore.Subject LIMIT 1
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.step() ? reader.current.toRow() : undefined,
+      new QueryBinder().bindString("geoJson", geoJsonPoint),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    // __PUBLISH_EXTRACT_END__
+
+    const parsed = JSON.parse(exported.FootprintGeoJson);
+    assert.equal(parsed.type, "Polygon");
+    assert.equal(parsed.coordinates.length, 2); // outer ring + stairwell hole
+    assert.equal(projected.ProjectedSrid, 3857);
+    assert.match(projected.ProjectedWkt, /^POINT\(/);
+  });
+
+  it("computes 2D buffers and boolean set operations (ST_Buffer, ST_Intersection, ST_Difference, ST_Union)", () => {
+    // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.BufferAndSetOperations
+    // Expand a parcel boundary by a 1 m buffer, erode by 1 m for a buildable setback, and combine two polygons
+    const result = iModel.withQueryReader(
+      `SELECT ST_Area(ST_Buffer(ST_GeomFromText('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))'), 1.0, 0.01)) AS ExpandedArea,
+              ST_Area(ST_Buffer(ST_GeomFromText('POLYGON((0 0, 10 0, 10 10, 0 10, 0 0))'), -1.0)) AS SetbackArea,
+              ST_Area(ST_Intersection(
+                ST_GeomFromText('POLYGON((0 0, 6 0, 6 6, 0 6, 0 0))'),
+                ST_GeomFromText('POLYGON((4 0, 10 0, 10 6, 4 6, 4 0))')
+              )) AS OverlapArea,
+              ST_Area(ST_Difference(
+                ST_GeomFromText('POLYGON((0 0, 6 0, 6 6, 0 6, 0 0))'),
+                ST_GeomFromText('POLYGON((4 0, 10 0, 10 6, 4 6, 4 0))')
+              )) AS RemainingArea,
+              ST_Area(ST_Union(
+                ST_GeomFromText('POLYGON((0 0, 6 0, 6 6, 0 6, 0 0))'),
+                ST_GeomFromText('POLYGON((4 0, 10 0, 10 6, 4 6, 4 0))')
+              )) AS CombinedArea
+       FROM BisCore.Subject LIMIT 1
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.step() ? reader.current.toRow() : undefined,
+      undefined,
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    // __PUBLISH_EXTRACT_END__
+
+    assert.approximately(result.ExpandedArea, 140.0 + Math.PI, 0.05);
+    assert.approximately(result.SetbackArea, 64.0, 1e-6);
+    assert.approximately(result.OverlapArea, 12.0, 1e-6);
+    assert.approximately(result.RemainingArea, 24.0, 1e-6);
+    assert.approximately(result.CombinedArea, 60.0, 1e-6);
+  });
+
+  it("computes 2D convex hulls and linear referencing along alignments", () => {
+    // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.ConvexHullAndLinearReferencing
+    // 1. Compute the 2D convex hull of a room footprint (enclosing any concave recesses)
+    // 2. Project a point onto an alignment to find its normalized station fraction, then interpolate the midpoint
+    const result = iModel.withQueryReader(
+      `SELECT ST_Area(ST_ConvexHull(iModel_footprint(r.Geometry))) AS HullArea,
+              ST_LineLocatePoint(
+                a.Geometry,
+                iModel_in_frame(ST_GeomFromText('POINT(220 5)'), 'spatial3d')
+              ) AS StationFraction,
+              ST_AsText(ST_LineInterpolatePoint(a.Geometry, 0.5)) AS Midpoint3d
+       FROM GeomVLib.ElementGeometry(:roomId) r,
+            GeomVLib.ElementGeometry(:alignId) a
+       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+      (reader) => reader.step() ? reader.current.toRow() : undefined,
+      new QueryBinder()
+        .bindId("roomId", roomWithStairwellId)
+        .bindId("alignId", slopedAlignmentId),
+      { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
+    );
+    // __PUBLISH_EXTRACT_END__
+
+    assert.approximately(result.HullArea, 100.0, 1e-6);
+    assert.approximately(result.StationFraction, 0.5, 1e-6);
+    assert.equal(result.Midpoint3d, "POINT Z (220 0 15)");
   });
 });
