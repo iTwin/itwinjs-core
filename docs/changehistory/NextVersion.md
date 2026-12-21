@@ -6,6 +6,7 @@ publish: false
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
   - [Frontend](#frontend)
+    - [Closing a briefcase](#closing-a-briefcase)
     - [Tooltip HTML formatting](#tooltip-html-formatting)
     - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
     - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
@@ -28,6 +29,10 @@ publish: false
     - [Settings container versioning rollout](#settings-container-versioning-rollout)
 
 ## Frontend
+
+### Closing a briefcase
+
+Overlapping calls to [BriefcaseConnection.close]($frontend) now wait for the same operation and receive the same result. Use [BriefcaseConnection.isClosing]($frontend) to avoid starting work during cleanup. Check `isClosing || isClosed` before using the connection: `isClosed` remains false while the editing scope exits, then becomes true before the backend finishes closing.
 
 ### Tooltip HTML formatting
 

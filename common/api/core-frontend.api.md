@@ -1784,6 +1784,7 @@ export class BriefcaseConnection extends IModelConnection {
     get isClosed(): boolean;
     // (undocumented)
     protected _isClosed?: boolean;
+    get isClosing(): boolean;
     get iTwinId(): GuidString;
     // @alpha
     get locks(): LockService | undefined;

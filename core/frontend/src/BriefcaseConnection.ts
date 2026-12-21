@@ -284,6 +284,7 @@ export class BriefcaseEditorToolSettings {
  */
 export class BriefcaseConnection extends IModelConnection {
   protected _isClosed?: boolean;
+  private _closePromise?: Promise<void>;
   private readonly _modelsMonitor: ModelChangeMonitor;
   private _locks?: LockService;
 
@@ -354,24 +355,40 @@ export class BriefcaseConnection extends IModelConnection {
     return connection;
   }
 
-  /** Returns `true` if [[close]] has already been called. */
+  /** Returns `true` once the frontend resources have been released, before the backend finishes closing. */
   public get isClosed(): boolean { return this._isClosed === true; }
 
+  /** True while [[close]] is in progress, including while [[isClosed]] is true and the backend is still closing.
+   * @public
+   */
+  public get isClosing(): boolean { return this._closePromise !== undefined; }
+
   /**
-   * Close this BriefcaseConnection.
+   * Close this BriefcaseConnection. Overlapping calls share the same operation and its result.
    * @note make sure to call [[saveChanges]] before calling this method. Unsaved local changes are abandoned.
    */
-  public async close(): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/promise-function-async
+  public close(): Promise<void> {
+    if (this._closePromise)
+      return this._closePromise;
+
     if (this.isClosed)
-      return;
+      return Promise.resolve();
 
-    await this._modelsMonitor.close();
+    // Publish the promise before exiting an editing scope can synchronously trigger another close.
+    this._closePromise = Promise.resolve().then(async () => {
+      await this._modelsMonitor.close();
 
-    this.beforeClose();
-    this.txns[Symbol.dispose]();
+      this.beforeClose();
+      this.txns[Symbol.dispose]();
 
-    this._isClosed = true;
-    await IpcApp.appFunctionIpc.closeIModel(this._fileKey);
+      this._isClosed = true;
+      await IpcApp.appFunctionIpc.closeIModel(this._fileKey);
+    }).finally(() => {
+      this._closePromise = undefined;
+    });
+
+    return this._closePromise;
   }
 
   protected requireTimeline() {

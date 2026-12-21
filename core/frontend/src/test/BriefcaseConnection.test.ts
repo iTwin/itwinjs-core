@@ -92,6 +92,67 @@ describe("BriefcaseConnection", () => {
     expect(connection.locks).toBe(mockLockService);
   });
 
+  describe("close", () => {
+    it("shares cleanup with concurrent calls and calls from editing scope listeners", async () => {
+      const closeIModel = vi.fn().mockResolvedValue(undefined);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+      let reentrant: Promise<void> | undefined;
+      scope.onExiting.addListener(() => { reentrant = connection.close(); });
+      const onClose = vi.fn();
+      connection.onClose.addListener(onClose);
+
+      expect(connection.isClosing).toBe(false);
+      const closing = connection.close();
+      expect(connection.isClosing).toBe(true);
+      expect(connection.isClosed).toBe(false);
+      expect(connection.close()).toBe(closing);
+      await closing;
+
+      expect(reentrant).toBe(closing);
+      expect(connection.isClosing).toBe(false);
+      expect(connection.isClosed).toBe(true);
+      await connection.close();
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(closeIModel).toHaveBeenCalledExactlyOnceWith(testKey);
+    });
+
+    it("shares a backend failure even after the frontend has closed", async () => {
+      let rejectClose!: (error: Error) => void;
+      const closeIModel = vi.fn().mockReturnValue(new Promise<void>((_, reject) => rejectClose = reject));
+      const connection = await openTestBriefcase({ closeIModel });
+      const closing = connection.close();
+      await vi.waitFor(() => expect(closeIModel).toHaveBeenCalledOnce());
+      expect(connection.isClosing).toBe(true);
+      expect(connection.isClosed).toBe(true);
+      const second = connection.close();
+      const error = new Error("backend close failed");
+      rejectClose(error);
+      await expect(closing).rejects.toBe(error);
+      await expect(second).rejects.toBe(error);
+      expect(connection.isClosing).toBe(false);
+      await connection.close();
+      expect(closeIModel).toHaveBeenCalledOnce();
+    });
+
+    it("allows another close after a failure before frontend teardown", async () => {
+      const closeIModel = vi.fn().mockResolvedValue(undefined);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+      const error = new Error("failed to exit editing scope");
+      vi.spyOn(scope, "exit").mockRejectedValueOnce(error);
+
+      await expect(connection.close()).rejects.toBe(error);
+      expect(connection.isClosing).toBe(false);
+      expect(connection.isClosed).toBe(false);
+      expect(closeIModel).not.toHaveBeenCalled();
+      await connection.close();
+      expect(closeIModel).toHaveBeenCalledOnce();
+    });
+  });
+
   describe("pullChanges", () => {
     it("updates changeset and fires onChangesetChanged", async () => {
       const originalChangeset: ChangesetIndexAndId = { index: 1, id: "original-changeset-id" };
