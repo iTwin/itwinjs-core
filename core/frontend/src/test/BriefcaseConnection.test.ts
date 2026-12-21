@@ -118,6 +118,18 @@ describe("BriefcaseConnection", () => {
       expect(closeIModel).toHaveBeenCalledExactlyOnceWith(testKey);
     });
 
+    it("starts exiting the editing scope before another caller can exit it", async () => {
+      const closeIModel = vi.fn().mockResolvedValue(undefined);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+
+      const [closing, exiting] = await Promise.allSettled([connection.close(), scope.exit()]);
+      expect(closing.status).toBe("fulfilled");
+      expect(exiting.status).toBe("rejected");
+      expect(closeIModel).toHaveBeenCalledExactlyOnceWith(testKey);
+    });
+
     it("shares a backend failure even after the frontend has closed", async () => {
       let rejectClose!: (error: Error) => void;
       const closeIModel = vi.fn().mockReturnValue(new Promise<void>((_, reject) => rejectClose = reject));
@@ -129,26 +141,42 @@ describe("BriefcaseConnection", () => {
       const second = connection.close();
       const error = new Error("backend close failed");
       rejectClose(error);
+
+      // At the first microtask where a fresh close can succeed, the original rejection must already be settled.
+      for (let i = 0; i < 10 && connection.isClosing; i++)
+        await Promise.resolve();
+
+      expect(connection.isClosing).toBe(false);
+      await expect(Promise.race([closing, connection.close()])).rejects.toBe(error);
       await expect(closing).rejects.toBe(error);
       await expect(second).rejects.toBe(error);
-      expect(connection.isClosing).toBe(false);
       await connection.close();
       expect(closeIModel).toHaveBeenCalledOnce();
     });
 
-    it("allows another close after a failure before frontend teardown", async () => {
+    it("retries closing after the backend fails to exit the editing scope", async () => {
+      const error = new Error("failed to exit editing scope");
       const closeIModel = vi.fn().mockResolvedValue(undefined);
-      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(error).mockResolvedValueOnce(false);
       const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
       const scope = await connection.enterEditingScope();
-      const error = new Error("failed to exit editing scope");
-      vi.spyOn(scope, "exit").mockRejectedValueOnce(error);
+      const listenerCount = connection.txns.onModelsChanged.numberOfListeners;
+      const onExited = vi.fn();
+      scope.onExited.addListener(onExited);
 
       await expect(connection.close()).rejects.toBe(error);
       expect(connection.isClosing).toBe(false);
       expect(connection.isClosed).toBe(false);
+      expect(connection.editingScope).toBe(scope);
+      expect(scope.isDisposed).toBe(false);
+      expect(connection.txns.onModelsChanged.numberOfListeners).toBe(listenerCount);
+      expect(onExited).not.toHaveBeenCalled();
       expect(closeIModel).not.toHaveBeenCalled();
       await connection.close();
+      expect(connection.editingScope).toBeUndefined();
+      expect(scope.isDisposed).toBe(true);
+      expect(onExited).toHaveBeenCalledOnce();
+      expect(toggleGraphicalEditingScope).toHaveBeenLastCalledWith(testKey, false);
       expect(closeIModel).toHaveBeenCalledOnce();
     });
   });

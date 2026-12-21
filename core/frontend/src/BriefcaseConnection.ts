@@ -130,15 +130,13 @@ class ModelChangeMonitor {
   }
 
   public async close(): Promise<void> {
+    if (this._editingScope)
+      await this._editingScope.exit();
+
     for (const removal of this._removals)
       removal();
 
     this._removals.length = 0;
-
-    if (this._editingScope) {
-      await this._editingScope.exit();
-      this._editingScope = undefined;
-    }
   }
 
   public get editingScope(): GraphicalEditingScope | undefined {
@@ -375,20 +373,30 @@ export class BriefcaseConnection extends IModelConnection {
     if (this.isClosed)
       return Promise.resolve();
 
-    // Publish the promise before exiting an editing scope can synchronously trigger another close.
-    this._closePromise = Promise.resolve().then(async () => {
-      await this._modelsMonitor.close();
-
-      this.beforeClose();
-      this.txns[Symbol.dispose]();
-
-      this._isClosed = true;
-      await IpcApp.appFunctionIpc.closeIModel(this._fileKey);
-    }).finally(() => {
-      this._closePromise = undefined;
+    // Scope exit must start synchronously, but its listeners can immediately call close again.
+    let start!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      start = () => resolve(this.closeImpl());
     });
 
+    this._closePromise = pending.then(
+      () => { this._closePromise = undefined; },
+      (error: unknown) => {
+        this._closePromise = undefined;
+        throw error;
+      },
+    );
+    start();
     return this._closePromise;
+  }
+
+  private async closeImpl(): Promise<void> {
+    await this._modelsMonitor.close();
+    this.beforeClose();
+    this.txns[Symbol.dispose]();
+
+    this._isClosed = true;
+    await IpcApp.appFunctionIpc.closeIModel(this._fileKey);
   }
 
   protected requireTimeline() {
