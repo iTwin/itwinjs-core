@@ -63,11 +63,13 @@ describe("Background map", () => {
       [{ groundBias: 100 }, false],
       [{ groundBias: 0 }, false],
       [{ transparency: 0.5 }, false],
+      /* eslint-disable @typescript-eslint/no-deprecated -- testing legacy PersistentBackgroundMapProps tile-tree invariance */
       [{ providerName: "NotAValidProvider" }, true],
 
       // The same tile tree can draw different types of imagery from different providers.
       [{ providerName: "MapBoxProvider" }, true],
       [{ providerData: { mapType: BackgroundMapType.Street } }, true],
+      /* eslint-enable @typescript-eslint/no-deprecated */
       [{ globeMode: GlobeMode.Plane }, false],
 
       // Terrain-specific settings don't affect tile tree if terrain is disabled.

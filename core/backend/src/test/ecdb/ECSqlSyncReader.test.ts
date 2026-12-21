@@ -425,6 +425,7 @@ describe("WithQueryReaderTests", () => {
         // eslint-disable-next-line @typescript-eslint/no-deprecated
         { rowFormat: QueryRowFormat.UseJsPropertyNames, abbreviateBlobs: true },
         { rowFormat: QueryRowFormat.UseECSqlPropertyNames, abbreviateBlobs: true },
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         { rowFormat: QueryRowFormat.UseECSqlPropertyNames, convertClassIdsToClassNames: true },
       ];
 

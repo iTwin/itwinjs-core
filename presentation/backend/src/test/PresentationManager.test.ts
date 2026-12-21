@@ -200,9 +200,9 @@ describe("PresentationManager", () => {
         const props: PresentationManagerProps = {
           // @ts-expect-error internal prop
           id: "test-id",
-          presentationAssetsRoot: "/test",
           workerThreadsCount: testThreadsCount,
           caching: {
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated caching.hierarchies forwarding
             hierarchies: hierarchyCacheConfig,
             content: {
               size: 999,
@@ -210,6 +210,7 @@ describe("PresentationManager", () => {
             workerConnectionCacheSize: 123,
           },
           useMmap: 666,
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated defaultFormats forwarding
           defaultFormats: {
             length: { unitSystems: ["imperial"], format: formatProps },
             area: [{ unitSystems: ["usCustomary"], format: formatProps }],
@@ -1654,6 +1655,7 @@ describe("PresentationManager", () => {
           {
             primaryKeys: [createTestECInstanceKey()],
             classInfo: createTestECClassInfo(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: createTestLabelDefinition(),
             values: {
               [fieldName]: "test value",
@@ -1709,6 +1711,7 @@ describe("PresentationManager", () => {
           {
             primaryKeys: [createTestECInstanceKey()],
             classInfo: createTestECClassInfo(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: {
               typeName: "string",
               rawValue: "@Presentation:label.notSpecified@",
@@ -1759,6 +1762,7 @@ describe("PresentationManager", () => {
           {
             primaryKeys: [createTestECInstanceKey()],
             classInfo: createTestECClassInfo(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: createTestLabelDefinition(),
             values: {
               [fieldName]: "test value",
@@ -1804,6 +1808,7 @@ describe("PresentationManager", () => {
           {
             primaryKeys: [createTestECInstanceKey()],
             classInfo: createTestECClassInfo(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: createTestLabelDefinition(),
             values: {
               [fieldName]: "test value",
@@ -1861,6 +1866,7 @@ describe("PresentationManager", () => {
           {
             primaryKeys: [createTestECInstanceKey()],
             classInfo: createTestECClassInfo(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: createTestLabelDefinition(),
             values: {
               [fieldName]: fieldValue,
@@ -1916,6 +1922,7 @@ describe("PresentationManager", () => {
           {
             primaryKeys: [createTestECInstanceKey()],
             classInfo: createTestECClassInfo(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: createTestLabelDefinition(),
             values: {
               [fieldName]: fieldValue,
@@ -1973,6 +1980,7 @@ describe("PresentationManager", () => {
             {
               primaryKeys: [createTestECInstanceKey()],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: createTestLabelDefinition(),
               imageId: "image id",
               values: {
@@ -2032,6 +2040,7 @@ describe("PresentationManager", () => {
             {
               primaryKeys: [createTestECInstanceKey()],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: {
                 typeName: "string",
                 rawValue: "@Presentation:label.notSpecified@",
@@ -2095,6 +2104,7 @@ describe("PresentationManager", () => {
             {
               primaryKeys: [createTestECInstanceKey()],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: createTestLabelDefinition(),
               imageId: "image id",
               values: {
@@ -2153,6 +2163,7 @@ describe("PresentationManager", () => {
             {
               primaryKeys: [createTestECInstanceKey()],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: createTestLabelDefinition(),
               imageId: "image id",
               values: {
@@ -3557,6 +3568,7 @@ describe("PresentationManager", () => {
             (index): ItemJSON => ({
               primaryKeys: [keys[index]],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: labels[index],
               values: {},
               displayValues: {},
@@ -3610,6 +3622,7 @@ describe("PresentationManager", () => {
             (index): ItemJSON => ({
               primaryKeys: [keys[index]],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: labels[index],
               values: {},
               displayValues: {},
@@ -3665,6 +3678,7 @@ describe("PresentationManager", () => {
             {
               primaryKeys: [concreteClassKey],
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: label,
               values: {},
               displayValues: {},
@@ -3705,6 +3719,7 @@ describe("PresentationManager", () => {
             {
               primaryKeys: [createTestECInstanceKey({ id: "0x222" })], // different than input key
               classInfo: createTestECClassInfo(),
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
               labelDefinition: createTestLabelDefinition(),
               values: {},
               displayValues: {},
@@ -3888,6 +3903,7 @@ describe("PresentationManager", () => {
 
         const updates: UpdateInfo = {
           ["imodel-file-path"]: {
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing UpdateInfo IPC forwarding
             "a-ruleset": { hierarchy: "FULL" },
             "b-ruleset": { content: "FULL" },
           },
@@ -3905,6 +3921,7 @@ describe("PresentationManager", () => {
 
         const updates: UpdateInfo = {
           ["imodel-File-Path"]: {
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing UpdateInfo IPC forwarding
             "a-ruleset": { hierarchy: "FULL" },
           },
         };

@@ -914,6 +914,7 @@ describe("KeySet", () => {
       const ids = ["0x5", "0x9"];
       const json: KeySetJSON = {
         instanceKeys: [["class name", ids as any]],
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by KeySetJSON until removal
         nodeKeys: [],
       };
       const deserialized = KeySet.fromJSON(json);

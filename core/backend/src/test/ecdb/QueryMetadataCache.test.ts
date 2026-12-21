@@ -115,6 +115,7 @@ describe("QueryMetadataCache", () => {
       makeRequest({ query: "SELECT 2" }),
       makeRequest({ valueFormat: DbValueFormat.JsNames }),
       makeRequest({ abbreviateBlobs: true }),
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       makeRequest({ convertClassIdsToClassNames: true }),
       makeRequest({ usePrimaryConn: true }),
     ];

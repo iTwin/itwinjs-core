@@ -323,6 +323,7 @@ describe("ChangesetReader Examples", () => {
   });
 
   it("rowOption useJsName and changeFetchedPropNames uses original EC names", () => {
+    /* eslint-disable @typescript-eslint/no-deprecated -- published snippet illustrating deprecated useJsName option */
     // __PUBLISH_EXTRACT_START__ ChangesetReader.UseJsNameAndChangeFetchedPropNames
     using reader = ChangesetReader.openFile({
       db,
@@ -345,6 +346,7 @@ describe("ChangesetReader Examples", () => {
       // changed.includes("tags")         // ❌ never true — JS name is wrong here
     }
     // __PUBLISH_EXTRACT_END__
+    /* eslint-enable @typescript-eslint/no-deprecated */
   });
 
   it("rowOption abbreviateBlobs false — full binary values", () => {
@@ -417,6 +419,7 @@ describe("ChangesetReader Examples", () => {
   });
 
   it("useJsName row option", () => {
+    /* eslint-disable @typescript-eslint/no-deprecated -- published snippet illustrating deprecated useJsName option */
     // __PUBLISH_EXTRACT_START__ ChangesetReader.UseJsName
     using reader = ChangesetReader.openFile({
       db,
@@ -436,6 +439,7 @@ describe("ChangesetReader Examples", () => {
       // instance.tags → ["alpha", "beta"]  (Tags → tags)
     }
     // __PUBLISH_EXTRACT_END__
+    /* eslint-enable @typescript-eslint/no-deprecated */
   });
 
   it("Instance_Key mode — only ECInstanceId and ECClassId", () => {

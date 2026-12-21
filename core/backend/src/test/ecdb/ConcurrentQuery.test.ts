@@ -150,6 +150,7 @@ describe("ConcurrentQuery", () => {
       for (const valueFormat of [DbValueFormat.ECSqlNames, DbValueFormat.JsNames]) {
         const request: DbQueryRequest = {
           query, valueFormat,
+          // eslint-disable-next-line @typescript-eslint/no-deprecated
           convertClassIdsToClassNames: true,
         };
         const primary = await ConcurrentQuery.executeQueryRequest(db[_nativeDb], { ...request, usePrimaryConn: true });
@@ -173,6 +174,7 @@ describe("ConcurrentQuery", () => {
     try {
       ConcurrentQuery.resetConfig(db[_nativeDb], { globalQuota: { time: 60, memory: 8388608 } });
       const query = "SELECT ECInstanceId,ECClassId,Model FROM bis.Element ORDER BY ECInstanceId LIMIT 10";
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const request: DbQueryRequest = { query, usePrimaryConn: true, convertClassIdsToClassNames: true };
       const immediate = ConcurrentQuery.executePrimaryQueryRequest(db[_nativeDb], request);
       const wrapped = await ConcurrentQuery.executeQueryRequest(db[_nativeDb], request);

@@ -39,7 +39,7 @@ describe("EditTxn bulk ElementAspect operations", () => {
 
   before(async () => {
     const fileName = IModelTestUtils.prepareOutputFile("BulkElementAspects", `BulkElementAspects_${Guid.createValue()}.bim`);
-    iModel = StandaloneDb.createEmpty(fileName, { rootSubject: { name: "BulkElementAspects" }, allowEdit: JSON.stringify({ txns: true }) });
+    iModel = StandaloneDb.createEmpty(fileName, { rootSubject: { name: "BulkElementAspects" }, enableTransactions: true });
     await iModel.importSchemaStrings([testSchemaXml]);
   });
 

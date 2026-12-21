@@ -484,6 +484,7 @@ export class KeySet {
     }
     return {
       instanceKeys,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by KeySetJSON until removal
       nodeKeys,
     };
   }
