@@ -2961,6 +2961,33 @@ describe("RegionOps.tolerance", () => {
 });
 
 describe("ComputeRectangleCoverage", () => {
+  /** Verify that the rectangles fully cover the shape and that every overlapping pair overlaps by at least minOverlap. */
+  function verifyRectangleCoverage(ck: Checker, shape: AnyRegion, rectangles: UnionRegion, options: RectangleCoverageOptions): void {
+    ck.testTrue(rectangles.children.length > 0, "computeRectangleCoverage returns rectangles");
+
+    // full coverage: nothing of the shape remains after subtracting the rectangles
+    const uncovered = RegionOps.regionBooleanXY(shape, rectangles.children, RegionBinaryOpType.AMinusB);
+    ck.testUndefined(uncovered, "rectangles fully cover the shape");
+
+    // min overlap: rotate by -orientation so that the rectangles are axis-aligned, then check every overlapping pair
+    const toLocal = Transform.createFixedPointAndMatrix(
+      Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), options.orientation.cloneScaled(-1))!,
+    );
+    const localRanges = rectangles.children.map((child) => Range2d.createFrom(child.cloneTransformed(toLocal).range()));
+    const tol = Geometry.smallMetricDistance;
+    for (let i = 0; i < localRanges.length; ++i) {
+      for (let j = i + 1; j < localRanges.length; ++j) {
+        const a = localRanges[i];
+        const b = localRanges[j];
+        const xOverlap = Math.min(a.high.x, b.high.x) - Math.max(a.low.x, b.low.x);
+        const yOverlap = Math.min(a.high.y, b.high.y) - Math.max(a.low.y, b.low.y);
+        if (xOverlap > tol && yOverlap > tol)
+          ck.testTrue(xOverlap >= options.minOverlap - tol && yOverlap >= options.minOverlap - tol,
+            `rectangles ${i} and ${j} overlap by at least minOverlap`);
+      }
+    }
+  }
+
   it.only("Ellipse", () => {
     const ck = new Checker(true, true);
     const allGeometry: GeometryQuery[] = [];
@@ -2978,15 +3005,45 @@ describe("ComputeRectangleCoverage", () => {
       width: 4,
       height: 2,
       orientation,
-      minOverlap: 1,
+      minOverlap: 0.5,
     };
-    const rectangles = RegionOps.computeRectangleCoverage(Loop.create(ellipse), options);
+    const shape = Loop.create(ellipse);
+    const rectangles = RegionOps.computeRectangleCoverage(shape, options);
     GeometryCoreTestIO.captureCloneGeometry(allGeometry, rectangles);
-    ck.testDefined(rectangles, "computeRectangleCoverage returns a result");
-
-    // TODO: add test to verify full coverage and min overlap
+    verifyRectangleCoverage(ck, shape, rectangles, options);
 
     GeometryCoreTestIO.saveGeometry(allGeometry, "ComputeRectangleCoverage", "Ellipse");
+    expect(ck.getNumErrors()).toBe(0);
+  });
+
+  it.only("L-Shaped", () => {
+    const ck = new Checker(true, true);
+    const allGeometry: GeometryQuery[] = [];
+
+    const orientation = Angle.createDegrees(50);
+    // L-shape: 20 wide, 15 tall, with a 3 wide vertical arm and a 5 tall horizontal arm, rotated to the rectangle orientation
+    const shape = Loop.createPolygon([
+      Point3d.create(0, 0), Point3d.create(20, 0), Point3d.create(20, 5),
+      Point3d.create(3, 5), Point3d.create(3, 15), Point3d.create(0, 15), Point3d.create(0, 0),
+    ]);
+    shape.tryTransformInPlace(
+      Transform.createFixedPointAndMatrix(
+        Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), orientation)!
+      )
+    );
+    GeometryCoreTestIO.captureCloneGeometry(allGeometry, shape);
+
+    const options: RectangleCoverageOptions = {
+      width: 4,
+      height: 5,
+      orientation,
+      minOverlap: 0.5,
+    };
+    const rectangles = RegionOps.computeRectangleCoverage(shape, options);
+    GeometryCoreTestIO.captureCloneGeometry(allGeometry, rectangles);
+    verifyRectangleCoverage(ck, shape, rectangles, options);
+
+    GeometryCoreTestIO.saveGeometry(allGeometry, "ComputeRectangleCoverage", "L-Shaped");
     expect(ck.getNumErrors()).toBe(0);
   });
 });
