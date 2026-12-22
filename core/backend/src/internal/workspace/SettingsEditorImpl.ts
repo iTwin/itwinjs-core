@@ -103,7 +103,9 @@ async function getDraftDbLocked(container: EditableWorkspaceContainer, cloudCont
   return { db: container.getEditableDb({ dbName: settingsWorkspaceDbName, version: latest.version, includePrerelease: true }), hasExistingDraft: true };
 }
 
-/** Write a change into a staging prerelease (`>= 1.0.0-beta.0`) under one write lock, publishing it when `versionType` is provided. */
+/** Shared write path for both immediate publishes (`versionType` provided) and staged drafts (`versionType` omitted),
+ * keeping lock acquisition, no-op abandonment, and error recovery in one place.
+ */
 async function writeSettingsChange(
   container: EditableWorkspaceContainer,
   user: string,
@@ -176,6 +178,9 @@ async function getScopeEditor(scope: SettingsScope, create: boolean): Promise<{ 
 /** Queues in-process writes per scope so concurrent calls cannot create duplicate containers or interleave write-lock steps. */
 const pendingChangesByScope = new Map<string, Promise<void>>();
 
+/** Queues in-process writes per scope so concurrent calls cannot race to create duplicate containers or contend for the same write lock.
+ * Calls for different scopes run in parallel, and a rejected operation never blocks later callers in the queue.
+ */
 async function enqueueScopeOperation(scope: SettingsScope, operation: () => Promise<void>): Promise<void> {
   const scopeKey = `${scope.iTwinId}/${scope.iModelId ?? ""}`;
   const prev = pendingChangesByScope.get(scopeKey) ?? Promise.resolve();
@@ -211,6 +216,7 @@ export async function changeSettingDictionary(args: ChangeSettingDictionaryArgs)
   await enqueueScopeOperation(args, async () => doChangeSettingDictionary(args));
 }
 
+/** Applies one dictionary save or delete against the scope's settings container, skipping writes when the stored JSON is already semantically equal. */
 async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Promise<void> {
   const deleting = true === args.delete;
   const found = await getScopeEditor(args, !deleting);
@@ -248,12 +254,19 @@ async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Pro
   }
 }
 
+/** Locates the container's active draft prerelease, if any, so draft-only operations (`publishSettingsDraft`, `discardSettingsDraft`)
+ * stay no-ops when the container is already at a published release (or an uninitialized `0.0.0` database).
+ * Must be called while holding the container's write lock.
+ */
 function findLatestDraftLocked(cloudContainer: CloudSqlite.CloudContainer): { dbFileName: string, version: string } | undefined {
   const dbFileName = CloudSqlite.querySemverMatch({ container: cloudContainer, dbName: settingsWorkspaceDbName, includePrerelease: true });
   const version = CloudSqlite.parseDbFileName(dbFileName).version;
   return null === semver.prerelease(version) ? undefined : { dbFileName, version };
 }
 
+/** Runs a write-locked operation against an existing settings container without creating one if absent.
+ * Snapshots `scope` before queuing so caller mutations after invocation cannot retarget the queued write.
+ */
 async function withExistingSettingsContainerLocked(
   scope: SettingsScope,
   operation: (container: EditableWorkspaceContainer, cloudContainer: CloudSqlite.CloudContainer) => Promise<void>,
