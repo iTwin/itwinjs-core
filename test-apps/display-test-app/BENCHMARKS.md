@@ -449,3 +449,22 @@ Final paired results against `61a99ca06fc`, median / p95 ms, 40 iterations per r
 The last row's p95 went up in the short run. Repeat with only 256-element `planprojection` moves, ABBA, 80 per launch. Across 160 samples per revision, total was **39.25 / 48.72 → 31.40 / 42.47**, save-to-frame **25.55 / 34.32 → 17.95 / 28.97**. The scene wait fell from 20.8 to 13.8 ms median. Transform and save calls still took 13.4 and 4.1 ms median respectively. Do not add independently computed percentiles. All 800 iterations passed sampled frame checks. After every group the moved origins matched expectations, and all 3,072 final picks matched.
 
 Validation: 1,844 Chromium tests passed with `rushx test --maxWorkers=2` in `core/frontend`. An initial default-parallel run hit the 15 s timeout in `PickableGraphics.test.ts`; all nine tests in that file passed alone. No timeouts or assertions were weakened. Both editor tests and all 20 DTA WebMCP tests passed. The two model copies and explicit scene waits do not establish a universal client performance ceiling.
+
+## 9. Observe ordinary edit frames
+
+Use `dta_edit_move_elements` with `waitForScene: false, verifyFrame: true`. Unlike §8, this mode does not request a redraw. It listens before saving, requires the edit notification for a nonzero move, and checks sampled IDs only after a natural render with no dynamic graphics requested by that viewport. Other views and static tile requests need not finish. A missing notification, timeout or offscreen-only sample is not a success. Failed verifications do not contribute to `saveToFrameMs` or `firstCorrectFrameMs`. Inspect `frameVerification.failedIterations` and `perIteration` before comparing. With both flags false, moves still return without waiting for a frame.
+
+`saveToFrameMs` starts before save; `firstCorrectFrameMs` starts at save acknowledgement. A frame already available at acknowledgement has zero additional wait. The timestamp precedes synchronous pixel readback. `extraFrames` counts observed retries, not display refreshes. The first eligible sampled frame is not necessarily the first changed pixel or physical presentation. Keep the old and new pick areas disjoint. In a pilot, checking the retained old graphic during loading both stalled decode and allowed false matches near the new position.
+
+Production Electron at `b7e110decf7` plus the observer, unchanged backend and native. Seed 256 elements on fresh copies as in §7, fit top view, then move 1, 16 and 256 IDs in separate groups. Alternate the sign of a Y translation (0.7 m on `test_ec_4003`, 2.2 m on `planprojection`) across 16 single-iteration calls per group, 1 s timeout. Compare normal scheduling with an isolated prototype that draws the invalid scene and processes pending graphics in a microtask after the geometry event. Same instrumentation in both bundles. ABBA on the first model, BAAB on the second. All 384 moves passed sampled checks; all 2,048 final picks matched.
+
+| Model | IDs | Natural save-to-frame median / p95 ms | Eager first draw median / p95 ms |
+| --- | ---: | ---: | ---: |
+| test_ec_4003 | 1 | 9.80 / 11.00 | 9.85 / 10.80 |
+| test_ec_4003 | 16 | 8.65 / 14.50 | 8.70 / 10.45 |
+| test_ec_4003 | 256 | 26.10 / 33.78 | 27.25 / 61.52 |
+| planprojection | 1 | 9.15 / 15.59 | 6.90 / 9.34 |
+| planprojection | 16 | 10.90 / 14.48 | 7.55 / 12.50 |
+| planprojection | 256 | 25.10 / 33.82 | 24.75 / 30.30 |
+
+Keep the observer, not the forced draws. The single-element median from notification to dispatch was only 1.45 / 1.10 ms across the two ordinary paths, versus 7.20 / 6.70 ms from last ready to render. A second probe also drew in a microtask after the final load. That reduced single-element medians to 3.00 / 2.95 ms, but the 256-element `test_ec_4003` p95 rose from 36.13 to 41.30 ms. Both forced draws bypass normal frame pacing and do not demonstrate earlier display scanout. Prefer targeting contention over forcing global redraws.

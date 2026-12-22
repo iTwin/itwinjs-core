@@ -119,7 +119,7 @@ Editing tools are **not registered** unless `IMJS_ENABLE_WEBMCP_EDITING=1` is se
 | `dta_edit_scope` | Inspect, enter, or exit `GraphicalEditingScope`. |
 | `dta_edit_check_changes` | Check `elementIds` (up to 50,000) against the active scope’s accumulated geometry changes. Reports insert, update, delete and missing counts for unique requested IDs, plus up to 25 missing IDs. This does not prove that the last save changed them or that their graphics are visible. |
 | `dta_edit_seed_elements` | Insert a deterministic grid of `Generic:PhysicalObject` elements, save, and report insert/save/scene timings. |
-| `dta_edit_move_elements` | Translate elements across `iterations`, reporting save-to-frame latency and `TileAdmin` request deltas. Set `verifyFrame: true` with scene waiting enabled to check sampled feature IDs after each move. See [verification limits](./BENCHMARKS.md#4-reproducing--comparing-runs). |
+| `dta_edit_move_elements` | Translate elements across `iterations`, reporting save-to-frame latency and `TileAdmin` request deltas. Set `verifyFrame: true` to check sampled IDs. Add `waitForScene: false` to [observe ordinary frames](./BENCHMARKS.md#9-observe-ordinary-edit-frames) without requesting redraws. See [verification limits](./BENCHMARKS.md#4-reproducing--comparing-runs). |
 | `dta_edit_verify_elements` | Verify element existence/origins via ECSQL and optionally confirm rendered pickability via `readPixels`. |
 
 ## Driver CLI and Regression Comparison

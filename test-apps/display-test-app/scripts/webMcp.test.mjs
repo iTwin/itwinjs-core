@@ -195,6 +195,8 @@ function createHarness(opts = {}) {
     viewManager,
     tileAdmin: {
       get statistics() { return tileAdminStats; },
+      channels: { elementGraphicsRpc: "dynamic" },
+      getRequestsForUser(vp) { return vp._requests; },
       resetStatistics() { ++resetStatsCalls; },
       getTilesForUser(vp) {
         return vp._tilesForUser ?? {
@@ -1148,6 +1150,55 @@ test("dta_edit_move_elements waits for onGeometryChanges before scene completion
   assert.equal(offscreen.frameVerification.totalExtraFrames, 0);
   assert.equal(offscreen.firstCorrectFrameMs.count, 0);
   assert.equal(offscreen.perIteration[0].firstCorrectFrameMs, undefined);
+
+  vp.waitForSceneCompletion = vp.invalidateScene = () => assert.fail("must not schedule a frame");
+  const observe = async () => JSON.parse(await h.getTool("dta_edit_move_elements").execute({
+    elementIds: ["0x500"], delta: [20, 0, 0], waitForScene: false, verifyFrame: true, timeoutMs: 100,
+  }));
+  const draw = () => { for (const fn of [...renderListeners]) fn(); };
+  const notify = () => { for (const fn of [...geomListeners]) fn([{ id: "0x20", elements: [{ id: "0x500" }] }]); };
+  h.basicManipulationIpc.saveChanges = async () => { notify(); draw(); };
+  const early = await observe();
+  assert.equal(early.perIteration[0].sceneStatus, "observed");
+  assert.equal(early.perIteration[0].firstCorrectFrameMs, 0);
+  h.basicManipulationIpc.saveChanges = async () => {
+    renderedX = 20;
+    setTimeout(() => { notify(); draw(); }, 5);
+    setTimeout(() => { renderedX = 40; draw(); }, 15);
+  };
+  const late = await observe();
+  assert.equal(late.frameVerification.verifiedIterations, 1);
+  assert.equal(late.frameVerification.totalExtraFrames, 1);
+  vp._requests = new Set([{ channel: "dynamic" }]);
+  h.basicManipulationIpc.saveChanges = async () => {
+    notify();
+    draw();
+    setTimeout(() => { vp._requests = new Set([{ channel: "other" }]); draw(); }, 5);
+  };
+  const pending = await observe();
+  assert.equal(pending.frameVerification.verifiedIterations, 1);
+  assert.equal(pending.frameVerification.totalExtraFrames, 1);
+  h.basicManipulationIpc.saveChanges = async () => { draw(); notify(); };
+  const noFrame = await observe();
+  assert.equal(noFrame.frameVerification.failedIterations, 1);
+  assert.equal(noFrame.saveToFrameMs.count, 0);
+  assert.equal(noFrame.perIteration[0].firstCorrectFrameMs, undefined);
+  assert.equal(noFrame.frameVerification.totalExtraFrames, 0);
+  h.basicManipulationIpc.saveChanges = async () => { throw new Error("save rejected"); };
+  await assert.rejects(observe, /save rejected/);
+  assert.equal(geomListeners.size, 0);
+  assert.equal(renderListeners.size, 0);
+  h.basicManipulationIpc.saveChanges = async () => {
+    renderedX = 20;
+    notify();
+    draw();
+    setTimeout(() => h.IModelApp.onBeforeShutdown.raise(), 5);
+  };
+  const cancelled = await observe();
+  assert.equal(cancelled.frameVerification.failedIterations, 1);
+  assert.equal(cancelled.frameVerification.totalExtraFrames, 0);
+  assert.equal(geomListeners.size, 0);
+  assert.equal(renderListeners.size, 0);
 });
 
 test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {

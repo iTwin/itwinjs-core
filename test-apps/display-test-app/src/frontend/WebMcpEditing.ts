@@ -46,6 +46,7 @@ function prepareGeometryChangeWait(
   iModel: BriefcaseConnection,
   expectedIds: readonly string[],
   signal?: AbortSignal,
+  onReceived?: () => void,
 ): PendingGeometryChangeWait {
   const onGeometryChanges = iModel.editingScope?.onGeometryChanges;
   if (!onGeometryChanges || 0 === expectedIds.length) {
@@ -75,6 +76,7 @@ function prepareGeometryChangeWait(
     if (0 === remaining.size) {
       settled = true;
       cleanup();
+      onReceived?.();
       notifyDone?.();
     }
   });
@@ -214,7 +216,16 @@ function verifyMovedSamplesOnFrame(
   return { inView, matched, staleHits, ok: inView > 0 && matched === inView && 0 === staleHits };
 }
 
-async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+// A retained graphic can still hit a nearby new position while its replacement is loading.
+function hasPendingEditGraphics(vp: ScreenViewport): boolean {
+  const admin = IModelApp.tileAdmin;
+  for (const tile of admin.getRequestsForUser(vp) ?? [])
+    if (tile.channel === admin.channels.elementGraphicsRpc)
+      return true;
+  return false;
+}
+
+async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, invalidate: boolean, signal?: AbortSignal): Promise<boolean> {
   if (vp.isDisposed || signal?.aborted || timeoutMs <= 0)
     return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -227,7 +238,8 @@ async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, signal?:
       signal.addEventListener("abort", onAbort, { once: true });
     }
     removeOnRender = vp.onRender.addListener(() => resolve(true));
-    vp.invalidateScene();
+    if (invalidate)
+      vp.invalidateScene();
   }).finally(() => {
     if (undefined !== timer)
       clearTimeout(timer);
@@ -559,7 +571,7 @@ export function createWebMcpEditingTools(
           iterations: { type: "integer", minimum: 1, maximum: MAX_ITERATIONS, description: "Number of repeated translate+save cycles (default 1)." },
           viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
           waitForScene: { type: "boolean", description: "Wait for scene completion after each save (default true)." },
-          verifyFrame: { type: "boolean", description: "Verify rendered feature IDs at new positions and absence of stale hits at disjoint old positions after each frame (default false)." },
+          verifyFrame: { type: "boolean", description: "Check moved feature IDs and disjoint old positions (default false). With waitForScene:false, observe natural renders without requesting a redraw." },
           timeoutMs: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_MS, description: "Per-iteration scene wait timeout in ms (default 30000)." },
         },
         required: ["elementIds", "delta"],
@@ -624,29 +636,36 @@ export function createWebMcpEditingTools(
         let totalExtraFrames = 0;
 
         for (let i = 0; i < iterations; ++i) {
+          lifecycleSignal?.throwIfAborted();
           const iterStart = performance.now();
           await transformElements(iModel, elementIds, transform);
           const afterTransform = performance.now();
-          const geomWait = waitForScene && hasNonZeroDelta
-            ? prepareGeometryChangeWait(iModel, elementIds, lifecycleSignal)
-            : undefined;
-          try {
-            await basicManipulationIpc.saveChanges(`WebMCP move ${i + 1}`);
-          } catch (err) {
-            geomWait?.dispose();
-            throw err;
-          }
-          const afterSave = performance.now();
-
+          const observe = verifyFrame && !waitForScene;
           const budget = timeoutMs ?? 30_000;
           let geometryChangeWaitMs = 0;
           let sceneWait: SceneWaitResult | null = null;
           let sceneWaitMs = 0;
+          let afterSave: number;
+          let renderedAt: number | undefined;
+          let geometryReady = !hasNonZeroDelta;
+          const geomWait = (waitForScene || observe) && hasNonZeroDelta
+            ? prepareGeometryChangeWait(iModel, elementIds, lifecycleSignal, () => { geometryReady = true; })
+            : undefined;
+          // Geometry and a natural draw can both precede the save acknowledgement.
+          const removeRender = observe ? vp.onRender.addListener(() => {
+            if (geometryReady)
+              renderedAt = performance.now();
+          }) : undefined;
+          try {
+            await basicManipulationIpc.saveChanges(`WebMCP move ${i + 1}`);
+            afterSave = performance.now();
+            if (geomWait)
+              geometryChangeWaitMs = (await geomWait.wait(budget)).elapsedMs;
+          } finally {
+            removeRender?.();
+            geomWait?.dispose();
+          }
           if (waitForScene) {
-            if (geomWait) {
-              const geomResult = await geomWait.wait(budget);
-              geometryChangeWaitMs = geomResult.elapsedMs;
-            }
             const remainingBudget = Math.max(1, budget - (performance.now() - afterSave));
             sceneWait = await waitForSceneBounded(vp, remainingBudget, lifecycleSignal);
             sceneWaitMs = round3(performance.now() - afterSave);
@@ -657,30 +676,45 @@ export function createWebMcpEditingTools(
           let frameVerified: boolean | undefined;
           let staleHits: number | undefined;
           let verifiedAt: number | undefined;
-          if (verifyFrame && waitForScene) {
+          if (verifyFrame) {
             const iterSamples = trackedSamples.map((s) => {
               const oldOrigin: [number, number, number] = [s.origin[0], s.origin[1], s.origin[2]];
               const newOrigin: [number, number, number] = [s.origin[0] + delta[0], s.origin[1] + delta[1], s.origin[2] + delta[2]];
               s.origin = newOrigin;
               return { id: s.id, oldOrigin, newOrigin };
             });
-            extraFrames = 0;
-            verifiedAt = performance.now();
-            let check = verifyMovedSamplesOnFrame(vp, iterSamples);
-            while (check.inView > 0 && !check.ok && (performance.now() - afterSave) < budget) {
-              const rendered = await waitForNextRender(vp, budget - (performance.now() - afterSave), lifecycleSignal);
-              if (!rendered)
-                break;
-              verifiedAt = performance.now();
-              ++extraFrames;
-              check = verifyMovedSamplesOnFrame(vp, iterSamples);
+            let frames = 0;
+            frameVerified = false;
+            staleHits = 0;
+            if (waitForScene)
+              renderedAt = performance.now();
+            while ((waitForScene || geometryReady) && !vp.isDisposed && !lifecycleSignal?.aborted) {
+              if (renderedAt === undefined) {
+                if (!await waitForNextRender(vp, budget - (performance.now() - afterSave), waitForScene, lifecycleSignal))
+                  break;
+                renderedAt = performance.now();
+              }
+              ++frames;
+              if (waitForScene || !hasPendingEditGraphics(vp)) {
+                const check = verifyMovedSamplesOnFrame(vp, iterSamples);
+                staleHits = check.staleHits;
+                if (check.ok) {
+                  verifiedAt = Math.max(afterSave, renderedAt);
+                  frameVerified = true;
+                  break;
+                }
+                if (0 === check.inView)
+                  break;
+              }
+              renderedAt = undefined;
             }
-            frameVerified = check.ok;
-            staleHits = check.staleHits;
-            totalStaleHits += check.staleHits;
+            extraFrames = Math.max(0, frames - 1);
+            totalStaleHits += staleHits;
             totalExtraFrames += extraFrames;
-            if (check.ok) {
+            if (frameVerified && verifiedAt !== undefined) {
               firstCorrectFrameMs = round3(verifiedAt - afterSave);
+              if (observe)
+                sceneWaitMs = firstCorrectFrameMs;
               firstCorrectFrameSamples.push(firstCorrectFrameMs);
               ++verifiedIterations;
             } else {
@@ -693,7 +727,8 @@ export function createWebMcpEditingTools(
           const totalMs = round3((verifiedAt ?? performance.now()) - iterStart);
           saveSamples.push(saveMs);
           geometryChangeWaitSamples.push(geometryChangeWaitMs);
-          saveToFrameSamples.push(round3(saveMs + sceneWaitMs));
+          if (!observe || frameVerified)
+            saveToFrameSamples.push(round3(saveMs + sceneWaitMs));
           totalSamples.push(totalMs);
 
           perIteration.push({
@@ -704,7 +739,7 @@ export function createWebMcpEditingTools(
             sceneWaitMs,
             ...(verifyFrame ? { firstCorrectFrameMs, extraFrames, frameVerified, staleHits } : {}),
             totalMs,
-            sceneStatus: sceneWait?.status ?? null,
+            sceneStatus: observe ? (frameVerified ? "observed" : "unverified") : sceneWait?.status ?? null,
           });
         }
 
