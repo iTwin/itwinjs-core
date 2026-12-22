@@ -29,7 +29,26 @@ The [rendering ledger](./RENDERING-LEDGER.md#53-keep-edits-visible-through-tile-
 
 Keep the backend and native binary fixed. Start with the [combined DTA comparison](../../test-apps/display-test-app/BENCHMARKS.md#combined-client-check-and-failure-cleanup) and [selection and preview decisions](./RENDERING-LEDGER.md#58-avoid-rebuilding-the-edit-selection-index-during-camera-motion). The frame improvement applies to explicit `waitForSceneCompletion` calls. Orbit CPU time fell, but the display cadence did not change.
 
-Next measure the path **without** an explicit wait: timestamp geometry notification, first dispatch, last decoded graphic and actual `onRender` events without forcing a frame. Compare continuous pointer motion with a stationary viewport and two linked viewports. Count extra draws, missed frames, stale selections and canceled requests. Do not widen the request limit or run custom tool callbacks concurrently based on a single-scene synthetic result.
+### Integrated client check at `f91ea5df41f`
+
+The six follow-ups to `b7e110decf7` cover [ordinary render observation](../../test-apps/display-test-app/BENCHMARKS.md#9-observe-ordinary-edit-frames), [viewport readiness](./benchmarks/ViewportReadiness.md), [partial previews](../../editor/frontend/PREVIEW-BENCHMARKS.md), [long sessions](./benchmarks/LongSessionEdits.md), [returning HTTP tiles](./benchmarks/ReturningCloudTiles.md) and [partial batches](./benchmarks/PartialBatches.md). No backend or native changes. Each comparison isolates a different workload; do not multiply the speedups.
+
+Repeat the §9 alternating translations in production Electron with and without `waitForScene`, always with `verifyFrame: true`. Two fresh launches per model and mode, 12 moves per size per launch. All 288 sampled frames passed, all moved origins matched and all 2,048 final picks succeeded. Values below are save-to-frame median / p95 ms, 24 samples per cell. The columns compare **different scheduling modes of the same build**, not a before/after optimization.
+
+| Fixture | IDs | Ordinary frames | Explicit wait |
+| --- | ---: | ---: | ---: |
+| test_ec_4003 | 1 | 10.30 / 10.90 | 3.60 / 5.18 |
+| test_ec_4003 | 16 | 9.00 / 11.74 | 4.90 / 6.00 |
+| test_ec_4003 | 256 | 24.15 / 35.55 | 18.55 / 22.17 |
+| planprojection | 1 | 9.35 / 10.67 | 3.65 / 5.57 |
+| planprojection | 16 | 11.55 / 14.74 | 5.05 / 6.87 |
+| planprojection | 256 | 25.90 / 35.07 | 19.30 / 27.11 |
+
+The §58 orbit control used the pre-B client with the observation tool, 5,000 seeded elements, one warmup orbit and one measured 90-step orbit. ABBA: scene CPU means 2.951, 2.821, 2.751, 2.751 ms; wall medians 8.2, 8.2, 8.2, 8.3 ms. The ranges overlap. No FPS gain claimed. All four launches passed the follow-up edits and 500 final picks each.
+
+Validation: `rush build --to display-test-app`, the affected package lints, `rush change --verify`, 1,856 Chromium tests (`rushx test --maxWorkers=2`), 20 WebMCP tests and four editor tests passed. The DTA browser bundle emitted dependency warnings. No hardware GPU timer or WAN benchmark was available.
+
+Next compare natural frames during continuous pointer motion on two linked production views. The isolated two-view experiment used controlled background work, not a live multi-user session. Keep normal frame pacing, shared request limits and sequential custom tool callbacks.
 
 ## Native authoring: establish a matched baseline
 
