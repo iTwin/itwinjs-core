@@ -755,3 +755,53 @@ A 1 GiB eviction target alone freed only about 5 MB. With the same target and a 
 - **Keep asynchronous picks optional.** Median submission took 0.9–1.2 ms instead of blocking for about 14 ms, but the result arrived after 16.2–16.3 ms. Keep synchronous click and snap behavior unchanged.
 
 Across five runs, 75 paired picks agreed (70 hits, five misses). All 46 full-detail captures matched their respective controls byte for byte; the four explicit budget captures differed. The generated fixture and `JoesHouse.bim` do not reproduce the industrial mesh export. The clean build, API extraction, frontend and DTA lint, 1,837 frontend tests, 19 WebMCP tests and Rush change verification passed at this checkpoint.
+
+## 57. Process bulk edits without shifting sorted arrays
+
+Compared `7c4886da5a9` with `c1538ccd34f` in headless Chromium. The largest **frontend notification** workload improved 123×. This is not a 123× improvement in interactive editing. The [matched Electron runs](../../test-apps/display-test-app/BENCHMARKS.md#7-editing-latency-and-transport) showed no consistent reduction in total time for 1–256 translations.
+
+### Decisions
+
+- `662a4912651`: index dynamic tiles by ID. Append new children, sort only after out-of-order additions and compact once per transaction. Preserve the live child array and test object identity when a deleted ID is reinserted. Removing 100,000 ascending IDs from an edited root took 3,208 → 16.45 ms (six measured batches). This trades an extra map entry per tile for fewer array shifts.
+- `b6411f51920`: keep the latest geometry change per ID in a map. Sort on iteration to preserve string order. In a scope without a tree, editing 100,000 older IDs after inserting 100,000 newer ones took 3,693 → 31.6 ms. Reading the 200,000 accumulated changes cost **1.9 → 4.4 ms**. Prefer this trade for frequent writes and infrequent reads.
+- `c1538ccd34f`: cancel abandoned graphics by the ID sent to the backend, not by a reusable tile name. A test held 14 dispatches across a second geometry notification. The IPC spy received exactly the 13 superseded IDs, not the temporarily unselected request or the replacement. Late responses did not detach the replacement. This verifies cancellation arguments, not native worker time saved.
+
+### Combined scope and tile-tree benchmark
+
+Median milliseconds for three notifications and one complete ordered read. One warmup per size, then four measured runs (three at 200,000). Each run created a fresh editing scope and an `IModelTileTree` using the `BriefcaseConnection.test.ts` graphical editing fixture. No viewport, backend writes, transport, decoding of graphics or GPU work. The unfavorable ID order models editing older elements after inserting new ones; do not extrapolate to arbitrary edit sequences.
+
+| IDs per notification | Before | After | Speedup |
+| ---: | ---: | ---: | ---: |
+| 256 | 1.6 | 1.4 | 1.1× |
+| 10,000 | 50.5 | 25.2 | 2.0× |
+| 50,000 | 5,016.75 | 140.55 | 35.7× |
+| 100,000 | 17,086.4 | 280.4 | 60.9× |
+| 200,000 | 83,863.2 | 679.1 | 123.5× |
+
+Checks at `c1538ccd34f`: targeted builds and lint passed for common, frontend and DTA. The full common suite (429), full Chromium frontend suite (1,840), WebMCP tests (20) and Rush change verification passed. No native code or RPC signatures changed.
+
+To repeat, use the `graphical editing notifications` suite helpers in `src/test/BriefcaseConnection.test.ts`. Build both ID sets before timing. Run this body for each `n` and sample, allowing at least 120 seconds per large control sample. Exclude setup, assertions and teardown. At 200,000, all three control samples were 77.2–85.6 s and all three candidate samples were 655–682 ms.
+
+```ts
+const props = (start: number) => ({
+  ids: CompressedId64Set.compressIds(Array.from({ length: n }, (_, i) => `0x${(start + i).toString(16)}`)),
+  ranges: Array(n).fill(range),
+});
+const id = "0x10";
+const first = { id, guid: Guid.createValue(), range, inserted: props(0x200000) };
+const second = { id, guid: Guid.createValue(), range, updated: props(0x100000) };
+const last = { id, guid: Guid.createValue(), range, deleted: second.updated.ids };
+const scope = await connection.enterEditingScope();
+using tree = createTree(id);
+const start = performance.now();
+scope.notifyGeometryChanged([first]);
+scope.notifyGeometryChanged([second]);
+scope.notifyGeometryChanged([last]);
+const count = Array.from(scope.getGeometryChangesForModel(id)!).length;
+const elapsedMs = performance.now() - start;
+expect(count).toBe(2 * n);
+const branch = tree.rootTile.children![1] as DynamicIModelTile;
+expect(branch.dynamicElements).toHaveLength(n);
+expect(branch.dynamicElements[0]).toBe("0x200000");
+await scope.exit();
+```

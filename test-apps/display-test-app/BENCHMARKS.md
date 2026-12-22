@@ -362,3 +362,52 @@ Disposable copies of `test_ec_4003.bim` inside `GraphicalEditingScope` (`LineStr
 1. **Partial-frustum 5k dynamic zoom peak:** Median wheel tick improved 2.4× (`59.3 → 24.9 ms`), but `branch` recorded one `252.4 ms` `max` outlier tick (vs `114.8 ms` on `master`).
 2. **`layers-64` summed tile decode time:** `tileAdmin.decoding.total` increased (`351–451 → 641–1,128 ms`) across 64 concurrent single-tile models even though wall-clock startup was 10–34% faster on `branch`.
 3. **Track A defaults:** Keep `depthPrepass` off (`−54%`), treat `occlusion` as scene-dependent, and note `asyncRead` completion latency under continuous heavy rendering before enabling any Track A flags by default.
+
+## 7. Editing latency and transport
+
+Compared `7c4886da5a9` (A) with `c1538ccd34f` (B) on macOS arm64, Node 24.11.1, Electron DTA, 1280 × 900 window. Both builds used byte-identical `@bentley/imodeljs-native` 5.17.31 binaries. **Do not claim a routine editing speedup.** The [large frontend notification gains](../../core/frontend/RENDERING-LEDGER.md#57-process-bulk-edits-without-shifting-sorted-arrays) did not transfer consistently to small saves.
+
+### Matched Electron results
+
+Times in ms, median / p95, pooled over 40 iterations per revision per row. Save-to-frame includes the save call and the wait for geometry notification and scene completion. Total starts before the transform and ends at the frame that passed the sampled pick check, excluding the check itself.
+
+| Disposable model | Moved | Save-to-frame A | Save-to-frame B | Total A | Total B |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `test_ec_4003` | 1 | 11.30 / 16.52 | 11.50 / 16.13 | 12.35 / 17.42 | 12.50 / 17.04 |
+| `test_ec_4003` | 16 | 13.00 / 16.11 | 13.10 / 16.31 | 15.00 / 18.11 | 15.15 / 18.21 |
+| `test_ec_4003` | 256 | 27.05 / 29.77 | 25.45 / 29.92 | 41.40 / 44.16 | 39.80 / 44.14 |
+| `planprojection` | 1 | 11.15 / 16.80 | 11.00 / 16.25 | 12.10 / 17.80 | 11.95 / 17.26 |
+| `planprojection` | 16 | 14.35 / 15.60 | 14.30 / 16.31 | 16.00 / 17.74 | 16.35 / 18.10 |
+| `planprojection` | 256 | 26.65 / 28.76 | 25.65 / 33.51 | 39.65 / 42.54 | 38.95 / 47.05 |
+
+**Tail latency:** The last row's total p95 rose 4.51 ms. A separate ABBA run on `planprojection` with only 256-element moves (80 per launch, 160 per revision) measured total **39.30 / 48.37 → 39.90 / 49.20** and save-to-frame **26.00 / 34.81 → 26.55 / 35.61**. The smaller slowdown persisted; the magnitude varied. Transform medians were 13.3 ms on both builds, save medians 3.9 ms. Profile those stages and frame scheduling before changing native writes or batching.
+
+### Repeat the workload
+
+1. Run `rush install` and `rush build --to display-test-app` in each checkout. Use [Electron WebMCP](./WEBMCP.md#electron-desktop-dta) with editing enabled only on **new disposable copies** of the two `core/backend/src/test/assets` BIMs. For `planprojection.bim`, use `StandaloneDb.convertToStandalone` on the copy before opening it. The original is not a writable local fixture. Never convert the source file.
+2. Use ABBA for `test_ec_4003` and BAAB for `planprojection`. For each launch, enter `dta_edit_scope`, seed 256 squares with `dta_edit_seed_elements` and fit the top view with `marginPercent: 0.1`. Keep the seed clear of existing geometry. An earlier default-origin run missed one of 25 final picks on both builds.
+
+   | Fixture | Model / category | Origin | Spacing / size (m) |
+   | --- | --- | --- | --- |
+   | `test_ec_4003` | `0x1c` / `0x17` | `[-8, -9, 19]` | 1.5 / 0.25 |
+   | `planprojection` | `0x17` / `0x20` | `[288900, 3803780, 0.25]` | 5 / 1.5 |
+
+3. Call `dta_edit_move_elements` on the first 1, then 16, then 256 seeded IDs. Use 20 iterations each, `delta: [0.0125, 0.0125, 0]`, `waitForScene: true`, `verifyFrame: true`, `timeoutMs: 1000`. Compare returned `perIteration` values, not averages of per-launch percentiles.
+4. Check all moved origins after each group within 0.0001 m. At the end, call `dta_edit_verify_elements` with `checkSelectable: true` in groups of 25 for all 256 IDs. On B, `dta_edit_check_changes` should report 256 updates and no missing IDs. Exit the scope. Across both experiments, all 800 iterations passed sampled frame checks without extra frames or failed tile requests. All 256 final picks matched on each of 12 launches. Small moves can overlap the old pick aperture; this does **not** prove stale graphics were absent everywhere.
+
+### Transport decisions and isolated measurements
+
+Node 24.11.1 medians in ms, with no network or database. For the JSON rows, use the placement payload in `dta_benchmark_rpc`. Measure 21 batches after six warmups; 25 messages per batch at 256 rows, one at 10,000. IPC includes parsing the WebSocket envelope and delivering sequence zero on a fresh connection.
+
+| Operation | A | B |
+| --- | ---: | ---: |
+| RPC decode, 256 placements | 0.571 | 0.090 |
+| RPC decode, 10,000 placements | 21.65 | 3.68 |
+| IPC decode, 256 placements | 0.583 | 0.148 |
+| IPC decode, 10,000 placements | 22.44 | 5.65 |
+| RPC decode, 256 × 1 KiB split into 256-byte chunks | 0.278 | 0.277 |
+| IPC backlog, 10,000 messages, sequence zero last | 374.02 | 4.92 |
+
+- `30bf09e8cd1`: avoid walking JSON properties when no binary marker can occur. Preserve escaped markers, missing-part errors and owned-buffer rules. Keep chunks local to the call so nested serialization cannot reset the outer message.
+- `a480098b915`: keep multipart state per connection and index delayed messages by sequence. The backlog stress case sends sequences 1…9,999 then 0, with seven timed runs after one warmup. All 1,920 permutations of five messages and intervening microtask boundaries delivered in order. This backlog is not typical round-trip latency.
+- `25e4a27d6cb`: keep the [two WebMCP probes](./WEBMCP.md#registered-tools) opt-in. The RPC tool tests the codec, not the network. The scope tool checks accumulated changes, not durability or visibility. Use actual saves, origin queries and frame picks for those checks.

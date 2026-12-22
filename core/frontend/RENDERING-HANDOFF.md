@@ -29,8 +29,9 @@ The [rendering ledger](./RENDERING-LEDGER.md#53-keep-edits-visible-through-tile-
 
 **Goal:** Reduce time from save to the frame containing every edited element. Preserve progressive display, precision, picking, cancellation, undo and durability. The [native research notes](./RENDERING-RESEARCH.md#native-authoring-without-webgpu) and [authoring measurements](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring) are a separate workstream.
 
-- [ ] Verify the loaded native binary. `core/backend` requested 5.17.31; the installed package reported 5.17.11. Record exact builds and hold the binary constant across frontend comparisons.
-- [ ] Replay 1, 16 and 256 translations on writable copies of `planprojection.bim` and `test_ec_4003.bim`. Look for `authoring-tiles-cs10wt/draw/` in temporary storage; use §31 if unavailable. Measure first visible and complete frame median/p95 separately. Verify all edited IDs plus the seed.
+- [x] Verified byte-identical native 5.17.31 binaries in `7c4886da5a9` and `c1538ccd34f` after `rush install` and targeted builds.
+- [x] Replayed 1, 16 and 256 translations on both [disposable Electron fixtures](../../test-apps/display-test-app/BENCHMARKS.md#7-editing-latency-and-transport). Checked moved origins, sampled frames and all final picks. The [123× large-batch improvement](./RENDERING-LEDGER.md#57-process-bulk-edits-without-shifting-sorted-arrays) is frontend notification processing, not save latency.
+- [ ] Measure first visible and first fully correct frames separately. The current probe waits for scene completion before checking a sample. Recheck the `planprojection` p95 slowdown with per-stage timings and moves wider than the pick aperture.
 - [ ] In `imodel-native` (`bc175d0861`), instrument `TxnManager::OnGeometricModelChanges` and `GeometricModel::UpdateElementRange`. Count range queries and exact indexed-box matches before changing behavior. Separate save, worker wait, generation, encoding, delivery and rendering. Do not sum overlapping timings.
 
 At `1e0d014f2ca`, 160 timed 256-line moves gave complete-frame medians of 39–42 ms in Electron and 71–76 ms in localhost Chromium. Save calls alone took 15–18 ms versus the 3.44 ms target. These are historical controls, not native-only costs.
@@ -38,7 +39,7 @@ At `1e0d014f2ca`, 160 timed 256-line moves gave complete-frame medians of 39–4
 ### Choose the next native change from the measurements
 
 1. **Repeated range writes:** If frequent and costly, skip only identical index mutations under lock. Keep full-precision notification ranges. Test 2D/3D, invalid bounds, undo/redo and external changes.
-2. **Rapid edits:** Trace `DynamicIModelTile.ts` dispatch IDs versus `TileRequestChannels.ts` content IDs. Hold 14 responses across a second save. Verify native cancellation stops only superseded work; retain stale-response checks.
+2. **Rapid edits:** `c1538ccd34f` verifies the IPC cancellation list for 14 held dispatches across a second edit. Measure whether the native workers stop superseded generation before encoding. Retain stale-response checks.
 3. **Delivery or worker overhead:** Measure `requestElementGraphicsBatch` (`dab533669d0`) against individual RPCs. Check whether waiting for the slowest item delays the first visible edit. Try progressive groups before changing `imodel-native-internal` (`4e6b2735`, `Visualization.cpp`, `TileGraphics.cpp`). Preserve individual results, priorities, cancellation and fallback.
 4. **Generation dominates:** Investigate revision-verified translation reuse. Regenerate whenever geometry, dependencies, clipping, style, tolerance or coordinate precision may differ.
 
