@@ -805,3 +805,18 @@ expect(branch.dynamicElements).toHaveLength(n);
 expect(branch.dynamicElements[0]).toBe("0x200000");
 await scope.exit();
 ```
+
+## 58. Avoid rebuilding the edit selection index during camera motion
+
+[Explicit scene waits](../../test-apps/display-test-app/BENCHMARKS.md#8-dispatch-and-draw-during-explicit-scene-waits) improved edit completion in `5f1d2897df4`. This comparison starts there and measures camera motion **after** the edit. Each viewing-space change discards the previous selection. Keep a flat copy of the new graphics in draw order, excluding entries from other branches. Pay for the element map only when an edit, deletion or eviction needs it. This shifts one index build to the first incremental change after navigation. The cache must not retain the caller's reusable output array.
+
+Headless Chromium, `DynamicIModelTile.test.ts` fake root, ready graphics, no GPU draws. Set `n` unit boxes two metres apart along X, pixel size 0.1 m, identity transform. Replace the viewing-space and matching world-to-view map each selection for motion; alternate frusta covering opposite halves for partial visibility. Keep the same view for stationary selections. Check the selected count and zero missing requests. Median / p95 ms per selection over 32 samples after eight warmups, six selections per sample at 10k and two at 50k:
+
+| Elements | Full motion before → after | Half visible before → after | Stationary before → after |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 0.350 / 0.408 → 0.167 / 0.183 | 0.267 / 0.291 → 0.200 / 0.250 | 0.058 / 0.067 → 0.050 / 0.067 |
+| 50,000 | 2.525 / 3.245 → 0.900 / 0.995 | 1.700 / 1.823 → 0.950 / 1.095 | 0.250 / 0.300 → 0.250 / 0.300 |
+
+Reject a shared `for…of` over array and map iterators: stationary 50k cost doubled to 0.50 ms. `forEach` retained the stationary median. Tests cover reusing the output array, losing a selected tile to eviction, and deleting it from two viewport caches.
+
+Electron DTA ABBA, [section 7 `test_ec_4003` fixture](../../test-apps/display-test-app/BENCHMARKS.md#repeat-the-workload), 5,000 squares at 0.45 m spacing and 0.18 m size. Warm up with one 90-step `camera_orbit`, then measure another at one frame per step. Mean scene time was 2.833 and 2.859 ms before, 2.732 and 2.667 ms after. Wall median stayed 8.2 ms; wall p95 rose slightly from 8.96–9.06 to 9.11–9.26 ms. No tile requests completed during the measured orbits. Four subsequent 256-element moves per launch passed frame checks; all 500 sampled final picks per launch matched. Keep this for lower selection CPU cost, not as an FPS improvement.

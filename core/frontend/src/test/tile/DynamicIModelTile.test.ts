@@ -408,10 +408,24 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
       const vsA2 = makeViewingSpace();
       spyA.mockClear();
       const r7 = makeCachedArgs(vpA, vsA2, spyA);
-      const s7: Tile[] = [];
+      const s7: Tile[] = [root]; // Other branches can already have emitted tiles.
       root.selectTiles(s7, r7.args);
       expect(spyA).toHaveBeenCalledTimes(count);
-      expect(s7.length).toBe(count);
+      expect(s7.length).toBe(count + 1);
+      const ordered = s7.slice(1);
+      s7.length = 0;
+      root.selectTiles(s7, r7.args);
+      expect(s7.map((tile) => tile.contentId)).toEqual(ordered.map((tile) => tile.contentId));
+      expect(spyA).toHaveBeenCalledTimes(count);
+
+      // Eviction while reusing the flat selection must neither skip nor duplicate its neighbors.
+      replacement.disposeContents();
+      const afterEviction: Tile[] = [];
+      root.selectTiles(afterEviction, r7.args);
+      expect(afterEviction.map((tile) => tile.contentId)).toEqual(ordered.filter((tile) => tile !== replacement).map((tile) => tile.contentId));
+      expect(r7.missing.has(replacement)).toBe(true);
+      expect(spyA).toHaveBeenCalledTimes(count + 1);
+      replacement.setContent({ graphic: createFakeGraphic(), isLeaf: true });
 
       // Deleting a selected element must update both caches without reselecting its siblings.
       root.handleGeometryChanges([{ id: "0x105", type: DbOpcode.Delete }]);
@@ -421,7 +435,7 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
         expect(remaining).toHaveLength(count - 1);
         expect(remaining).not.toContain(replacement);
       }
-      expect(spyA).toHaveBeenCalledTimes(count);
+      expect(spyA).toHaveBeenCalledTimes(count + 1);
       expect(spyB).toHaveBeenCalledTimes(count);
     } finally {
       root[Symbol.dispose]();

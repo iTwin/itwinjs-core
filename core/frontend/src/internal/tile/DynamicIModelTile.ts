@@ -67,10 +67,22 @@ interface SelectionCache {
   viewingSpace: ViewingSpace;
   location: Transform;
   lodScale: number;
-  selectedByElement: Map<ElementTile, GraphicsTile>;
+  selected: GraphicsTile[] | Map<ElementTile, GraphicsTile>;
   // An element stays dirty until its requested graphics settle.
   dirty: Set<ElementTile>;
   removeDisposeListener: () => void;
+}
+
+// Camera motion replaces the entire selection. Index it only for an incremental edit or eviction.
+function indexSelection(cache: SelectionCache): Map<ElementTile, GraphicsTile> {
+  if (Array.isArray(cache.selected)) {
+    const index = new Map<ElementTile, GraphicsTile>();
+    for (const tile of cache.selected)
+      index.set(tile.parent as ElementTile, tile);
+
+    cache.selected = index;
+  }
+  return cache.selected;
 }
 
 function classifyRange(range: Range3d, args: TileDrawArgs): FrustumPlanes.Containment {
@@ -429,7 +441,7 @@ class RootTile extends DynamicIModelTile {
   private markElementDeletedInCaches(elem: ElementTile): void {
     for (const cache of this._selectionCaches.values()) {
       cache.dirty.delete(elem);
-      cache.selectedByElement.delete(elem);
+      indexSelection(cache).delete(elem);
     }
   }
 
@@ -442,10 +454,11 @@ class RootTile extends DynamicIModelTile {
 
     // Each element selects at most one graphic. Emit it later in the map's stable order.
     const chosen = selected.length > start ? selected.pop() as GraphicsTile : undefined;
+    const index = indexSelection(cache);
     if (chosen)
-      cache.selectedByElement.set(child, chosen);
+      index.set(child, chosen);
     else
-      cache.selectedByElement.delete(child);
+      index.delete(child);
     return chosen;
   }
 
@@ -492,7 +505,7 @@ class RootTile extends DynamicIModelTile {
     } else {
       if (!cache) {
         cache = {
-          viewingSpace, lodScale, location: args.location.clone(), selectedByElement: new Map(), dirty: new Set(),
+          viewingSpace, lodScale, location: args.location.clone(), selected: [], dirty: new Set(),
           removeDisposeListener: vp.onDisposed.addOnce(() => this._selectionCaches.delete(vp)),
         };
         this._selectionCaches.set(vp, cache);
@@ -500,15 +513,11 @@ class RootTile extends DynamicIModelTile {
         cache.viewingSpace = viewingSpace;
         cache.lodScale = lodScale;
         args.location.clone(cache.location);
-        cache.selectedByElement.clear();
         cache.dirty.clear();
       }
 
       this.selectElementChildren(selected, args, containment, batch?.pendingElements, cache.dirty);
-      for (let i = start; i < selected.length; ++i) {
-        const tile = selected[i] as GraphicsTile;
-        cache.selectedByElement.set(tile.parent as ElementTile, tile);
-      }
+      cache.selected = selected.slice(start) as GraphicsTile[];
       if (!batch) {
         this._hasPendingSelection = cache.dirty.size > 0;
         return;
@@ -532,7 +541,7 @@ class RootTile extends DynamicIModelTile {
       }
     }
 
-    for (const tile of cache.selectedByElement.values()) {
+    const emit = (tile: GraphicsTile) => {
       if (tile.isReady && tile.hasGraphics) {
         selected.push(tile);
         args.markUsed(tile);
@@ -543,7 +552,8 @@ class RootTile extends DynamicIModelTile {
         if (replacement)
           selected.push(replacement);
       }
-    }
+    };
+    cache.selected.forEach(emit);
 
     if (batch) {
       this.selectPendingDeletes(batch, selected, args);
