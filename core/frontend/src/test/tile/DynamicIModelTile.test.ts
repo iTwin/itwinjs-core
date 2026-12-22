@@ -194,6 +194,31 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
     }
   });
 
+  it("keeps the live children sorted across bulk deletes and reinsertion of the same id", () => {
+    const range = Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1);
+    const insert = (id: string) => ({ id, type: DbOpcode.Insert as const, range });
+    const root = DynamicIModelTile.create(createFakeRootParent(), ["0x3", "0x1", "0x2"].map(insert), 10_000);
+    try {
+      const children = root.children!;
+      expect(root.dynamicElements).toEqual(["0x1", "0x2", "0x3"]);
+      const [first, second] = children;
+      root.handleGeometryChanges([
+        { id: "0x1", type: DbOpcode.Delete },
+        { id: "0x3", type: DbOpcode.Delete },
+        insert("0x4"), insert("0x1"),
+      ]);
+      expect(root.children).toBe(children);
+      expect(root.dynamicElements).toEqual(["0x1", "0x2", "0x4"]);
+      expect(children[0]).not.toBe(first);
+      expect(children[1]).toBe(second);
+      root.handleGeometryChanges(root.dynamicElements.map((id) => ({ id, type: DbOpcode.Delete as const })));
+      expect(children).toHaveLength(0);
+      expect(root.range.isNull).toBe(true);
+    } finally {
+      root[Symbol.dispose]();
+    }
+  });
+
   it("retains deleted element graphic during mixed delete+insert transaction and deletes immediately on pure delete", () => {
     const parent = createFakeRootParent();
     const range = Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1);

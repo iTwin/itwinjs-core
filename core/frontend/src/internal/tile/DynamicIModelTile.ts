@@ -7,7 +7,7 @@
  */
 
 import {
-  assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, partitionArray, SortedArray,
+  assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, partitionArray,
 } from "@itwin/core-bentley";
 import { Range3d, Transform, TransformProps } from "@itwin/core-geometry";
 import {
@@ -58,17 +58,6 @@ export abstract class DynamicIModelTile extends Tile {
 
   /** Discard tiles that have not been used since the specified time point. */
   public abstract pruneChildren(olderThan: BeTimePoint): void;
-}
-
-/** The child tiles of the root tile, representing inserted or modified elements and sorted by element Id. */
-class ElementTiles extends SortedArray<ElementTile> {
-  public constructor() {
-    super((lhs, rhs) => compareStrings(lhs.contentId, rhs.contentId));
-  }
-
-  public get array(): ElementTile[] {
-    return this._array;
-  }
 }
 
 const scratchFrustum = new Frustum();
@@ -168,19 +157,14 @@ class RootTile extends DynamicIModelTile {
    * At or beyond it, per-element `rtcCenter` centering is used to preserve precision. Threaded down to each [[GraphicsTile]].
    */
   public readonly absolutePositionThreshold: number;
-  private readonly _elements: ElementTiles;
+  private readonly _elements = new Map<Id64String, ElementTile>();
+  private readonly _elementChildren: ElementTile[] = [];
   private _hasUnknownRange = false;
   private _blocks?: ElementBlocks;
   private _pendingBatch?: PendingBatch;
   private readonly _selectionCaches = new Map<Viewport, SelectionCache>();
 
   private get _imodelRoot() { return this.parent as RootIModelTile; }
-
-  private get _elementChildren(): ElementTile[] {
-    assert(undefined !== this.children);
-    assert(this.children === this._elements.array);
-    return this._elements.array;
-  }
 
   public constructor(parent: RootIModelTile, elements: Iterable<ElementGeometryChange>, absolutePositionThreshold: number) {
     const params: TileParams = {
@@ -201,7 +185,6 @@ class RootTile extends DynamicIModelTile {
     this.transformToTree = inverseTransform;
     this.iModelTransformJson = parent.tree.iModelTransform.toJSON();
 
-    this._elements = new ElementTiles();
     this.loadChildren(); // initially empty.
     assert(undefined !== this.children);
 
@@ -220,7 +203,7 @@ class RootTile extends DynamicIModelTile {
   }
 
   public get dynamicElements(): Id64Array {
-    return this._elements.array.map((tile) => tile.contentId);
+    return this._elementChildren.map((tile) => tile.contentId);
   }
 
   public get appearanceProvider(): FeatureAppearanceProvider {
@@ -328,46 +311,36 @@ class RootTile extends DynamicIModelTile {
     if (0 === changeList.length)
       return;
 
-    let hasInsertsOrUpdates = false;
-    for (const change of changeList) {
-      if (change.type !== DbOpcode.Delete) {
-        hasInsertsOrUpdates = true;
-        break;
-      }
-    }
-
+    const hasInsertsOrUpdates = changeList.some((change) => change.type !== DbOpcode.Delete);
     const batch = hasInsertsOrUpdates ? this.ensurePendingBatch(Date.now()) : this._pendingBatch;
+    const children = this._elementChildren;
+    let sortChildren = false;
     let rebuildRange = false;
 
     for (const change of changeList) {
-      const tile = this._elements.findEquivalent((t: ElementTile) => compareStrings(t.contentId, change.id));
+      const tile = this._elements.get(change.id);
       if (change.type === DbOpcode.Delete) {
         if (hasInsertsOrUpdates && batch) {
           // Mixed delete+insert/update transaction: retain existing static or dynamic graphic until replacements settle.
           if (!this._hiddenElements.hasId(change.id))
             batch.pendingHide.addId(change.id);
           if (tile) {
-            batch.pendingElements.delete(tile);
             const retained = tile.detachBestLoadedChild();
             if (retained)
               batch.pendingDeletedGraphics.push(retained);
-            tile[Symbol.dispose]();
-            this._elements.remove(tile);
-            this.markElementDeletedInCaches(tile);
-            rebuildRange = true;
           }
         } else {
           // Pure delete: hide and dispose immediately.
           this._appearanceProvider = undefined;
           this._hiddenElements.addId(change.id);
           batch?.pendingHide.deleteId(change.id);
-          if (tile) {
-            batch?.pendingElements.delete(tile);
-            tile[Symbol.dispose]();
-            this._elements.remove(tile);
-            this.markElementDeletedInCaches(tile);
-            rebuildRange = true;
-          }
+        }
+        if (tile) {
+          batch?.pendingElements.delete(tile);
+          tile[Symbol.dispose]();
+          this._elements.delete(change.id);
+          this.markElementDeletedInCaches(tile);
+          rebuildRange = true;
         }
       } else {
         assert(undefined !== batch);
@@ -383,7 +356,9 @@ class RootTile extends DynamicIModelTile {
           if (change.type !== DbOpcode.Insert && !this._hiddenElements.hasId(change.id))
             batch.pendingHide.addId(change.id);
           const created = new ElementTile(this, change.id, range);
-          this._elements.insert(created);
+          this._elements.set(change.id, created);
+          sortChildren ||= children.length > 0 && children[children.length - 1].contentId > change.id;
+          children.push(created);
           batch.pendingElements.add(created);
           this.markElementDirtyInCaches(created);
         }
@@ -393,10 +368,22 @@ class RootTile extends DynamicIModelTile {
       }
     }
 
+    // Compact once per transaction, even if a deleted id was reinserted with a different tile.
+    if (children.length !== this._elements.size) {
+      let live = 0;
+      for (const child of children) {
+        if (this._elements.get(child.contentId) === child)
+          children[live++] = child;
+      }
+      children.length = live;
+    }
+    if (sortChildren)
+      children.sort((a, b) => compareStrings(a.contentId, b.contentId));
+
     if (rebuildRange) {
       this._hasUnknownRange = false;
       this.range.setNull();
-      for (const element of this._elements)
+      for (const element of children)
         this.extendRange(element.range);
     }
 
@@ -412,7 +399,7 @@ class RootTile extends DynamicIModelTile {
 
   protected _loadChildren(resolve: (children: Tile[] | undefined) => void, _reject: (errpr: Error) => void): void {
     // This is invoked from constructor. We will add a child per element later - for now just mark the children as having been loaded.
-    resolve(this._elements.array);
+    resolve(this._elementChildren);
   }
 
   public get channel(): TileRequestChannel {

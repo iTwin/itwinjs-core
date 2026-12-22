@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Compact dynamic element tiles once per edit transaction to speed up bulk deletions.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}
