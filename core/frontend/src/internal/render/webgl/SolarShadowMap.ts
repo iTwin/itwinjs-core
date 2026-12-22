@@ -475,7 +475,7 @@ export class SolarShadowMap implements RenderMemory.Consumer, WebGLDisposable {
     gl.viewport(0, 0, shadowMapWidth, shadowMapHeight);
 
     // NB: textures and materials are needed because their transparencies affect whether or not a surface casts shadows
-    const viewFlags = target.currentViewFlags.copy({
+    const forcedViewFlags = {
       renderMode: RenderMode.SmoothShade,
       wiremesh: false,
       transparency: false,
@@ -485,13 +485,14 @@ export class SolarShadowMap implements RenderMemory.Consumer, WebGLDisposable {
       ambientOcclusion: false,
       visibleEdges: false,
       hiddenEdges: false,
-    });
+    };
+    const viewFlags = target.currentViewFlags.copy(forcedViewFlags);
 
     System.instance.applyRenderState(this._renderState);
     const prevPlan = target.plan;
 
     target.changeFrustum(this._shadowFrustum, this._shadowFrustum.getFraction(), true);
-    target.uniforms.branch.changeRenderPlan(viewFlags, target.plan.is3d, target.plan.hline);
+    target.uniforms.branch.changeRenderPlan(viewFlags, target.plan.is3d, target.plan.hline, undefined, forcedViewFlags);
 
     const renderCommands = bundle.renderCommands;
     renderCommands.reset(target, target.uniforms.branch.stack, this._batchState);

@@ -119,16 +119,17 @@ export class PerTargetBatchData {
     return this._thematicSensors;
   }
 
-  public getFeatureOverrides(batch: Batch, provider: FeatureAppearanceProvider, iModel: IModelConnection): FeatureOverrides {
-    const source = this.target.currentFeatureSymbologyOverrides?.source;
+  /** Obtains the feature overrides for `batch` as drawn under `state`. See [[FeatureOverrides.initFromMap]]. */
+  public getFeatureOverrides(batch: Batch, state: BranchState, iModel: IModelConnection): FeatureOverrides {
+    const source = state.symbologyOverrides.source;
     let ovrs = this._featureOverrides.get(source);
     if (!ovrs) {
       const cleanup = source ? source.onSourceDisposed.addOnce(() => this.onSourceDisposed(source)) : undefined;
       this._featureOverrides.set(source, ovrs = FeatureOverrides.createFromTarget(iModel, this.target, batch.options, cleanup));
-      ovrs.initFromMap(batch.featureTable, provider);
+      ovrs.initFromMap(batch.featureTable, state);
     }
 
-    ovrs.update(batch.featureTable, provider);
+    ovrs.update(batch.featureTable, state);
     return ovrs;
   }
 
@@ -212,8 +213,8 @@ export class PerTargetData {
     return this.getBatchData(target).getThematicSensors(this._batch);
   }
 
-  public getFeatureOverrides(iModel: IModelConnection, target: Target, provider: FeatureAppearanceProvider): FeatureOverrides {
-    return this.getBatchData(target).getFeatureOverrides(this._batch, provider, iModel);
+  public getFeatureOverrides(iModel: IModelConnection, target: Target, state: BranchState): FeatureOverrides {
+    return this.getBatchData(target).getFeatureOverrides(this._batch, state, iModel);
   }
 
   public getContours(target: Target): Contours {
@@ -317,8 +318,8 @@ export class Batch extends Graphic {
     return this.perTargetData.getThematicSensors(target);
   }
 
-  public getOverrides(iModel: IModelConnection, target: Target, provider: FeatureAppearanceProvider): FeatureOverrides {
-    return this.perTargetData.getFeatureOverrides(iModel, target, provider);
+  public getOverrides(iModel: IModelConnection, target: Target, state: BranchState): FeatureOverrides {
+    return this.perTargetData.getFeatureOverrides(iModel, target, state);
   }
 
   public getContours(target: Target): Contours {

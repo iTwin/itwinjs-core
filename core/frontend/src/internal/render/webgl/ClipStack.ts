@@ -8,7 +8,7 @@
 
 import { assert, dispose } from "@itwin/core-bentley";
 import { ClipPlaneContainment, ClipVector, Point3d, Range3d, Transform } from "@itwin/core-geometry";
-import { ClipIntersectionStyle, RgbColor } from "@itwin/core-common";
+import { ClipIntersectionStyle, ClipStyle, RgbColor } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
 import { RenderClipVolume } from "../../../render/RenderClipVolume";
 import { FloatRgba } from "./FloatRGBA";
@@ -35,6 +35,9 @@ const scratchRangeCorners = [
 function getRangeCorners(r: Range3d): Point3d[] {
   return r.corners(scratchRangeCorners);
 }
+
+/** The aspects of a [ClipStyle]($common) that the ClipStack applies when drawing. */
+type ClipStyleSettings = Partial<Pick<ClipStyle, "insideColor" | "outsideColor" | "colorizeIntersection" | "intersectionStyle">>;
 
 /** Maintains a stack of ClipVolumes. The volumes nest such that the stack represents the intersection of all the volumes.
  * The bottom of the stack represents the view's clip volume and is always present even if the view has no clip.
@@ -106,12 +109,10 @@ export class ClipStack {
     return this._texture ? this._texture.bytesUsed : 0;
   }
 
-  public setViewClip(clip: ClipVector | undefined, style: { insideColor?: RgbColor, outsideColor?: RgbColor, colorizeIntersection?: boolean, intersectionStyle?: ClipIntersectionStyle }): void {
+  public setViewClip(clip: ClipVector | undefined, style: ClipStyleSettings): void {
     assert(this._stack.length === 1);
 
-    this.updateColor(style.insideColor, this._insideColor);
-    this.updateColor(style.outsideColor, this._outsideColor);
-    this.updateIntersectionStyle(style.colorizeIntersection, style.intersectionStyle, this._intersectionStyle);
+    this.setStyle(style, false);
 
     const transform = this._getTransform();
     if (!transform.isAlmostEqual(this._prevTransform)) {
@@ -146,6 +147,15 @@ export class ClipStack {
       this.pop();
       this.push(newClip);
     }
+  }
+
+  /** Sets the inside and outside colors and the intersection style, or turns them all off if `disable` is true. */
+  public setStyle(style: ClipStyleSettings, disable: boolean): void {
+    this.updateColor(disable ? undefined : style.insideColor, this._insideColor);
+    this.updateColor(disable ? undefined : style.outsideColor, this._outsideColor);
+    this.updateIntersectionStyle(!disable && style.colorizeIntersection, style.intersectionStyle, this._intersectionStyle);
+    if (disable || !style.intersectionStyle)
+      this._intersectionStyle.alpha = 0;
   }
 
   public push(clip: RenderClipVolume): void {
