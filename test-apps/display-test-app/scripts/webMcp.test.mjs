@@ -320,9 +320,15 @@ function createHarness(opts = {}) {
       exports: modExports,
       require(id) {
         if (id === "@itwin/core-bentley")
-          return { Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
+          return { DbOpcode: { Insert: 18, Update: 23, Delete: 9 }, Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
         if (id === "@itwin/core-common")
-          return { RenderMode: MockRenderMode, Code: { createEmpty: () => ({}) } };
+          return {
+            RenderMode: MockRenderMode, Code: { createEmpty: () => ({}) },
+            RpcMarshaling: {
+              serialize: (_, rows) => ({ objects: JSON.stringify(rows), data: [] }),
+              deserialize: (_, value) => JSON.parse(value.objects),
+            },
+          };
         if (id === "@itwin/core-geometry") {
           return {
             Angle: MockAngle,
@@ -911,12 +917,26 @@ test("dta_run_benchmark runs all four workloads and restores view state", async 
   }
 });
 
+test("dta_benchmark_rpc checks bounded round trips without a viewport and excludes warmup", async () => {
+  const h = createHarness();
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_benchmark_rpc");
+  const result = JSON.parse(await tool.execute({ count: 16, iterations: 3 }));
+  assert.equal(result.count, 16);
+  assert.equal(result.encodeMs.count, 3);
+  assert.equal(result.decodeMs.count, 3);
+  assert.ok(result.jsonBytes > 16);
+  for (const args of [{ count: 10001 }, { iterations: 0 }, { payload: "custom" }])
+    await assert.rejects(() => tool.execute(args), /\[INVALID_ARG\]/);
+});
+
 test("WebMCP editing tools are gated, reject fixtures/read-only, and work on disposable BIMs", async () => {
   // 1. Not registered without enableWebMcpEditing
   const hOff = createHarness({ search: "?webmcp=1" });
   await hOff.mod.registerWebMcpTools({ enableWebMcp: true });
   assert.equal(hOff.hasTool("dta_edit_scope"), false);
   assert.equal(hOff.hasTool("dta_edit_seed_elements"), false);
+  assert.equal(hOff.hasTool("dta_edit_check_changes"), false);
 
   // 2. Path disposability rules
   const { isDisposableIModelPath } = hOff.editingMod;
@@ -986,8 +1006,16 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
   await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 1, action: "enter" }), /\[READ_ONLY\]/);
   await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 2, action: "enter" }), /\[NOT_DISPOSABLE\]/);
 
+  const check = hEdit.getTool("dta_edit_check_changes");
+  await assert.rejects(() => check.execute({ elementIds: ["0x1"] }), /\[NOT_FOUND\]/);
   const entered = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "enter" }));
   assert.equal(entered.inEditingScope, true);
+  editingScope.getGeometryChanges = () => [
+    { elements: [{ id: "0x1", type: 18 }, { id: "0x2", type: 23 }] },
+    { elements: [{ id: "0x3", type: 9 }, { id: "0x4", type: 18 }] },
+  ];
+  const changes = JSON.parse(await check.execute({ elementIds: ["0x1", "0x2", "0x3", "0x5", "0x5"] }));
+  assert.deepEqual(changes, { viewportId: 3, requested: 4, inserted: 1, updated: 1, deleted: 1, missingCount: 1, missingSample: ["0x5"] });
 
   const seeded = JSON.parse(await hEdit.getTool("dta_edit_seed_elements").execute({ count: 4, spacing: 2 }));
   assert.equal(seeded.count, 4);

@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { Id64 } from "@itwin/core-bentley";
-import { RenderMode } from "@itwin/core-common";
+import { RenderMode, RpcMarshaling } from "@itwin/core-common";
 import { Geometry, Point3d, Vector3d } from "@itwin/core-geometry";
 import { FrameStats, GLTimerResult, IModelApp, RenderMemory, ScreenViewport, ViewStatus } from "@itwin/core-frontend";
 import {
@@ -245,6 +245,51 @@ async function querySampleElementIds(vp: ScreenViewport, limit: number): Promise
 
 export function createWebMcpBenchmarkTools(lifecycleSignal?: AbortSignal): WebMcpToolDefinition[] {
   return [
+    {
+      name: "dta_benchmark_rpc",
+      description: "Time local RPC encoding and decoding of synthetic placements. No network, model access or edits.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          count: { type: "integer", minimum: 1, maximum: 10000, description: "Placements per message (default 256)." },
+          iterations: { type: "integer", minimum: 1, maximum: 50, description: "Measured round trips after one warmup (default 10)." },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["count", "iterations"]);
+        const count = optionalInteger(args, "count", 1, 10000) ?? 256;
+        const iterations = optionalInteger(args, "iterations", 1, 50) ?? 10;
+        const rows = Array.from({ length: count }, (_, i) => ({
+          id: `0x${(i + 1).toString(16)}`, model: "0x10", placement: { origin: [i, i + 1, 0], angles: { yaw: 0 } }, category: "0x1b",
+        }));
+        const expected = JSON.stringify(rows);
+        const encode: number[] = [];
+        const decode: number[] = [];
+        for (let i = 0; i <= iterations; ++i) {
+          if (lifecycleSignal?.aborted)
+            throw new WebMcpError("CANCELLED", "RPC benchmark cancelled.");
+
+          const start = performance.now();
+          const value = RpcMarshaling.serialize(undefined, rows);
+          const encoded = performance.now();
+          const result = RpcMarshaling.deserialize(undefined, value);
+          const end = performance.now();
+          if (JSON.stringify(result) !== expected)
+            throw new WebMcpError("EXECUTION_FAILED", "RPC placement round trip changed the payload.");
+
+          if (i > 0) {
+            encode.push(encoded - start);
+            decode.push(end - encoded);
+          }
+          if (i < iterations)
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        return JSON.stringify({ count, iterations, jsonBytes: expected.length, encodeMs: summarizeSamples(encode), decodeMs: summarizeSamples(decode) });
+      },
+    },
     {
       name: "dta_measure_frames",
       description: "Measure a fixed number of rendered frames using continuous rendering and FrameStats.",

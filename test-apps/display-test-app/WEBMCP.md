@@ -70,6 +70,7 @@ If a host does not expose `document.modelContext` or rejects access with a `Secu
 
 | Tool | Purpose |
 | --- | --- |
+| `dta_benchmark_rpc` | Encode and decode `count` synthetic placements (1–10,000, default 256) for `iterations` samples (1–50, default 10) after one warmup. Checks each round trip outside the timed interval. Reports JSON bytes and encode/decode times in milliseconds, **not** network or save latency. No open model required. |
 | `dta_measure_frames` | Enable continuous rendering for a bounded frame window, collect `FrameStats` and wall-clock intervals, and restore `continuousRendering`. With one open viewport, `gpu: true` also collects available WebGL timer queries in milliseconds (`null` if unsupported). |
 | `dta_run_benchmark` | Run a predefined workload (`steady_frames`, `camera_orbit`, `render_modes`, or `highlight_sweep`), restore view/flags/highlights, and return a schema-v1 JSON report. |
 | `dta_render_experiments` | Inspect, replace, or reset the experimental settings of one viewport. |
@@ -116,6 +117,7 @@ Editing tools are **not registered** unless `IMJS_ENABLE_WEBMCP_EDITING=1` is se
 | Tool | Purpose |
 | --- | --- |
 | `dta_edit_scope` | Inspect, enter, or exit `GraphicalEditingScope`. |
+| `dta_edit_check_changes` | Check `elementIds` (up to 50,000) against the active scope’s accumulated geometry changes. Reports insert, update, delete and missing counts for unique requested IDs, plus up to 25 missing IDs. This does not prove that the last save changed them or that their graphics are visible. |
 | `dta_edit_seed_elements` | Insert a deterministic grid of `Generic:PhysicalObject` elements, save, and report insert/save/scene timings. |
 | `dta_edit_move_elements` | Translate elements across `iterations`, reporting save-to-frame latency and `TileAdmin` request deltas. Set `verifyFrame: true` with scene waiting enabled to check sampled feature IDs after each move. See [verification limits](./BENCHMARKS.md#4-reproducing--comparing-runs). |
 | `dta_edit_verify_elements` | Verify element existence/origins via ECSQL and optionally confirm rendered pickability via `readPixels`. |

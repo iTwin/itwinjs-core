@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Id64 } from "@itwin/core-bentley";
+import { DbOpcode, Id64 } from "@itwin/core-bentley";
 import { Code, GeometricElementProps, ModelGeometryChanges, PlacementProps } from "@itwin/core-common";
 import { IModelJson, LineString3d, Point3d, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
 import { BriefcaseConnection, IModelApp, Pixel, ScreenViewport, ViewRect } from "@itwin/core-frontend";
@@ -737,6 +737,47 @@ export function createWebMcpEditingTools(
           tileDelta,
           perIteration,
         });
+      },
+    },
+    {
+      name: "dta_edit_check_changes",
+      description: "Check IDs against accumulated geometry changes in the active editing scope, not just the last save or visible pixels.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          elementIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_MOVE_ELEMENTS },
+          viewportId: { type: "integer", minimum: 1 },
+        },
+        required: ["elementIds"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+      execute: (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["elementIds", "viewportId"]);
+        const { vp, iModel } = requireEditableDisposableViewport(configuration, optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER));
+        const scope = iModel.editingScope;
+        if (!scope)
+          throw new WebMcpError("NOT_FOUND", "Enter an editing scope before checking geometry changes.");
+
+        const missing = new Set(requireIdArray(args, "elementIds", MAX_MOVE_ELEMENTS));
+        const requested = missing.size;
+        let inserted = 0;
+        let updated = 0;
+        let deleted = 0;
+        for (const model of scope.getGeometryChanges()) {
+          for (const change of model.elements) {
+            if (!missing.delete(change.id))
+              continue;
+
+            switch (change.type) {
+              case DbOpcode.Insert: ++inserted; break;
+              case DbOpcode.Update: ++updated; break;
+              case DbOpcode.Delete: ++deleted; break;
+            }
+          }
+        }
+        return JSON.stringify({ viewportId: vp.viewportId, requested, inserted, updated, deleted, missingCount: missing.size, missingSample: sampleElementIds([...missing], 25) });
       },
     },
     {
