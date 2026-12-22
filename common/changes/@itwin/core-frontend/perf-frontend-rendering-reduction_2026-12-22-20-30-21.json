@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Check at most one dispatch wave before coalescing a viewport redraw. Keep the shared channel limits and the final onRender check.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

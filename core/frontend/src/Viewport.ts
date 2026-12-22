@@ -50,7 +50,7 @@ import { RenderTarget } from "./render/RenderTarget";
 import { StandardView, StandardViewId } from "./StandardView";
 import {
   DisclosedTileTreeSet, MapCartoRectangle, MapFeatureInfo, MapFeatureInfoOptions, MapLayerFeatureInfo, MapLayerImageryProvider, MapLayerIndex, MapLayerInfoFromTileTree, MapTiledGraphicsProvider,
-  MapTileTreeReference, MapTileTreeScaleRangeVisibility, TileBoundingBoxes, TiledGraphicsProvider, TileRequest, TileTreeLoadStatus, TileTreeReference, TileUser,
+  MapTileTreeReference, MapTileTreeScaleRangeVisibility, Tile, TileBoundingBoxes, TiledGraphicsProvider, TileRequest, TileTreeLoadStatus, TileTreeReference, TileUser,
 } from "./tile/internal";
 import { EventController } from "./tools/EventController";
 import { ToolSettings } from "./tools/ToolSettings";
@@ -3475,7 +3475,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // stays free to refill IPC slots instead of re-selecting and redrawing N elements on every rAF (avoiding O(N^2)).
     if (request && request.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc) {
       const channel = request.channel;
-      if (channel.numPending > 0 || channel.numActive > 0) {
+      if ((channel.numPending > 0 || channel.numActive > 0) && !(request.state === TileRequest.State.Completed && finishesEditWave(this, request.tile))) {
         this.scheduleDynamicSceneInvalidation();
         return;
       }
@@ -3487,6 +3487,21 @@ export abstract class Viewport implements Disposable, TileUser {
   /** @internal See [[OffScreenViewport.drawingToSheetTransform */
   public get drawingToSheetTransform(): Transform | undefined { return undefined; }
   public set drawingToSheetTransform(_: Transform | undefined) { assert(false, "drawingToSheetTransform is only relevant for OffScreenViewport"); }
+}
+
+// A small edit need not wait for another viewport to drain the shared channel. Bound the scan to one dispatch wave.
+function finishesEditWave(vp: Viewport, tile: Tile): boolean {
+  const admin = IModelApp.tileAdmin;
+  const requests = admin.getRequestsForUser(vp);
+  const graphics = admin.channels.elementGraphicsRpc;
+  if (!requests?.has(tile) || !(requests.size <= graphics.concurrency))
+    return false;
+
+  for (const other of requests)
+    if (other !== tile && other.channel === graphics && !other.isReady && !other.isNotFound)
+      return false;
+
+  return true;
 }
 
 /** An interactive Viewport that exists within an HTMLDivElement. ScreenViewports can receive HTML events.
@@ -4253,14 +4268,18 @@ export class ScreenViewport extends Viewport {
       const removeOnDispose = this.onDisposed.addListener(() => finish());
       let queued = false;
       const removeOnLoad = admin.onTileLoad.addListener((tile) => {
-        if (!selectingReadyScene || queued || tile.request?.channel !== graphics || graphics.size || !admin.getRequestsForUser(this)?.has(tile))
+        if (!selectingReadyScene || queued || tile.request?.channel !== graphics || !admin.getRequestsForUser(this)?.has(tile))
+          return;
+        if (graphics.size && !finishesEditWave(this, tile))
           return;
 
         // Wait until the request detaches from its tile. Only onRender can confirm the scene is complete.
         queued = true;
         queueMicrotask(() => {
           queued = false;
-          if (done || this.sceneValid || graphics.size || graphics.decodingBytes)
+          if (done || this.sceneValid)
+            return;
+          if ((graphics.size || graphics.decodingBytes) && (tile.request || !tile.isReady || !finishesEditWave(this, tile)))
             return;
 
           try {
