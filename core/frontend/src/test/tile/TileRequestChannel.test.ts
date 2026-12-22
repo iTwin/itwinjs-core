@@ -357,6 +357,80 @@ describe("TileRequestChannel", () => {
     return channel;
   }
 
+  it("rejoins an in-flight cache read without consuming another slot or losing the returning user", async () => {
+    const cache = mockCache();
+    cache.concurrency = 1;
+    const tree = new TestTree(imodel, cache);
+    const tile = tree.rootTile;
+    const next = new TestTile(tree, cache, 1);
+    const vp = mockViewport(imodel);
+    const notify = vi.fn();
+    vp.onRequestStateChanged = notify;
+    requestTiles(vp, [tile, next]);
+    await processOnce();
+    const request = tile.request;
+    expect(tile.awaitingRequest).toBe(true);
+    for (let i = 0; i < 3; ++i) {
+      requestTiles(vp, []);
+      await processOnce();
+      expect(next.request).toBeUndefined();
+      expect(request?.users.isEmpty).toBe(true);
+      requestTiles(vp, [tile, next]);
+      await processOnce();
+      expect(tile.request).toBe(request);
+      expect(cache.numActive).toBe(1);
+      expect(cache.numPending).toBe(1);
+    }
+    expect(cache.statistics.totalDispatchedRequests).toBe(1);
+    await tile.resolveBoth();
+    expect(notify).toHaveBeenCalledWith(request);
+    expect(tile.isReady).toBe(true);
+    await processOnce();
+    expect(next.awaitingRequest).toBe(true);
+    expect(cache.statistics.totalDispatchedRequests).toBe(2);
+    await next.resolveBoth();
+  });
+
+  it.each(["abandon", "changeset", "cancel"])("drops an obsolete cache response: %s", async (reason) => {
+    const cache = mockCache();
+    const tile = new TestTree(imodel, cache).rootTile;
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [tile]);
+    await processOnce();
+    if (reason === "abandon")
+      tile[Symbol.dispose]();
+    else if (reason === "changeset")
+      Object.defineProperty(imodel, "changeset", { value: { id: "later" }, configurable: true });
+    else
+      tile.request!.cancel();
+
+    tile.resolveRequest();
+    await runMicroTasks();
+    expect(tile.awaitingRead).toBe(false);
+    expect(tile.request).toBeUndefined();
+    expect(tile.isReady).toBe(false);
+    expect(cache.numActive).toBe(0);
+  });
+
+  it("disposes cache graphics if the tree is abandoned during decode", async () => {
+    const cache = mockCache();
+    const tree = new TestTree(imodel, cache);
+    const tile = tree.rootTile;
+    requestTiles(mockViewport(imodel), [tile]);
+    await processOnce();
+    tile.resolveRequest();
+    await runMicroTasks();
+    expect(tile.awaitingRead).toBe(true);
+    tree[Symbol.dispose]();
+    const graphic = new MockRender.Graphic();
+    const dispose = vi.spyOn(graphic, Symbol.dispose);
+    tile.resolveRead({ graphic });
+    await runMicroTasks();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(tile.request).toBeUndefined();
+    expect(cache.decodingBytes).toBe(0);
+  });
+
   it("refills one wave of primary cache hits after decode, not on response", async () => {
     const channel = mockCache();
     channel.concurrency = 2;

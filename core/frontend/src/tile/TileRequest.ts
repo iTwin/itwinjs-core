@@ -29,6 +29,7 @@ export class TileRequest {
   private _state: TileRequest.State;
   private _reconnectCountAtDispatch = 0;
   private _dynamicGraphics = false;
+  private _cloudRead?: { changeset: string; contentId: string };
   /** Determines the order in which pending requests are pulled off the queue to become active. A tile with a lower priority value takes precedence over one with a higher value. */
   public priority = 0;
 
@@ -76,6 +77,12 @@ export class TileRequest {
   }
 
   private get _isObsolete(): boolean {
+    if (this._cloudRead) {
+      // A cache request may outlive the selection. Never deliver its result to a replacement tile or version.
+      return this.tile.request !== this || this.tree.isDisposed || this.tile.iModel.tiles.isDisposed || this.tile.loadStatus === TileLoadStatus.Abandoned
+        || this.tile.iModel.changeset.id !== this._cloudRead.changeset || this.tile.contentId !== this._cloudRead.contentId;
+    }
+
     if (!this._dynamicGraphics)
       return false;
 
@@ -107,10 +114,14 @@ export class TileRequest {
     this._state = TileRequest.State.Dispatched;
     // The tree can revert to static priority before this request completes.
     this._dynamicGraphics = this.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc && this.tree.loadPriority === TileLoadPriority.Dynamic;
+    if (this.channel === IModelApp.tileAdmin.channels.iModelChannels.cloudStorage)
+      this._cloudRead = { changeset: this.tile.iModel.changeset.id, contentId: this.tile.contentId };
     this._reconnectCountAtDispatch = IModelApp.tileAdmin.reconnectCount;
     let response;
     try {
       response = await this.channel.requestContent(this.tile, () => this.isCanceled);
+      if (this._cloudRead && this.discardObsolete())
+        return;
 
       // Set this now, so our `isCanceled` check can see it.
       this._state = TileRequest.State.Loading;
