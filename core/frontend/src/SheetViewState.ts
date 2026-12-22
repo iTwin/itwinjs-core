@@ -178,6 +178,10 @@ export class SheetViewState extends ViewState2d {
 
   public override isDrawingView(): this is DrawingViewState { return false; }
   public override isSheetView(): this is SheetViewState { return true; }
+  /** Sheet coordinates are paper coordinates.
+   * @beta
+   */
+  public override get paperScale(): number | undefined { return 1; }
 
   public constructor(props: ViewDefinition2dProps, iModel: IModelConnection, categories: CategorySelectorState, displayStyle: DisplayStyle2dState, sheetProps: SheetProps, attachments: Id64Array) {
     super(props, iModel, categories, displayStyle);

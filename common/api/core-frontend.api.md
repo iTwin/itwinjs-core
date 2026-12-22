@@ -2952,6 +2952,8 @@ export class DrawingViewState extends ViewState2d {
     static hideDrawingGraphics: boolean;
     // (undocumented)
     isDrawingView(): this is DrawingViewState;
+    // @beta
+    get paperScale(): number | undefined;
     // @internal (undocumented)
     protected postload(hydrateResponse: HydrateViewStateResponseProps): Promise<void>;
     // @internal (undocumented)
@@ -9645,6 +9647,7 @@ export interface RenderPlan {
     readonly monochromeMode: MonochromeMode;
     // (undocumented)
     readonly monoColor: ColorDef;
+    readonly paperScale?: number;
     // (undocumented)
     readonly thematic?: ThematicDisplay;
     // (undocumented)
@@ -10641,6 +10644,8 @@ export class SheetViewState extends ViewState2d {
     // (undocumented)
     isSheetView(): this is SheetViewState;
     readonly onViewAttachmentsReloaded: BeEvent<() => void>;
+    // @beta
+    get paperScale(): number | undefined;
     // @internal (undocumented)
     protected postload(hydrateResponse: HydrateViewStateResponseProps): Promise<void>;
     // @internal (undocumented)
@@ -11308,6 +11313,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     performanceMetrics?: PerformanceMetrics;
     // (undocumented)
     readonly pickExclusionsSyncTarget: SyncTarget;
+    get pixelsPerPaperMeter(): number;
     // (undocumented)
     plan: RenderPlan;
     // (undocumented)
@@ -14598,6 +14604,8 @@ export abstract class ViewState extends ElementState {
     readonly onViewedCategoriesChanged: BeEvent<() => void>;
     // @internal (undocumented)
     outputStatusMessage(status: ViewStatus): ViewStatus;
+    // @beta
+    get paperScale(): number | undefined;
     // (undocumented)
     protected postload(hydrateResponse: HydrateViewStateResponseProps): Promise<void>;
     protected preload(hydrateRequest: HydrateViewStateRequestProps): void;

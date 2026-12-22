@@ -336,6 +336,7 @@ export class DrawingViewState extends ViewState2d {
   private readonly _viewedExtents: AxisAlignedBox3d;
   private _attachmentInfo: SectionAttachmentInfo;
   private _attachment?: SectionAttachment;
+  private _drawingScale = 1;
   private readonly _removeAttachmentListeners: VoidFunction[] = [];
 
   /** Strictly for testing. @internal */
@@ -363,6 +364,7 @@ export class DrawingViewState extends ViewState2d {
     if (categories instanceof DrawingViewState) {
       this._viewedExtents = categories._viewedExtents.clone();
       this._attachmentInfo = categories._attachmentInfo.clone(iModel);
+      this._drawingScale = categories._drawingScale;
     } else {
       this._viewedExtents = extents;
       this._attachmentInfo = SectionAttachmentInfo.fromJSON(sectionDrawing);
@@ -393,11 +395,31 @@ export class DrawingViewState extends ViewState2d {
 
   public override async changeViewedModel(modelId: Id64String): Promise<void> {
     await super.changeViewedModel(modelId);
-    const props = await this.querySectionDrawingProps();
+    const [props, drawingScale] = await Promise.all([this.querySectionDrawingProps(), this.queryDrawingScale()]);
     this._attachmentInfo = SectionAttachmentInfo.fromJSON(props);
+    this._drawingScale = drawingScale;
 
     // super.changeViewedModel() throws if attached to viewport, and attachment only allocated while attached to viewport
     assert(undefined === this._attachment);
+  }
+
+  /** The [Drawing.scaleFactor]($backend) of the viewed drawing.
+   * @beta
+   */
+  public override get paperScale(): number | undefined { return this._drawingScale; }
+
+  private async queryDrawingScale(): Promise<number> {
+    try {
+      const ecsql = `SELECT ScaleFactor as scaleFactor FROM bis.Drawing WHERE ECInstanceId=${this.baseModelId}`;
+      for await (const row of this.iModel.createQueryReader(ecsql, undefined, { rowFormat: QueryRowFormat.UseECSqlPropertyNames })) {
+        const scale = row.scaleFactor;
+        return typeof scale === "number" && scale > 0 ? scale : 1;
+      }
+    } catch {
+      // The version of BisCore ECSchema in the iModel is probably too old to contain Drawing.ScaleFactor.
+    }
+
+    return 1;
   }
 
   private async querySectionDrawingProps(): Promise<SectionDrawingViewProps> {
@@ -442,6 +464,7 @@ export class DrawingViewState extends ViewState2d {
     const promises = [];
     promises.push(super.postload(hydrateResponse));
     promises.push(this._attachmentInfo.postload(hydrateResponse, this.iModel));
+    promises.push((async () => { this._drawingScale = await this.queryDrawingScale(); })());
     await Promise.all(promises);
   }
 
