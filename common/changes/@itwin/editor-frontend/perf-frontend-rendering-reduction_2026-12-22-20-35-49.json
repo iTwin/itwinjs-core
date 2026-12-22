@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Cancel obsolete requests before fetching missing previews. Keep completed owners only while the model, transaction state and tolerance match.",
+      "type": "none",
+      "packageName": "@itwin/editor-frontend"
+    }
+  ],
+  "packageName": "@itwin/editor-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

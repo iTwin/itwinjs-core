@@ -77,6 +77,11 @@ export class TransformGraphicsProvider {
     if (undefined === graphic)
       return;
 
+    if (generation !== this._generation) {
+      graphic[Symbol.dispose]();
+      return;
+    }
+
     return { id, placement, graphic: IModelApp.renderSystem.createGraphicOwner(graphic), modelId };
   }
 
@@ -264,18 +269,32 @@ class AgendaGraphicsProvider extends TransformGraphicsProvider {
   public async update(ids: Id64String[]): Promise<void> {
     const revision = ++this._revision;
     let missing = ids;
-    if (this._removeListeners.length && this.iModel.isOpen && this._expected === this.data.length && this._tolerance === this.chordTolerance) {
+    const canReuse = () => this._removeListeners.length && this.iModel.isOpen && this._expected !== undefined && this._tolerance === this.chordTolerance;
+    if (canReuse()) {
       const wanted = new Set(ids);
+      // Keep owners out of cleanup while it fences late replies, including outstanding property reads.
+      const incomplete = this._expected !== this.data.length;
+      const completed = incomplete ? this.data.splice(0) : this.data;
+      const cancellation = incomplete ? super.cleanupGraphics() : undefined;
       let retained = 0;
-      for (const entry of this.data) {
+      for (const entry of completed) {
         if (wanted.delete(entry.id))
           this.data[retained++] = entry;
         else
           entry.graphic.disposeGraphic();
       }
       this.data.length = retained;
+      if (cancellation) {
+        await cancellation;
+        if (revision !== this._revision)
+          return;
+      }
       missing = [...wanted];
-    } else if (revision > 1) {
+    }
+
+    // A transaction or tolerance change during cancellation also invalidates retained owners.
+    if (revision > 1 && !canReuse()) {
+      missing = ids;
       await super.cleanupGraphics();
       if (revision !== this._revision)
         return;
