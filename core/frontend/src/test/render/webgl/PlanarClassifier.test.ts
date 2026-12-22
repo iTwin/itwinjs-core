@@ -186,6 +186,51 @@ describe("PlanarClassifier", () => {
     expect(getOverrides).toHaveBeenCalledTimes(2);
   });
 
+  it("refreshes clip-mask overrides when the mask is replaced", () => {
+    using vp = createViewport(100);
+    vp.renderFrame();
+    using classifier = (vp.target as Target).createPlanarClassifier(undefined);
+    vi.spyOn(PlanarTextureProjection, "computePlanarTextureProjection").mockReturnValue({
+      textureFrustum: new Frustum(),
+      projectionMatrix: Matrix4d.createIdentity(),
+      worldToViewMap: {} as any,
+    });
+
+    const modelsOverrides = new FeatureSymbology.Overrides();
+    const getModelsOverrides = vi.fn(() => modelsOverrides);
+    const modelsMask = {
+      usingViewportOverrides: true,
+      getTileTreesAndContexts: () => [],
+      getPlanarClipMaskSymbologyOverrides: getModelsOverrides,
+    } as unknown as PlanarClipMaskState;
+    const getPriorityOverrides = vi.fn(() => undefined);
+    const priorityMask = {
+      usingViewportOverrides: false,
+      getTileTreesAndContexts: () => [],
+      getPlanarClipMaskSymbologyOverrides: getPriorityOverrides,
+    } as unknown as PlanarClipMaskState;
+    const overrides = () => (classifier as any)._planarClipMaskOverrides;
+
+    // The classifier is reused across frames, so the same mask must not recompute its overrides...
+    classifier.setSource(undefined, modelsMask);
+    collect(classifier, vp);
+    classifier.setSource(undefined, modelsMask);
+    collect(classifier, vp);
+    expect(getModelsOverrides).toHaveBeenCalledTimes(1);
+    expect(overrides()).toBe(modelsOverrides);
+
+    // ...but a replaced mask (e.g., after its settings change from Models to Priority mode) must.
+    classifier.setSource(undefined, priorityMask);
+    collect(classifier, vp);
+    expect(getPriorityOverrides).toHaveBeenCalledTimes(1);
+    expect(overrides()).toBeUndefined();
+
+    classifier.setSource(undefined, modelsMask);
+    collect(classifier, vp);
+    expect(getModelsOverrides).toHaveBeenCalledTimes(2);
+    expect(overrides()).toBe(modelsOverrides);
+  });
+
   it("refreshes clip-mask overrides when the linked reference supplying them changes", () => {
     using vp = createViewport(100);
     const linkedIModel = createBlankConnection("linked");

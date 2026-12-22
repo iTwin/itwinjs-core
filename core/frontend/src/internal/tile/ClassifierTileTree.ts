@@ -155,6 +155,7 @@ class ClassifierTreeReference extends SpatialClassifierTileTreeReference {
   public get viewFlags(): Partial<ViewFlagsProperties> {
     return {
       renderMode: RenderMode.SmoothShade,
+      wiremesh: false,
       transparency: true,      // Igored for point clouds as they don't support transparency.
       textures: false,
       lighting: false,

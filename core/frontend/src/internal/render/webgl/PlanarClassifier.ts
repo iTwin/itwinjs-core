@@ -415,7 +415,11 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
   public setSource(classifierTreeRef?: SpatialClassifierTileTreeReference, planarClipMask?: PlanarClipMaskState) {
     this._classifierTreeRef = classifierTreeRef;
     this._classifier = classifierTreeRef?.activeClassifier;
-    this._planarClipMask = planarClipMask;
+    if (planarClipMask !== this._planarClipMask) {
+      // The classifier is reused across frames; a replaced mask requires its overrides to be recomputed.
+      this._planarClipMask = planarClipMask;
+      this._overridesDirty = true;
+    }
   }
 
   public collectGraphics(context: SceneContext, target: PlanarClassifierTarget): void {

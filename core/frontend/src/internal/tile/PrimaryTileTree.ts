@@ -575,6 +575,7 @@ export class ModelMapLayerTileTreeReference extends MapLayerTileTreeReference {
   public get viewFlags(): Partial<ViewFlagsProperties> {
     return {
       renderMode: RenderMode.SmoothShade,
+      wiremesh: false,
       transparency: true,      // Igored for point clouds as they don't support transparency.
       textures: true,
       lighting: false,
