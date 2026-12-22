@@ -6,8 +6,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Id64 } from "@itwin/core-bentley";
 import { EmptyLocalization, GeometryClass } from "@itwin/core-common";
-import { Point3d } from "@itwin/core-geometry";
-import { HitDetail, HitDetailFeatureProps, HitDetailProps, HitList, HitPriority, HitSource, SnapDetail } from "../HitDetail";
+import { LineSegment3d, LineString3d, Point3d } from "@itwin/core-geometry";
+import { HitDetail, HitDetailFeatureProps, HitDetailProps, HitList, HitPriority, HitSource, SnapDetail, SnapHeat, SnapMode } from "../HitDetail";
 import { IModelApp } from "../IModelApp";
 import { IModelDisplayFeature } from "../IModelDisplayReference";
 import { ScreenViewport } from "../Viewport";
@@ -194,6 +194,34 @@ describe("HitDetail", () => {
     expect(legacyFeature).toBe(featureSourceId);
     // @ts-expect-error Neither construction overload accepts props without an identity.
     expect(() => new HitDetail(props)).toThrow("HitDetail requires a feature or sourceId");
+  });
+
+  it("chooses the linestring segment adjacent to a snapped vertex that is closest to the hit", () => {
+    using viewport = openBlankViewport();
+    const getSegment = (points: Point3d[], snapPoint: Point3d, hitPoint: Point3d) => {
+      const snap = new SnapDetail(new HitDetail({ ...makeProps(viewport), hitPoint }), SnapMode.NearestKeypoint, SnapHeat.InRange, snapPoint);
+      snap.primitive = LineString3d.create(points);
+      const segment = snap.getCurvePrimitive() as LineSegment3d;
+      expect(segment).toBeInstanceOf(LineSegment3d);
+      return [segment.point0Ref, segment.point1Ref];
+    };
+
+    const p0 = new Point3d(0, 0, 0), p1 = new Point3d(10, 0, 0), p2 = new Point3d(10, 10, 0), p3 = new Point3d(0, 10, 0);
+
+    // Interior vertex.
+    expect(getSegment([p0, p1, p2], p1, new Point3d(9, 0, 0))).toEqual([p0, p1]);
+    expect(getSegment([p0, p1, p2], p1, new Point3d(10, 1, 0))).toEqual([p1, p2]);
+
+    // Start/end vertex of a physically closed linestring.
+    const closed = [p0, p1, p2, p3, p0.clone()];
+    for (const snapPoint of [p0, closed[4]]) {
+      expect(getSegment(closed, snapPoint, new Point3d(1, 0, 0))).toEqual([p0, p1]);
+      expect(getSegment(closed, snapPoint, new Point3d(0, 1, 0))).toEqual([p3, p0]);
+    }
+
+    // Start/end vertices of an open linestring.
+    expect(getSegment([p0, p1, p2, p3], p0, new Point3d(0, 1, 0))).toEqual([p0, p1]);
+    expect(getSegment([p0, p1, p2, p3], p3, new Point3d(1, 10, 0))).toEqual([p2, p3]);
   });
 
   it("removes hits qualified by display reference when given a HitDetail", () => {

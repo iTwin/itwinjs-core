@@ -525,17 +525,24 @@ export class SnapDetail extends HitDetail {
 
     if (this.primitive instanceof LineString3d) {
       const ls = this.primitive;
-      if (ls.points.length > 2) {
+      const numEdges = ls.numEdges();
+      if (numEdges > 1) {
         const snapDetail = ls.closestPoint(this.snapPoint, false);
         const segmentInfo = ls.globalFractionToSegmentIndexAndLocalFraction(snapDetail.fraction);
+        const isEndVertex = Geometry.isSameFraction(snapDetail.fraction, 0) || Geometry.isSameFraction(snapDetail.fraction, 1);
+        const isVertex = Geometry.isSameFraction(segmentInfo.fraction, 0) || Geometry.isSameFraction(segmentInfo.fraction, 1);
 
-        // Choose best segment when snapped to an interior vertex...
-        if (!(Geometry.isSameFraction(snapDetail.fraction, 0) || Geometry.isSameFraction(snapDetail.fraction, 1)) && (Geometry.isSameFraction(segmentInfo.fraction, 0) || Geometry.isSameFraction(segmentInfo.fraction, 1))) {
+        // Choose best segment when snapped to an interior vertex, or the start/end vertex of a physically closed linestring...
+        if (isVertex && (!isEndVertex || ls.isPhysicallyClosed)) {
           const hitDetail = ls.closestPoint(this.hitPoint, false);
 
-          // Bias location towards hit fraction, doesn't use hit fraction directly as its relevance to snap point depends on snap mode...
-          if (!Geometry.isSameFraction(snapDetail.fraction, hitDetail.fraction))
+          if (isEndVertex) {
+            // Start/end vertex is shared by the first and last segments, choose the one closest to the hit along the linestring...
+            segmentInfo.index = hitDetail.fraction > 0.5 ? numEdges - 1 : 0;
+          } else if (!Geometry.isSameFraction(snapDetail.fraction, hitDetail.fraction)) {
+            // Bias location towards hit fraction, doesn't use hit fraction directly as its relevance to snap point depends on snap mode...
             segmentInfo.index = ls.globalFractionToSegmentIndexAndLocalFraction(Geometry.clamp(snapDetail.fraction + (hitDetail.fraction > snapDetail.fraction ? Geometry.smallFraction : -Geometry.smallFraction), 0, 1)).index;
+          }
         }
 
         return ls.getIndexedSegment(segmentInfo.index);
