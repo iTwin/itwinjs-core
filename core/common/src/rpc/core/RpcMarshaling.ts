@@ -17,9 +17,6 @@ function isBuffer(val: any): boolean {
   return val && typeof (val.constructor) !== "undefined" && typeof (val.constructor.isBuffer) === "function" && val.constructor.isBuffer(val);
 }
 
-let marshalingTarget: RpcSerializedValue;
-let chunkThreshold = 0;
-
 /** @internal */
 export interface MarshalingBinaryMarker {
   isBinary: true;
@@ -63,26 +60,25 @@ export class RpcMarshaling {
     if (value === undefined)
       return serialized;
 
-    marshalingTarget = serialized;
-    chunkThreshold = protocol ? protocol.transferChunkThreshold : 0;
-    serialized.objects = JSON.stringify(value, (_key, _value) => WireFormat.marshal(_key, _value));
-    marshalingTarget = undefined as any;
-    chunkThreshold = 0;
+    const wire = new WireFormat(serialized, protocol?.transferChunkThreshold);
+    serialized.objects = JSON.stringify(value, (_key, item) => wire.marshal(item));
 
     return serialized;
   }
 
   /** Deserializes a value. */
   public static deserialize(protocol: RpcProtocol | undefined, value: RpcSerializedValue): any {
-    if (value.objects === "") {
+    const { objects } = value;
+    if (objects === "")
       return undefined;
-    }
 
-    marshalingTarget = value;
-    chunkThreshold = protocol ? protocol.transferChunkThreshold : 0;
-    let result;
     try {
-      result = JSON.parse(value.objects, (_key, _value) => WireFormat.unmarshal(_key, _value));
+      // Skip the per-property reviver unless a marker (possibly Unicode-escaped) could be present.
+      if (!objects.includes('"isBinary"') && !objects.includes("\\u"))
+        return JSON.parse(objects);
+
+      const wire = new WireFormat(value, protocol?.transferChunkThreshold);
+      return JSON.parse(objects, (_key, item) => wire.unmarshal(item));
     } catch (error) {
       if (error instanceof SyntaxError)
         throw new IModelError(BentleyStatus.ERROR, `Invalid JSON: "${value.objects}"`);
@@ -90,84 +86,49 @@ export class RpcMarshaling {
     } finally {
       if (value.ownedData)
         value.ownedData = false;
-      marshalingTarget = undefined as any;
-      chunkThreshold = 0;
     }
-
-    return result;
   }
 }
 
 class WireFormat {
-  /** JSON.stringify replacer callback. */
-  public static marshal(this: any, _key: string, value: any) {
-    const asBinary = WireFormat.marshalBinary(value);
-    if (asBinary) {
-      return asBinary;
-    }
+  public constructor(private readonly _target: RpcSerializedValue, private readonly _chunkThreshold = 0) { }
 
-    const asError = WireFormat.marshalError(value);
-    if (asError) {
-      return asError;
-    }
+  public marshal(value: any) {
+    if (!(value instanceof Uint8Array) && !isBuffer(value))
+      return WireFormat.marshalError(value) ?? value;
 
-    return value;
-  }
-
-  /** JSON.parse reviver callback. */
-  public static unmarshal(_key: string, value: any) {
-    if (typeof (value) === "object" && value !== null && value.hasOwnProperty("isBinary") && value.isBinary) {
-      return WireFormat.unmarshalBinary(value);
-    }
-
-    return value;
-  }
-
-  private static marshalBinary(value: Uint8Array): MarshalingBinaryMarker | undefined {
-    if (value instanceof Uint8Array || isBuffer(value)) {
-      const marker: MarshalingBinaryMarker = { isBinary: true, index: -1, size: value.byteLength, chunks: 1 };
-
-      if (chunkThreshold && value.byteLength > chunkThreshold) {
-        marker.index = marshalingTarget.data.length;
-        marker.chunks = 0;
-
-        let cursor = value.byteOffset;
-        const end = cursor + value.byteLength;
-        let chunk = chunkThreshold;
-
-        for (; ;) {
-          if (cursor >= end) {
-            break;
-          }
-
-          marshalingTarget.data.push(new Uint8Array(value.buffer, cursor, chunk));
-          ++marker.chunks;
-          cursor += chunk;
-
-          const consumed = cursor - value.byteOffset;
-          const remaining = value.byteLength - consumed;
-          chunk = Math.min(chunkThreshold, remaining);
-        }
-      } else {
-        marker.index = marshalingTarget.data.push(value) - 1;
-      }
-
-      return marker;
+    const { data } = this._target;
+    const index = data.length;
+    const size = value.byteLength;
+    const threshold = this._chunkThreshold;
+    if (threshold > 0 && size > threshold) {
+      for (let offset = 0; offset < size; offset += threshold)
+        data.push(new Uint8Array(value.buffer, value.byteOffset + offset, Math.min(threshold, size - offset)));
     } else {
-      return undefined;
+      data.push(value);
     }
+
+    return { isBinary: true, index, size, chunks: data.length - index } satisfies MarshalingBinaryMarker;
   }
 
-  private static unmarshalBinary(value: MarshalingBinaryMarker): Uint8Array {
-    if (value.index >= marshalingTarget.data.length) {
+  public unmarshal(value: any) {
+    if (typeof value === "object" && value !== null && Object.prototype.hasOwnProperty.call(value, "isBinary") && value.isBinary)
+      return this.unmarshalBinary(value);
+
+    return value;
+  }
+
+  private unmarshalBinary(value: MarshalingBinaryMarker): Uint8Array {
+    const { data, ownedData } = this._target;
+    if (value.index >= data.length) {
       throw new IModelError(BentleyStatus.ERROR, `Cannot unmarshal missing binary value.`);
     }
 
     if (value.chunks === 0) {
       return new Uint8Array();
     } else if (value.chunks === 1) {
-      const chunk = marshalingTarget.data[value.index];
-      if (marshalingTarget.ownedData && chunk instanceof Uint8Array && !isBuffer(chunk) && chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength)
+      const chunk = data[value.index];
+      if (ownedData && chunk instanceof Uint8Array && !isBuffer(chunk) && chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength)
         return chunk;
       return new Uint8Array(chunk);
     } else {
@@ -176,7 +137,7 @@ class WireFormat {
 
       let cursor = 0;
       for (let c = 0; c !== value.chunks; ++c) {
-        const chunk = marshalingTarget.data[value.index + c];
+        const chunk = data[value.index + c];
         view.set(chunk, cursor);
         cursor += chunk.byteLength;
       }
