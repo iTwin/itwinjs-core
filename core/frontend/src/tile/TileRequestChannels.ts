@@ -6,10 +6,11 @@
  * @module Tiles
  */
 
+import { dynamicGraphicsRequestIds } from "../internal/tile/DynamicGraphicsRequestIds";
 import { IpcApp } from "../IpcApp";
 import { IModelConnection } from "../IModelConnection";
 import {
-  IModelTile, IModelTileRequestChannels, TileRequest, TileRequestChannel, TileRequestChannelStatistics,
+  IModelTile, IModelTileRequestChannels, TileLoadStatus, TileRequest, TileRequestChannel, TileRequestChannelStatistics,
 } from "./internal";
 
 /** For an [[IpcApp]], allows backend element graphics requests in progress to be canceled. */
@@ -17,12 +18,17 @@ class ElementGraphicsChannel extends TileRequestChannel {
   private readonly _canceled = new Map<IModelConnection, string[]>();
 
   public override onActiveRequestCanceled(request: TileRequest): void {
+    const id = dynamicGraphicsRequestIds.get(request);
+    // A temporarily unselected dynamic tile can still use the response when it returns to view.
+    if (undefined !== id && request.tile.loadStatus !== TileLoadStatus.Abandoned)
+      return;
+
     const imodel = request.tile.tree.iModel;
     let ids = this._canceled.get(imodel);
     if (!ids)
       this._canceled.set(imodel, ids = []);
 
-    ids.push(request.tile.contentId);
+    ids.push(id ?? request.tile.contentId);
   }
 
   public override processCancellations(): void {
