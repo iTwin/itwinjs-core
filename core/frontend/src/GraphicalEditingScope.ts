@@ -6,7 +6,7 @@
  * @module IModelConnection
  */
 
-import { assert, BeEvent, compareStrings, DbOpcode, DuplicatePolicy, GuidString, Id64Set, Id64String, SortedArray } from "@itwin/core-bentley";
+import { assert, BeEvent, compareStrings, DbOpcode, GuidString, Id64Set, Id64String } from "@itwin/core-bentley";
 import { Range3d } from "@itwin/core-geometry";
 import {
   EditingScopeNotifications, ElementGeometryChange, ipcAppChannels, ModelGeometryChanges, ModelGeometryChangesProps, RemoveFunction,
@@ -16,14 +16,14 @@ import { BriefcaseConnection } from "./BriefcaseConnection";
 import { IpcApp } from "./IpcApp";
 import { GeometryChangeEvent } from "./internal/GeometryChangeEvent";
 
-class ModelChanges extends SortedArray<ElementGeometryChange> {
-  public geometryGuid: GuidString;
-  public readonly range: Range3d;
+class ModelChanges {
+  public readonly elements = new Map<Id64String, ElementGeometryChange>();
 
-  public constructor(geometryGuid: GuidString, range: Range3d) {
-    super((lhs, rhs) => compareStrings(lhs.id, rhs.id), DuplicatePolicy.Replace);
-    this.geometryGuid = geometryGuid;
-    this.range = range;
+  public constructor(public geometryGuid: GuidString, public readonly range: Range3d) { }
+
+  public [Symbol.iterator]() {
+    // Preserve ID order for readers without shifting the accumulated array on every edit.
+    return Array.from(this.elements.values()).sort((a, b) => compareStrings(a.id, b.id))[Symbol.iterator]();
   }
 }
 
@@ -227,7 +227,7 @@ export class GraphicalEditingScope extends BriefcaseNotificationHandler implemen
           }
         }
 
-        list.insert(elementChange);
+        list.elements.set(elementChange.id, elementChange);
         if (DbOpcode.Delete === elementChange.type) {
           if (undefined === deletedIds)
             deletedIds = new Set<Id64String>();
