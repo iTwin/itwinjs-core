@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Reduce editing latency when waiting for a managed viewport to finish rendering dynamic graphics.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

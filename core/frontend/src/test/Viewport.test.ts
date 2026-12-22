@@ -35,7 +35,7 @@ import { FeatureSymbology } from "../render/FeatureSymbology";
 import { Decorator } from "../ViewManager";
 import { CanvasDecoration, DecorationsCache } from "../core-frontend";
 import { PerModelCategoryVisibility } from "../PerModelCategoryVisibility";
-import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, TileDrawArgs, TileGraphicType, TileTree, TileTreeReference } from "../tile/internal";
+import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, type Tile, TileDrawArgs, TileGraphicType, TileTree, TileTreeReference } from "../tile/internal";
 import { RealityDataSource } from "../RealityDataSource";
 import { GeometricModel3dState, type GeometricModelState } from "../ModelState";
 import { ExtentLimits, ViewState, ViewState3d } from "../ViewState";
@@ -2116,6 +2116,62 @@ describe("Viewport", () => {
       expect(select).toHaveBeenCalled();
     } finally {
       IModelApp.viewManager.dropViewport(vp);
+    }
+  });
+
+  it.each(["draw", "close", "error"])("finishes a managed edit without another animation tick: %s", async (outcome) => {
+    using vp = openBlankViewport();
+    IModelApp.viewManager.addViewport(vp);
+    const admin = IModelApp.tileAdmin;
+    const channel = admin.channels.elementGraphicsRpc;
+    const tile = { channel } as unknown as Tile;
+    let ready = false;
+    try {
+      await vi.waitFor(() => expect(vp.areAllTileTreesLoaded).toBe(true));
+      vp.addTiledGraphicsProvider({
+        forEachTileTreeRef: () => {},
+        addToScene: (context) => {
+          if (!ready)
+            context.missingTiles.add(tile);
+        },
+      });
+      using process = vi.spyOn(admin, "process").mockImplementation(() => {
+        tile.request = { channel, users: [] } as unknown as Tile["request"];
+      });
+      using render = vi.spyOn(vp, "renderFrame");
+      const listeners = admin.onTileLoad.numberOfListeners;
+      const complete = vp.waitForSceneCompletion();
+      await Promise.resolve();
+      expect(process).toHaveBeenCalledOnce();
+      expect(render).toHaveBeenCalledOnce();
+      using active = vi.spyOn(channel, "numActive", "get").mockReturnValue(1);
+      admin.onTileLoad.raiseEvent(tile);
+      await Promise.resolve();
+      expect(render).toHaveBeenCalledOnce();
+      active.mockReturnValue(0);
+      const release = channel.beginDecodingBytes(100);
+      admin.onTileLoad.raiseEvent(tile);
+      await Promise.resolve();
+      release();
+      expect(render).toHaveBeenCalledOnce();
+      ready = true;
+      admin.onTileLoad.raiseEvent(tile);
+      admin.onTileLoad.raiseEvent(tile);
+      expect(render).toHaveBeenCalledOnce(); // No rendering inside a tile callback.
+      if (outcome === "close")
+        IModelApp.viewManager.dropViewport(vp);
+      if (outcome === "error") {
+        render.mockImplementationOnce(() => { throw new Error("draw failed"); });
+        await expect(complete).rejects.toThrow("draw failed");
+      } else {
+        await Promise.resolve();
+        expect(render).toHaveBeenCalledTimes(outcome === "close" ? 1 : 2);
+        await complete;
+      }
+      expect(admin.onTileLoad.numberOfListeners).toBe(listeners);
+    } finally {
+      if (!vp.isDisposed)
+        IModelApp.viewManager.dropViewport(vp);
     }
   });
 

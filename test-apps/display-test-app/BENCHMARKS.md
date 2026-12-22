@@ -411,3 +411,22 @@ Node 24.11.1 medians in ms, with no network or database. For the JSON rows, use 
 - `30bf09e8cd1`: avoid walking JSON properties when no binary marker can occur. Preserve escaped markers, missing-part errors and owned-buffer rules. Keep chunks local to the call so nested serialization cannot reset the outer message.
 - `a480098b915`: keep multipart state per connection and index delayed messages by sequence. The backlog stress case sends sequences 1…9,999 then 0, with seven timed runs after one warmup. All 1,920 permutations of five messages and intervening microtask boundaries delivered in order. This backlog is not typical round-trip latency.
 - `25e4a27d6cb`: keep the [two WebMCP probes](./WEBMCP.md#registered-tools) opt-in. The RPC tool tests the codec, not the network. The scope tool checks accumulated changes, not durability or visibility. Use actual saves, origin queries and frame picks for those checks.
+
+## 8. Dispatch and draw during explicit scene waits
+
+**Decision:** When a managed `ScreenViewport` is explicitly waiting for scene completion, start its newly selected edit requests on an idle channel. After the last relevant load, defer rendering to a microtask so the request can detach first. Skip the draw if the view closed, its scene is already valid or the channel is still loading or decoding. Resolve only after the ordinary `onRender` completeness checks. Leave the normal animation loop, native code, request limits and unobserved edits unchanged.
+
+A trace of 16 moves per size on `test_ec_4003` found a median 6.05–8.15 ms between the last ready graphic and the completed frame. A trial raising concurrency from 14 to 32 alone did not help (256-element median total 39.8 → 41.05 ms). Keep 14 on this machine.
+
+Production A/B against a frozen `61a99ca06fc` DTA client, same backend and native 5.17.31. Repeat [the section 7 workload](#repeat-the-workload) with the same fixture origins, ABBA/BAAB order and 40 iterations per revision per row. Times are median / p95 ms. The frame metric measures completed rendering in the client, **not** physical display scanout.
+
+| Model | Moved | Save-to-frame before | Save-to-frame after | Total before | Total after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `test_ec_4003` | 1 | 11.60 / 16.82 | 3.20 / 5.08 | 12.65 / 17.72 | 4.00 / 7.02 |
+| `test_ec_4003` | 16 | 11.95 / 16.51 | 5.00 / 6.12 | 13.75 / 18.51 | 6.70 / 8.16 |
+| `test_ec_4003` | 256 | 26.20 / 35.64 | 18.30 / 26.35 | 40.65 / 50.06 | 33.15 / 40.95 |
+| `planprojection` | 1 | 11.10 / 16.92 | 3.05 / 4.71 | 12.00 / 18.02 | 4.00 / 5.58 |
+| `planprojection` | 16 | 13.40 / 16.50 | 5.05 / 6.12 | 15.25 / 18.01 | 6.70 / 7.83 |
+| `planprojection` | 256 | 25.45 / 33.98 | 17.70 / 29.32 | 38.65 / 48.21 | 30.80 / 42.65 |
+
+All 480 timed moves passed sampled frame checks without extra frames. All eight launches matched all 256 final picks. A separate candidate check moved all 256 elements four times per fixture by `[1.1, 1.1, 0]` and `[4, 4, 0]` m respectively. Both passed the larger-displacement checks and all final picks. Unit tests cover coalesced completions, outstanding decodes, close before draw, render errors and listener cleanup.
