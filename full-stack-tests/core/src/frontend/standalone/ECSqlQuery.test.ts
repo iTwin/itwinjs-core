@@ -180,10 +180,10 @@ describe("ECSql Query", () => {
     // Experimental opt-in is enforced on frontend RPC queries by default.
     await expect(
       imodel1.createQueryReader("SELECT COUNT(*) FROM GeomVLib.Capabilities(NULL)").toArray(),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/experimental feature/i);
     await expect(
       imodel1.createQueryReader("SELECT ST_AsText(ST_GeomFromText('POINT(1 2)')) FROM BisCore.Subject LIMIT 1").toArray(),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/experimental feature/i);
 
     // Standalone ST_* and GeomVLib.Capabilities work via frontend createQueryReader with ECSQLOPTIONS.
     const wktRows = await imodel1.createQueryReader(
@@ -195,12 +195,15 @@ describe("ECSql Query", () => {
     expect(wktRows[0].Wkt).toBe("POINT(1 2)");
 
     const capRows = await imodel1.createQueryReader(
-      "SELECT COUNT(*) AS Cnt FROM GeomVLib.Capabilities(NULL) ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES",
+      `SELECT Name FROM GeomVLib.Capabilities(NULL)
+       WHERE Name IN ('GeomVLib.Nearest2d', 'GeomVLib.RayHits', 'GeomVLib.Corridor', 'ST_AsGeoJSON', 'ST_Transform')
+       ORDER BY Name ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
       undefined,
       { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
     ).toArray();
-    expect(capRows).toHaveLength(1);
-    expect(capRows[0].Cnt).toBeGreaterThan(25);
+    expect(capRows.map((row) => row.Name)).toEqual([
+      "GeomVLib.Corridor", "GeomVLib.Nearest2d", "GeomVLib.RayHits", "ST_AsGeoJSON", "ST_Transform",
+    ]);
 
     // Find a spatially-located 3D element in test.bim and run a CTE + ElementGeometry + Candidates3d query over RPC.
     const elemRows = await imodel1.createQueryReader(
@@ -218,6 +221,7 @@ describe("ECSql Query", () => {
       )
       SELECT g.ElementId, g.FrameId, g.CoordinateDimension, COUNT(c.ElementId) AS CandCount
       FROM g, GeomVLib.Candidates3d(g.BBox, 0.0) c
+      WHERE c.ElementId = g.ElementId
       GROUP BY g.ElementId, g.FrameId, g.CoordinateDimension
       ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES
     `;
@@ -230,9 +234,9 @@ describe("ECSql Query", () => {
     expect(cteRows[0].ElementId).toBe(elemId);
     expect(cteRows[0].FrameId).toBe("spatial3d");
     expect(cteRows[0].CoordinateDimension).toBe(3);
-    expect(cteRows[0].CandCount).toBeGreaterThanOrEqual(1);
+    expect(cteRows[0].CandCount).toBe(1);
 
-    // Run parallel frontend queries to verify multi-worker RPC execution.
+    // Check the same result across concurrent RPC requests.
     const parallel = await Promise.all(
       Array.from({ length: 6 }, async () =>
         imodel1.createQueryReader(

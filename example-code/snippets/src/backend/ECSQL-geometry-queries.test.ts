@@ -9,7 +9,7 @@ import {
   Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, YawPitchRollAngles,
 } from "@itwin/core-geometry";
 import {
-  Code, GeometricElement2dProps, GeometryClass, GeometryParams, GeometryPartProps,
+  Code, GeographicCRS, GeometricElement2dProps, GeometryClass, GeometryParams, GeometryPartProps,
   GeometryStreamBuilder, IModel, PhysicalElementProps, QueryBinder, QueryRowFormat,
   SubCategoryAppearance,
 } from "@itwin/core-common";
@@ -125,6 +125,12 @@ describe("ECSQL spatial geometry query examples", () => {
     };
 
     withEditTxn(iModel, "Populate multi-domain example iModel", (txn) => {
+      iModel.setGeographicCoordinateSystem(new GeographicCRS({
+        horizontalCRS: { epsg: 3857 },
+        verticalCRS: { id: "ELLIPSOID" },
+      }));
+      txn.updateIModelProps();
+
       // --- 1. Plant / MEP: piping vs. structural steel + shared GeometryPart ---
       plantModelId = PhysicalModel.insert(txn, IModel.rootSubjectId, "PlantModel");
       pipingCategoryId = SpatialCategory.insert(txn, IModel.dictionaryId, "Piping", new SubCategoryAppearance());
@@ -699,8 +705,9 @@ describe("ECSQL spatial geometry query examples", () => {
 
   it("geofences site assets against an external WKB parcel boundary and setback buffer", () => {
     // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.SiteGeofencingWkb
-    // Import a GIS parcel boundary from WKB bytes into the 'spatial3d' frame (preserving SRID 3857),
-    // prune with Candidates2d expanded by the setback buffer, and classify fully-inside vs setback hits.
+    // The parcel is already in this iModel's spatial coordinates (Web Mercator, no origin offset).
+    // iModel_in_frame preserves SRID 3857 without reprojecting. For a different CRS use ST_Transform instead.
+    // Prune with Candidates2d expanded by the setback buffer, then classify fully-inside vs setback hits.
     const setbackMeters = 3.0;
     const siteHits = iModel.withQueryReader(
       `SELECT g.ElementId,
@@ -1084,7 +1091,7 @@ describe("ECSQL spatial geometry query examples", () => {
 
   it("casts 3D rays with GeomVLib.RayHits and queries stationed envelopes with GeomVLib.Corridor", () => {
     // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.RayHitsAndCorridor
-    // 1. Cast a 3D ray through the plant model to find hits ordered by distance, with exact HitPoint
+    // 1. Cast a 3D ray through the plant model to find hits ordered by distance.
     const rayHits = iModel.withQueryReader(
       `SELECT ElementId, Distance, Fraction,
               ST_AsText(HitPoint) AS HitPt
@@ -1117,18 +1124,23 @@ describe("ECSQL spatial geometry query examples", () => {
     );
     // __PUBLISH_EXTRACT_END__
 
-    assert.isAtLeast(rayHits.length, 1);
-    assert.isTrue(rayHits.some((r) => r.ElementId === beamClashId));
-    assert.isAtLeast(corridorHits.length, 2);
-    assert.isTrue(corridorHits.some((r) => r.ElementId === beamClashId));
-    assert.isTrue(corridorHits.some((r) => r.ElementId === beamNearId));
+    assert.lengthOf(rayHits, 1);
+    assert.equal(rayHits[0].ElementId, beamClashId);
+    assert.equal(rayHits[0].HitPt, "POINT Z (4 0 2)");
+    assert.approximately(rayHits[0].Distance, 4, 1e-6);
+    assert.approximately(rayHits[0].Fraction, 0.4, 1e-6);
+    assert.deepEqual(corridorHits.map((r) => r.ElementId), [beamNearId, beamClashId]);
+    assert.approximately(corridorHits[0].Distance, 0.75, 1e-6);
+    assert.approximately(corridorHits[1].Distance, 0, 1e-6);
+    for (const hit of corridorHits)
+      assert.approximately(hit.Fraction, hit.Station / 10, 1e-6);
   });
 
   it("exports/imports RFC 7946 GeoJSON and reprojects coordinates with ST_Transform", () => {
     // __PUBLISH_EXTRACT_START__ ECSqlGeometryQueries.GeoJsonAndTransform
-    // 1. Export an element footprint as RFC 7946 GeoJSON
+    // 1. Transform the georeferenced iModel footprint to WGS84 longitude/latitude before export.
     const exported = iModel.withQueryReader(
-      `SELECT ST_AsGeoJSON(iModel_footprint(g.Geometry)) AS FootprintGeoJson
+      `SELECT ST_AsGeoJSON(ST_Transform(iModel_footprint(g.Geometry), 4326)) AS FootprintGeoJson
        FROM GeomVLib.ElementGeometry(:roomId) g
        ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
       (reader) => reader.step() ? reader.current.toRow() : undefined,
@@ -1153,8 +1165,9 @@ describe("ECSQL spatial geometry query examples", () => {
     const parsed = JSON.parse(exported.FootprintGeoJson);
     assert.equal(parsed.type, "Polygon");
     assert.equal(parsed.coordinates.length, 2); // outer ring + stairwell hole
+    assert.approximately(Math.min(...parsed.coordinates[0].map(([lon]: number[]) => lon)), 0.000898315, 1e-9);
     assert.equal(projected.ProjectedSrid, 3857);
-    assert.match(projected.ProjectedWkt, /^POINT\(/);
+    assert.match(projected.ProjectedWkt, /^POINT\(-8236050\.4\d+ 4975301\.2\d+\)$/);
   });
 
   it("computes 2D buffers and boolean set operations (ST_Buffer, ST_Intersection, ST_Difference, ST_Union)", () => {

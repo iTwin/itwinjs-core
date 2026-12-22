@@ -9,7 +9,7 @@ import {
   Point2d, Point3d, PointString3d, PolyfaceBuilder, Range3d, Transform, UnionRegion, Vector3d, YawPitchRollAngles,
 } from "@itwin/core-geometry";
 import {
-  Code, GeometricElement2dProps, GeographicCRS, GeometryPartProps, GeometryStreamBuilder, IModel,
+  Code, GeographicCRS, GeometricElement2dProps, GeometryPartProps, GeometryStreamBuilder, IModel,
   PhysicalElementProps, QueryBinder, QueryRowFormat, SubCategoryAppearance,
 } from "@itwin/core-common";
 import {
@@ -304,6 +304,25 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       }
     });
 
+    it("exposes uncommitted geometry changes only to primary readers", async () => {
+      const sql = `SELECT iModel_volume(Geometry) AS Vol FROM GeomVLib.ElementGeometry(:id)
+                   ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`;
+      const params = new QueryBinder().bindId("id", solidBoxAId);
+      const txn = new EditTxn(iModel, "Temporarily remove solid");
+      txn.start();
+      try {
+        txn.deleteElement(solidBoxAId);
+        assert.isEmpty(queryRows(sql, params));
+        assert.isEmpty(await iModel.createQueryReader(sql, params, { usePrimaryConn: true }).toArray());
+        const committed = await iModel.createQueryReader(sql, params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames }).toArray();
+        assert.lengthOf(committed, 1);
+        assert.approximately(committed[0].Vol, 8, 1e-6);
+      } finally {
+        txn.end("abandon");
+      }
+      assert.approximately(queryOne(sql, params).Vol, 8, 1e-6);
+    });
+
     it("executes geometry queries on default ConcurrentQuery workers and primary connection", async () => {
       const sql = `
         SELECT g.ElementId, g.FrameId, iModel_volume(g.Geometry) AS Vol
@@ -332,7 +351,8 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
         let failed = false;
         try {
           await iModel.createQueryReader(ungatedSql, ungatedParams).toArray();
-        } catch {
+        } catch (err) {
+          assert.match(String(err), /experimental feature/i);
           failed = true;
         }
         assert.isTrue(failed, `Expected ungated worker query to fail:\n${ungatedSql}`);
@@ -397,7 +417,8 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       let failedAfterDisable = false;
       try {
         await iModel.createQueryReader(pragmaSql, new QueryBinder().bindId("id", solidBoxAId)).toArray();
-      } catch {
+      } catch (err) {
+        assert.match(String(err), /experimental feature/i);
         failedAfterDisable = true;
       }
       assert.isTrue(failedAfterDisable, "Expected worker query to fail after disabling experimental_features_enabled");
@@ -452,6 +473,27 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
       assert.isAbove(expectedBrep.Vol, 0);
       assert.isAbove(expectedBrep.Area, 0);
       assert.isAbove(expectedBrep.FootprintArea, 0);
+
+      const nearestBRep = () => queryOne(
+        `SELECT n.ElementId, n.Distance
+         FROM GeomVLib.Nearest3d(iModel_in_frame(ST_GeomFromText('POINT Z (-100 0 0)'), 'spatial3d'), 1, :excludeId, :modelId, 0.05) n
+         ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES`,
+        new QueryBinder().bindId("excludeId", brepScaledElemId).bindId("modelId", brepModelId),
+      );
+      const original = nearestBRep();
+      assert.equal(original.ElementId, brepElemId);
+      assert.deepEqual(nearestBRep(), original);
+      const move = new EditTxn(iModel, "Temporarily move cached BRep");
+      move.start();
+      try {
+        const element = iModel.elements.getElement<PhysicalObject>(brepElemId);
+        element.placement.origin.x += 1000;
+        move.updateElement(element.toJSON());
+        assert.isAbove(nearestBRep().Distance, original.Distance + 900);
+      } finally {
+        move.end("abandon");
+      }
+      assert.deepEqual(nearestBRep(), original);
 
       // Verify identical BRep payload with 2x scale produces 8x volume and 4x area (no false cache aliasing)
       const scaledPairSql = `
@@ -1798,7 +1840,7 @@ describe("ECSQL Spatial Geometry Queries (GeomVLib / ST_* / iModel_*)", () => {
   });
 
   describe("P2 spatial geometry: GeoJSON, ST_ConvexHull, linear referencing, 2D set ops, and ST_Buffer", () => {
-    it("round-trips 2D/3D RFC 7946 GeoJSON via ST_AsGeoJSON and ST_GeomFromGeoJSON on primary and workers", async () => {
+    it("round-trips 2D/3D GeoJSON coordinates without reprojection on primary and workers", async () => {
       const sql = `SELECT ST_AsGeoJSON(ST_GeomFromText('POINT Z (1.25 2.5 3.75)')) AS Pt3dJson,
                           ST_SRID(ST_GeomFromGeoJSON('{"type":"Point","coordinates":[-73.9857,40.7484]}')) AS DefaultSrid,
                           ST_SRID(ST_GeomFromGeoJSON('{"type":"Point","coordinates":[10,20]}', 3857)) AS ExplicitSrid,
@@ -1978,6 +2020,10 @@ describe("ECSQL ST_Transform CRS reprojection", () => {
       // 1. EPSG 4326 <-> 3857 round-trip (2D and 3D)
       const epsgSql = `SELECT ST_SRID(ST_Transform(ST_GeomFromText('POINT Z (-73.9857 40.7484 100)', 4326), 3857)) AS TargetSrid,
                               ST_Distance(
+                                ST_Transform(ST_GeomFromText('POINT(-73.9857 40.7484)', 4326), 3857),
+                                ST_GeomFromText('POINT(-8236050.45 4975301.25)', 3857)
+                              ) AS ProjectionErrorMeters,
+                              ST_Distance(
                                 ST_GeomFromText('POINT(-73.9857 40.7484)', 4326),
                                 ST_Transform(ST_Transform(ST_GeomFromText('POINT(-73.9857 40.7484)', 4326), 3857), 4326)
                               ) AS RoundTripErr,
@@ -1994,6 +2040,7 @@ describe("ECSQL ST_Transform CRS reprojection", () => {
         { rowFormat: QueryRowFormat.UseECSqlPropertyNames },
       );
       assert.equal(epsgPrimary.TargetSrid, 3857);
+      assert.isBelow(epsgPrimary.ProjectionErrorMeters, 0.01);
       assert.isBelow(epsgPrimary.RoundTripErr, 1e-8);
       assert.include(epsgPrimary.RoundTripWkt, "42.5");
 

@@ -60,7 +60,7 @@ Every geometry value carries an explicit **frame identity** independently of its
 - Binary operations (`ST_Intersects`, `ST_3DDistance`, `iModel_solid_distance`, etc.) **reject** mismatched frames with an explicit error — you cannot accidentally compare coordinates from two different 2D drawings, a 2D drawing against 3D spatial data, or an unframed WKT literal against an iModel element.
 - Two unframed OGC literals with matching SRIDs can be compared directly.
 - Use `iModel_in_frame(ogcGeom, frameId)` only when the coordinates already belong to that frame. It preserves the SRID and does **not** reproject coordinates. Repeating the same association is allowed; switching frames is not.
-- `Candidates2d`, `Candidates3d`, and `Nearest3d` validate a `model3d:...` frame against the database. A missing model or a spatially located model is an error. To search one spatial model, use `spatial3d` with a model filter.
+- `Candidates2d`, `Candidates3d`, `Nearest2d`, `Nearest3d`, `RayHits`, and `Corridor` validate a `model3d:...` frame against the database. A missing model or a spatially located model is an error. To search one spatial model, use `spatial3d` with a model filter.
 
 ## Virtual Tables (`GeomVLib`)
 
@@ -177,7 +177,7 @@ Queryable runtime catalog of every registered geometry virtual table, scalar fun
 | `Kind` | `string` | `'tvf'`, `'function'`, or `'rtree_match'`. |
 | `Signature` | `string` | Parameter list signature. |
 | `Semantics` | `string` | Summary of behavior and edge cases. |
-| `ApproximationPolicy` | `string` | `'exact'`, `'explicit_tolerance'`, `'exact_or_explicit_tolerance'` (`Nearest3d`), `'conservative_broad_phase'`, or `'metadata'`. |
+| `ApproximationPolicy` | `string` | `'exact'`, `'explicit_tolerance'`, `'exact_or_explicit_tolerance'` (`Nearest2d` and `Nearest3d`), `'conservative_broad_phase'`, or `'metadata'`. |
 | `Status` | `string` | `'experimental'`. |
 
 ## Function Reference
@@ -190,10 +190,10 @@ WKT and WKB accept XY or XYZ coordinates, not measures (`M`/`ZM`) or mixed dimen
 | --- | --- |
 | `ST_GeomFromText(wkt [, srid])` | Parses 2D/3D OGC WKT (`POINT`, `LINESTRING`, `POLYGON`, `MULTI*`, `GEOMETRYCOLLECTION`, including `Z` and `EMPTY`) into an unframed geometry value. |
 | `ST_GeomFromWKB(wkb [, srid])` | Parses 2D/3D ISO WKB or EWKB binary bytes into an unframed geometry value. |
-| `ST_GeomFromGeoJSON(geojson [, srid])` | Parses RFC 7946 GeoJSON (`Point`, `LineString`, `Polygon`, `Multi*`, `GeometryCollection`; 2D/3D; default SRID `4326`) into an unframed geometry value. |
+| `ST_GeomFromGeoJSON(geojson [, srid])` | Parses a 2D or 3D GeoJSON geometry object (`Point`, `LineString`, `Polygon`, `Multi*`, `GeometryCollection`), not a `Feature` or `FeatureCollection`. The result is unframed. The SRID (default `4326`) labels the input coordinates without converting them. |
 | `ST_AsText(geom)` | Exports supported OGC geometry to canonical PostGIS-style WKT. Raises an error on non-OGC native geometry. |
 | `ST_AsBinary(geom)` | Exports supported OGC geometry to ISO WKB binary bytes (`Uint8Array`). Raises an error on non-OGC native geometry. |
-| `ST_AsGeoJSON(geom)` | Exports supported OGC geometry to RFC 7946 GeoJSON text (2D/3D). Raises an error on non-OGC native geometry. |
+| `ST_AsGeoJSON(geom)` | Writes a GeoJSON geometry object using the existing coordinates, without reprojection or frame metadata. For RFC 7946, supply WGS84 longitude/latitude coordinates. Non-OGC native geometry raises an error. |
 | `ST_GeometryType(geom)` | Returns PostGIS type name (`'ST_Point'`, `'ST_LineString'`, `'ST_Polygon'`, `'ST_MultiPoint'`, `'ST_MultiLineString'`, `'ST_MultiPolygon'`, `'ST_GeometryCollection'`). |
 | `ST_CoordDim(geom)` | Returns coordinate dimension (`2` or `3`). |
 | `ST_SRID(geom)` | Returns SRID integer metadata (independent of `FrameId`). |
@@ -232,7 +232,7 @@ These functions operate on OGC geometries in strict 2D XY coordinates (ignoring 
 
 | Function | Description |
 | --- | --- |
-| `ST_Transform(geom, targetSridOrFrame)` | Reprojects an OGC geometry between EPSG SRIDs (integer target such as `4326`, `3857`, `32618`) and `'spatial3d'` using the iModel's `GeographicCRS`. Preserves Z elevation when present. Works on both primary connections and ConcurrentQuery workers. Raises an error if `'spatial3d'` is requested on an iModel without a `GeographicCRS`, or if an SRID is unknown/unassigned (`0`). |
+| `ST_Transform(geom, targetSridOrFrame)` | Reprojects an OGC geometry to a positive EPSG code (such as `4326`, `3857`, or `32618`) or `'spatial3d'`. A positive input SRID identifies the source CRS even on a framed geometry. SRID `0` is accepted only for `spatial3d` input. Conversions from or to the iModel's spatial coordinates require a valid `GeographicCRS`; EPSG-to-EPSG conversions do not. The result retains the input dimension. Unknown EPSG codes raise an error. |
 
 ### 3D OGC Predicates & Metrics (True XYZ)
 
@@ -440,7 +440,7 @@ Query 2D `DrawingGraphic` elements safely within their `model2d:0x...` frame usi
 
 ### GIS / Site Boundary & Setback Geofencing
 
-Import an external parcel or right-of-way polygon from ISO WKB/EWKB bytes with `ST_GeomFromWKB`, bind it directly into the `'spatial3d'` frame via `iModel_in_frame` (preserving SRID metadata), and use `GeomVLib.Candidates2d` with `ST_DWithin` and `ST_Within` to separate assets fully inside the boundary from those in the setback zone:
+This parcel's WKB coordinates already match the iModel's spatial coordinates, so `iModel_in_frame` can associate them without conversion. If they differ, use `ST_Transform(ST_GeomFromWKB(:parcelWkb, :sourceSrid), 'spatial3d')` on a georeferenced iModel instead. Use `GeomVLib.Candidates2d` with `ST_DWithin` and `ST_Within` to separate assets fully inside the parcel from those in the setback zone:
 
 ```ts
 [[include:ECSqlGeometryQueries.SiteGeofencingWkb]]
@@ -520,7 +520,7 @@ Cast finite 3D rays for elevation probes, line-of-sight checks, and pick queries
 
 ### GeoJSON Interchange & Coordinate Reprojection (`ST_AsGeoJSON`, `ST_GeomFromGeoJSON`, `ST_Transform`)
 
-Export element footprints directly to RFC 7946 GeoJSON, parse incoming GeoJSON (defaulting to WGS84 EPSG:4326), and reproject between EPSG SRIDs or a geo-referenced iModel's `'spatial3d'` frame:
+For RFC 7946 GeoJSON, transform the footprint from a georeferenced iModel to WGS84 longitude/latitude before export. `ST_AsGeoJSON` alone would write the iModel's local coordinates. The second query parses a WGS84 point and projects it to Web Mercator:
 
 ```ts
 [[include:ECSqlGeometryQueries.GeoJsonAndTransform]]
