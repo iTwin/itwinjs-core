@@ -164,6 +164,7 @@ internal;interface;DevToolsStats
 internal;class;DevToolsStatsFormatter
 public;class;DictionaryModel
 preview;class;DictionaryModel
+beta;type;DiscardSettingsDraftArgs
 public;class;DisplayStyle
 preview;class;DisplayStyle
 public;class;DisplayStyle2d
@@ -340,7 +341,7 @@ beta;interface;GetAvailableCoordinateReferenceSystemsArgs
 beta;function;getAvailableCRSUnits
 beta;function;getAvailableVerticalCoordinateReferenceSystems
 beta;interface;GetAvailableVerticalCoordinateReferenceSystemsArgs
-beta;type;GetITwinWorkspaceArgs
+beta;interface;GetITwinWorkspaceArgs
 beta;interface;GetResolvedSettingDefOptions
 beta;interface;GetWorkspaceContainerArgs
 beta;interface;GetWorkspaceResourceArgs
@@ -514,6 +515,7 @@ beta;enum;PropertyFilter
 public;type;PropertyHandler
 preview;type;PropertyHandler
 beta;namespace;PropertyStore
+beta;interface;PublishSettingsDraftArgs
 public;type;PullChangesArgs
 public;interface;PushChangesArgs
 beta;interface;QueryAspectOptions

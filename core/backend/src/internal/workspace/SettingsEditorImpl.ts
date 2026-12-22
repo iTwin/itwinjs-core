@@ -14,7 +14,7 @@ import { settingsWorkspaceDbName } from "../../workspace/SettingsDb";
 import { SettingsContainers, SettingsEditor } from "../../workspace/SettingsEditor";
 import { BlobContainer } from "../../BlobContainerService";
 import { constructWorkspaceEditor } from "./WorkspaceImpl";
-import { EditableWorkspaceContainer, EditableWorkspaceDb, WorkspaceEditor } from "../../workspace/WorkspaceEditor";
+import { DiscardSettingsDraftArgs, EditableWorkspaceContainer, EditableWorkspaceDb, PublishSettingsDraftArgs, WorkspaceEditor } from "../../workspace/WorkspaceEditor";
 import { SettingsScope } from "../../workspace/Workspace";
 import { Setting, SettingsContainer } from "../../workspace/Settings";
 
@@ -103,20 +103,20 @@ async function getDraftDbLocked(container: EditableWorkspaceContainer, cloudCont
   return { db: container.getEditableDb({ dbName: settingsWorkspaceDbName, version: latest.version, includePrerelease: true }), hasExistingDraft: true };
 }
 
-/** Write a change into a staging prerelease (`>= 1.0.0-beta.0`) and publish it as a new immutable version under one write lock.
- * Also publishes an already-existing prerelease when `operation` returns `false`.
- * @param operation Edits the staging prerelease. Returns `false` if it changed nothing.
- * @param versionType How to increment the published version (default `"patch"`).
- * @returns `true` if a new version was published.
- * @internal
- */
-export async function publishSettingsChange(container: EditableWorkspaceContainer, user: string, operation: (db: EditableWorkspaceDb) => boolean, versionType: "patch" | "minor" | "major" = "patch"): Promise<boolean> {
+/** Write a change into a staging prerelease (`>= 1.0.0-beta.0`) under one write lock, publishing it when `versionType` is provided. */
+async function writeSettingsChange(
+  container: EditableWorkspaceContainer,
+  user: string,
+  operation: (db: EditableWorkspaceDb) => boolean,
+  versionType?: "patch" | "minor" | "major",
+): Promise<boolean> {
   validateVersionType(versionType);
 
   const cloudContainer = container.cloudContainer;
   if (undefined === cloudContainer)
     ITwinSettingsError.throwError("no-cloud-container", { message: "Editing settings requires a cloud container." });
 
+  const publish = undefined !== versionType;
   container.acquireWriteLock(user);
   let abandoning = false; // avoids double-abandoning in catch if the no-op abandonChanges() throws
   try {
@@ -128,17 +128,19 @@ export async function publishSettingsChange(container: EditableWorkspaceContaine
     } finally {
       container.closeWorkspaceDb(db);
     }
-    if (!changed && !hasExistingDraft) {
+    if (!changed && (!publish || !hasExistingDraft)) {
       abandoning = true;
       container.abandonChanges();
       return false;
     }
-    await cloudContainer.uploadChanges();
-    await container.createNewWorkspaceDbVersion({
-      fromProps: { dbName: settingsWorkspaceDbName, version: db.version, includePrerelease: true },
-      versionType,
-    });
-    await cloudContainer.deleteDatabase(db.dbFileName);
+    if (publish) {
+      await cloudContainer.uploadChanges();
+      await container.createNewWorkspaceDbVersion({
+        fromProps: { dbName: settingsWorkspaceDbName, version: db.version, includePrerelease: true },
+        versionType,
+      });
+      await cloudContainer.deleteDatabase(db.dbFileName);
+    }
     container.releaseWriteLock();
     return true;
   } catch (error) {
@@ -153,6 +155,17 @@ export async function publishSettingsChange(container: EditableWorkspaceContaine
   }
 }
 
+/** Write a change into a staging prerelease (`>= 1.0.0-beta.0`) and publish it as a new immutable version under one write lock.
+ * Also publishes an already-existing prerelease when `operation` returns `false`.
+ * @param operation Edits the staging prerelease. Returns `false` if it changed nothing.
+ * @param versionType How to increment the published version (default `"patch"`).
+ * @returns `true` if a new version was published.
+ * @internal
+ */
+export async function publishSettingsChange(container: EditableWorkspaceContainer, user: string, operation: (db: EditableWorkspaceDb) => boolean, versionType: "patch" | "minor" | "major" = "patch"): Promise<boolean> {
+  return writeSettingsChange(container, user, operation, versionType);
+}
+
 /** The editor for the settings container of `scope`, created if `create` is true and it does not exist. */
 async function getScopeEditor(scope: SettingsScope, create: boolean): Promise<{ editor: WorkspaceEditor; container: EditableWorkspaceContainer } | undefined> {
   if (undefined === scope.iModelId)
@@ -160,28 +173,13 @@ async function getScopeEditor(scope: SettingsScope, create: boolean): Promise<{ 
   return create ? SettingsEditor.constructForIModel(scope.iTwinId, scope.iModelId) : SettingsEditor.getForIModel(scope.iTwinId, scope.iModelId);
 }
 
-/** Serializes in-process saves/deletes per scope so concurrent calls cannot create duplicate containers or interleave write-lock steps. */
+/** Queues in-process writes per scope so concurrent calls cannot create duplicate containers or interleave write-lock steps. */
 const pendingChangesByScope = new Map<string, Promise<void>>();
 
-type ChangeSettingDictionaryArgs = SettingsScope & {
-  readonly name: string;
-  readonly versionType?: "patch" | "minor" | "major";
-} & ({ readonly delete: true } | { readonly delete?: false, readonly settings: SettingsContainer });
-
-/** Implementation of [[WorkspaceEditor.saveSettingDictionary]] and [[WorkspaceEditor.deleteSettingDictionary]].
- * Writes the change into a staging prerelease and publishes it as a new immutable version under one write lock.
- * A no-op call with no pending prerelease writes and publishes nothing.
- * @internal
- */
-export async function changeSettingDictionary(args: ChangeSettingDictionaryArgs): Promise<void> {
-  const deleting = true === args.delete;
-  if (!deleting && undefined === args.settings)
-    throw new Error("settings must be provided when saving a setting dictionary.");
-  validateVersionType(args.versionType);
-
-  const scopeKey = `${args.iTwinId}/${args.iModelId ?? ""}`;
+async function enqueueScopeOperation(scope: SettingsScope, operation: () => Promise<void>): Promise<void> {
+  const scopeKey = `${scope.iTwinId}/${scope.iModelId ?? ""}`;
   const prev = pendingChangesByScope.get(scopeKey) ?? Promise.resolve();
-  const run = prev.catch(() => { }).then(async () => doChangeSettingDictionary(args));
+  const run = prev.catch(() => { }).then(operation);
   pendingChangesByScope.set(scopeKey, run);
   try {
     await run;
@@ -189,6 +187,28 @@ export async function changeSettingDictionary(args: ChangeSettingDictionaryArgs)
     if (pendingChangesByScope.get(scopeKey) === run)
       pendingChangesByScope.delete(scopeKey);
   }
+}
+
+type ChangeSettingDictionaryArgs = SettingsScope & {
+  readonly name: string;
+  readonly versionType?: "patch" | "minor" | "major";
+  readonly draft?: boolean;
+} & ({ readonly delete: true } | { readonly delete?: false, readonly settings: SettingsContainer });
+
+/** Implementation of [[WorkspaceEditor.saveSettingDictionary]] and [[WorkspaceEditor.deleteSettingDictionary]].
+ * Writes the change into a staging prerelease and publishes it as a new immutable version under one write lock (or keeps it as a draft when `args.draft` is `true`).
+ * A no-op call with no pending prerelease writes and publishes nothing.
+ * @internal
+ */
+export async function changeSettingDictionary(args: ChangeSettingDictionaryArgs): Promise<void> {
+  const deleting = true === args.delete;
+  if (!deleting && undefined === args.settings)
+    throw new Error("settings must be provided when saving a setting dictionary.");
+  if (true === args.draft && undefined !== args.versionType)
+    throw new Error("versionType cannot be specified when draft is true. Pass versionType to publishSettingsDraft instead.");
+  validateVersionType(args.versionType);
+
+  await enqueueScopeOperation(args, async () => doChangeSettingDictionary(args));
 }
 
 async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Promise<void> {
@@ -199,7 +219,7 @@ async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Pro
 
   const { editor, container } = found;
   try {
-    await SettingsEditor.publishChange(container, IModelHost.userMoniker, (db) => {
+    const edit = (db: EditableWorkspaceDb) => {
       const existingJson = db.getString(args.name);
       if (deleting) {
         if (undefined === existingJson)
@@ -218,8 +238,69 @@ async function doChangeSettingDictionary(args: ChangeSettingDictionaryArgs): Pro
       }
       db.updateSettingsResource(args.settings, args.name);
       return true;
-    }, args.versionType);
+    };
+    if (true === args.draft)
+      await writeSettingsChange(container, IModelHost.userMoniker, edit);
+    else
+      await SettingsEditor.publishChange(container, IModelHost.userMoniker, edit, args.versionType);
   } finally {
     editor.close();
   }
+}
+
+function findLatestDraftLocked(cloudContainer: CloudSqlite.CloudContainer): { dbFileName: string, version: string } | undefined {
+  const dbFileName = CloudSqlite.querySemverMatch({ container: cloudContainer, dbName: settingsWorkspaceDbName, includePrerelease: true });
+  const version = CloudSqlite.parseDbFileName(dbFileName).version;
+  return null === semver.prerelease(version) ? undefined : { dbFileName, version };
+}
+
+async function withExistingSettingsContainerLocked(
+  scope: SettingsScope,
+  operation: (container: EditableWorkspaceContainer, cloudContainer: CloudSqlite.CloudContainer) => Promise<void>,
+): Promise<void> {
+  const fixedScope: SettingsScope = { iTwinId: scope.iTwinId, iModelId: scope.iModelId };
+  await enqueueScopeOperation(fixedScope, async () => {
+    const found = await getScopeEditor(fixedScope, false);
+    if (undefined === found)
+      return;
+
+    const { editor, container } = found;
+    try {
+      const cloudContainer = container.cloudContainer;
+      if (undefined === cloudContainer)
+        ITwinSettingsError.throwError("no-cloud-container", { message: "Editing settings requires a cloud container." });
+
+      await CloudSqlite.withWriteLock({ user: IModelHost.userMoniker, container: cloudContainer }, async () => {
+        await operation(container, cloudContainer);
+      });
+    } finally {
+      editor.close();
+    }
+  });
+}
+
+/** Implementation of [[WorkspaceEditor.publishSettingsDraft]]. @internal */
+export async function publishSettingsDraft(args: PublishSettingsDraftArgs): Promise<void> {
+  const versionType = args.versionType ?? "patch";
+  validateVersionType(versionType);
+  await withExistingSettingsContainerLocked(args, async (container, cloudContainer) => {
+    const draft = findLatestDraftLocked(cloudContainer);
+    if (undefined === draft)
+      return;
+    await container.createNewWorkspaceDbVersion({
+      fromProps: { dbName: settingsWorkspaceDbName, version: draft.version, includePrerelease: true },
+      versionType: semver.major(draft.version) === 0 ? "major" : versionType,
+    });
+    await cloudContainer.deleteDatabase(draft.dbFileName);
+  });
+}
+
+/** Implementation of [[WorkspaceEditor.discardSettingsDraft]]. @internal */
+export async function discardSettingsDraft(args: DiscardSettingsDraftArgs): Promise<void> {
+  await withExistingSettingsContainerLocked(args, async (_container, cloudContainer) => {
+    const draft = findLatestDraftLocked(cloudContainer);
+    if (undefined === draft)
+      return;
+    await cloudContainer.deleteDatabase(draft.dbFileName);
+  });
 }

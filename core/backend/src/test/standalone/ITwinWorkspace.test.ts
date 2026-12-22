@@ -642,4 +642,84 @@ describe("ITwin Workspace", () => {
     expect(closeWorkspaceDb.calledOnceWithExactly(fakeDb)).to.be.true;
     expect(abandonChanges.calledOnce).to.be.true;
   });
+
+  it("rejects versionType when draft is true and rejects invalid versionType on publishSettingsDraft", async () => {
+    await IModelHost.startup(opts);
+    const iTwinId = Guid.createValue();
+    await expect(
+      WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "app/rates", settings: { a: 1 }, draft: true, versionType: "minor" }),
+    ).to.be.rejectedWith("versionType cannot be specified when draft is true");
+    await expect(
+      WorkspaceEditor.deleteSettingDictionary({ iTwinId, name: "app/rates", draft: true, versionType: "patch" }),
+    ).to.be.rejectedWith("versionType cannot be specified when draft is true");
+    await expect(
+      WorkspaceEditor.publishSettingsDraft({ iTwinId, versionType: "invalid" as any }),
+    ).to.be.rejectedWith("Invalid versionType");
+  });
+
+  it("publishSettingsDraft and discardSettingsDraft are no-ops when no container or no draft exists", async () => {
+    await IModelHost.startup(opts);
+    const iTwinId = Guid.createValue();
+    const getStub = sinon.stub(SettingsEditor, "getForITwin").resolves(undefined);
+
+    await WorkspaceEditor.publishSettingsDraft({ iTwinId });
+    await WorkspaceEditor.discardSettingsDraft({ iTwinId });
+
+    const close = sinon.spy();
+    const deleteDatabase = sinon.stub().resolves();
+    const createNewVersion = sinon.stub().resolves();
+    getStub.resolves({
+      editor: { close } as any,
+      container: {
+        cloudContainer: {
+          queryDatabases: () => ["settings-db:0.0.0", "settings-db:1.0.0"],
+          acquireWriteLock: sinon.spy(),
+          releaseWriteLock: sinon.spy(),
+          abandonChanges: sinon.spy(),
+          deleteDatabase,
+        },
+        createNewWorkspaceDbVersion: createNewVersion,
+      } as any,
+    });
+
+    await WorkspaceEditor.publishSettingsDraft({ iTwinId });
+    await WorkspaceEditor.discardSettingsDraft({ iTwinId });
+    expect(createNewVersion.called).to.be.false;
+    expect(deleteDatabase.called).to.be.false;
+    expect(close.calledTwice).to.be.true;
+
+    // Captures scope before queuing so mutating the caller's object does not retarget the operation.
+    const iModelA = Guid.createValue();
+    const getIModelStub = sinon.stub(SettingsEditor, "getForIModel").resolves(undefined);
+    const mutableScope: { iTwinId: string, iModelId?: string } = { iTwinId, iModelId: iModelA };
+    const pending = WorkspaceEditor.discardSettingsDraft(mutableScope);
+    mutableScope.iModelId = Guid.createValue();
+    await pending;
+    expect(getIModelStub.calledOnceWithExactly(iTwinId, iModelA)).to.be.true;
+  });
+
+  it("getITwinWorkspace sets includePrerelease on discovered sources only when includeDraft is true", async () => {
+    const iTwinId = Guid.createValue();
+    createLocalSettingsDb("itwin-settings-draft", { "app/v": 1 });
+    BlobContainer.service = createSettingsContainerService(iTwinId, ["itwin-settings-draft"]);
+    await IModelHost.startup(opts);
+
+    const publishedWs = await IModelHost.getITwinWorkspace({ iTwinId });
+    try {
+      const sources = Array.isArray(publishedWs.settingsSources) ? publishedWs.settingsSources : [publishedWs.settingsSources!];
+      expect(sources).to.have.lengthOf(1);
+      expect(sources[0].includePrerelease).to.be.undefined;
+    } finally {
+      publishedWs.close();
+    }
+
+    const draftWs = await IModelHost.getITwinWorkspace({ iTwinId, includeDraft: true });
+    try {
+      const sources = Array.isArray(draftWs.settingsSources) ? draftWs.settingsSources : [draftWs.settingsSources!];
+      expect(sources).to.have.lengthOf(1);
+      expect(sources[0].includePrerelease).to.be.true;
+    } finally {
+      draftWs.close();
+    }
+  });
 });

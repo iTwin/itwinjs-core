@@ -857,7 +857,8 @@ async function discoverSettingsSources(scope: GetITwinWorkspaceArgs): Promise<Wo
     SettingsContainers.getITwinSettingsSources(scope.iTwinId),
     undefined === scope.iModelId ? undefined : SettingsContainers.getIModelSettingsSource(scope.iTwinId, scope.iModelId),
   ]);
-  return [...(iTwinSources ?? []), ...(undefined === iModelSource ? [] : [iModelSource])];
+  const sources = [...(iTwinSources ?? []), ...(undefined === iModelSource ? [] : [iModelSource])];
+  return true === scope.includeDraft ? sources.map((source) => ({ ...source, includePrerelease: true })) : sources;
 }
 
 /** Settings of a scope workspace: organization, iTwin, and iModel priorities. Lookups continue into [[IModelHost.appWorkspace]].
