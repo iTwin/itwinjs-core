@@ -1,5 +1,9 @@
 // DO NOT MODIFY THIS FILE MANUALLY BUT DO COMMIT IT. It is generated and used by Rush.
 {
   "preferredVersionsHash": "03ac70f6ad0c1d96370901d8a39d9328b466cca3",
+<<<<<<< HEAD
   "pnpmCatalogsHash": "5e3e5c13468520822627dcb81a06c1a6aec7467f"
+=======
+  "pnpmCatalogsHash": "e10b49420ac266ce0705fca811efae52dfccb4f7"
+>>>>>>> 1c5fc72 (Security Fix: Resolve parse5 high-severity vulnerability (GHSA-wp8c-jm64-5g84) and bootstrap tar exceptions (#10147))
 }
