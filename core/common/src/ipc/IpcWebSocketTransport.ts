@@ -12,13 +12,62 @@ function isBuffer(val: any): boolean {
   return val && typeof (val.constructor) !== "undefined" && typeof (val.constructor.isBuffer) === "function" && val.constructor.isBuffer(val);
 }
 
-let parts: any[] = [];
+interface Marker { ipc: "binary", type: number, index: number }
+const types = [Uint8Array, Int8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, DataView];
+
+type Deliver = (message: IpcWebSocketMessage) => void;
+
+/** A Blob can finish decoding after later messages on the same socket. */
+class Incoming {
+  public partial?: { json: string, followers: number, parts: any[] };
+  private _next = 0;
+  private readonly _pending = new Map<number, { message: IpcWebSocketMessage, deliver: Deliver }>();
+  private _closed = false;
+
+  public accept(message: IpcWebSocketMessage, deliver: Deliver) {
+    const { sequence } = message;
+    if (this._closed)
+      return deliver(IpcWebSocketMessage.internal());
+
+    if (sequence < this._next || this._pending.has(sequence))
+      return deliver(IpcWebSocketMessage.duplicate());
+
+    if (sequence !== this._next) {
+      this._pending.set(sequence, { message, deliver });
+      return;
+    }
+
+    deliver(message);
+    // Let the caller subscribe to this message before releasing the backlog.
+    ++this._next;
+    if (this._pending.has(this._next))
+      queueMicrotask(() => this.flush());
+  }
+
+  private flush() {
+    while (this._pending.size) {
+      const next = this._pending.get(this._next);
+      if (!next)
+        break;
+
+      this._pending.delete(this._next);
+      next.deliver(next.message);
+      ++this._next;
+    }
+  }
+
+  public close() {
+    this._closed = true;
+    for (const entry of this._pending.values())
+      entry.deliver(IpcWebSocketMessage.internal());
+
+    this._pending.clear();
+  }
+}
 
 /** @internal */
 export abstract class IpcWebSocketTransport {
-  private _partial?: string;
-  private _received: any[] = [];
-  private _outstanding = 0;
+  private readonly _incoming = new Map<any, Incoming>();
 
   public abstract send(message: IpcWebSocketMessage): void;
 
@@ -26,163 +75,64 @@ export abstract class IpcWebSocketTransport {
     return (typeof (Blob) !== "undefined" && data instanceof Blob) ? data.arrayBuffer() : data;
   }
 
-  protected async notifyIncoming(data: any, connection: any): Promise<IpcWebSocketMessage> {
-    if (this._partial) {
-      this._received.push(data);
-      --this._outstanding;
-
-      if (this._outstanding === 0) {
-        const partial = this._partial;
-        const received = this._received;
-        this._partial = undefined;
-        this._received = [];
-        await Promise.all(received.map(async (v, i, a) => a[i] = await this.unwrap(v)));
-
-        parts = received;
-        const message: IpcWebSocketMessage = JSON.parse(partial, reviver);
-        parts.length = 0;
-
-        return InSentOrder.deliver(message, connection);
-      } else {
-        return IpcWebSocketMessage.internal();
+  // An async wrapper can let later frames overtake queued promises during adoption.
+  // eslint-disable-next-line @typescript-eslint/promise-function-async
+  protected notifyIncoming(data: any, connection: any): Promise<IpcWebSocketMessage> {
+    return new Promise((resolve, reject) => {
+      let incoming = this._incoming.get(connection);
+      if (!incoming) {
+        incoming = new Incoming();
+        this._incoming.set(connection, incoming);
       }
-    } else {
-      const [serialized, followers] = JSON.parse(data);
 
-      if (followers) {
-        this._partial = serialized;
-        this._outstanding = followers;
-        return IpcWebSocketMessage.internal();
-      } else {
-        const message: IpcWebSocketMessage = JSON.parse(serialized, reviver);
-        return InSentOrder.deliver(message, connection);
+      const partial = incoming.partial;
+      if (!partial) {
+        const [json, followers] = JSON.parse(data);
+        if (!followers)
+          return incoming.accept(parseMessage(json, []), resolve);
+
+        incoming.partial = { json, followers, parts: [] };
+        return resolve(IpcWebSocketMessage.internal());
       }
-    }
+
+      if (partial.parts.push(data) < partial.followers)
+        return resolve(IpcWebSocketMessage.internal());
+
+      incoming.partial = undefined;
+      Promise.all(partial.parts.map((part) => this.unwrap(part)))
+        .then((parts) => incoming.accept(parseMessage(partial.json, parts), resolve))
+        .catch(reject);
+    });
   }
 
   protected serialize(data: IpcWebSocketMessage): any[] {
-    parts.length = 0;
-    const objects = JSON.stringify(data, replacer);
-    const value = [JSON.stringify([objects, parts.length]), ...parts];
-    parts.length = 0;
-    return value;
+    const parts: any[] = [];
+    const objects = JSON.stringify(data, (_key, value) => {
+      if (!ArrayBuffer.isView(value) && !isBuffer(value))
+        return value;
+
+      const type = isBuffer(value) ? 0 : types.indexOf(value.constructor);
+      return { ipc: "binary", type, index: parts.push(value) - 1 } satisfies Marker;
+    });
+    return [JSON.stringify([objects, parts.length]), ...parts];
   }
 
   protected notifyClose(connection: any) {
-    InSentOrder.close(connection);
+    this._incoming.get(connection)?.close();
+    this._incoming.delete(connection);
   }
 }
 
-interface Marker { ipc: "binary", type: number, index: number }
-const types = [Uint8Array, Int8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, DataView];
-function identify(value: any) {
-  return isBuffer(value) ? 0 : types.indexOf(value.constructor);
-}
+function parseMessage(json: string, parts: any[]): IpcWebSocketMessage {
+  // Retain marker handling even for escaped keys and messages with missing parts.
+  if (!parts.length && !json.includes('"ipc"') && !json.includes("\\u"))
+    return JSON.parse(json);
 
-function lookup(value: Marker) {
-  return types[value.type];
-}
+  return JSON.parse(json, (_key, value) => {
+    if (value?.ipc !== "binary" || !Object.prototype.hasOwnProperty.call(value, "ipc"))
+      return value;
 
-function replacer(this: any, _key: string, value: any) {
-  const asBinary = replaceBinary(value);
-  if (asBinary) {
-    return asBinary;
-  }
-
-  return value;
-}
-
-function reviver(_key: string, value: any) {
-  if (typeof (value) === "object" && value !== null && value.hasOwnProperty("ipc") && value.ipc === "binary") {
-    return reviveBinary(value);
-  }
-
-  return value;
-}
-
-function replaceBinary(value: any): Marker | undefined {
-  if (ArrayBuffer.isView(value) || isBuffer(value)) {
-    const index = parts.push(value) - 1;
-    const type = identify(value);
-    return { ipc: "binary", type, index };
-  } else {
-    return undefined;
-  }
-}
-
-function reviveBinary(value: Marker): ArrayBufferView {
-  const constructor = lookup(value);
-  const part = parts[value.index];
-  return new constructor(part);
-}
-
-function makePromise<T>() {
-  let resolve: (value: T | PromiseLike<T>) => void = () => { };
-  let reject: (reason?: any) => void = () => { };
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
+    const marker: Marker = value;
+    return new types[marker.type](parts[marker.index]);
   });
-
-  return { promise, resolve, reject };
-}
-
-/* Reconstructing the sequence in which messages were sent is necessary since
-   the binary data for a message has to be awaited in IpcWebSocketTransport.unwrap. */
-class InSentOrder {
-  private static _connections: Map<any, { queue: InSentOrder[], last: number }> = new Map();
-
-  public static async deliver(message: IpcWebSocketMessage, connection: any): Promise<IpcWebSocketMessage> {
-    let context = this._connections.get(connection);
-    if (!context) {
-      context = { queue: [], last: -1 };
-      this._connections.set(connection, context);
-    }
-
-    const entry = new InSentOrder(message);
-    context.queue.push(entry);
-    context.queue.sort((a, b) => a.sequence - b.sequence);
-
-    while (context.queue.length !== 0) {
-      const next = context.queue[0];
-      const duplicate = next.sequence <= context.last;
-      const match = next.sequence === (context.last + 1);
-
-      if (duplicate) {
-        next.duplicate = true;
-      } else if (match) {
-        ++context.last;
-      }
-
-      if (duplicate || match) {
-        context.queue.shift();
-        next.release();
-      } else {
-        break;
-      }
-    }
-
-    return entry.message;
-  }
-
-  public static close(connection: any) {
-    this._connections.delete(connection);
-  }
-
-  public release = () => { };
-  public sequence: number;
-  public duplicate = false;
-  public message: Promise<IpcWebSocketMessage>;
-
-  private constructor(message: IpcWebSocketMessage) {
-    this.sequence = message.sequence;
-
-    const { promise, resolve } = makePromise<IpcWebSocketMessage>();
-    this.message = promise;
-
-    this.release = () => {
-      const value = this.duplicate ? IpcWebSocketMessage.duplicate() : message;
-      resolve(value);
-    };
-  }
 }

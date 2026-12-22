@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Decode JSON-only WebSocket messages without a reviver and preserve delivery order across delayed binary frames.",
+      "type": "none",
+      "packageName": "@itwin/core-common"
+    }
+  ],
+  "packageName": "@itwin/core-common",
+  "email": "aruniverse@users.noreply.github.com"
+}
