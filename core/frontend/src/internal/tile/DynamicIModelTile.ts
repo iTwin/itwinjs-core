@@ -7,7 +7,7 @@
  */
 
 import {
-  assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, partitionArray,
+  assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, lowerBound, partitionArray,
 } from "@itwin/core-bentley";
 import { Range3d, Transform, TransformProps } from "@itwin/core-geometry";
 import {
@@ -244,8 +244,12 @@ class RootTile extends DynamicIModelTile {
   }
 
   // Only an element that supplied an extreme can move that face of the aggregate range inward.
-  private mayShrink(previous: Range3d, next: Range3d): boolean {
+  private mayShrink(previous: Range3d, next?: Range3d): boolean {
     const { low, high } = this.range;
+    if (!next)
+      return previous.isNull || previous.low.x === low.x || previous.low.y === low.y || previous.low.z === low.z
+        || previous.high.x === high.x || previous.high.y === high.y || previous.high.z === high.z;
+
     return previous.isNull || next.isNull
       || (previous.low.x === low.x && next.low.x > low.x)
       || (previous.low.y === low.y && next.low.y > low.y)
@@ -327,6 +331,9 @@ class RootTile extends DynamicIModelTile {
     const hasInsertsOrUpdates = changeList.some((change) => change.type !== DbOpcode.Delete);
     const batch = hasInsertsOrUpdates ? this.ensurePendingBatch(Date.now()) : this._pendingBatch;
     const children = this._elementChildren;
+    // A few native array moves cost less than scanning or sorting a long-lived edit session.
+    const splice = changeList.length <= 16;
+    const compareId = (id: Id64String, child: ElementTile) => compareStrings(id, child.contentId);
     let sortChildren = false;
     let rebuildRange = false;
 
@@ -350,10 +357,12 @@ class RootTile extends DynamicIModelTile {
         }
         if (tile) {
           batch?.pendingElements.delete(tile);
+          rebuildRange ||= this.mayShrink(tile.range);
+          if (splice)
+            children.splice(lowerBound(change.id, children, compareId).index, 1);
           tile[Symbol.dispose]();
           this._elements.delete(change.id);
           this.markElementDeletedInCaches(tile);
-          rebuildRange = true;
         }
       } else {
         assert(undefined !== batch);
@@ -370,8 +379,13 @@ class RootTile extends DynamicIModelTile {
             batch.pendingHide.addId(change.id);
           const created = new ElementTile(this, change.id, range);
           this._elements.set(change.id, created);
-          sortChildren ||= children.length > 0 && children[children.length - 1].contentId > change.id;
-          children.push(created);
+          const outOfOrder = children.length > 0 && children[children.length - 1].contentId > change.id;
+          if (splice && outOfOrder) {
+            children.splice(lowerBound(change.id, children, compareId).index, 0, created);
+          } else {
+            sortChildren ||= outOfOrder;
+            children.push(created);
+          }
           batch.pendingElements.add(created);
           this.markElementDirtyInCaches(created);
         }

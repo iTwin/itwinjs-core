@@ -441,4 +441,164 @@ describe("DynamicIModelTile stale retention and atomic reveal", () => {
       root[Symbol.dispose]();
     }
   });
+
+  it("maintains sorted live children, identity, and exact bounds across small and bulk deletes, out-of-order adds, and reinserts", () => {
+    const parent = createFakeRootParent();
+    const initial = [
+      { id: "0x10", type: DbOpcode.Insert as const, range: Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1) },
+      { id: "0x20", type: DbOpcode.Insert as const, range: Range3d.createXYZXYZ(2, 2, 2, 4, 4, 4) },
+      { id: "0x30", type: DbOpcode.Insert as const, range: Range3d.createXYZXYZ(5, 5, 5, 7, 7, 7) },
+      { id: "0x40", type: DbOpcode.Insert as const, range: Range3d.createXYZXYZ(9, 9, 9, 10, 10, 10) },
+    ];
+    const root = DynamicIModelTile.create(parent, initial, 10_000);
+    try {
+      const children = root.children!;
+      const tile20 = children[1];
+      expect(root.dynamicElements).toEqual(["0x10", "0x20", "0x30", "0x40"]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(0, 0, 0, 10, 10, 10))).toBe(true);
+
+      // Interior delete keeps aggregate range intact without disturbing live children identity.
+      root.handleGeometryChanges([{ id: "0x30", type: DbOpcode.Delete }]);
+      expect(root.children).toBe(children);
+      expect(root.dynamicElements).toEqual(["0x10", "0x20", "0x40"]);
+      expect(children[1]).toBe(tile20);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(0, 0, 0, 10, 10, 10))).toBe(true);
+
+      // Out-of-order inserts at front, middle, and back keep strict sort order.
+      root.handleGeometryChanges([
+        { id: "0x30", type: DbOpcode.Insert, range: Range3d.createXYZXYZ(3, 3, 3, 5, 5, 5) },
+        { id: "0x05", type: DbOpcode.Insert, range: Range3d.createXYZXYZ(1, 1, 1, 2, 2, 2) },
+        { id: "0x50", type: DbOpcode.Insert, range: Range3d.createXYZXYZ(4, 4, 4, 6, 6, 6) },
+      ]);
+      expect(root.children).toBe(children);
+      expect(root.dynamicElements).toEqual(["0x05", "0x10", "0x20", "0x30", "0x40", "0x50"]);
+      expect(children[2]).toBe(tile20);
+
+      // Boundary delete (min corner 0x10 and max corner 0x40) shrinks aggregate range accurately.
+      root.handleGeometryChanges([{ id: "0x10", type: DbOpcode.Delete }]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(1, 1, 1, 10, 10, 10))).toBe(true);
+      root.handleGeometryChanges([{ id: "0x40", type: DbOpcode.Delete }]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(1, 1, 1, 6, 6, 6))).toBe(true);
+
+      // Same-transaction delete + reinsert replaces tile instance at sorted position; insert + delete cancels out cleanly.
+      const prev20 = children[1];
+      root.handleGeometryChanges([
+        { id: "0x20", type: DbOpcode.Delete },
+        { id: "0x20", type: DbOpcode.Insert, range: Range3d.createXYZXYZ(2, 2, 2, 3, 3, 3) },
+        { id: "0x25", type: DbOpcode.Insert, range: Range3d.createXYZXYZ(-50, -50, -50, 50, 50, 50) },
+        { id: "0x25", type: DbOpcode.Delete },
+      ]);
+      expect(root.children).toBe(children);
+      expect(root.dynamicElements).toEqual(["0x05", "0x20", "0x30", "0x50"]);
+      expect(children[1]).not.toBe(prev20);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(1, 1, 1, 6, 6, 6))).toBe(true);
+
+      // Deleting the last remaining element and inserting a replacement in one txn yields exact new bounds.
+      root.handleGeometryChanges([
+        { id: "0x05", type: DbOpcode.Delete },
+        { id: "0x20", type: DbOpcode.Delete },
+        { id: "0x30", type: DbOpcode.Delete },
+        { id: "0x50", type: DbOpcode.Delete },
+        { id: "0x15", type: DbOpcode.Insert, range: Range3d.createXYZXYZ(20, 20, 20, 25, 25, 25) },
+      ]);
+      expect(root.dynamicElements).toEqual(["0x15"]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(20, 20, 20, 25, 25, 25))).toBe(true);
+
+      // Bulk transaction (>16 changes): mixed out-of-order inserts, deletes, reinsert, and boundary shrink.
+      const bulkAdd = Array.from({ length: 30 }, (_, i) => ({
+        id: `0x${(0x200 - i).toString(16)}`,
+        type: DbOpcode.Insert as const,
+        range: Range3d.createXYZXYZ(i, i, i, i + 1, i + 1, i + 1),
+      }));
+      root.handleGeometryChanges(bulkAdd);
+      expect(root.children).toBe(children);
+      const sortedIds = root.dynamicElements.slice().sort();
+      expect(root.dynamicElements).toEqual(sortedIds);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(0, 0, 0, 30, 30, 30))).toBe(true);
+
+      // Bulk delete of extreme elements + reinsert of one id triggers folded compaction + range rebuild.
+      const bulkMixed = [
+        { id: "0x15", type: DbOpcode.Delete as const },
+        ...Array.from({ length: 20 }, (_, i) => ({
+          id: `0x${(0x200 - i).toString(16)}`,
+          type: DbOpcode.Delete as const,
+        })),
+        { id: "0x200", type: DbOpcode.Insert as const, range: Range3d.createXYZXYZ(22, 22, 22, 23, 23, 23) },
+      ];
+      root.handleGeometryChanges(bulkMixed);
+      expect(root.children).toBe(children);
+      expect(root.dynamicElements).toEqual(root.dynamicElements.slice().sort());
+      // Remaining: 0x200 ([22..23]) plus i=20..29 ([20..30]).
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(20, 20, 20, 30, 30, 30))).toBe(true);
+    } finally {
+      root[Symbol.dispose]();
+    }
+  });
+
+  it("tracks null-range elements accurately across deletes, updates, and bulk compaction for frustum culling", () => {
+    const parent = createFakeRootParent();
+    const offscreenFrustum = FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(-10, -10, -10, 10, 10, 10)));
+    const makeOffscreenArgs = () => {
+      const { args, missing } = createFakeArgs();
+      Object.assign(args, { frustumPlanes: offscreenFrustum });
+      return { args, missing };
+    };
+
+    // 16 offscreen elements + 1 null-range element.
+    const changes = [
+      ...Array.from({ length: 16 }, (_, i) => ({
+        id: `0x${(0x100 + i).toString(16)}`,
+        type: DbOpcode.Insert as const,
+        range: Range3d.createXYZXYZ(100 + i, 0, 0, 101 + i, 1, 1),
+      })),
+      { id: "0x050", type: DbOpcode.Insert as const, range: Range3d.createNull() },
+    ];
+    const root = DynamicIModelTile.create(parent, changes, 10_000);
+    try {
+      // Null-range element disables root-box frustum culling.
+      const r1 = makeOffscreenArgs();
+      root.selectTiles([], r1.args);
+      expect(r1.missing.size).toBeGreaterThan(0);
+
+      // Deleting the null-range element re-enables root-box culling without disturbing aggregate range.
+      root.handleGeometryChanges([{ id: "0x050", type: DbOpcode.Delete }]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(100, 0, 0, 116, 1, 1))).toBe(true);
+      const r2 = makeOffscreenArgs();
+      root.selectTiles([], r2.args);
+      expect(r2.missing.size).toBe(0);
+
+      // Updating an interior element to null range disables culling while preserving root bounds; restoring re-enables it.
+      root.handleGeometryChanges([{ id: "0x105", type: DbOpcode.Update, range: Range3d.createNull() }]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(100, 0, 0, 116, 1, 1))).toBe(true);
+      const r3 = makeOffscreenArgs();
+      root.selectTiles([], r3.args);
+      expect(r3.missing.size).toBeGreaterThan(0);
+
+      root.handleGeometryChanges([{ id: "0x105", type: DbOpcode.Update, range: Range3d.createXYZXYZ(105, 0, 0, 106, 1, 1) }]);
+      const r4 = makeOffscreenArgs();
+      root.selectTiles([], r4.args);
+      expect(r4.missing.size).toBe(0);
+
+      // Updating a boundary element to null range shrinks bounds and disables culling.
+      root.handleGeometryChanges([{ id: "0x100", type: DbOpcode.Update, range: Range3d.createNull() }]);
+      expect(root.range.isAlmostEqual(Range3d.createXYZXYZ(101, 0, 0, 116, 1, 1))).toBe(true);
+      const r5 = makeOffscreenArgs();
+      root.selectTiles([], r5.args);
+      expect(r5.missing.size).toBeGreaterThan(0);
+
+      // Bulk delete of 0x100 (null) and remaining elements except one null element leaves root.range null.
+      root.handleGeometryChanges([
+        { id: "0x100", type: DbOpcode.Delete },
+        ...Array.from({ length: 15 }, (_, i) => ({
+          id: `0x${(0x101 + i).toString(16)}`,
+          type: DbOpcode.Delete as const,
+        })),
+        { id: "0x300", type: DbOpcode.Insert, range: Range3d.createNull() },
+      ]);
+      expect(root.dynamicElements).toEqual(["0x300"]);
+      expect(root.range.isNull).toBe(true);
+    } finally {
+      root[Symbol.dispose]();
+    }
+  });
 });
