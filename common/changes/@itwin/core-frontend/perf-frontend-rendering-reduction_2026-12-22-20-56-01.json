@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Reuse intact member positions while retaining mixed-detail checks. Verify pixel colors, depth, picking, highlighting and feature overrides in WebGL.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

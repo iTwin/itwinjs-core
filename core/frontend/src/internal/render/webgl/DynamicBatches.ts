@@ -311,6 +311,7 @@ class Member extends Graphic {
   public readonly range: Range3d;
   public readonly byteSize: number;
   public group?: Group;
+  public groupIndex = -1;
   public isDisposed = false;
   private _mismatches = 0;
   private _batch?: Batch;
@@ -368,8 +369,9 @@ class Member extends Graphic {
     return "polyline" in b && a.weight === b.weight;
   }
 
-  public join(group: Group) {
+  public join(group: Group, index: number) {
     this.group = group;
+    this.groupIndex = index;
     this._batch = dispose(this._batch);
   }
 
@@ -431,8 +433,8 @@ class Group extends GraphicsArray {
     this.placement = placement?.clone();
     this.rebased = rebased;
     this._origins = origins ? origins.map((o) => Point3d.createFrom(o)) : undefined;
-    for (const member of members)
-      member.join(this);
+    for (let i = 0; i < members.length; ++i)
+      members[i].join(this, i);
   }
 
   public outputGraphic(system: RenderSystem): RenderGraphic {
@@ -545,9 +547,10 @@ class Group extends GraphicsArray {
         this.rebased = true;
     }
     old.group = undefined;
+    old.groupIndex = -1;
     this.members[patch.index] = member;
     this._entries[patch.index] = entry;
-    member.join(this);
+    member.join(this, patch.index);
     return true;
   }
 
@@ -579,14 +582,20 @@ class Group extends GraphicsArray {
       let memberIdx = 0;
       while (start + matched < entries.length) {
         const entry = entries[start + matched];
-        const m = memberOf(entry);
-        if (!m || m.group !== this || !this.compatiblePlacement(entry))
-          break;
-        while (memberIdx < numMembers && this.members[memberIdx] !== m)
+        if (memberIdx < numMembers && entry === this._entries[memberIdx]) {
           ++memberIdx;
-        if (memberIdx >= numMembers)
+          ++matched;
+          continue;
+        }
+        const m = memberOf(entry);
+        if (!m || m.group !== this)
+          break;
+        const idx = m.groupIndex;
+        if (entry !== this._entries[idx] && !this.compatiblePlacement(entry))
+          break;
+        if (idx < memberIdx)
           return 0;
-        ++memberIdx;
+        memberIdx = idx + 1;
         ++matched;
       }
       // Hardware clipping cannot suppress a cached LOD of an element still visible at another tolerance.
@@ -668,8 +677,10 @@ class Group extends GraphicsArray {
     this._batch = dispose(this._batch);
     this._patch = undefined;
     this._wrapped = undefined;
-    for (const member of this.members)
+    for (const member of this.members) {
       member.group = undefined;
+      member.groupIndex = -1;
+    }
   }
 
   private fallbackGraphics(): Graphic[] {
@@ -910,27 +921,35 @@ function canSharePlacement(first: RenderGraphic, other: RenderGraphic): boolean 
 export function groupDynamicGraphics(entries: RenderGraphic[], start: number, complete: boolean): void {
   const emittedGroups = new Set<Group>();
   let selected: Map<string, RenderGraphic> | undefined;
+  let dst = start;
+  let i = start;
   const getSelected = (): Map<string, RenderGraphic> => {
     if (!selected) {
-      selected = new Map<string, RenderGraphic>();
+      const map = new Map<string, RenderGraphic>();
+      selected = map;
       // In-place compaction may already have overwritten members of earlier full groups.
       for (const group of emittedGroups) {
         for (const member of group.members)
-          selected.set(member.elementId, member);
+          map.set(member.elementId, member);
       }
-      for (let k = start; k < entries.length; ++k) {
-        const graphic = unwrap(entries[k]);
+      const scanEntry = (entry: RenderGraphic) => {
+        const graphic = unwrap(entry);
         if (graphic instanceof Member)
-          selected.set(graphic.elementId, graphic);
-        else if (graphic instanceof Batch && graphic.tileId)
-          selected.set(graphic.tileId.split("_", 1)[0], graphic);
-      }
+          map.set(graphic.elementId, graphic);
+        else if (graphic instanceof Batch && graphic.tileId) {
+          const sep = graphic.tileId.indexOf("_");
+          map.set(sep >= 0 ? graphic.tileId.slice(0, sep) : graphic.tileId, graphic);
+        }
+      };
+      for (let k = start; k < dst; ++k)
+        scanEntry(entries[k]);
+      for (let k = i; k < entries.length; ++k)
+        scanEntry(entries[k]);
     }
     return selected;
   };
 
-  let dst = start;
-  for (let i = start; i < entries.length;) {
+  for (; i < entries.length;) {
     const entry = entries[i];
     const first = memberOf(entry);
     if (first) {

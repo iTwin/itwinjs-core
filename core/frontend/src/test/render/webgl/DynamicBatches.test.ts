@@ -4,9 +4,15 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ColorDef, EmptyLocalization, Feature, FeatureIndexType, FeatureTable, FillFlags, LinePixels, PackedFeatureTable, PolylineTypeFlags, QParams3d, RenderMaterialParams } from "@itwin/core-common";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { Id64 } from "@itwin/core-bentley";
+import { ColorDef, EmptyLocalization, Feature, FeatureAppearance, FeatureAppearanceProvider, FeatureIndexType, FeatureTable, FillFlags, Hilite, LinePixels, PackedFeatureTable, PolylineTypeFlags, QParams3d, RenderMaterialParams, RenderMode } from "@itwin/core-common";
+import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
+import { GraphicType } from "../../../common/render/GraphicType";
 import { IModelApp } from "../../../IModelApp";
+import { Pixel } from "../../../render/Pixel";
+import { DecorateContext } from "../../../ViewContext";
+import { Decorator } from "../../../ViewManager";
+import { openBlankViewport } from "../../openBlankViewport";
 import { ImdlModel } from "../../../common/imdl/ImdlModel";
 import { toVertexTable } from "../../../common/imdl/ParseImdlDocument";
 import { allocateIndexedEdges, setIndexedEdge } from "../../../common/internal/render/EdgeParams";
@@ -20,8 +26,9 @@ import { beginDynamicUpdate, createDynamicGraphic, groupDynamicGraphics, wrapDyn
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
 import { Material } from "../../../internal/render/webgl/Material";
 import { System } from "../../../internal/render/webgl/System";
+import { Target } from "../../../internal/render/webgl/Target";
 
-function makeLineMember(index: number, lod = 0): RenderGraphic {
+function makeLineMember(index: number, lod = 0, wrap = true): RenderGraphic {
   const elemId = `0x${(0x100 + index).toString(16)}`;
   const modelId = "0x20";
   const range = Range3d.createXYZXYZ(index * 2, 0, 0, index * 2 + 1, 1, 0);
@@ -87,12 +94,22 @@ function makeLineMember(index: number, lod = 0): RenderGraphic {
     featureTable: { numFeatures: 1, multiModel: false, animationNodeIds: undefined },
   } as unknown as ImdlModel.Document;
 
-  return wrapDynamicGraphic(batch, doc, System.instance);
+  return wrap ? wrapDynamicGraphic(batch, doc, System.instance) : batch;
 }
 
 function submittedTileIds(graphics: RenderGraphic[]): string[] {
   const submitted: string[] = [];
-  const commands = { addBatch: (b: Batch) => submitted.push(...(b.featureTileIds ?? [b.tileId!])) };
+  const commands = {
+    target: {
+      currentBranch: { groupNodeId: undefined },
+      getAnimationTransformNodeId: () => undefined,
+    },
+    addBatch: (b: Batch) => submitted.push(...(b.featureTileIds ?? [b.tileId!])),
+    addBranch: (b: Branch) => {
+      for (const e of b.branch.entries)
+        (e as unknown as { addCommands(c: typeof commands): void }).addCommands(commands);
+    },
+  };
   for (const graphic of graphics)
     (graphic as unknown as { addCommands(c: typeof commands): void }).addCommands(commands);
   return submitted.sort();
@@ -499,6 +516,281 @@ describe("DynamicBatches scaling", () => {
     } finally {
       for (const m of members)
         m[Symbol.dispose]();
+    }
+  });
+
+  it("detects plain Batch and mixed-detail conflicts during partial-frustum reuse without false dissolves", () => {
+    const makePlainBatch = (index: number, lod: number) => makeLineMember(index, lod, false);
+
+    // 1. Non-conflicting plain Batch + unselected cached alternate LOD must NOT dissolve the partial group,
+    // and selection order around the partial group must be preserved.
+    const members1 = Array.from({ length: 6 }, (_, i) => makeLineMember(i));
+    const nonConflictBatch = makePlainBatch(99, 0);
+    const cachedAltLod = makeLineMember(2, -1);
+    const extraDisposeAlt = makeLineMember(2, -2);
+    try {
+      const full = [...members1];
+      groupDynamicGraphics(full, 0, true);
+      expect(full).toHaveLength(1);
+      const groupObj = full[0];
+
+      const safePartial = [nonConflictBatch, members1[0], members1[2], members1[4]];
+      groupDynamicGraphics(safePartial, 0, true);
+      expect(safePartial).toHaveLength(2);
+      expect(safePartial[0]).toBe(nonConflictBatch);
+      expect(safePartial[1]).toBe(groupObj);
+
+      // Disposing one alternate LOD twice must not mask the remaining conflict.
+      extraDisposeAlt[Symbol.dispose]();
+      extraDisposeAlt[Symbol.dispose]();
+      const stillConflicting = [members1[0], members1[3], cachedAltLod];
+      groupDynamicGraphics(stillConflicting, 0, true);
+      expect(submittedTileIds(stillConflicting)).toEqual(["0x100_0", "0x102_-1", "0x103_0"]);
+    } finally {
+      for (const m of [...members1, nonConflictBatch, cachedAltLod, extraDisposeAlt])
+        m[Symbol.dispose]();
+    }
+
+    // 2. Plain Batch conflict (direct after partial group, and Branch-wrapped before partial group).
+    const members2 = Array.from({ length: 6 }, (_, i) => makeLineMember(20 + i));
+    const conflictBatchAfter = makePlainBatch(21, -1);
+    try {
+      const full = [...members2];
+      groupDynamicGraphics(full, 0, true);
+      expect(full).toHaveLength(1);
+      const withPlainAfter = [members2[0], members2[2], members2[3], conflictBatchAfter];
+      groupDynamicGraphics(withPlainAfter, 0, true);
+      expect(submittedTileIds(withPlainAfter)).toEqual(["0x114_0", "0x115_-1", "0x116_0", "0x117_0"]);
+    } finally {
+      for (const m of [...members2, conflictBatchAfter])
+        m[Symbol.dispose]();
+    }
+
+    const members3 = Array.from({ length: 6 }, (_, i) => makeLineMember(40 + i));
+    const conflictBatchBefore = makePlainBatch(41, -1);
+    const conflictBranchGb = new GraphicBranch(false);
+    conflictBranchGb.add(conflictBatchBefore);
+    const conflictBranch = System.instance.createBranch(conflictBranchGb, Transform.createIdentity());
+    try {
+      const full = [...members3];
+      groupDynamicGraphics(full, 0, true);
+      expect(full).toHaveLength(1);
+      const withBranchBefore = [conflictBranch, members3[0], members3[2], members3[3]];
+      groupDynamicGraphics(withBranchBefore, 0, true);
+      expect(submittedTileIds(withBranchBefore)).toEqual(["0x128_0", "0x129_-1", "0x12a_0", "0x12b_0"]);
+    } finally {
+      for (const m of [...members3, conflictBatchBefore])
+        m[Symbol.dispose]();
+    }
+
+    // 3. Out-of-order subset must dissolve the existing group rather than silently reusing it.
+    const members4 = Array.from({ length: 6 }, (_, i) => makeLineMember(60 + i));
+    try {
+      const full = [...members4];
+      groupDynamicGraphics(full, 0, true);
+      expect(full).toHaveLength(1);
+      const outOfOrder = [members4[3], members4[1]];
+      groupDynamicGraphics(outOfOrder, 0, false);
+      expect(outOfOrder).toHaveLength(2);
+      expect(outOfOrder[0]).toBe(members4[3]);
+      expect(outOfOrder[1]).toBe(members4[1]);
+    } finally {
+      for (const m of members4)
+        m[Symbol.dispose]();
+    }
+  });
+
+  it("preserves exact WebGL pixels, depth, picking, tileIds, highlight, and feature overrides across partial-frustum batches", () => {
+    const writeVertex = (data: Uint8Array, v: number, x: number, y: number, z: number) => {
+      const f32 = new Float32Array([x, y, z]);
+      const u32 = new Uint32Array(f32.buffer);
+      const base = v * 20;
+      for (let c = 0; c < 3; ++c) {
+        const u = u32[c];
+        data[base + c] = u & 0xff;
+        data[base + 4 + c] = (u >>> 8) & 0xff;
+        data[base + 8 + c] = (u >>> 16) & 0xff;
+        data[base + 12 + c] = (u >>> 24) & 0xff;
+      }
+    };
+
+    using vp = openBlankViewport({ width: 64, height: 64, position: "absolute" });
+    vp.viewFlags = vp.viewFlags.copy({ acsTriad: false, grid: false, lighting: false, renderMode: RenderMode.SmoothShade });
+    vp.view.displayStyle.backgroundColor = ColorDef.black;
+    vp.hilite = new Hilite.Settings(ColorDef.blue, 1, 1);
+    const modelId = vp.iModel.transientIds.getNext();
+    const elemIds = Array.from({ length: 6 }, () => vp.iModel.transientIds.getNext());
+
+    const makeQuadMember = (index: number, x0: number, y0: number, z: number, color: ColorDef, lod = 0, rtcOffset?: Point3d): RenderGraphic => {
+      const elemId = elemIds[index];
+      const lx = rtcOffset ? x0 - rtcOffset.x : x0;
+      const ly = rtcOffset ? y0 - rtcOffset.y : y0;
+      const lz = rtcOffset ? z - rtcOffset.z : z;
+      const range = Range3d.createXYZXYZ(lx, ly, lz, lx + 0.25, ly + 0.25, lz);
+      const data = new Uint8Array(4 * 20);
+      writeVertex(data, 0, lx, ly, lz);
+      writeVertex(data, 1, lx + 0.25, ly, lz);
+      writeVertex(data, 2, lx + 0.25, ly + 0.25, lz);
+      writeVertex(data, 3, lx, ly + 0.25, lz);
+
+      const imdlVertices: ImdlModel.VertexTable = {
+        data,
+        usesUnquantizedPositions: true,
+        qparams: QParams3d.fromRange(range).toJSON(),
+        width: 20,
+        height: 1,
+        hasTranslucency: false,
+        uniformColor: color.tbgr,
+        featureIndexType: FeatureIndexType.Uniform,
+        uniformFeatureID: 0,
+        numVertices: 4,
+        numRgbaPerVertex: 5,
+      };
+      const surfIndices = new VertexIndices(new Uint8Array(6 * 3));
+      [0, 1, 2, 0, 2, 3].forEach((idx, i) => surfIndices.setNthIndex(i, idx));
+      const ft = new FeatureTable(1, modelId);
+      ft.insertWithIndex(new Feature(elemId), 0);
+      const packed = PackedFeatureTable.pack(ft);
+      const doc = {
+        nodes: [{
+          primitives: [{
+            type: "mesh",
+            params: {
+              vertices: imdlVertices,
+              isPlanar: true,
+              surface: {
+                type: SurfaceType.Unlit,
+                fillFlags: FillFlags.None,
+                hasBakedLighting: false,
+                indices: surfIndices.data,
+              },
+            },
+          }],
+        }],
+        featureTable: { numFeatures: 1, multiModel: false, animationNodeIds: undefined },
+      } as unknown as ImdlModel.Document;
+      const member = createDynamicGraphic(doc, packed, range, { tileId: `${elemId}_${lod}` }, System.instance)!;
+      if (!rtcOffset)
+        return member;
+      const gb = new GraphicBranch(true);
+      gb.add(member);
+      return System.instance.createBranch(gb, Transform.createTranslation(rtcOffset));
+    };
+
+    // 6 quads in 1 rebased rtcCenter group: 0..3 inside [0,1]^3 at distinct depths, 4..5 offscreen (partial frustum).
+    const coords = [
+      { x: 0.08, y: 0.08, z: 0.2 },
+      { x: 0.42, y: 0.08, z: 0.4 },
+      { x: 0.70, y: 0.08, z: 0.6 },
+      { x: 0.42, y: 0.55, z: 0.8 },
+      { x: 3.00, y: 0.08, z: 0.2 },
+      { x: 4.00, y: 0.08, z: 0.2 },
+    ];
+    const makeSet = () => coords.map((c, i) => makeQuadMember(i, c.x, c.y, c.z, ColorDef.red, 0, new Point3d(1000 + i * 2, 2000, 0)));
+    const baseline = makeSet();
+    const candidate = makeSet();
+    const fineReplacement = makeQuadMember(4, 0.08, 0.55, 0.7, ColorDef.blue, -1, new Point3d(1008, 2000, 0));
+
+    let activeGraphics: RenderGraphic[] = [];
+    let appearanceProvider: FeatureAppearanceProvider | undefined;
+    const dec: Decorator = {
+      decorate: (ctx: DecorateContext) => {
+        const gb = new GraphicBranch(false);
+        for (const g of activeGraphics)
+          gb.add(g);
+        ctx.addDecoration(GraphicType.Scene, IModelApp.renderSystem.createGraphicBranch(gb, Transform.createIdentity(), { iModel: vp.iModel, appearanceProvider }));
+      },
+    };
+    IModelApp.viewManager.addDecorator(dec);
+
+    const capture = (graphics: RenderGraphic[]) => {
+      activeGraphics = graphics;
+      vp.invalidateScene();
+      vp.invalidateDecorations();
+      vp.renderFrame();
+      const img = vp.readImageBuffer()!;
+      const rect = vp.viewRect;
+      const pixels: Array<{ id?: string, tileId?: string, dist: number, type: Pixel.GeometryType }> = [];
+      vp.readPixels(rect, Pixel.Selector.All, (buf) => {
+        if (!buf)
+          return;
+        const stepX = Math.max(1, Math.floor(rect.width / 16));
+        const stepY = Math.max(1, Math.floor(rect.height / 16));
+        for (let y = 0; y < rect.height; y += stepY) {
+          for (let x = 0; x < rect.width; x += stepX) {
+            const p = buf.getPixel(x, y);
+            pixels.push({ id: p.elementId, tileId: p.tileId, dist: p.distanceFraction, type: p.type });
+          }
+        }
+      });
+      return { bytes: new Uint8Array(img.data), pixels };
+    };
+
+    try {
+      // Group all 6 candidate quads into 1 shared batch first.
+      const fullCand = [...candidate];
+      groupDynamicGraphics(fullCand, 0, true);
+      expect(fullCand).toHaveLength(1);
+
+      // Partial frustum: only quads 0..3 are visible (4 & 5 are culled offscreen).
+      const partialCand = candidate.slice(0, 4);
+      groupDynamicGraphics(partialCand, 0, true);
+      expect(partialCand).toHaveLength(1);
+      expect(partialCand[0]).toBe(fullCand[0]);
+
+      // 1. Ordinary partial render: exact RGBA, elementId, tileId, and depth match ungrouped baseline.
+      const baseOrd = capture(baseline.slice(0, 4));
+      const candOrd = capture(partialCand);
+      expect(candOrd.bytes).toEqual(baseOrd.bytes);
+      expect(candOrd.pixels).toEqual(baseOrd.pixels);
+      const hitIds = new Set(candOrd.pixels.filter((p) => p.id).map((p) => `${p.id}|${p.tileId}`));
+      expect([...hitIds].sort()).toEqual(elemIds.slice(0, 4).map((id) => `${id}|${id}_0`).sort());
+
+      // 2. Highlighted element inside partial group matches baseline byte-for-byte.
+      vp.iModel.hilited.elements.addId(elemIds[1]);
+      (vp.target as Target).invalidateHilites();
+      const baseHilite = capture(baseline.slice(0, 4));
+      const candHilite = capture(partialCand);
+      expect(candHilite.bytes).toEqual(baseHilite.bytes);
+      expect(candHilite.pixels).toEqual(baseHilite.pixels);
+      expect(candHilite.bytes).not.toEqual(candOrd.bytes);
+      vp.iModel.hilited.clear();
+      (vp.target as Target).invalidateHilites();
+
+      // 3. Feature appearance override (hide elemIds[0], recolor elemIds[2]) matches baseline byte-for-byte.
+      const hidePair = Id64.getUint32Pair(elemIds[0]);
+      const recolorPair = Id64.getUint32Pair(elemIds[2]);
+      appearanceProvider = {
+        getFeatureAppearance: (source, elemLo, elemHi, subcatLo, subcatHi, geomClass, modelLo, modelHi, type, elemNodeId) => {
+          if (elemLo === hidePair.lower && elemHi === hidePair.upper)
+            return undefined;
+          const base = source.getAppearance(elemLo, elemHi, subcatLo, subcatHi, geomClass, modelLo, modelHi, type, elemNodeId);
+          if (elemLo === recolorPair.lower && elemHi === recolorPair.upper)
+            return base?.extendAppearance(FeatureAppearance.fromRgb(ColorDef.green));
+          return base;
+        },
+      };
+      const baseOvr = capture(baseline.slice(0, 4));
+      const candOvr = capture(partialCand);
+      expect(candOvr.bytes).toEqual(baseOvr.bytes);
+      expect(candOvr.pixels).toEqual(baseOvr.pixels);
+      expect(candOvr.pixels.some((p) => p.id === elemIds[0])).toBe(false);
+      appearanceProvider = undefined;
+
+      // 4. Mixed-detail conflict: quad 4 is selected at LOD -1 inside the view -> partial group MUST dissolve
+      // so the stale LOD 0 member is not drawn alongside LOD -1, matching baseline RGBA & tileIds.
+      const mixedCand = [...candidate.slice(0, 4), fineReplacement];
+      groupDynamicGraphics(mixedCand, 0, true);
+      expect(mixedCand.length).toBeGreaterThan(1);
+      const baseMixed = capture([...baseline.slice(0, 4), fineReplacement]);
+      const candMixed = capture(mixedCand);
+      expect(candMixed.bytes).toEqual(baseMixed.bytes);
+      expect(candMixed.pixels).toEqual(baseMixed.pixels);
+      expect(candMixed.pixels.some((p) => p.id === elemIds[4] && p.tileId === `${elemIds[4]}_-1`)).toBe(true);
+    } finally {
+      IModelApp.viewManager.dropDecorator(dec);
+      for (const g of [...baseline, ...candidate, fineReplacement])
+        g[Symbol.dispose]();
     }
   });
 });
