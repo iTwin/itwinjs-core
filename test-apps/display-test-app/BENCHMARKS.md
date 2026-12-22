@@ -430,3 +430,22 @@ Production A/B against a frozen `61a99ca06fc` DTA client, same backend and nativ
 | `planprojection` | 256 | 25.45 / 33.98 | 17.70 / 29.32 | 38.65 / 48.21 | 30.80 / 42.65 |
 
 All 480 timed moves passed sampled frame checks without extra frames. All eight launches matched all 256 final picks. A separate candidate check moved all 256 elements four times per fixture by `[1.1, 1.1, 0]` and `[4, 4, 0]` m respectively. Both passed the larger-displacement checks and all final picks. Unit tests cover coalesced completions, outstanding decodes, close before draw, render errors and listener cleanup.
+
+### Combined client check and failure cleanup
+
+Repeat the section 7 comparison after the wait change (`5f1d2897df4`), lazy selection index (`74f59a22080`), preview grouping (`fea68f253e1`) and a listener cleanup fix. A forced synchronous dispatch error left two tile-load listeners instead of the original one. Clean up on failed dispatch or initial selection and propagate the error. The regression now returns to one listener. No native, backend, display quality or concurrency changes.
+
+Final paired results against `61a99ca06fc`, median / p95 ms, 40 iterations per revision per row:
+
+| Model | Moved | Save-to-frame before → after | Total before → after |
+| --- | ---: | --- | --- |
+| `test_ec_4003` | 1 | 11.40 / 16.62 → 3.10 / 4.12 | 12.40 / 17.63 → 4.05 / 5.75 |
+| `test_ec_4003` | 16 | 12.00 / 16.12 → 4.70 / 5.99 | 14.15 / 18.12 → 6.50 / 7.87 |
+| `test_ec_4003` | 256 | 26.00 / 35.52 → 18.00 / 29.68 | 40.65 / 50.61 → 33.05 / 44.47 |
+| `planprojection` | 1 | 10.90 / 16.92 → 3.10 / 4.55 | 11.75 / 17.91 → 3.95 / 5.89 |
+| `planprojection` | 16 | 13.50 / 16.22 → 5.05 / 6.23 | 15.60 / 18.11 → 6.70 / 8.12 |
+| `planprojection` | 256 | 25.10 / 29.33 → 17.95 / 30.79 | 38.45 / 42.72 → 31.35 / 44.40 |
+
+The last row's p95 went up in the short run. Repeat with only 256-element `planprojection` moves, ABBA, 80 per launch. Across 160 samples per revision, total was **39.25 / 48.72 → 31.40 / 42.47**, save-to-frame **25.55 / 34.32 → 17.95 / 28.97**. The scene wait fell from 20.8 to 13.8 ms median. Transform and save calls still took 13.4 and 4.1 ms median respectively. Do not add independently computed percentiles. All 800 iterations passed sampled frame checks. After every group the moved origins matched expectations, and all 3,072 final picks matched.
+
+Validation: 1,844 Chromium tests passed with `rushx test --maxWorkers=2` in `core/frontend`. An initial default-parallel run hit the 15 s timeout in `PickableGraphics.test.ts`; all nine tests in that file passed alone. No timeouts or assertions were weakened. Both editor tests and all 20 DTA WebMCP tests passed. The two model copies and explicit scene waits do not establish a universal client performance ceiling.

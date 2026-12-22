@@ -2119,7 +2119,7 @@ describe("Viewport", () => {
     }
   });
 
-  it.each(["draw", "close", "error"])("finishes a managed edit without another animation tick: %s", async (outcome) => {
+  it.each(["draw", "close", "error", "dispatch error"])("finishes a managed edit without another animation tick: %s", async (outcome) => {
     using vp = openBlankViewport();
     IModelApp.viewManager.addViewport(vp);
     const admin = IModelApp.tileAdmin;
@@ -2136,11 +2136,19 @@ describe("Viewport", () => {
         },
       });
       using process = vi.spyOn(admin, "process").mockImplementation(() => {
+        if (outcome === "dispatch error")
+          throw new Error("dispatch failed");
+
         tile.request = { channel, users: [] } as unknown as Tile["request"];
       });
       using render = vi.spyOn(vp, "renderFrame");
       const listeners = admin.onTileLoad.numberOfListeners;
       const complete = vp.waitForSceneCompletion();
+      if (outcome === "dispatch error") {
+        await expect(complete).rejects.toThrow("dispatch failed");
+        expect(admin.onTileLoad.numberOfListeners).toBe(listeners);
+        return;
+      }
       await Promise.resolve();
       expect(process).toHaveBeenCalledOnce();
       expect(render).toHaveBeenCalledOnce();

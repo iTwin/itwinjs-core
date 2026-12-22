@@ -25,6 +25,12 @@ Each run prints a temporary directory containing `results.json`, PNG captures, t
 
 The [rendering ledger](./RENDERING-LEDGER.md#53-keep-edits-visible-through-tile-replacement) also covers editing-scope rollback, many-model navigation and deferred edge uploads. Do not compare mesh exports, primary tiles and synthetic scenes as though they were the same workload.
 
+## Client-only authoring
+
+Keep the backend and native binary fixed. Start with the [combined DTA comparison](../../test-apps/display-test-app/BENCHMARKS.md#combined-client-check-and-failure-cleanup) and [selection and preview decisions](./RENDERING-LEDGER.md#58-avoid-rebuilding-the-edit-selection-index-during-camera-motion). The frame improvement applies to explicit `waitForSceneCompletion` calls. Orbit CPU time fell, but the display cadence did not change.
+
+Next measure the path **without** an explicit wait: timestamp geometry notification, first dispatch, last decoded graphic and actual `onRender` events without forcing a frame. Compare continuous pointer motion with a stationary viewport and two linked viewports. Count extra draws, missed frames, stale selections and canceled requests. Do not widen the request limit or run custom tool callbacks concurrently based on a single-scene synthetic result.
+
 ## Native authoring: establish a matched baseline
 
 **Goal:** Reduce time from save to the frame containing every edited element. Preserve progressive display, precision, picking, cancellation, undo and durability. The [native research notes](./RENDERING-RESEARCH.md#native-authoring-without-webgpu) and [authoring measurements](./RENDERING-LEDGER.md#31-dynamic-tiles-for-authoring) are a separate workstream.

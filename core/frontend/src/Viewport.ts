@@ -4236,8 +4236,9 @@ export class ScreenViewport extends Viewport {
     const graphics = admin.channels.elementGraphicsRpc;
     let done = false;
     let selectingReadyScene = false;
+    let finish!: (error?: Error) => void;
     const promise = new Promise<void>((resolve, reject) => {
-      const finish = (error?: Error) => {
+      finish = (error) => {
         done = true;
         removeOnRender();
         removeOnClose();
@@ -4275,12 +4276,15 @@ export class ScreenViewport extends Viewport {
       });
     });
 
-    // Must first wait to ensure all tile trees are loaded -- tile requests will not happen before then; it may look like we have no requests pending, but in reality no requests even began.
-    await Promise.resolve(); // Account for pending work registered by the remainder of a synchronous selector event.
-    while (!done && !this.areAllTileTreesLoaded)
-      await BeDuration.wait(100);
+    try {
+      // Before the trees load, an empty queue can mean that selection hasn't started yet.
+      await Promise.resolve(); // Include work registered by the rest of a synchronous selector event.
+      while (!done && !this.areAllTileTreesLoaded)
+        await BeDuration.wait(100);
 
-    if (!done) {
+      if (done)
+        return;
+
       // A redraw before this selection may still contain the provider's old, incomplete scene.
       selectingReadyScene = true;
       this.invalidateScene();
@@ -4296,6 +4300,9 @@ export class ScreenViewport extends Viewport {
           }
         }
       }
+    } catch (err) {
+      finish();
+      throw err;
     }
 
     return promise;
