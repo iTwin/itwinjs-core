@@ -17,7 +17,7 @@
     "lint": "eslint --max-warnings 0 ./src/**/*.ts 1>&2",
     "lint-deprecation": "eslint --fix -f visualstudio --no-inline-config -c ../../common/config/eslint/eslint.config.deprecation-policy.js \"./src/**/*.ts\"",
     "pseudolocalize": "betools pseudolocalize --englishDir ./src/public/locales/en --out ./public/locales/en-PSEUDO",
-    "test": "",
+    "test": "node --test ./scripts/transformGraphics.test.cjs",
     "cover": ""
   },
   "repository": {

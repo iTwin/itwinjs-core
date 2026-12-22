@@ -89,13 +89,11 @@ export class TransformGraphicsProvider {
   }
 
   private async cancelPendingRequests(): Promise<void> {
-    const requests = new Array<string>();
-    for (const [_key, id] of this.pending)
-      requests.push(id);
-
-    this.pending.clear();
-    if (0 === requests.length)
+    if (0 === this.pending.size)
       return;
+
+    const requests = Array.from(this.pending.values());
+    this.pending.clear();
 
     return IpcApp.appFunctionIpc.cancelElementGraphicsRequests(this.iModel.key, requests);
   }
@@ -176,11 +174,8 @@ export class TransformGraphicsProvider {
   }
 
   private isOverlayModel(vp: Viewport, modelId?: Id64String): boolean {
-    if (undefined === modelId || !Id64.isValidId64(modelId) || !vp.view.is3d())
-      return false;
-
-    const planProjectionSettings = vp.view.displayStyle.settings.getPlanProjectionSettings(modelId);
-    return (planProjectionSettings?.overlay ? true : false);
+    return undefined !== modelId && vp.view.is3d()
+      && !!vp.view.displayStyle.settings.getPlanProjectionSettings(modelId)?.overlay && Id64.isValidId64(modelId);
   }
 
   public addSingleGraphic(graphic: RenderGraphic, transform: Transform, context: DynamicsContext): void {
@@ -212,32 +207,29 @@ export class TransformGraphicsProvider {
     if (0 === this.data.length)
       return;
 
-    let branch;
-    let overlayBranch;
-
-    for (const data of this.data) {
-      const isOverlay = this.isOverlayModel(context.viewport, data.modelId);
-
-      if (isOverlay) {
-        if (undefined === overlayBranch)
-          overlayBranch = new GraphicBranch(false);
-        overlayBranch.add(data.graphic);
-      } else {
-        if (undefined === branch)
-          branch = new GraphicBranch(false);
-        branch.add(data.graphic);
+    const view = context.viewport.view;
+    const checkOverlays = view.is3d() && view.displayStyle.settings.planProjectionSettings.size > 0;
+    let branch: GraphicBranch | undefined;
+    let overlayBranch: GraphicBranch | undefined;
+    let previousModel: Id64String | undefined;
+    let overlay = false;
+    for (const { modelId, graphic } of this.data) {
+      // Settings can change between frames, but consecutive elements often share a model.
+      if (checkOverlays && modelId !== previousModel) {
+        previousModel = modelId;
+        overlay = this.isOverlayModel(context.viewport, modelId);
       }
+
+      if (overlay)
+        (overlayBranch ??= new GraphicBranch(false)).add(graphic);
+      else
+        (branch ??= new GraphicBranch(false)).add(graphic);
     }
 
-    if (undefined !== overlayBranch) {
-      const overlayBranchGraphic = context.createBranch(overlayBranch, transform);
-      context.addOverlay(overlayBranchGraphic);
-    }
-
-    if (undefined !== branch) {
-      const branchGraphic = context.createBranch(branch, transform);
-      context.addGraphic(branchGraphic);
-    }
+    if (overlayBranch)
+      context.addOverlay(context.createBranch(overlayBranch, transform));
+    if (branch)
+      context.addGraphic(context.createBranch(branch, transform));
   }
 }
 

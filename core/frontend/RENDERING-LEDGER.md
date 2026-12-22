@@ -820,3 +820,19 @@ Headless Chromium, `DynamicIModelTile.test.ts` fake root, ready graphics, no GPU
 Reject a shared `for…of` over array and map iterators: stationary 50k cost doubled to 0.50 ms. `forEach` retained the stationary median. Tests cover reusing the output array, losing a selected tile to eviction, and deleting it from two viewport caches.
 
 Electron DTA ABBA, [section 7 `test_ec_4003` fixture](../../test-apps/display-test-app/BENCHMARKS.md#repeat-the-workload), 5,000 squares at 0.45 m spacing and 0.18 m size. Warm up with one 90-step `camera_orbit`, then measure another at one frame per step. Mean scene time was 2.833 and 2.859 ms before, 2.732 and 2.667 ms after. Wall median stayed 8.2 ms; wall p95 rose slightly from 8.96–9.06 to 9.11–9.26 ms. No tile requests completed during the measured orbits. Four subsequent 256-element moves per launch passed frame checks; all 500 sampled final picks per launch matched. Keep this for lower selection CPU cost, not as an FPS improvement.
+
+## 59. Classify transform previews once per model run
+
+Compared with `74f59a22080`. `TransformGraphicsProvider.addGraphics` runs during drag dynamics. A 2D view or a 3D style with no plan projections needs no per-element overlay checks. Otherwise reuse the previous model's classification within the current call only. Preserve graphic order within each branch, overlay-first submission, invalid-ID handling and style changes between frames. Cleanup sends the pending request IDs once and skips IPC when empty.
+
+Node 24.11.1 median / p95 ms for **building preview branches**, not drawing or fetching graphics. Use the compiled editor frontend, real `DisplayStyle3dSettings`, an identity transform and a dynamics context that returns each branch's entries. Populate `data` with distinct mock graphics and model `0x10000000456`, alternating with `0x10000000123` for mixed workloads. Only the former has an overlay when enabled. Check both branch lengths. At 10,000 entries use 12 calls per sample; at 50,000 use four. Discard ten warmups, then measure 40 samples.
+
+| 50,000 graphics | Before | After |
+| --- | ---: | ---: |
+| 3D, no projections | 1.264 / 1.417 | 0.433 / 0.601 |
+| One overlay model | 1.289 / 1.434 | 0.441 / 0.595 |
+| Alternating ordinary and overlay | 1.292 / 1.464 | 1.096 / 1.282 |
+| Alternating, no projections | 1.256 / 1.421 | 0.421 / 0.558 |
+| 2D | 1.120 / 1.268 | 0.422 / 0.549 |
+
+At 10,000 graphics the no-projection median fell from 0.250 to 0.080 ms. The first trial validated every changed ID before checking for an overlay and regressed the 50,000 alternating case to 1.508 ms. Check for the overlay first, then validate the ID before using it. Do not parallelize arbitrary `ModifyElementTool` acceptance callbacks: subclasses can depend on sequential evaluation. Run `rushx build`, `rushx test` and `rushx lint` in `editor/frontend`.
