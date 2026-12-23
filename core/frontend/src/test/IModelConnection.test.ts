@@ -368,3 +368,31 @@ describe("IModelConnection.createQueryReader should return safely if the connect
     expect(fakeClient.queryRows).not.toHaveBeenCalled();
   });
 });
+
+describe("IModelConnection lifetime", () => {
+  beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
+  afterAll(async () => IModelApp.shutdown());
+
+  it("can be garbage-collected after it is closed", async () => {
+    const gc = (globalThis as { gc?: () => void }).gc;
+    expect(gc, "vitest.config.mts must launch the browser with --js-flags=--expose-gc").toBeTypeOf("function");
+
+    // Open and close the iModels in their own scope, so that nothing but the weak references below refers to them afterward.
+    const iModels: Array<WeakRef<IModelConnection>> = [];
+    await (async () => {
+      for (let i = 0; i < 5; i++) {
+        const iModel = createBlankConnection();
+        iModels.push(new WeakRef(iModel));
+        await iModel.close();
+      }
+    })();
+
+    // A dereferenced iModel stays alive until the current task ends, so collect before counting, and count rather than
+    // hand the iModels to `expect`.
+    const numAlive = () => iModels.reduce((count, iModel) => count + (iModel.deref() === undefined ? 0 : 1), 0);
+    await vi.waitFor(() => {
+      gc!();
+      expect(numAlive()).toBe(0);
+    }, { timeout: 10_000, interval: 50 });
+  });
+});

@@ -14,7 +14,7 @@ import {
   Cartographic, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
   ElementProps, EntityQueryParams, FontMap, GeoCoordStatus, GeographicCRSProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, GeometrySummaryRequestProps, IModel, IModelConnectionProps, IModelError,
   IModelReadRpcInterface, mapToGeoServiceStatus, MassPropertiesPerCandidateRequestProps, MassPropertiesPerCandidateResponseProps,
-  MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelIdAndGeometryGuid, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
+  MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
   Placement3d, QueryBinder, QueryOptions, QueryRowFormat, RpcManager, SnapRequestProps, SnapResponseProps,
   SnapshotIModelRpcInterface, SubCategoryAppearance, SubCategoryResultRow, TextureData, TextureLoadProps, ViewDefinitionProps,
   ViewIdString, ViewQueryParams, ViewStateLoadProps, ViewStateProps, ViewStoreRpc,
@@ -927,7 +927,7 @@ export namespace IModelConnection {
   /** The collection of loaded ModelState objects for an [[IModelConnection]]. */
   export class Models implements Iterable<ModelState> {
     private _loadedExtents = new Map<Id64String, ModelExtentsProps>();
-    private _geometryChangedListener?: (changes: readonly ModelIdAndGeometryGuid[]) => void;
+    private _invalidatesExtentsOnGeometryChange = false;
 
     private _loaded = new Map<string, ModelState>();
     private readonly _loadingIds = new Set<Id64Set>();
@@ -941,24 +941,21 @@ export namespace IModelConnection {
     }
 
     /** @internal */
-    constructor(private _iModel: IModelConnection) {
-      IModelConnection.onOpen.addListener(() => {
-        if (this._iModel.isBriefcaseConnection()) {
-          this._geometryChangedListener = (changes) => {
-            changes.forEach((change) => {
-              this._loadedExtents.delete(change.id);
-            });
-          };
+    constructor(private _iModel: IModelConnection) { }
 
-          this._iModel.txns.onModelGeometryChanged.addListener(this._geometryChangedListener);
-        }
-      });
+    /** Discard the cached extents of a model when its geometry changes, which can only happen in a briefcase.
+     * A briefcase's `txns` do not exist yet when this object is constructed, so this is called when extents are first
+     * requested, before any are cached. The listener is registered on this iModel's own `txns`, which removes it when
+     * the iModel is closed; nothing that outlives the iModel refers to it.
+     */
+    private invalidateExtentsOnGeometryChange(): void {
+      if (this._invalidatesExtentsOnGeometryChange || !this._iModel.isBriefcaseConnection())
+        return;
 
-      IModelConnection.onClose.addListener(() => {
-        if (this._iModel.isBriefcaseConnection() && this._geometryChangedListener) {
-          this._iModel.txns.onModelGeometryChanged.removeListener(this._geometryChangedListener);
-          this._geometryChangedListener = undefined;
-        }
+      this._invalidatesExtentsOnGeometryChange = true;
+      this._iModel.txns.onModelGeometryChanged.addListener((changes) => {
+        for (const change of changes)
+          this._loadedExtents.delete(change.id);
       });
     }
 
@@ -1123,6 +1120,8 @@ export namespace IModelConnection {
     public async queryExtents(modelIds: Id64String | Id64String[]): Promise<ModelExtentsProps[]> {
       if (!this._iModel.isOpen)
         return [];
+
+      this.invalidateExtentsOnGeometryChange();
 
       if (typeof modelIds === "string")
         modelIds = [modelIds];

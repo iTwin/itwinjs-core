@@ -94,10 +94,6 @@ describe("IModelConnection.Models", () => {
       } as unknown as IModelConnection;
 
       const models = new IModelConnection.Models(iModelConnectionFake);
-
-      IModelConnection.onOpen.raiseEvent(iModelConnectionFake);
-      expect(models["_geometryChangedListener"]).to.not.be.undefined;
-
       expect(models["_loadedExtents"]).to.be.empty;
 
       const firstResult = await models.queryExtents(modelIds);
@@ -114,13 +110,48 @@ describe("IModelConnection.Models", () => {
       expectExtent(secondResult[1], modelIds[1], extents);
       expectExtent(secondResult[2], modelIds[2], extents);
       expect(nextSpy).toHaveBeenCalledTimes(modelIds.length + 1);
+      expect(onModelGeometryChanged.numberOfListeners).to.be.equal(1);
 
       onModelGeometryChanged.raiseEvent([{ id: modelIds[0] }, { id: modelIds[1] }]);
       expect(models["_loadedExtents"].size).to.be.equal(1);
       expect(models["_loadedExtents"].get(modelIds[2])).to.not.be.undefined;
+    });
 
-      IModelConnection.onClose.raiseEvent(iModelConnectionFake);
-      expect(models["_geometryChangedListener"]).to.be.undefined;
+    it("should keep removing modified extents from cache while other iModels are opened and closed", async () => {
+      const modelId = "0x1";
+      const nextSpy = vi.fn()
+        // eslint-disable-next-line @typescript-eslint/naming-convention
+        .mockResolvedValueOnce({ done: false, value: { ECInstanceId: modelId, bbox } })
+        .mockResolvedValueOnce({ done: true });
+      const { iModelConnectionFake, onModelGeometryChanged } = createBriefcaseConnectionFake(vi.fn().mockReturnValueOnce(createEcsqlFake(nextSpy)));
+      const otherIModel = createIModelConnectionFake();
+
+      const models = new IModelConnection.Models(iModelConnectionFake);
+      IModelConnection.onOpen.raiseEvent(iModelConnectionFake); // as opening a briefcase does
+      await models.queryExtents(modelId);
+      expect(models["_loadedExtents"].size).to.be.equal(1);
+      expect(onModelGeometryChanged.numberOfListeners).to.be.equal(1);
+
+      IModelConnection.onClose.raiseEvent(otherIModel);
+      expect(onModelGeometryChanged.numberOfListeners).to.be.equal(1);
+
+      IModelConnection.onOpen.raiseEvent(otherIModel);
+      expect(onModelGeometryChanged.numberOfListeners).to.be.equal(1);
+
+      onModelGeometryChanged.raiseEvent([{ id: modelId }]);
+      expect(models["_loadedExtents"]).to.be.empty;
+    });
+
+    it("should not listen to the events raised for every iModel", async () => {
+      const numOnOpenListeners = IModelConnection.onOpen.numberOfListeners;
+      const numOnCloseListeners = IModelConnection.onClose.numberOfListeners;
+
+      const { iModelConnectionFake } = createBriefcaseConnectionFake(vi.fn().mockReturnValue(createEcsqlFake(vi.fn().mockResolvedValue({ done: true }))));
+      const models = new IModelConnection.Models(iModelConnectionFake);
+      await models.queryExtents("0x1");
+
+      expect(IModelConnection.onOpen.numberOfListeners).to.be.equal(numOnOpenListeners);
+      expect(IModelConnection.onClose.numberOfListeners).to.be.equal(numOnCloseListeners);
     });
 
     it("should not cache extents with invalid Id64", async () => {
@@ -280,6 +311,18 @@ describe("IModelConnection.Models", () => {
         createQueryReader: createQueryReaderMock,
         isOpen: true,
       } as unknown as IModelConnection;
+    }
+
+    function createBriefcaseConnectionFake(createQueryReaderMock: Mock) {
+      const onModelGeometryChanged = new BeEvent<(changes: { id: string }[]) => void>();
+      const iModelConnectionFake = {
+        isBriefcaseConnection: () => true,
+        createQueryReader: createQueryReaderMock,
+        isOpen: true,
+        txns: { onModelGeometryChanged },
+      } as unknown as IModelConnection;
+
+      return { iModelConnectionFake, onModelGeometryChanged };
     }
 
     function expectExtent(extent: ModelExtentsProps, expectedId: string, expectedExtents: Range3dProps, expectedStatus = IModelStatus.Success) {
