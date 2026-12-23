@@ -39,6 +39,19 @@ export interface CesiumDecorationCollections {
 
 const fallbackEcefLocations = new WeakMap<IModelConnection, EcefLocation>();
 
+/** A pixel reported by Cesium's `Scene.pickRegion`.
+ * @internal
+ */
+export interface CesiumPickRegionHit {
+  /** What was drawn, as Cesium's `Scene.pick` reports it. */
+  object: unknown;
+  isEdge: boolean;
+  /** Window coordinates of the pixel, in CSS pixels. */
+  windowPosition: Cartesian2;
+  /** Where it was drawn, in ECEF. */
+  position?: Cartesian3;
+}
+
 /** The iModel's ECEF location. An iModel that is not geolocated is placed with the center of its project extents on the ellipsoid at
  * 0 latitude, 0 longitude, which is where tilesets published from such iModels are located.
  * @internal
@@ -216,47 +229,24 @@ export class CesiumScene {
     }
   }
 
-  /** What Cesium drew nearest the center of a rectangle of pixels, as returned by its `Scene.pick`: a `Cesium3DTileFeature`, an object with a
-   * `primitive` property, or undefined if nothing is there. Each call draws that part of the scene again.
-   * @param point Any point within the pixel at the center of the rectangle, in CSS pixels relative to the canvas.
-   * @param width Width of the rectangle in CSS pixels. Should be odd.
-   * @param height Height of the rectangle in CSS pixels. Should be odd.
+  /** The topmost object at `point`, in CSS pixels relative to the canvas, as returned by Cesium's `Scene.pick`: a `Cesium3DTileFeature`,
+   * an object with a `primitive` property, or undefined if nothing is there.
    */
-  public pick(point: XAndY, width = 1, height = 1): unknown {
-    const scale = this._canvas.clientWidth > 0 ? this._canvas.width / this._canvas.clientWidth : 1;
-    return this._scene.pick(this.getPixelCenter(point), width * scale, height * scale);
+  public pick(point: XAndY): unknown {
+    return this._scene.pick(new Cartesian2(point.x, point.y));
   }
 
-  /** The position in ECEF of whatever was most recently drawn at `point`, in CSS pixels relative to the canvas. */
-  public pickPosition(point: XAndY): Cartesian3 | undefined {
-    const center = this.getPixelCenter(point);
-    const camera = this._scene.camera;
-
-    // Cesium's Scene.pickPosition reads the depth of the last frame drawn, which is fast, but for an orthographic frustum it does not return
-    // the position of what was drawn. There, draw what lies along the ray through the pixel instead. Scene.pickFromRay is not public API.
-    if (camera.frustum instanceof PerspectiveFrustum)
-      return this._scene.pickPositionSupported ? this._scene.pickPosition(center) : undefined;
-
-    const ray = camera.getPickRay(center);
-    const scene = this._scene as unknown as { pickFromRay?: (ray: Ray) => { position?: Cartesian3 } | undefined };
-    return ray ? scene.pickFromRay?.(ray)?.position : undefined;
-  }
-
-  private getPixelCenter(point: XAndY): Cartesian2 {
-    return new Cartesian2(Math.floor(point.x) + 0.5, Math.floor(point.y) + 0.5);
-  }
-
-  /** Call `func` with decorations hidden from picking. */
-  public withoutDecorations<T>(func: () => T): T {
-    for (const group of this._decorationGroups)
-      group.show = false;
-
-    try {
-      return func();
-    } finally {
-      for (const group of this._decorationGroups)
-        group.show = true;
-    }
+  /** Every pixel drawn in a rectangle centered on `point`, from a single render of that rectangle, as Cesium's `Scene.pickRegion` reports
+   * them. Decorations and `exclude` are drawn as if hidden. Returns undefined if the platform can't do this.
+   * @param point Any point within the pixel at the center of the rectangle, in CSS pixels relative to the canvas.
+   * @param width Width of the rectangle in CSS pixels.
+   * @param height Height of the rectangle in CSS pixels.
+   */
+  public pickRegion(point: XAndY, width: number, height: number, exclude: readonly object[] = []): CesiumPickRegionHit[] | undefined {
+    // ###TODO Remove the cast once @cesium/engine includes Scene.pickRegion.
+    const scene = this._scene as unknown as { pickRegion?: (windowPosition: Cartesian2, options: object) => CesiumPickRegionHit[] | undefined };
+    const center = new Cartesian2(Math.floor(point.x) + 0.5, Math.floor(point.y) + 0.5);
+    return scene.pickRegion?.(center, { width, height, exclude: [...this._decorationGroups, ...exclude] });
   }
 
   /** The spec from which a tileset in the viewport's scene was loaded. */

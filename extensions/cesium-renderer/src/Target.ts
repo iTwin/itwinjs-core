@@ -5,28 +5,31 @@
 
 import { Id64String } from "@itwin/core-bentley";
 import { BatchType } from "@itwin/core-common";
-import { Point3d, XAndY } from "@itwin/core-geometry";
+import { Point3d } from "@itwin/core-geometry";
+import { Cartesian3 } from "@cesium/core";
 import { _implementationProhibited, Decorations, GraphicList, IModelApp, IModelDisplayFeature, IModelDisplayReference, Pixel, RenderPlan, RenderTarget, Scene, Viewport, ViewRect } from "@itwin/core-frontend";
-import { findNearestPickedPixel, readTilesetFeatureProps } from "./CesiumPicking.js";
-import { CesiumScene, DecorationBucket, getEcefLocation } from "./CesiumScene.js";
+import { readTilesetFeatureProps } from "./CesiumPicking.js";
+import { CesiumPickRegionHit, CesiumScene, DecorationBucket, getEcefLocation } from "./CesiumScene.js";
 import { CesiumSystem } from "./System.js";
 import { CesiumTilesetGraphic, CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
 import { PrimitiveConverterFactory } from "./decorations/PrimitiveConverterFactory.js";
 import { CesiumCameraHelpers } from "./decorations/CesiumCameraHelpers.js";
 
-/** An element drawn at a pixel, along with the Cesium feature that drew it. */
-interface PickedFeature extends IModelDisplayFeature {
-  source: { show: boolean };
-}
-
-/** Reports what was drawn at, at most, one pixel. */
+/** Reports what was drawn at each pixel read. */
 class PixelBuffer implements Pixel.Buffer {
   private static readonly _empty = new Pixel.Data();
+  private readonly _pixels = new Map<string, Pixel.Data>();
 
-  public constructor(private readonly _x?: number, private readonly _y?: number, private readonly _data = PixelBuffer._empty) { }
+  public has(x: number, y: number): boolean {
+    return this._pixels.has(`${x},${y}`);
+  }
+
+  public set(x: number, y: number, data: Pixel.Data): void {
+    this._pixels.set(`${x},${y}`, data);
+  }
 
   public getPixel(x: number, y: number): Pixel.Data {
-    return x === this._x && y === this._y ? this._data : PixelBuffer._empty;
+    return this._pixels.get(`${x},${y}`) ?? PixelBuffer._empty;
   }
 }
 
@@ -171,7 +174,7 @@ export class CesiumOnScreenTarget extends RenderTarget {
   }
 
   public readPixels(rect: ViewRect, _selector: Pixel.Selector, receiver: Pixel.Receiver, _excludeNonLocatable: boolean, excludedElements?: Iterable<readonly [Id64String, IModelDisplayReference]>) {
-    // ###TODO Only the element nearest the center of `rect` is reported, and elements that are not locatable are not excluded.
+    // ###TODO Elements that are not locatable are not excluded.
     // NB: `rect` is specified in *CSS* pixels, as are the coordinates supplied to the buffer, because this target's devicePixelRatio is 1.
     const viewport = this._viewport;
     if (!viewport || rect.isNull) {
@@ -180,73 +183,88 @@ export class CesiumOnScreenTarget extends RenderTarget {
     }
 
     const excluded = excludedElements ? Array.from(excludedElements) : [];
-    const hidden: Array<{ show: boolean }> = [];
-    const pickFeature = (x: number, y: number, width: number, height: number) => this.pickFeature(viewport, x, y, width, height);
-    const centerX = Math.floor((rect.left + rect.right) / 2);
-    const centerY = Math.floor((rect.top + rect.bottom) / 2);
-    const radius = Math.floor(Math.max(rect.width, rect.height) / 2);
+    const isExcluded = (feature: IModelDisplayFeature) => excluded.some(([elementId, iModelRef]) => elementId === feature.elementId && iModelRef === feature.iModelRef);
+    const features = new Map<unknown, IModelDisplayFeature | undefined>();
+    const getFeature = (object: unknown) => {
+      if (!features.has(object))
+        features.set(object, this.getFeature(viewport, object));
 
-    let found;
-    try {
-      found = this._scene.withoutDecorations(() => {
-        // Look behind excluded elements by hiding each one found.
-        for (let attempt = 0; attempt < 16; attempt++) {
-          const nearest = findNearestPickedPixel(pickFeature, centerX, centerY, radius);
-          if (!nearest || !excluded.some(([elementId, iModelRef]) => elementId === nearest.value.elementId && iModelRef === nearest.value.iModelRef))
-            return nearest;
+      return features.get(object);
+    };
 
-          nearest.value.source.show = false;
-          hidden.push(nearest.value.source);
-        }
+    // Excluded elements are only known once seen. Hide those found and read again, so whatever is behind them is reported.
+    const center = { x: Math.floor((rect.left + rect.right) / 2), y: Math.floor((rect.top + rect.bottom) / 2) };
+    const exclude: object[] = [];
+    let hits: CesiumPickRegionHit[] = [];
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const read = this._scene.pickRegion(center, rect.width, rect.height, exclude);
+      if (!read) {
+        receiver(undefined);
+        return;
+      }
 
-        return undefined;
-      });
-    } finally {
-      for (const source of hidden)
-        source.show = true;
+      hits = read;
+      const found = new Set<object>();
+      for (const hit of hits) {
+        const feature = getFeature(hit.object);
+        if (feature && isExcluded(feature))
+          found.add(hit.object as object);
+      }
+
+      if (found.size === 0)
+        break;
+
+      exclude.push(...found);
     }
 
-    if (!found) {
-      receiver(new PixelBuffer());
-      return;
+    const buffer = new PixelBuffer();
+    for (const hit of hits) {
+      const x = Math.floor(hit.windowPosition.x);
+      const y = Math.floor(hit.windowPosition.y);
+      if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom || buffer.has(x, y))
+        continue;
+
+      const feature = getFeature(hit.object);
+      if (!feature || isExcluded(feature))
+        continue;
+
+      buffer.set(x, y, new Pixel.Data({
+        feature,
+        distanceFraction: this.computeDistanceFraction(viewport, hit.position),
+        type: hit.isEdge ? Pixel.GeometryType.Edge : Pixel.GeometryType.Surface,
+        planarity: Pixel.Planarity.Unknown,
+        batchType: BatchType.Primary,
+      }));
     }
 
-    const { source: _source, ...feature } = found.value;
-    receiver(new PixelBuffer(found.x, found.y, new Pixel.Data({
-      feature,
-      distanceFraction: this.computeDistanceFraction(viewport, found),
-      type: Pixel.GeometryType.Surface,
-      planarity: Pixel.Planarity.NonPlanar,
-      batchType: BatchType.Primary,
-    })));
+    receiver(buffer);
   }
 
-  /** The element whose feature in one of the scene's tilesets is drawn nearest the center of a rectangle of pixels, if any. */
-  private pickFeature(viewport: Viewport, x: number, y: number, width: number, height: number): PickedFeature | undefined {
-    const picked = this._scene.pick({ x, y }, width, height);
-    const props = readTilesetFeatureProps(picked);
+  /** The element that a feature of one of the scene's tilesets belongs to, if `object` is one. */
+  private getFeature(viewport: Viewport, object: unknown): IModelDisplayFeature | undefined {
+    const props = readTilesetFeatureProps(object);
     if (!props)
       return undefined;
 
-    const source = picked as { show: boolean, primitive?: unknown };
-    const iModel = this._scene.getTilesetSpec(source.primitive)?.iModel;
+    const iModel = this._scene.getTilesetSpec((object as { primitive?: unknown }).primitive)?.iModel;
     for (const iModelRef of viewport.iModelRefs) {
       if (iModelRef.iModel === iModel)
-        return { ...props, iModelRef, source };
+        return { ...props, iModelRef };
     }
 
     return undefined;
   }
 
-  /** How far into the view's volume the geometry drawn at a pixel is, as [[Pixel.Data.distanceFraction]] expresses it. */
-  private computeDistanceFraction(viewport: Viewport, pixel: XAndY): number {
-    const ecef = this._scene.pickPosition(pixel);
+  /** How far into the view's volume `ecef` is, as [[Pixel.Data.distanceFraction]] expresses it, or -1 if unknown.
+   * Every iModel is drawn in ECEF and the view's world coordinates are its iModel's, so this holds for linked iModels too.
+   */
+  private computeDistanceFraction(viewport: Viewport, ecef?: Cartesian3): number {
     if (!ecef)
-      return 0.5; // The depth is unknown. Place the hit on the pixel's ray, midway through the volume.
+      return -1;
 
     const world = getEcefLocation(viewport.iModel).getTransform().multiplyInversePoint3d(Point3d.create(ecef.x, ecef.y, ecef.z));
     if (!world)
-      return 0.5;
+      return -1;
 
     // Viewport.getPixelDataNpcPoint converts the fraction to NPC like so when the camera is on: npc = z * f / (1 + z * (f - 1)). Invert that.
     const npc = viewport.worldToNpc(world).z;
