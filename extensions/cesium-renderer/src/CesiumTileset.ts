@@ -7,7 +7,7 @@ import { ScreenViewport } from "@itwin/core-frontend";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { Matrix4 } from "@cesium/core";
 import { Cesium3DTileset } from "@cesium/engine";
-import { getCesiumSceneForCanvas } from "./CesiumScene.js";
+import { getCesiumSceneForCanvas, getEcefLocation } from "./CesiumScene.js";
 
 /** Arguments for [[attachCesiumTileset]].
  * @alpha
@@ -17,7 +17,7 @@ export interface AttachCesiumTilesetArgs {
   url: string | URL;
   /** Transform from tileset coordinates to ECEF. Defaults to identity, since published iModel tilesets are already in ECEF. */
   modelMatrix?: Transform;
-  /** If true, zoom the viewport to the tileset's bounds once loaded. Requires a geolocated iModel. Default: false. */
+  /** If true, zoom the viewport to the tileset's bounds once loaded. Default: false. */
   zoomTo?: boolean;
 }
 
@@ -35,8 +35,12 @@ export async function attachCesiumTileset(vp: ScreenViewport, args: AttachCesium
   if (args.modelMatrix)
     tileset.modelMatrix = transformToMatrix4(args.modelMatrix);
 
-  const primitives = scene.cesiumScene.primitives;
-  primitives.add(tileset);
+  if (scene.isDisposed) {
+    tileset.destroy();
+    throw new Error("The viewport was disposed while the tileset was loading.");
+  }
+
+  scene.addTileset(tileset);
 
   if (args.zoomTo) {
     const range = computeTilesetSpatialRange(vp, tileset);
@@ -50,14 +54,13 @@ export async function attachCesiumTileset(vp: ScreenViewport, args: AttachCesium
       return;
 
     removed = true;
-    if (!primitives.isDestroyed())
-      primitives.remove(tileset); // destroys the tileset
+    scene.removeTileset(tileset);
   };
 }
 
 /** The tileset's ECEF bounding sphere as a range in the viewport iModel's spatial coordinates. */
 function computeTilesetSpatialRange(vp: ScreenViewport, tileset: Cesium3DTileset): Range3d | undefined {
-  const toSpatial = vp.iModel.ecefLocation?.getTransform().inverse();
+  const toSpatial = getEcefLocation(vp.iModel).getTransform().inverse();
   if (!toSpatial)
     return undefined;
 

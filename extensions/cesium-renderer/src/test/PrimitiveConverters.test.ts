@@ -22,7 +22,7 @@ import { Point3d } from "@itwin/core-geometry";
 import type { RenderGraphicWithCoordinates } from "../decorations/PrimitiveConverter.js";
 import { PointPrimitiveConverter } from "../decorations/PointPrimitiveConverter.js";
 import { LineStringPrimitiveConverter } from "../decorations/LineStringPrimitiveConverter.js";
-import type { CesiumScene } from "../CesiumScene.js";
+import type { CesiumDecorationCollections } from "../CesiumScene.js";
 
 class StubPointCollection {
   public items: PointPrimitive[] = [];
@@ -70,7 +70,7 @@ describe("PointPrimitiveConverter", () => {
   it("adds point primitives to the scene collection", () => {
     const converter = new PointPrimitiveConverter("pointstring");
     const collection = new StubPointCollection();
-    const scene = { pointCollection: collection as unknown as PointPrimitiveCollection } as CesiumScene;
+    const scene = { pointCollection: collection as unknown as PointPrimitiveCollection } as CesiumDecorationCollections;
 
     const lineColor = ColorDef.from(10, 20, 30);
     const graphic = {
@@ -109,7 +109,7 @@ describe("PointPrimitiveConverter", () => {
   it("applies overlay depth options for overlay decorations", () => {
     const converter = new PointPrimitiveConverter("pointstring");
     const collection = new StubPointCollection();
-    const scene = { pointCollection: collection as unknown as PointPrimitiveCollection } as CesiumScene;
+    const scene = { pointCollection: collection as unknown as PointPrimitiveCollection } as CesiumDecorationCollections;
 
     const lineColor = ColorDef.from(40, 50, 60);
     const graphic = {
@@ -142,7 +142,7 @@ describe("LineStringPrimitiveConverter", () => {
 
     const converter = new LineStringPrimitiveConverter("linestring");
     const collection = new StubPolylineCollection();
-    const scene = { polylineCollection: collection as unknown as PolylineCollection } as CesiumScene;
+    const scene = { polylineCollection: collection as unknown as PolylineCollection } as CesiumDecorationCollections;
 
     const lineColor = ColorDef.from(100, 110, 120);
     const graphic = {
@@ -185,7 +185,7 @@ describe("LineStringPrimitiveConverter", () => {
   it("skips graphics without matching line string data", () => {
     const converter = new LineStringPrimitiveConverter("linestring");
     const collection = new StubPolylineCollection();
-    const scene = { polylineCollection: collection as unknown as PolylineCollection } as CesiumScene;
+    const scene = { polylineCollection: collection as unknown as PolylineCollection } as CesiumDecorationCollections;
 
     const graphic = {
       geometries: [],
