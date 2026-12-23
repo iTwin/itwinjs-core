@@ -121,7 +121,7 @@ When the [ClipStyle.outsideColor]($common) is defined, geometry outside a [Model
 
 ### Flashing additional elements
 
-[Viewport.setAdditionalFlashedElements]($frontend) flashes a set of elements from the same iModel alongside [Viewport.flashedElement]($frontend), for example all members of the assembly containing the element under the cursor. Because these elements are usually determined asynchronously, call it from an [Viewport.onFlashedElementChanged]($frontend) listener and pass the flashed element you computed them for; the request is ignored if a different element is flashed by then. The additional elements are cleared whenever `flashedElement` changes, and new elements are drawn at the current flash intensity.
+[Viewport.setAdditionalFlashedElements]($frontend) flashes a set of elements from the same iModel alongside [Viewport.flashedElement]($frontend), for example all members of the assembly containing the element under the cursor. Because these elements are usually determined asynchronously, call it from an [Viewport.onFlashedElementChanged]($frontend) listener and pass the flashed element you computed them for; the request is ignored if a different element is flashed by then. The additional elements are cleared whenever `flashedElement` changes, and new elements are drawn at the current flash intensity. If `flashedElement` changes to one of the additional elements, the flash continues instead of restarting.
 
 ```ts
 viewport.onFlashedElementChanged.addListener(async () => {

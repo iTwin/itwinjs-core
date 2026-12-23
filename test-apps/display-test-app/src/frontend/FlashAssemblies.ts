@@ -5,13 +5,15 @@
 
 import { Id64, Id64String } from "@itwin/core-bentley";
 import { QueryRowFormat } from "@itwin/core-common";
-import { IModelApp, IModelConnection, Tool, Viewport } from "@itwin/core-frontend";
+import { IModelAndElementId, IModelApp, IModelConnection, Tool, Viewport } from "@itwin/core-frontend";
 import { parseToggle } from "@itwin/frontend-devtools";
 
-type AssemblyCache = Map<Id64String, Promise<ReadonlySet<Id64String>>>;
+type Assembly = ReadonlySet<Id64String>;
+type AssemblyCache = Map<Id64String, Assembly | Promise<Assembly>>;
 
 /** Flashes all members of the assembly containing the flashed element, using Viewport.setAdditionalFlashedElements.
  * Assembly members are queried asynchronously as in ElementSetTool.getElementGroupIds, and cached for every member of the assembly.
+ * Cached assemblies are supplied synchronously, so moving the cursor between members of the same assembly doesn't interrupt its flash.
  */
 class AssemblyFlasher {
   private static _instance?: AssemblyFlasher;
@@ -53,33 +55,41 @@ class AssemblyFlasher {
     if (!flashed || Id64.isTransient(flashed.id) || flashed.iModel.isBlank)
       return;
 
-    this.getAssembly(flashed.iModel, flashed.id).then((ids) => {
-      // Ignore results that arrive after the viewport closed or the tool was turned off.
-      if (ids.size > 1 && this._removeViewportListeners.has(vp))
-        vp.setAdditionalFlashedElements(flashed, ids);
-    }).catch(() => { });
+    const assembly = this.getAssembly(flashed.iModel, flashed.id);
+    if (assembly instanceof Promise)
+      assembly.then((ids) => this.flashAssembly(vp, flashed, ids)).catch(() => { });
+    else
+      this.flashAssembly(vp, flashed, assembly);
   }
 
-  private async getAssembly(iModel: IModelConnection, id: Id64String): Promise<ReadonlySet<Id64String>> {
+  private flashAssembly(vp: Viewport, flashed: IModelAndElementId, ids: Assembly): void {
+    // Ignore results that arrive after the viewport closed or the tool was turned off.
+    if (ids.size > 1 && this._removeViewportListeners.has(vp))
+      vp.setAdditionalFlashedElements(flashed, ids);
+  }
+
+  private getAssembly(iModel: IModelConnection, id: Id64String): Assembly | Promise<Assembly> {
     let cache = this._caches.get(iModel);
     if (!cache) {
       this._caches.set(iModel, cache = new Map());
       this._removeListeners.push(iModel.onClose.addOnce(() => this._caches.delete(iModel)));
     }
 
-    let assembly = cache.get(id);
-    if (!assembly) {
-      assembly = queryAssembly(iModel, id);
-      cache.set(id, assembly);
-      const memberCache = cache;
-      assembly.then((ids) => {
-        for (const member of ids)
-          if (!memberCache.has(member))
-            memberCache.set(member, Promise.resolve(ids));
-      }).catch(() => memberCache.delete(id));
-    }
+    const cached = cache.get(id);
+    if (cached)
+      return cached;
 
-    return assembly;
+    const memberCache = cache;
+    const query = queryAssembly(iModel, id);
+    memberCache.set(id, query);
+    query.then((ids) => {
+      memberCache.set(id, ids);
+      for (const member of ids)
+        if (!memberCache.has(member))
+          memberCache.set(member, ids);
+    }).catch(() => memberCache.delete(id));
+
+    return query;
   }
 
   public static get isEnabled(): boolean {
