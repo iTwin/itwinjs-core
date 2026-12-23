@@ -3,7 +3,7 @@
  * See LICENSE.md in the project root for license terms and full copyright notice.
  *--------------------------------------------------------------------------------------------*/
 import { ECSchemaNamespaceUris } from "../Constants";
-import { ISchemaLocater, SchemaContext } from "../Context";
+import { ISchemaLocater, SchemaCache, SchemaContext } from "../Context";
 import { SchemaProps, SchemaReferenceProps } from "../Deserialization/JsonProps";
 import { SchemaGraphUtil } from "../Deserialization/SchemaGraphUtil";
 import { SchemaMatchType } from "../ECObjects";
@@ -266,20 +266,20 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
  * Helper class to manage schema infos for a schema context.
  */
 class SchemaInfoCache {
-  private readonly _schemaInfoCache: WeakMap<SchemaContext, Array<IncrementalSchemaInfo>>;
+  private readonly _schemaInfoCache = new WeakMap<SchemaCache, IncrementalSchemaInfo[]>();
   private readonly _schemaInfoLoader: LoadSchemaInfoHandler;
 
   constructor(schemaInfoLoader: LoadSchemaInfoHandler) {
-    this._schemaInfoCache = new WeakMap<SchemaContext, Array<IncrementalSchemaInfo>>();
     this._schemaInfoLoader = schemaInfoLoader;
   }
 
   public async getSchemasByContext(context: SchemaContext): Promise<IncrementalSchemaInfo[] | undefined> {
-    if (!this._schemaInfoCache.has(context)) {
+    const cache = context.schemaCache;
+    if (!this._schemaInfoCache.has(cache)) {
       const schemaInfos = await this._schemaInfoLoader(context);
-      this._schemaInfoCache.set(context, Array.from(schemaInfos));
+      this._schemaInfoCache.set(cache, Array.from(schemaInfos));
     }
-    return this._schemaInfoCache.get(context);
+    return this._schemaInfoCache.get(cache);
   }
 
   public async lookup(schemaKey: SchemaKey, matchType: SchemaMatchType, context: SchemaContext): Promise<IncrementalSchemaInfo | undefined> {
@@ -290,7 +290,7 @@ class SchemaInfoCache {
   }
 
   public remove(schemaKey: SchemaKey, context: SchemaContext): void {
-    const contextSchemaInfos = this._schemaInfoCache.get(context);
+    const contextSchemaInfos = this._schemaInfoCache.get(context.schemaCache);
     if (!contextSchemaInfos)
       return;
 

@@ -271,6 +271,20 @@ export class SchemaContext {
 
   public get locaters(): ReadonlyArray<ISchemaLocater> { return this._locaters; }
 
+  /** Identifies the current generation of cached schemas.
+   * @internal
+   */
+  public get schemaCache(): SchemaCache { return this._knownSchemas; }
+
+  /** Discard cached schemas and class relationships without detaching registered locaters.
+   * @internal
+   */
+  public clearCache(): void {
+    this._knownSchemas = new SchemaCache();
+    this._locaters[0] = this._knownSchemas;
+    this._classHierarchy = new ECClassHierarchy();
+  }
+
   /** @internal */
   public get classHierarchy(): ECClassHierarchy {
     return this._classHierarchy;

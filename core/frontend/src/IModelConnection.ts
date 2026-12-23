@@ -11,7 +11,7 @@ import {
   PickAsyncMethods, TransientIdSequence,
 } from "@itwin/core-bentley";
 import {
-  Cartographic, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
+  Cartographic, ChangesetType, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
   ElementProps, EntityQueryParams, FontMap, GeoCoordStatus, GeographicCRSProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, GeometrySummaryRequestProps, IModel, IModelConnectionProps, IModelError,
   IModelReadRpcInterface, mapToGeoServiceStatus, MassPropertiesPerCandidateRequestProps, MassPropertiesPerCandidateResponseProps,
   MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelIdAndGeometryGuid, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
@@ -655,6 +655,7 @@ export abstract class IModelConnection extends IModel {
 
   /**
    * Gets the context that allows accessing the metadata (see `@itwin/ecschema-metadata` package) of this iModel.
+   * Applying incoming schema changes to a briefcase clears cached schemas but preserves the context and its locaters.
    * The context is created lazily when this property is accessed for the first time, with an `ECSchemaRpcLocater` registered as a fallback locater, enabling users to register their own locater that'd take more priority.
    * This means to correctly access schema context, client-side applications must register `ECSchemaRpcInterface` following instructions for [RPC configuration]($docs/learning/rpcinterface/#client-side-configuration).
    * Server-side applications would also [configure RPC]($docs/learning/rpcinterface/#server-side-configuration) as needed.
@@ -675,6 +676,12 @@ export abstract class IModelConnection extends IModel {
         context.addLocater(new RpcIncrementalSchemaLocater(this._getRpcProps()));
       }
       context.addFallbackLocater(new ECSchemaRpcLocater(this._getRpcProps()));
+      if (this.isBriefcaseConnection()) {
+        this.txns.onApplyIncomingChangesEnd.addListener((changesets) => {
+          if (changesets.some((change) => (change.changesType & ChangesetType.Schema) !== 0))
+            context.clearCache();
+        });
+      }
       this._schemaContext = context;
     }
 
