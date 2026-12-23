@@ -20,6 +20,7 @@ publish: false
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
     - [Sheet prototypes](#sheet-prototypes)
     - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
+    - [Experimental ECSQL spatial geometry queries](#experimental-ecsql-spatial-geometry-queries)
     - [Versioned settings for organizations, iTwins, and iModels](#versioned-settings-for-organizations-itwins-and-imodels)
   - [Common](#common)
     - [Multiple iModel settings container error](#multiple-imodel-settings-container-error)
@@ -184,6 +185,22 @@ briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
   deleteUnpushedLocalResults(briefcase, parentChangeset);
 });
 ```
+
+### Experimental ECSQL spatial geometry queries
+
+ECSQL can now query element geometry directly. The `GeomVLib` virtual tables expose bounding boxes, geometry streams, individual `GeometryPart` occurrences, spatial candidates, and nearest neighbors. The `ST_*` functions support WKT/WKB and 2D/3D predicates and measurements. Use `iModel_*` for explicit conversion, footprints, solid volume, surface area, clash, and clearance checks.
+
+For elements that mix solids, open surfaces, meshes, curves, or points, use `iModel_3d_distance`, `iModel_3d_intersects`, or `iModel_3d_dwithin`. Each requires a positive `chordTolerance` as its last argument to approximate curves and surfaces. `GeomVLib.Nearest3d` uses strict OGC distance by default. Passing a positive `chordTolerance` as its fifth argument selects the same mixed-geometry calculation and can change the ranking.
+
+Enable these experimental functions per query with `ECSQLOPTIONS ENABLE_EXPERIMENTAL_FEATURES` or per connection with `PRAGMA experimental_features_enabled=true`. The default [IModelDb.createQueryReader]($backend) runs queries on workers that read committed data. To query uncommitted edits, use [IModelDb.withQueryReader]($backend) or pass `{ usePrimaryConn: true }` to `createQueryReader`.
+
+For two closed convex polyhedra, use `iModel_3d_contains` or `iModel_3d_within` to test enclosure, `iModel_3d_penetration_depth` to measure overlap, and `iModel_3d_closest_points` to locate the gap. These functions reject unsupported shapes rather than approximating them.
+
+Additional analytical helpers include `ST_Centroid` (2D XY centroid), `GeomVLib.Nearest2d` (plan-view nearest-`k` in `spatial3d`, `model3d:`, and `model2d:` frames), pre-limit `categoryId` and `classFilter` arguments on `Nearest3d` / `Nearest2d`, `GeomVLib.RayHits` (ordered 3D ray intersections with `HitPoint`), and `GeomVLib.Corridor` (cylindrical corridor queries with centerline stationing).
+
+GeoJSON interchange, 2D constructive/set operations, linear referencing, and CRS reprojection are also available: `ST_AsGeoJSON`, `ST_GeomFromGeoJSON`, `ST_ConvexHull`, `ST_Buffer` (positive expansion and negative erosion), `ST_Intersection`, `ST_Difference`, `ST_Union`, `ST_LineLocatePoint`, `ST_LineInterpolatePoint`, and `ST_Transform` (reprojecting between EPSG SRIDs and a geo-referenced iModel's `'spatial3d'` frame on both primary and ConcurrentQuery worker connections).
+
+See [Spatial geometry queries](../learning/ECSqlReference/GeometryQueries.md) for the full reference and examples.
 
 ### Versioned settings for organizations, iTwins, and iModels
 
