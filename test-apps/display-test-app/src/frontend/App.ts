@@ -34,6 +34,7 @@ import { DisplayTestAppShortcutsUI, DrawingAidTestTool } from "./DrawingAidTestT
 import { EditingScopeTool, MoveElementTool, PlaceLineStringTool, ReproJaggedCurvesTool, SetEditorToolSettingsTool } from "./EditingTools";
 import { DynamicClassifierTool, DynamicClipMaskTool } from "./DynamicClassifierTool";
 import { FenceClassifySelectedTool } from "./Fence";
+import { FlashAssembliesTool } from "./FlashAssemblies";
 import { RecordFpsTool } from "./FpsMonitor";
 import { FrameStatsTool } from "./FrameStatsTool";
 import { ChangeGridSettingsTool } from "./Grid";
@@ -374,6 +375,7 @@ export class DisplayTestApp {
       EditingScopeTool,
       ExitTool,
       FenceClassifySelectedTool,
+      FlashAssembliesTool,
       FocusWindowTool,
       FrameStatsTool,
       GenerateElementGraphicsTool,

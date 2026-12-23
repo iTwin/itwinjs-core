@@ -462,6 +462,68 @@ describe("FeatureOverrides", () => {
     });
   });
 
+  it("updates when flashed elements change", () => {
+    const [e1, e2, e3, e4] = ["0xe1", "0xe2", "0xe3", "0xe4"];
+    function createFeatureTable(elem1: string, elem2: string): FeatureTable {
+      const featureTable = new FeatureTable(100, "0xa1");
+      featureTable.insertWithIndex(new Feature(elem1, "0xc1"), 0);
+      featureTable.insertWithIndex(new Feature(elem2, "0xc1"), 1);
+      return featureTable;
+    }
+
+    const batches: Array<[Batch, string[]]> = [
+      [createBatch(createFeatureTable(e1, e2)), [e1, e2]],
+      [createBatch(createFeatureTable(e3, e4)), [e3, e4]],
+    ];
+
+    testBlankViewport((vp) => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      vp.addFeatureOverrideProvider({ addFeatureOverrides: (ovrs) => ovrs.ignoreSubCategory = true });
+      vp.view.createScene = (context) => context.scene.foreground.push(...batches.map((x) => x[0]));
+      const iModel = vp.iModel;
+
+      function expectFlashed(expected: string[], setup: () => void): void {
+        setup();
+        vp.renderFrame();
+        for (const [batch, ids] of batches) {
+          const data = batch.perTargetData.data[0]?.featureOverrides.get(undefined)?.lutData;
+          expect(data).toBeDefined();
+          const tex = new Texture2DDataUpdater(data!);
+          ids.forEach((id, index) => {
+            const isFlashed = 0 !== (tex.getOvrFlagsAtIndex(index * 12) & OvrFlags.Flashed);
+            expect(isFlashed, id).toEqual(expected.includes(id));
+          });
+        }
+      }
+
+      expectFlashed([e1], () => vp.flashedElement = { iModel, id: e1 });
+      expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e1 }, [e2, e4])).toBe(true));
+
+      // Ignored if computed for an element that is no longer flashed.
+      expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e3 }, [e3])).toBe(false));
+
+      // Updated along with hilites.
+      expectFlashed([e1, e3], () => {
+        vp.setAdditionalFlashedElements({ iModel, id: e1 }, e3);
+        iModel.hilited.elements.addId(e4);
+      });
+      iModel.hilited.clear();
+
+      // Cleared explicitly.
+      expectFlashed([e1], () => vp.setAdditionalFlashedElements({ iModel, id: e1 }, undefined));
+
+      // Cleared when the flashed element changes, and can be set from within the change event.
+      vp.onFlashedElementChanged.addOnce(() => vp.setAdditionalFlashedElements({ iModel, id: e2 }, [e4]));
+      expectFlashed([e2, e4], () => vp.flashedElement = { iModel, id: e2 });
+      expectFlashed([e3], () => vp.flashedElement = { iModel, id: e3 });
+      expect(vp.additionalFlashedElements).toBeUndefined();
+
+      expectFlashed([], () => vp.flashedElement = undefined);
+    });
+
+    batches.forEach((x) => x[0][Symbol.dispose]());
+  });
+
   describe("line color and transparency", () => {
     const lineId = "0xa";
     const pointId = "0xb";

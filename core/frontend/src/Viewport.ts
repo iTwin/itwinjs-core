@@ -396,7 +396,9 @@ export abstract class Viewport implements Disposable, TileUser {
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   public readonly onFlashedIdChanged = new BeEvent<(vp: Viewport, args: OnFlashedIdChangedEventArgs) => void>();
 
-  /** Event dispatched immediately after [[flashedElement]] changes, supplying the previously-flashed element (if any) as the event payload. */
+  /** Event dispatched immediately after [[flashedElement]] changes, supplying the previously-flashed element (if any) as the event payload.
+   * The callback may call [[setAdditionalFlashedElements]] to flash related elements alongside the new [[flashedElement]].
+   */
   public readonly onFlashedElementChanged = new BeEvent<(previousFlashedElement: IModelAndElementId | undefined) => void>();
 
   /** Event indicating when a map-layer scale range visibility change for the current viewport scale.
@@ -559,6 +561,12 @@ export abstract class Viewport implements Disposable, TileUser {
   private _flashedElem?: IModelAndElementId;
   /** Id of last flashed element. */
   private _lastFlashedElem?: IModelAndElementId;
+  /** Elements flashed alongside [[_flashedElem]]. */
+  private _additionalFlashed?: Id64Set;
+  /** True if [[_additionalFlashed]] changed since it was last sent to the render target. */
+  private _additionalFlashedChanged = false;
+  /** The additional flashed elements most recently sent to the render target, and the iModel containing them. */
+  private _renderedAdditionalFlashed?: { readonly iModel: IModelConnection, readonly ids: Id64Set };
   /** The Id of the most recently flashed element, if any.
    * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[lastFlashedElement]].
    */
@@ -2133,6 +2141,10 @@ export abstract class Viewport implements Disposable, TileUser {
 
     this._lastFlashedElem = this._flashedElem;
     this._flashedElem = flashed ? { id: flashed.id, iModel: flashed.iModel } : undefined;
+    if (this._additionalFlashed) {
+      this._additionalFlashed = undefined;
+      this._additionalFlashedChanged = true;
+    }
 
     this._assigningFlashedElement = true;
     try {
@@ -2146,6 +2158,42 @@ export abstract class Viewport implements Disposable, TileUser {
     } finally {
       this._assigningFlashedElement = false;
     }
+  }
+
+  /** The Ids of elements flashed alongside [[flashedElement]], if any. They belong to the same iModel as `flashedElement`.
+   * @see [[setAdditionalFlashedElements]] to change them.
+   * @beta
+   */
+  public get additionalFlashedElements(): ReadonlySet<Id64String> | undefined {
+    return this._additionalFlashed;
+  }
+
+  /** Flash additional elements alongside [[flashedElement]], for example the other members of the assembly containing it.
+   * The additional elements are typically determined asynchronously in response to [[onFlashedElementChanged]], so they are
+   * associated with the flashed element for which they were computed: if `flashedElement` is no longer equal to `forElement`, the
+   * request is ignored. They are cleared whenever `flashedElement` changes. Newly-added elements are drawn at the current flash intensity.
+   * If `flashedElement` changes to an element that was being flashed as an additional element, the current flash continues instead of
+   * restarting; supply the new additional elements synchronously from within [[onFlashedElementChanged]] (e.g., from a cache) to avoid
+   * them being briefly omitted.
+   * @param forElement The [[flashedElement]] for which the additional elements were computed.
+   * @param ids The Ids of elements in `forElement.iModel` to flash in addition to `forElement`, or `undefined` to clear them. The Ids are copied.
+   * @returns false if `forElement` is not the currently-flashed element.
+   * @note Volume classifiers only flash the [[flashedElement]].
+   * @beta
+   */
+  public setAdditionalFlashedElements(forElement: IModelAndElementId, ids: Id64String | Iterable<Id64String> | undefined): boolean {
+    if (!areIModelElementsEqual(forElement, this._flashedElem))
+      return false;
+
+    const idSet = ids ? new Set(Id64.iterable(ids)) : undefined;
+    const additional = idSet && idSet.size > 0 ? idSet : undefined;
+    if (additional || this._additionalFlashed) {
+      this._additionalFlashed = additional;
+      this._additionalFlashedChanged = true;
+      IModelApp.requestNextAnimation();
+    }
+
+    return true;
   }
 
   public get auxCoordSystem(): AuxCoordSystemState { return this.view.auxiliaryCoordinateSystem; }
@@ -2847,10 +2895,17 @@ export abstract class Viewport implements Disposable, TileUser {
     let needsFlashUpdate = false;
 
     if (!areIModelElementsEqual(this._flashedElem, this._lastFlashedElem)) {
-      this._flashIntensity = 0.0;
-      this._flashUpdateTime = BeTimePoint.now();
-      this._lastFlashedElem = this._flashedElem; // flashing has begun; this is now the previous flash
-      needsFlashUpdate = this.flashedElement === undefined; // notify render thread that flash has been turned off (signified by undefined elem)
+      // If the newly-flashed element was already being flashed as an additional element, continue the current flash instead of restarting it.
+      const flashed = this._flashedElem;
+      const rendered = this._renderedAdditionalFlashed;
+      const wasFlashed = undefined !== flashed && flashed.iModel === rendered?.iModel && rendered.ids.has(flashed.id);
+      if (!wasFlashed) {
+        this._flashIntensity = 0.0;
+        this._flashUpdateTime = BeTimePoint.now();
+      }
+
+      this._lastFlashedElem = flashed; // flashing has begun; this is now the previous flash
+      needsFlashUpdate = true; // notify render thread of the new flashed element, or that flash has been turned off (signified by undefined elem)
     }
 
     if (this.flashedElement !== undefined && this._flashIntensity < this.flashSettings.maxIntensity) {
@@ -2862,6 +2917,16 @@ export abstract class Viewport implements Disposable, TileUser {
       this._flashIntensity = Math.min(this._flashIntensity, this.flashSettings.maxIntensity);
 
       needsFlashUpdate = true;
+    }
+
+    if (this._additionalFlashedChanged) {
+      this._additionalFlashedChanged = false;
+      needsFlashUpdate = true;
+    }
+
+    if (needsFlashUpdate) {
+      const flashed = this._flashedElem;
+      this._renderedAdditionalFlashed = flashed && this._additionalFlashed ? { iModel: flashed.iModel, ids: this._additionalFlashed } : undefined;
     }
 
     return needsFlashUpdate;
@@ -3014,7 +3079,7 @@ export abstract class Viewport implements Disposable, TileUser {
 
     let requestNextAnimation = false;
     if (this.processFlash()) {
-      target.setFlashed(this._flashedElem, this._flashIntensity);
+      target.setFlashed(this._flashedElem, this._flashIntensity, this._additionalFlashed);
       isRedrawNeeded = true;
       requestNextAnimation = undefined !== this.flashedElement;
     }

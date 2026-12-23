@@ -357,6 +357,7 @@ display-test-app has access to all key-ins defined in the `@itwin/core-frontend`
 * `dta exit` - Shuts down the backend server and exits the app.
 * `dta shutdown` - Closes all open viewports and iModels, invokes IModelApp.shutdown(), and finally breaks in the debugger (if debugger is open). Useful for diagnosing memory leaks.
 * `dta shadow tiles` - Display in all but the selected viewport the tiles that are selected for generating the shadow map for the selected viewport. Updates each time the shadow map is regenerated. Argument: "toggle", "on", or "off"; defaults to "toggle" if not supplied.
+* `dta flash assemblies` - When an element is flashed, also flash the other members of its assembly (its parent and siblings, or its children) in all viewports, using `Viewport.setAdditionalFlashedElements`. Assembly members are queried asynchronously and cached. Argument: "toggle", "on", or "off"; defaults to "toggle" if not supplied.
 * `dta detach views` - If the selected viewport is displaying a sheet view, remove all view attachments from it.
 * `dta attach view` - If the selected viewport is displaying a sheet view, add the specified view as a view attachment. Arguments:
   * `view=` (required): The Id of the persistent view, in hexadecimal format (e.g. `0x1ac`).

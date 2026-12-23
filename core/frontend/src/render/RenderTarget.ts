@@ -6,7 +6,7 @@
  * @module Rendering
  */
 
-import { Id64String } from "@itwin/core-bentley";
+import { Id64Set, Id64String } from "@itwin/core-bentley";
 import { ImageBuffer } from "@itwin/core-common";
 import { XAndY } from "@itwin/core-geometry";
 import { IModelConnection } from "../IModelConnection";
@@ -129,7 +129,7 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
   /** @internal */
   public invalidateHilites(): void { }
   /** @internal */
-  public setFlashed(_element: IModelAndElementId | undefined, _intensity: number): void { }
+  public setFlashed(_element: IModelAndElementId | undefined, _intensity: number, _additionalIds?: Id64Set): void { }
   /** @internal */
   public onBeforeRender(_viewport: Viewport, _setSceneNeedRedraw: (redraw: boolean) => void): void { }
   /** @internal */
