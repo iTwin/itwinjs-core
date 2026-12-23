@@ -60,6 +60,18 @@ describe("IncrementalSchemaLocater Tests", () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
+  it("reloads incremental schema information after clearing the context cache", async () => {
+    const original = new SchemaKey("SchemaA", 1, 0, 0);
+    const upgraded = new SchemaKey("SchemaA", 1, 0, 1);
+    vi.spyOn(locater, "loadSchemaInfos")
+      .mockResolvedValueOnce([{ schemaKey: original, references: [], alias: "a" }])
+      .mockResolvedValueOnce([{ schemaKey: upgraded, references: [], alias: "a" }]);
+
+    expect((await context.getSchemaInfo(original, SchemaMatchType.Latest))?.schemaKey).toBe(original);
+    context.clearCache();
+    expect((await context.getSchemaInfo(original, SchemaMatchType.Latest))?.schemaKey).toBe(upgraded);
+  });
+
   it("get schema info, different context", async () => {
     const schemaKeyA = new SchemaKey("SchemaA", 1, 1, 1);
     const schemaKeyB = new SchemaKey("SchemaB", 1, 1, 1);

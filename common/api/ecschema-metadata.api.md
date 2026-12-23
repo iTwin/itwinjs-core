@@ -2175,6 +2175,8 @@ export class SchemaContext {
     // @internal (undocumented)
     get classHierarchy(): ECClassHierarchy;
     // @internal
+    clearCache(): void;
+    // @internal
     getCachedSchema(schemaKey: SchemaKey, matchType?: SchemaMatchType): Promise<Schema | undefined>;
     // @internal
     getCachedSchemaInfoSync(schemaKey: SchemaKey, matchType?: SchemaMatchType): SchemaInfo | undefined;
@@ -2201,6 +2203,8 @@ export class SchemaContext {
     getSchemaSync(schemaKey: SchemaKey, matchType?: SchemaMatchType): Schema | undefined;
     // (undocumented)
     get locaters(): ReadonlyArray<ISchemaLocater>;
+    // @internal
+    get schemaCache(): SchemaCache;
     schemaExists(schemaKey: SchemaKey): boolean;
 }
 

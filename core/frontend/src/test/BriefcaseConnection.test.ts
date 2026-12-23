@@ -3,7 +3,8 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from "vitest";
-import { type ChangesetIndexAndId, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type RemoveFunction } from "@itwin/core-common";
+import { type ChangesetIndexAndId, ChangesetType, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type RemoveFunction } from "@itwin/core-common";
+import { ECSchemaNamespaceUris, SchemaJsonLocater, SchemaKey } from "@itwin/ecschema-metadata";
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
@@ -90,6 +91,29 @@ describe("BriefcaseConnection", () => {
 
     expect(lockServiceFactory).toHaveBeenCalledExactlyOnceWith(connection);
     expect(connection.locks).toBe(mockLockService);
+  });
+
+  it.each([ChangesetType.Schema, ChangesetType.SchemaSync])("refreshes a retained schema context after applying changes of type %i", async (changesType) => {
+    const connection = await openTestBriefcase({});
+    const context = connection.schemaContext;
+    const schemaUrl = ECSchemaNamespaceUris.SCHEMAURL3_2_JSON;
+    let version = "01.00.26";
+    context.addFallbackLocater(new SchemaJsonLocater((name) => name === "BisCore"
+      ? { $schema: schemaUrl, name, alias: "bis", version }
+      : { $schema: schemaUrl, name, alias: "ana", version: "01.00.01", references: [{ name: "BisCore", version }] }));
+
+    const bisCore = new SchemaKey("BisCore");
+    const original = await context.getSchema(bisCore);
+    expect(original?.schemaKey.version.minor).toBe(26);
+    const regular = { changesType: ChangesetType.Regular, id: "data", parentId: "", index: 2, description: "", briefcaseId: 1, pushDate: "", userCreated: "", size: 0 };
+    connection.txns.notifyApplyIncomingChangesEnd([regular]);
+    expect(await context.getSchema(bisCore)).toBe(original);
+
+    version = "01.00.27";
+    connection.txns.notifyApplyIncomingChangesEnd([regular, { ...regular, changesType, id: "schema", parentId: regular.id, index: 3 }]);
+    const analytical = await context.getSchema(new SchemaKey("Analytical"));
+    expect(analytical?.references[0].schemaKey.version.minor).toBe(27);
+    expect(await connection.schemaContext.getSchema(bisCore)).toBe(analytical?.references[0]);
   });
 
   describe("pullChanges", () => {
