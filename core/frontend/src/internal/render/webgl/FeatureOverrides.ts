@@ -38,14 +38,14 @@ export function isFeatureHilited(feature: PackedFeature, hilites: Hilites, isMod
 /** @internal */
 export type FeatureOverridesCleanup = () => void;
 
-/** The flashed features applicable to a batch's iModel. */
+/** The flashed features applicable to a batch's iModel. Additional flashed elements only exist alongside a primary flashed element. */
 interface FlashedFeatures {
-  readonly primary?: Id64.Uint32Pair;
+  readonly primary: Id64.Uint32Pair;
   readonly additional?: Id64.Uint32Set;
 }
 
 function isFeatureFlashed(elementId: Id64.Uint32Pair, flashed: FlashedFeatures): boolean {
-  if (flashed.primary && elementId.lower === flashed.primary.lower && elementId.upper === flashed.primary.upper)
+  if (elementId.lower === flashed.primary.lower && elementId.upper === flashed.primary.upper)
     return true;
 
   return undefined !== flashed.additional && flashed.additional.hasPair(elementId);
@@ -122,9 +122,10 @@ export class FeatureOverrides implements WebGLDisposable {
       return undefined;
 
     const flashedElem = this.target.flashedElem;
-    const primary = flashedElem?.iModel === this._iModel ? flashedElem.idPair : undefined;
-    const additional = this.getAdditionalFlashed();
-    return primary || additional ? { primary, additional } : undefined;
+    if (flashedElem?.iModel !== this._iModel)
+      return undefined;
+
+    return { primary: flashedElem.idPair, additional: this.target.additionalFlashedIds };
   }
 
   private getAdditionalFlashed(): Id64.Uint32Set | undefined {
