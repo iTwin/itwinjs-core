@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "BriefcaseConnection.isClosing indicates when a close is in progress. Concurrent close calls share the same result.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "54706661+romradchenko@users.noreply.github.com"
+}

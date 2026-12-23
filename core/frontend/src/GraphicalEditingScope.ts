@@ -133,6 +133,7 @@ export class GraphicalEditingScope extends BriefcaseNotificationHandler implemen
   }
 
   /** Exits this editing scope. The associated [[BriefcaseConnection]]'s `editingScope` will be reset to `undefined`.
+   * If the backend fails to stop tracking changes, the scope stays attached and exit can be retried.
    * @throws Error if the scope could not be exited, e.g., if it has already been exited.
    * @see [[BriefcaseConnection.enterEditingScope]] to enter an editing scope.
    */
@@ -144,13 +145,24 @@ export class GraphicalEditingScope extends BriefcaseNotificationHandler implemen
     try {
       this.onExiting.raiseEvent(this);
     } finally {
-      const scopeExited = await IpcApp.appFunctionIpc.toggleGraphicalEditingScope(this.iModel.key, false);
-      assert(!scopeExited);
+      await this.stopTracking();
       try {
         this.onExited.raiseEvent(this);
       } finally {
         this[Symbol.dispose]();
       }
+    }
+  }
+
+  private async stopTracking(): Promise<void> {
+    try {
+      const tracking = await IpcApp.appFunctionIpc.toggleGraphicalEditingScope(this.iModel.key, false);
+      assert(!tracking);
+    } catch (error) {
+      if (this._cleanup)
+        this._disposed = false;
+
+      throw error;
     }
   }
 
