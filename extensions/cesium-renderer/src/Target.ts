@@ -3,15 +3,17 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
+import { Cartesian3 } from "@cesium/core";
 import { Id64String } from "@itwin/core-bentley";
 import { BatchType } from "@itwin/core-common";
 import { Point3d, XAndY } from "@itwin/core-geometry";
-import { _implementationProhibited, Decorations, GraphicList, IModelApp, IModelDisplayFeature, IModelDisplayReference, Pixel, RenderPlan, RenderTarget, Scene, Viewport, ViewRect } from "@itwin/core-frontend";
+import { _implementationProhibited, CanvasDecoration, Decorations, GraphicList, IModelDisplayFeature, IModelDisplayReference, Pixel, RenderGraphic, RenderPlan, RenderTarget, Scene, Viewport, ViewRect } from "@itwin/core-frontend";
 import { findNearestPickedPixel, readTilesetFeatureProps } from "./CesiumPicking.js";
 import { CesiumScene, DecorationBucket, getEcefLocation } from "./CesiumScene.js";
 import { CesiumSystem } from "./System.js";
 import { CesiumTilesetGraphic, CesiumTilesetSpec } from "./CesiumTilesetGraphic.js";
-import { PrimitiveConverterFactory } from "./decorations/PrimitiveConverterFactory.js";
+import { collectDecorationEntries } from "./Graphic.js";
+import { addDecoration, CesiumDecoration, DecorationDrawArgs, removeDecoration } from "./decorations/DecorationPrimitives.js";
 import { CesiumCameraHelpers } from "./decorations/CesiumCameraHelpers.js";
 
 /** An element drawn at a pixel, along with the Cesium feature that drew it. */
@@ -38,7 +40,10 @@ export class CesiumOnScreenTarget extends RenderTarget {
 
   private readonly _canvas: HTMLCanvasElement;
   private readonly _scene: CesiumScene;
-  private readonly _lastDecorationCounts = new Map<DecorationBucket, number>();
+  private readonly _decorations = new Map<DecorationBucket, Map<RenderGraphic, CesiumDecoration>>();
+  private _pendingDecorations?: Decorations;
+  private _canvasDecorations?: CanvasDecoration[];
+  private _overlayCanvas?: HTMLCanvasElement;
   private readonly _removeKeyboardShortcuts: () => void;
   private _viewport?: Viewport;
   private _removeViewChangedListener?: () => void;
@@ -69,6 +74,8 @@ export class CesiumOnScreenTarget extends RenderTarget {
     this._removeViewChangedListener = undefined;
     this._viewport = undefined;
     this._removeKeyboardShortcuts();
+    this._overlayCanvas?.remove();
+    this._overlayCanvas = undefined;
     this._scene.dispose();
   }
 
@@ -81,6 +88,11 @@ export class CesiumOnScreenTarget extends RenderTarget {
     }
 
     this._scene.setBackgroundMap(viewport.displayStyle.settings.backgroundMap);
+
+    if (this._pendingDecorations) {
+      this.updateDecorations(this._pendingDecorations, viewport);
+      this._pendingDecorations = undefined;
+    }
 
     // Cesium loads tiles and imagery, and moves its own camera, without invalidating the viewport, so draw every frame.
     setSceneNeedRedraw(true);
@@ -111,47 +123,108 @@ export class CesiumOnScreenTarget extends RenderTarget {
   }
 
   public changeDecorations(decorations: Decorations) {
-    const converter = PrimitiveConverterFactory.getConverter();
-    if (!converter) {
-      return;
-    }
+    // Drawn in onBeforeRender, which supplies the viewport needed to locate them.
+    this._pendingDecorations = decorations;
+    this._canvasDecorations = decorations.canvasDecorations;
+  }
 
-    const currentIModel = IModelApp.viewManager.selectedView?.iModel;
-    let anyActive = false;
-
-    const processType = (type: DecorationBucket, graphics: GraphicList | undefined, options?: { alwaysRefresh?: boolean }) => {
-      const currentCount = graphics?.length ?? 0;
-      const prevCount = this._lastDecorationCounts.get(type) ?? 0;
-      const alwaysRefresh = options?.alwaysRefresh === true;
-
-      if (currentCount === 0) {
-        if (prevCount !== 0) {
-          this._scene.clearDecorations(type);
-          this._lastDecorationCounts.set(type, 0);
-        }
-        return;
-      }
-
-      anyActive = true;
-      const shouldClear = alwaysRefresh || prevCount !== currentCount;
-      if (!shouldClear && !alwaysRefresh) {
-        this._lastDecorationCounts.set(type, currentCount);
-        return;
-      }
-
-      converter.convertDecorationType(graphics, type, this._scene, currentIModel, { clear: shouldClear });
-      this._lastDecorationCounts.set(type, currentCount);
+  /** Draw `decorations`. A graphic that was also in the previous set of decorations keeps its Cesium primitives.
+   * ###TODO The view background is not drawn, and nothing is drawn for a viewport's dynamics.
+   */
+  private updateDecorations(decorations: Decorations, viewport: Viewport): void {
+    const toEcef = getEcefLocation(viewport.iModel).getTransform();
+    const pixelRatio = this._canvas.clientWidth > 0 ? this._canvas.width / this._canvas.clientWidth : 1;
+    const fromWorld = (point: Point3d) => {
+      const ecef = toEcef.multiplyPoint3d(point);
+      return new Cartesian3(ecef.x, ecef.y, ecef.z);
     };
 
-    processType("world", decorations.world, { alwaysRefresh: false });
-    processType("normal", decorations.normal, { alwaysRefresh: false });
-    processType("viewBackground", decorations.viewBackground ? [decorations.viewBackground] : undefined, { alwaysRefresh: false });
-    processType("worldOverlay", decorations.worldOverlay, { alwaysRefresh: true });
-    processType("viewOverlay", decorations.viewOverlay, { alwaysRefresh: true });
+    // View coordinates are pixels. Their depth does not matter, because overlays are drawn on top of everything.
+    const fromView = (point: Point3d) => {
+      const npc = viewport.viewToNpc(point);
+      npc.z = 0.5;
+      return fromWorld(viewport.npcToWorld(npc));
+    };
 
-    if (!anyActive) {
-      this._scene.clearDecorations();
+    const update = (bucket: DecorationBucket, graphics: GraphicList | undefined, args: DecorationDrawArgs, reuse: boolean) => {
+      const collections = this._scene.getDecorations(bucket);
+      const previous = this._decorations.get(bucket) ?? new Map<RenderGraphic, CesiumDecoration>();
+      const current = new Map<RenderGraphic, CesiumDecoration>();
+      for (const graphic of graphics ?? []) {
+        let decoration = reuse ? previous.get(graphic) : undefined;
+        if (decoration)
+          previous.delete(graphic);
+        else if (!current.has(graphic))
+          decoration = addDecoration(collectDecorationEntries(graphic), collections, args);
+
+        if (decoration)
+          current.set(graphic, decoration);
+      }
+
+      for (const decoration of previous.values())
+        removeDecoration(decoration, collections);
+
+      this._decorations.set(bucket, current);
+    };
+
+    update("normal", decorations.normal, { toCartesian: fromWorld, overlay: false, pixelRatio }, true);
+    update("world", decorations.world, { toCartesian: fromWorld, overlay: false, pixelRatio }, true);
+    update("worldOverlay", decorations.worldOverlay, { toCartesian: fromWorld, overlay: true, pixelRatio }, true);
+    // Where a view overlay belongs in the world changes with the view.
+    update("viewOverlay", decorations.viewOverlay, { toCartesian: fromView, overlay: true, pixelRatio }, false);
+  }
+
+  /** Draw the canvas decorations on a canvas of their own, over Cesium's. The viewport's canvas has a WebGL context, so it cannot also be drawn to in 2d. */
+  private drawCanvasDecorations(): void {
+    const decorations = this._canvasDecorations;
+    let overlay = this._overlayCanvas;
+    if (!overlay) {
+      if (!decorations || !this._canvas.parentElement)
+        return;
+
+      overlay = this._overlayCanvas = document.createElement("canvas");
+      overlay.style.position = "absolute";
+      overlay.style.top = overlay.style.left = "0";
+      overlay.style.width = overlay.style.height = "100%";
+      overlay.style.pointerEvents = "none";
+      overlay.style.zIndex = this._canvas.style.zIndex;
+      this._canvas.insertAdjacentElement("afterend", overlay);
     }
+
+    if (overlay.width !== this._canvas.width || overlay.height !== this._canvas.height) {
+      overlay.width = this._canvas.width;
+      overlay.height = this._canvas.height;
+    }
+
+    const context = overlay.getContext("2d");
+    if (!context)
+      return;
+
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, overlay.width, overlay.height);
+
+    // Canvas decorations are positioned in CSS pixels.
+    const pixelRatio = this._canvas.clientWidth > 0 ? this._canvas.width / this._canvas.clientWidth : 1;
+    context.scale(pixelRatio, pixelRatio);
+    for (const decoration of decorations ?? []) {
+      context.save();
+      if (decoration.position)
+        context.translate(decoration.position.x, decoration.position.y);
+
+      decoration.drawDecoration(context);
+      context.restore();
+    }
+  }
+
+  public override pickOverlayDecoration(pt: XAndY): CanvasDecoration | undefined {
+    // Later decorations are drawn on top.
+    const decorations = this._canvasDecorations ?? [];
+    for (let i = decorations.length - 1; i >= 0; --i) {
+      if (decorations[i].pick?.(pt))
+        return decorations[i];
+    }
+
+    return undefined;
   }
 
   public changeRenderPlan(_plan: RenderPlan) {
@@ -160,6 +233,7 @@ export class CesiumOnScreenTarget extends RenderTarget {
 
   public drawFrame(_sceneMilSecElapsed?: number) {
     this._scene.render();
+    this.drawCanvasDecorations();
   }
 
   public setViewRect(_rect: ViewRect, _temporary: boolean) {

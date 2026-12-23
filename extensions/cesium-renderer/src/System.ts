@@ -11,7 +11,7 @@ import { CesiumOffScreenTarget, CesiumOnScreenTarget } from "./Target.js";
 import { CesiumGraphic } from "./Graphic.js";
 import { loggerCategory } from "./LoggerCategory.js";
 import { CesiumTilesetGraphic, computeTilesetRange, TilesetBoundsProps } from "./CesiumTilesetGraphic.js";
-import { PrimitiveConverterFactory } from "./decorations/PrimitiveConverterFactory.js";
+import { CesiumDecorationBuilder, getTemplateEntries } from "./decorations/DecorationBuilder.js";
 
 /** @internal */
 export function createCesiumRenderSystem(optionsIn?: RenderSystem.Options): RenderSystem {
@@ -99,62 +99,28 @@ export class CesiumSystem extends RenderSystem {
   }
 
   public createGraphic(options: CustomGraphicBuilderOptions | ViewportGraphicBuilderOptions): GraphicBuilder {
-    const coordinateBuilderClass = PrimitiveConverterFactory.getCoordinateBuilder();
-    return new coordinateBuilderClass(this, options);
+    return new CesiumDecorationBuilder(options);
   }
 
-  // ###TODO for all of the following create methods, we may need to implement separate classes for each type of graphic. Right now everything is using `CesiumGraphic` as a placeholder. In theory that might be able to handle everything, but we will see. Let's get one path working first!
+  // ###TODO Only what a GraphicBuilder produces is drawn, and only as a decoration. Instances, patterns, features, clips and appearance overrides are ignored.
 
   public override createGraphicFromTemplate(args: CreateGraphicFromTemplateArgs): RenderGraphic {
-    const template = args.template;
-
-    const templateId = (template as any)._coordinateTemplateId as symbol;
-    const coordinateStorage = PrimitiveConverterFactory.getCoordinateStorage();
-    const coordinateData = templateId ? coordinateStorage.getCoordinates(templateId) : undefined;
-
-    const symbols = Object.getOwnPropertySymbols(template);
-    const nodesSymbol = symbols.find(s => s.toString().includes('_nodes'));
-    const templateNodes = nodesSymbol ? (template as any)[nodesSymbol] : [];
-
-    const allGeometries: RenderGeometry[] = [];
-    let geometryType = 'point-string';
-
-    for (const node of templateNodes) {
-      if (node.geometry && Array.isArray(node.geometry)) {
-        allGeometries.push(...node.geometry);
-        if (node.geometry.length > 0 && node.geometry[0].renderGeometryType) {
-          geometryType = node.geometry[0].renderGeometryType;
-        }
-      }
-    }
-
-    const cesiumGraphic = new CesiumGraphic(allGeometries, geometryType);
-
-    if (coordinateData) {
-      (cesiumGraphic as any)._coordinateData = coordinateData;
-      coordinateStorage.clearCoordinates(templateId);
-    }
-
-    return cesiumGraphic;
+    return new CesiumGraphic(getTemplateEntries(args.template));
   }
 
-  public override createRenderGraphic(geometry: RenderGeometry, _instances?: InstancedGraphicParams | RenderAreaPattern): RenderGraphic | undefined {
-    // Pass the single geometry to CesiumGraphic
-    return new CesiumGraphic([geometry], geometry.renderGeometryType);
-  }
-
-  public createGraphicList(_primitives: RenderGraphic[]): RenderGraphic {
-    // ##TODO implement logic to create a graphic list from the array of primitives.
+  public override createRenderGraphic(_geometry: RenderGeometry, _instances?: InstancedGraphicParams | RenderAreaPattern): RenderGraphic | undefined {
     return new CesiumGraphic();
   }
 
-  public createGraphicBranch(_branch: GraphicBranch, _transform: Transform, _options?: GraphicBranchOptions): RenderGraphic {
-    // ###TODO implement logic to create a graphic branch from the branch and transform
-    return new CesiumGraphic();
+  public createGraphicList(primitives: RenderGraphic[]): RenderGraphic {
+    return new CesiumGraphic([], primitives);
   }
 
-  public createBatch(_graphic: RenderGraphic, _features: RenderFeatureTable, _range: ElementAlignedBox3d, _options?: BatchOptions): RenderGraphic {
-    // ###TODO implement logic to create a batch from the graphic, features, range, and options
-    return new CesiumGraphic();
+  public createGraphicBranch(branch: GraphicBranch, transform: Transform, _options?: GraphicBranchOptions): RenderGraphic {
+    return new CesiumGraphic([], branch.entries, transform);
+  }
+
+  public createBatch(graphic: RenderGraphic, _features: RenderFeatureTable, _range: ElementAlignedBox3d, _options?: BatchOptions): RenderGraphic {
+    return new CesiumGraphic([], [graphic]);
   }
 }
