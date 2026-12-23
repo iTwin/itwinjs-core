@@ -7,8 +7,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { Cartographic, GeometryClass } from "@itwin/core-common";
 import { BlankConnection, IModelApp, Pixel, ScreenViewport, SpatialViewState, StandardViewId, ViewRect } from "@itwin/core-frontend";
 import { Point3d, Range3d } from "@itwin/core-geometry";
-import { Cartesian3 } from "@cesium/core";
-import { CesiumScene, getCesiumSceneForCanvas, getEcefLocation } from "../CesiumScene.js";
+import { Cartesian2, Cartesian3 } from "@cesium/core";
+import { CesiumPickRegionHit, CesiumScene, getCesiumSceneForCanvas, getEcefLocation } from "../CesiumScene.js";
 import { createCesiumRenderSystem } from "../System.js";
 import { createCesiumViewManager } from "../ViewManager.js";
 
@@ -57,25 +57,28 @@ describe("Reading pixels from a viewport rendered by Cesium", () => {
     vi.spyOn(scene, "getTilesetSpec").mockImplementation((primitive) => primitive === tileset ? { url: "", iModel } : undefined);
   }
 
-  /** Have the scene report a tileset feature drawn at one pixel, at the depth of `world`. Returns where that puts it. */
-  function drawFeature(pixel: { x: number, y: number }, world: Point3d, element = BigInt(0x123)) {
-    const feature = { show: true, primitive: tileset, getProperty: (name: string) => ({ element, model: BigInt(0x1c), subcategory: BigInt(0x49), geometryClass: "Primary" } as Record<string, unknown>)[name] };
-    vi.spyOn(scene, "pick").mockImplementation((point, width = 1, height = 1) => {
-      const inRange = Math.abs(Math.floor(point.x) - pixel.x) <= (width - 1) / 2 && Math.abs(Math.floor(point.y) - pixel.y) <= (height - 1) / 2;
-      return inRange && feature.show ? feature : undefined;
-    });
+  function makeFeature(element: bigint) {
+    return { primitive: tileset, getProperty: (name: string) => ({ element, model: BigInt(0x1c), subcategory: BigInt(0x49), geometryClass: "Primary" } as Record<string, unknown>)[name] };
+  }
 
+  /** A hit at `pixel`, at the depth of `world`. Returns it and the point on the pixel's ray at that depth. */
+  function makeHit(object: unknown, pixel: { x: number, y: number }, world: Point3d, isEdge = false) {
     const onRay = vp.viewToWorld({ x: pixel.x + 0.5, y: pixel.y + 0.5, z: vp.worldToView(world).z });
     const ecef = getEcefLocation(iModel).getTransform().multiplyPoint3d(onRay);
-    const pickPosition = vi.spyOn(scene, "pickPosition").mockReturnValue(new Cartesian3(ecef.x, ecef.y, ecef.z));
-    return { feature, onRay, pickPosition };
+    const hit: CesiumPickRegionHit = { object, isEdge, windowPosition: new Cartesian2(pixel.x + 0.5, pixel.y + 0.5), position: new Cartesian3(ecef.x, ecef.y, ecef.z) };
+    return { hit, onRay };
+  }
+
+  /** Have the scene report `hits`, leaving out those whose object is excluded. */
+  function drawHits(hits: CesiumPickRegionHit[]) {
+    return vi.spyOn(scene, "pickRegion").mockImplementation((_point, _width, _height, exclude = []) => hits.filter((hit) => !exclude.includes(hit.object as object)));
   }
 
   function readPixels(center: { x: number, y: number }, radius: number, excludedElements?: Array<[string, typeof vp.iModelRefs.primary]>) {
     const hits: Array<{ x: number, y: number, data: Pixel.Data, world?: Point3d }> = [];
     let received = false;
     vp.readPixels({
-      rect: new ViewRect(center.x - radius, center.y - radius, center.x + radius, center.y + radius),
+      rect: new ViewRect(center.x - radius, center.y - radius, center.x + radius + 1, center.y + radius + 1),
       excludedElements,
       receiver: (pixels) => {
         received = undefined !== pixels;
@@ -93,55 +96,71 @@ describe("Reading pixels from a viewport rendered by Cesium", () => {
   }
 
   for (const cameraOn of [false, true]) {
-    it(`reports the element and where it was drawn in ${cameraOn ? "a perspective" : "an orthographic"} view`, () => {
+    it(`reports each element and where it was drawn in ${cameraOn ? "a perspective" : "an orthographic"} view from one read`, () => {
       openViewport(cameraOn);
-      const { onRay, pickPosition } = drawFeature({ x: 120, y: 40 }, new Point3d(10, 20, 5));
+      const near = makeHit(makeFeature(BigInt(0x123)), { x: 120, y: 40 }, new Point3d(10, 20, 5));
+      const far = makeHit(makeFeature(BigInt(0x456)), { x: 115, y: 44 }, new Point3d(-10, 0, -5), true);
+      const pickRegion = drawHits([near.hit, far.hit]);
 
-      // The feature is 3 pixels right and 2 up from the center of the area read.
       const { received, hits } = readPixels({ x: 117, y: 42 }, 7);
       expect(received).toBe(true);
-      expect(hits.length).toBe(1);
-      expect(hits[0].x).toBe(120);
-      expect(hits[0].y).toBe(40);
-      expect(pickPosition).toHaveBeenCalledWith({ x: 120, y: 40, value: expect.anything() });
+      expect(pickRegion).toHaveBeenCalledTimes(1);
+      expect(pickRegion).toHaveBeenCalledWith({ x: 117, y: 42 }, 15, 15, []);
+      expect(hits.map((hit) => [hit.x, hit.y, hit.data.elementId, hit.data.type])).toEqual([
+        [115, 44, "0x456", Pixel.GeometryType.Edge],
+        [120, 40, "0x123", Pixel.GeometryType.Surface],
+      ]);
 
-      const data = hits[0].data;
-      expect(data.elementId).toBe("0x123");
+      const data = hits[1].data;
       expect(data.modelId).toBe("0x1c");
       expect(data.subCategoryId).toBe("0x49");
       expect(data.geometryClass).toBe(GeometryClass.Primary);
       expect(data.feature!.iModelRef).toBe(vp.iModelRefs.primary);
-      expect(data.type).toBe(Pixel.GeometryType.Surface);
 
-      // Viewport converts the pixel's distance back to the point that was drawn.
-      expect(hits[0].world!.distance(onRay)).toBeLessThan(1e-5);
+      // Viewport converts each pixel's distance back to the point that was drawn.
+      expect(hits[1].world!.distance(near.onRay)).toBeLessThan(1e-5);
+      expect(hits[0].world!.distance(far.onRay)).toBeLessThan(1e-5);
     });
   }
 
   it("reports nothing where nothing was drawn, or only something that is not an iModel's element", () => {
     openViewport(false);
-    drawFeature({ x: 120, y: 40 }, Point3d.createZero());
+    drawHits([]);
     expect(readPixels({ x: 60, y: 60 }, 7)).toEqual({ received: true, hits: [] });
 
-    vi.spyOn(scene, "pick").mockReturnValue({ primitive: {}, id: "a decoration" });
-    expect(readPixels({ x: 120, y: 40 }, 7)).toEqual({ received: true, hits: [] });
+    drawHits([makeHit({ primitive: {}, id: "a decoration" }, { x: 60, y: 60 }, Point3d.createZero()).hit]);
+    expect(readPixels({ x: 60, y: 60 }, 7)).toEqual({ received: true, hits: [] });
   });
 
-  it("looks past excluded elements, then shows them again", () => {
+  it("reads again without excluded elements to report what is behind them", () => {
     openViewport(false);
-    const { feature } = drawFeature({ x: 120, y: 40 }, Point3d.createZero());
-    expect(readPixels({ x: 120, y: 40 }, 3, [["0x999", vp.iModelRefs.primary]]).hits.length).toBe(1);
-    expect(readPixels({ x: 120, y: 40 }, 3, [["0x123", vp.iModelRefs.primary]]).hits.length).toBe(0);
-    expect(feature.show).toBe(true);
-    expect(readPixels({ x: 120, y: 40 }, 3).hits.length).toBe(1);
+    const front = makeFeature(BigInt(0x123));
+    const behind = makeFeature(BigInt(0x456));
+    const pickRegion = drawHits([makeHit(front, { x: 120, y: 40 }, new Point3d(0, 0, 10)).hit, makeHit(behind, { x: 121, y: 40 }, Point3d.createZero()).hit]);
+
+    expect(readPixels({ x: 120, y: 40 }, 3).hits.length).toBe(2);
+    expect(pickRegion).toHaveBeenCalledTimes(1);
+
+    pickRegion.mockClear();
+    const { hits } = readPixels({ x: 120, y: 40 }, 3, [["0x123", vp.iModelRefs.primary]]);
+    expect(hits.map((hit) => hit.data.elementId)).toEqual(["0x456"]);
+    expect(pickRegion).toHaveBeenCalledTimes(2);
+    expect(pickRegion.mock.calls[1][3]).toEqual([front]);
   });
 
-  it("places the hit midway through the view if the depth is unknown", () => {
+  it("reports an unknown depth when Cesium supplies no position", () => {
     openViewport(false);
-    const { pickPosition } = drawFeature({ x: 120, y: 40 }, Point3d.createZero());
-    pickPosition.mockReturnValue(undefined);
+    const { hit } = makeHit(makeFeature(BigInt(0x123)), { x: 120, y: 40 }, Point3d.createZero());
+    hit.position = undefined;
+    drawHits([hit]);
     const { hits } = readPixels({ x: 120, y: 40 }, 3);
-    expect(hits[0].data.distanceFraction).toBe(0.5);
-    expect(vp.worldToView(hits[0].world!).x).toBeCloseTo(120.5, 6);
+    expect(hits[0].data.distanceFraction).toBe(-1);
+    expect(hits[0].world).toBeUndefined();
+  });
+
+  it("reports failure when Cesium can't read a region", () => {
+    openViewport(false);
+    vi.spyOn(scene, "pickRegion").mockReturnValue(undefined);
+    expect(readPixels({ x: 120, y: 40 }, 3).received).toBe(false);
   });
 });
