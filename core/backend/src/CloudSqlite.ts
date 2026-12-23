@@ -23,7 +23,7 @@ import { getCloudCacheDir } from "./internal/CloudCache";
 
 import type { SQLiteDb, VersionedSqliteDb } from "./SQLiteDb";
 
-// spell:ignore logmsg httpcode daemonless cachefile cacheslots ddthh cloudsqlite premajor preminor prepatch
+// spell:ignore logmsg httpcode daemonless cachefile cacheslots ddthh cloudsqlite premajor preminor prepatch zstd recompress
 
 /**
  * Types for accessing SQLite databases stored in cloud containers.
@@ -369,6 +369,8 @@ export namespace CloudSqlite {
     dbName: DbFullName;
   }
 
+  export type CompressionAlgorithm = "none" | "zlib" | "zstd";
+
   export type TransferDirection = "upload" | "download";
   export interface TransferProgress {
     /** a user-supplied progress function called during the transfer operation. Return a non-0 value to abort the transfer. */
@@ -378,6 +380,21 @@ export namespace CloudSqlite {
   export interface CloudHttpProps {
     /** The number of simultaneous HTTP requests.  Default is 6. */
     nRequests?: number;
+  }
+
+  export interface CompressContainerOptions extends CloudHttpProps, TransferProgress {
+    /** Compression algorithm to configure as the container default. Setting a non-`"none"` algorithm upgrades a format 4 container to format 5. */
+    algorithm: CompressionAlgorithm;
+    /** If true, recompress (or decompress) all existing blocks in the container. Passing `algorithm: "none"` with `compressAll: true` reverts a format 5 container to format 4.
+     * @default false
+     */
+    compressAll?: boolean;
+    /** Maximum acceptable compressed/uncompressed ratio as a percentage (`1..100`, default `100`). Blocks that do not compress below this threshold are stored uncompressed. */
+    compThreshold?: number;
+    /** If enabled, outputs verbose logs about the compression operation.
+     * @default false
+     */
+    debugLogging?: boolean;
   }
 
   export interface PrefetchProps extends CloudHttpProps {
@@ -390,6 +407,8 @@ export namespace CloudSqlite {
   export interface TransferDbProps extends DbNameProp, TransferProgress, CloudHttpProps {
     /** the name of the local file to access the database for uploading and downloading */
     localFileName: LocalFileName;
+    /** Maximum acceptable compressed/uncompressed ratio as a percentage when uploading to a compressed container (`1..100`, default `100`). */
+    compThreshold?: number;
   };
 
   /** Properties for creating a CloudCache. */
@@ -402,6 +421,8 @@ export namespace CloudSqlite {
     cacheSize?: string;
     /** turn on diagnostics for `curl` (outputs to stderr) */
     curlDiagnostics?: boolean;
+    /** Maximum acceptable compressed/uncompressed ratio as a percentage when uploading blocks to a compressed container (`1..100`, default `100`). */
+    compThreshold?: number;
   }
 
   /** Parameters used to obtain the write lock on a cloud container */
@@ -578,7 +599,13 @@ export namespace CloudSqlite {
      * initialize a cloud blob-store container to be used as a new CloudContainer. This creates the container's manifest of its contents, and should be
      * performed on an empty container. If an existing manifest is present, it is destroyed and a new one is created (essentially emptying the container.)
      */
-    initializeContainer(args: { checksumBlockNames?: boolean, blockSize: number }): void;
+    initializeContainer(args: { checksumBlockNames?: boolean, blockSize: number, compression?: CompressionAlgorithm }): void;
+
+    /**
+     * Query the default block compression algorithm configured for this container.
+     * Resolves to `undefined` if the container uses format 4 (compression not enabled).
+     */
+    getCompression(): Promise<CompressionAlgorithm | undefined>;
 
     /**
      * Connect this CloudContainer to a CloudCache for accessing and/or modifying its contents.
@@ -792,6 +819,55 @@ export namespace CloudSqlite {
     // Note: if an error is thrown before we get here then we don't care about any possible errors from the interval
     // callbacks, so we don't await the promises in that case. If we do get here, then we want to await any remaining
     // promises to ensure all callbacks have completed before this function returns.
+    if (intervalPromises.size > 0) {
+      await Promise.all(intervalPromises);
+    }
+  }
+
+  /**
+   * Configure the default block compression algorithm for a CloudContainer, and optionally recompress (or decompress)
+   * all existing blocks in the container.
+   * @param container the CloudContainer to configure. Must be connected, hold the write lock, and have no uncommitted local changes.
+   * @param options options for the compression operation.
+   */
+  export async function compressContainer(container: CloudContainer, options: CompressContainerOptions): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const intervalPromises = new Set<Promise<void>>();
+    try {
+      const compressJob = new NativeLibrary.nativeLib.CancellableCloudSqliteJob("compress", container, options);
+      let total = 0;
+      const onProgress = options.onProgress;
+      if (onProgress) {
+        timer = setInterval(() => { // set an interval timer to show progress every 250ms
+          void wrapTimerCallback(intervalPromises, async () => {
+            try {
+              const progress = compressJob.getProgress();
+              total = progress.total;
+              if (onProgress(progress.loaded, progress.total))
+                compressJob.cancelTransfer();
+            } catch (err: any) {
+              if (timer) {
+                clearInterval(timer);
+                timer = undefined;
+              }
+              if (isTransferAlreadyCompletedError(err))
+                return;
+              throw err;
+            }
+          });
+        }, 250);
+      }
+      await compressJob.promise;
+      onProgress?.(total, total);
+    } catch (err: any) {
+      if (err.message === "cancelled")
+        err.errorNumber = BriefcaseStatus.DownloadCancelled;
+
+      throw err;
+    } finally {
+      if (timer)
+        clearInterval(timer);
+    }
     if (intervalPromises.size > 0) {
       await Promise.all(intervalPromises);
     }
@@ -1047,6 +1123,8 @@ export namespace CloudSqlite {
      * in the `CloudCaches` temporary directory.
      * If the directory does not exist, it is created. */
     cacheDir?: string;
+    /** Maximum acceptable compressed/uncompressed ratio as a percentage when uploading blocks to a compressed container (`1..100`, default `100`). */
+    compThreshold?: number;
   }
 
   /** The collection of currently extant `CloudCache`s, by name. */
@@ -1058,7 +1136,12 @@ export namespace CloudSqlite {
       const cacheName = args.cacheName;
       const rootDir = getCloudCacheDir(args);
       IModelJsFs.recursiveMkDirSync(rootDir);
-      const cache = new NativeLibrary.nativeLib.CloudCache({ rootDir, name: cacheName, cacheSize: args.cacheSize ?? "10G" });
+      const cache = new NativeLibrary.nativeLib.CloudCache({
+        rootDir,
+        name: cacheName,
+        cacheSize: args.cacheSize ?? "10G",
+        ...(args.compThreshold !== undefined ? { compThreshold: args.compThreshold } : undefined),
+      });
       if (Logger.getLevel("CloudSqlite") === LogLevel.Trace) {
         cache.setLogMask(CloudSqlite.LoggingMask.All);
       }
