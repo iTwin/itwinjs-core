@@ -12,18 +12,6 @@ import { IModelApp } from "../../../../IModelApp";
 import { NotifyMessageDetails, OutputMessagePriority } from "../../../../NotificationManager";
 import { headersIncludeAuthMethod } from "../../../../request/utils";
 
-function urlHasTokenParam(urlString: string): boolean {
-  try {
-    const parsed = new URL(urlString, typeof document !== "undefined" ? document.baseURI : undefined);
-    for (const key of parsed.searchParams.keys()) {
-      if (key.toLowerCase() === "token")
-        return true;
-    }
-  } catch {
-  }
-  return false;
-}
-
 /** Base class for ArcGIS map-layer imagery providers.
  *
  * The initial purpose of this class is to offer shared methods
@@ -105,7 +93,7 @@ export abstract class ArcGISImageryProvider extends MapLayerImageryProvider {
    */
   private async sendArcGisRequest(request: MapLayerRequest, credentialed: boolean, allowSsoRetry: boolean, options?: RequestInit): Promise<Response> {
     const includeCredentials = this.includeUserCredentials(request.url);
-    const hasToken = urlHasTokenParam(request.url);
+    const hasToken = ArcGisUtilities.urlHasTokenParam(request.url);
     const isCredentialed = includeCredentials || credentialed || hasToken;
     let rsp = await fetch(request.url, {
       ...options,
