@@ -11740,6 +11740,8 @@ export class TileAdmin {
     // @internal (undocumented)
     readonly ignoreAreaPatterns: boolean;
     // @internal (undocumented)
+    readonly imdlWorkerUrl: string | undefined;
+    // @internal (undocumented)
     invalidateAllScenes(): void;
     // @internal
     get isOffline(): boolean;
@@ -11853,6 +11855,8 @@ export namespace TileAdmin {
         ignoreAreaPatterns?: boolean;
         // @internal
         ignoreMinimumExpirationTimes?: boolean;
+        // @beta
+        imdlWorkerUrl?: string;
         // @alpha
         maxActiveTileTreePropsRequests?: number;
         // @alpha

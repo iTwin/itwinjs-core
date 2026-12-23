@@ -34,6 +34,10 @@ export interface AcquireImdlParserArgs {
 
 type ParserProxy = WorkerProxy<ParseImdlWorker>;
 
+function getImdlWorkerUrl(): string {
+  return IModelApp.tileAdmin?.imdlWorkerUrl || `${IModelApp.publicPath}scripts/parse-imdl-worker.js`;
+}
+
 export function acquireImdlParser(args: AcquireImdlParserArgs): ImdlParser {
   const timeline = args.timeline;
   if (args.noWorker) {
@@ -47,15 +51,21 @@ export function acquireImdlParser(args: AcquireImdlParserArgs): ImdlParser {
   }
 
   if (!args.timeline) {
-    if (!defaultParser) {
-      const worker = createWorkerProxy<ParseImdlWorker>(`${IModelApp.publicPath}scripts/parse-imdl-worker.js`);
+    const workerUrl = getImdlWorkerUrl();
+    if (!defaultParser || defaultParser.url !== workerUrl) {
+      defaultParser?.worker.terminate();
+      const worker = createWorkerProxy<ParseImdlWorker>(workerUrl);
       defaultParser = {
-        parse: async (options) => worker.parse(options, [options.data.buffer]),
-        release: () => undefined,
+        url: workerUrl,
+        worker,
+        parser: {
+          parse: async (options) => worker.parse(options, [options.data.buffer]),
+          release: () => undefined,
+        },
       };
     }
 
-    return defaultParser;
+    return defaultParser.parser;
   }
 
   let parser = parsersWithTimelines.get(args.timeline);
@@ -67,7 +77,7 @@ export function acquireImdlParser(args: AcquireImdlParserArgs): ImdlParser {
   return parser;
 }
 
-let defaultParser: ImdlParser | undefined;
+let defaultParser: { parser: ImdlParser, worker: ParserProxy, url: string } | undefined;
 
 class ParserWithTimeline implements ImdlParser {
   public refCount = 0;
@@ -76,7 +86,7 @@ class ParserWithTimeline implements ImdlParser {
 
   public constructor(timeline: ImdlTimeline) {
     this._timeline = timeline;
-    this._worker = createWorkerProxy<ParseImdlWorker>(`${IModelApp.publicPath}scripts/parse-imdl-worker.js`);
+    this._worker = createWorkerProxy<ParseImdlWorker>(getImdlWorkerUrl());
 
     // eslint-disable-next-line @typescript-eslint/no-floating-promises
     this._worker.setTimeline(timeline.toJSON());
