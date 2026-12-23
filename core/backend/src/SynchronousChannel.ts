@@ -42,6 +42,13 @@ export namespace SynchronousChannel {
    * Because these duplicate inserts are silently collapsed, the property values written by each briefcase are **not** reconciled — if two briefcases insert the same reserved
    * element with *different* contents, one briefcase's values win arbitrarily and the other's changes will be lost. Callers are therefore responsible for ensuring that every
    * insert of a given reserved element has the same property values across all briefcases.  Only use reservations for content that is deterministically identical everywhere.
+   * Inserts are only collapsed when they agree on the element's identity (its class, FederationGuid, and Code). If a briefcase rebases an insert of a reserved ElementId whose
+   * identity differs from the element already present, the inserts are not collapsed and the rebase fails.
+   *
+   * Likewise, when a briefcase rebases its local changes onto changesets that already contain a reserved element, it does not re-insert an aspect of that element, or a
+   * relationship derived from `BisCore:ElementRefersToElements` or `BisCore:ElementDrivesElement` that refers to it, when it is identical (apart from its id) to one inserted by
+   * another briefcase. Briefcases adding the same aspects and relationships to a shared element therefore converge on a single copy of each. Aspects and relationships that
+   * differ in any property are kept, as are repeated copies inserted by the same briefcase.
    * @see [[IModelDb.reservations]] to access the reservations for an iModel.
    * @beta
    */
