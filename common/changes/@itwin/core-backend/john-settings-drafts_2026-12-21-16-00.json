@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "Support staging, previewing, publishing, and discarding unpublished settings drafts via WorkspaceEditor and IModelHost.getITwinWorkspace.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}

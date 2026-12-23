@@ -2222,6 +2222,7 @@ export interface DeleteElementTreeArgs {
 
 // @beta
 export interface DeleteSettingDictionaryArgs extends SettingsScope {
+    readonly draft?: boolean;
     readonly name: string;
     readonly versionType?: "patch" | "minor" | "major";
 }
@@ -2309,6 +2310,9 @@ export class DictionaryModel extends DefinitionModel {
     // (undocumented)
     static get className(): string;
 }
+
+// @beta
+export type DiscardSettingsDraftArgs = SettingsScope;
 
 // @public @preview
 export abstract class DisplayStyle extends DefinitionElement {
@@ -4039,7 +4043,9 @@ export interface GetAvailableVerticalCoordinateReferenceSystemsArgs {
 }
 
 // @beta
-export type GetITwinWorkspaceArgs = SettingsScope;
+export interface GetITwinWorkspaceArgs extends SettingsScope {
+    readonly includeDraft?: boolean;
+}
 
 // @beta
 export interface GetResolvedSettingDefOptions {
@@ -6118,6 +6124,11 @@ export namespace PropertyStore {
     export type PropertyType = string | number | boolean | Uint8Array | SettingsContainer;
 }
 
+// @beta
+export interface PublishSettingsDraftArgs extends SettingsScope {
+    readonly versionType?: "patch" | "minor" | "major";
+}
+
 // @public
 export type PullChangesArgs = ToChangesetArgs & {
     onProgress?: ProgressFunction;
@@ -6503,6 +6514,7 @@ export class RunLayout {
 
 // @beta
 export interface SaveSettingDictionaryArgs extends SettingsScope {
+    readonly draft?: boolean;
     readonly name: string;
     readonly settings: SettingsContainer;
     readonly versionType?: "patch" | "minor" | "major";
@@ -9103,6 +9115,8 @@ export namespace WorkspaceEditor {
         manifest: WorkspaceDbManifest;
     }): void;
     export function deleteSettingDictionary(args: DeleteSettingDictionaryArgs): Promise<void>;
+    export function discardSettingsDraft(args: DiscardSettingsDraftArgs): Promise<void>;
+    export function publishSettingsDraft(args: PublishSettingsDraftArgs): Promise<void>;
     export function queryContainers(args: QueryWorkspaceContainersArgs): Promise<BlobContainer.MetadataResponse[]>;
     export interface QueryWorkspaceContainersArgs {
         containerType?: "workspace" | "settings";

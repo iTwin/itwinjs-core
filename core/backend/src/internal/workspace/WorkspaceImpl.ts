@@ -851,13 +851,16 @@ export function constructWorkspace(settings: Settings, opts?: WorkspaceOpts): Ow
   return new WorkspaceImpl(settings, opts);
 }
 
-/** Find the settings containers of a scope: organization and iTwin, plus the iModel when you supply `scope.iModelId`. */
+/** Find the settings containers of a scope: organization and iTwin, plus the iModel when you supply `scope.iModelId`.
+ * Opts discovered sources into prerelease resolution only when the caller explicitly asks to preview drafts (`includeDraft: true`).
+ */
 async function discoverSettingsSources(scope: GetITwinWorkspaceArgs): Promise<WorkspaceDbSettingsProps[]> {
   const [iTwinSources, iModelSource] = await Promise.all([
     SettingsContainers.getITwinSettingsSources(scope.iTwinId),
     undefined === scope.iModelId ? undefined : SettingsContainers.getIModelSettingsSource(scope.iTwinId, scope.iModelId),
   ]);
-  return [...(iTwinSources ?? []), ...(undefined === iModelSource ? [] : [iModelSource])];
+  const sources = [...(iTwinSources ?? []), ...(undefined === iModelSource ? [] : [iModelSource])];
+  return true === scope.includeDraft ? sources.map((source) => ({ ...source, includePrerelease: true })) : sources;
 }
 
 /** Settings of a scope workspace: organization, iTwin, and iModel priorities. Lookups continue into [[IModelHost.appWorkspace]].
