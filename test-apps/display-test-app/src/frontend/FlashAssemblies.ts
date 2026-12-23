@@ -28,6 +28,8 @@ class AssemblyFlasher {
 
   private dispose(): void {
     this._removeListeners.forEach((remove) => remove());
+    this._removeListeners.length = 0;
+    this._caches.clear();
     for (const vp of [...this._removeViewportListeners.keys()]) {
       this.detach(vp);
       const flashed = vp.flashedElement;
@@ -62,7 +64,7 @@ class AssemblyFlasher {
     let cache = this._caches.get(iModel);
     if (!cache) {
       this._caches.set(iModel, cache = new Map());
-      iModel.onClose.addOnce(() => this._caches.delete(iModel));
+      this._removeListeners.push(iModel.onClose.addOnce(() => this._caches.delete(iModel)));
     }
 
     let assembly = cache.get(id);
