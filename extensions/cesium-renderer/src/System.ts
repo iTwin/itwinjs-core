@@ -49,7 +49,7 @@ export function createCesiumTilesetGraphic(args: CesiumTilesetGraphicArgs): Rend
     return undefined;
   }
 
-  return new CesiumTilesetGraphic({ url: args.url.toString() }, computeTilesetRange(json ?? {}, args.iModel));
+  return new CesiumTilesetGraphic({ url: args.url.toString(), iModel: args.iModel }, computeTilesetRange(json ?? {}, args.iModel));
 }
 
 /** @internal */
