@@ -155,6 +155,7 @@ class ClassifierTreeReference extends SpatialClassifierTileTreeReference {
   public get viewFlags(): Partial<ViewFlagsProperties> {
     return {
       renderMode: RenderMode.SmoothShade,
+      wiremesh: false,
       transparency: true,      // Igored for point clouds as they don't support transparency.
       textures: false,
       lighting: false,
@@ -185,7 +186,9 @@ class ClassifierTreeReference extends SpatialClassifierTileTreeReference {
       return;
 
     context.setVolumeClassifier(classifier, classifiedTree.modelId);
+    const firstGraphic = context.graphics.length;
     super.addToScene(context);
+    context.scene.volumeClassifier?.graphics.push(...context.graphics.slice(firstGraphic));
   }
 
 }

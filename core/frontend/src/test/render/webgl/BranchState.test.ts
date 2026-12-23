@@ -201,6 +201,50 @@ describe("BranchState", () => {
     }
   });
 
+  it("applies flags forced by an auxiliary pass on top of reference and branch overrides", () => {
+    const view = SpatialViewState.createBlank(primaryIModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
+    const refs = view.iModelRefs;
+    const linkedRef = refs.link({
+      iModel: linkedIModel,
+      overrides: { viewFlags: { renderMode: RenderMode.Wireframe, transparency: true, clipVolume: false } },
+    });
+
+    const target = makeTarget();
+    try {
+      // Simulate a pass like the solar shadow map, which requires smooth shading without transparency.
+      const forced = { renderMode: RenderMode.SmoothShade, transparency: false };
+      target.uniforms.branch.changeRenderPlan(target.currentViewFlags.copy(forced), target.plan.is3d, undefined, undefined, forced);
+
+      // The reference's overrides apply only to flags the pass doesn't require.
+      target.pushBranch(makeBranch(linkedRef));
+      let vf = target.currentBranch.viewFlags;
+      expect(vf.renderMode).toBe(RenderMode.SmoothShade);
+      expect(vf.transparency).toBe(false);
+      expect(vf.clipVolume).toBe(false);
+
+      // Likewise for a branch's own overrides.
+      target.pushBranch(makeBranch(undefined, { transparency: true, lighting: true }));
+      vf = target.currentBranch.viewFlags;
+      expect(vf.transparency).toBe(false);
+      expect(vf.lighting).toBe(true);
+
+      target.popBranch();
+      target.popBranch();
+
+      // Restoring the render plan after the pass drops the forced flags.
+      target.changeRenderPlan(target.plan);
+      target.pushBranch(makeBranch(linkedRef));
+      vf = target.currentBranch.viewFlags;
+      expect(vf.renderMode).toBe(RenderMode.Wireframe);
+      expect(vf.transparency).toBe(true);
+      target.popBranch();
+
+      refs.unlink(linkedRef);
+    } finally {
+      dispose(target);
+    }
+  });
+
   it("composes reference overrides with the previous state rather than replacing it", () => {
     const view = SpatialViewState.createBlank(primaryIModel, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
     const refs = view.iModelRefs;

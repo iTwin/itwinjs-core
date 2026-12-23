@@ -13,6 +13,9 @@ publish: false
     - [ArcGIS token generator origin and HTTPS validation](#arcgis-token-generator-origin-and-https-validation)
     - [ArcGIS token cache isolation across clients and user sessions](#arcgis-token-cache-isolation-across-clients-and-user-sessions)
     - [Map layer custom query parameter origin scoping](#map-layer-custom-query-parameter-origin-scoping)
+    - [Linked iModel display fixes](#linked-imodel-display-fixes)
+    - [View flags required by shadows, masks, and map draping](#view-flags-required-by-shadows-masks-and-map-draping)
+    - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -95,6 +98,30 @@ If a legitimate deployment serves tiles or collections from a separate CDN or fe
 ```ts
 IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://tiles-cdn.example.com"];
 ```
+
+### Linked iModel display fixes
+
+Linked iModels now display with their own settings in several cases where the primary iModel's settings were previously used:
+
+- A linked iModel's [IModelDisplayOverrides.clipStyle]($frontend) and `clipVolume` view flag now control its clip colors and which of its tiles the view clip culls.
+- A linked iModel's contours are now drawn with its own intervals, colors, and widths.
+- Planar clip masks in priority mode now include the visible models of linked iModels.
+- Planar clip masks produced from a linked iModel's models now use that iModel's category and element visibility.
+- When more than one reality model has an active volume classifier, only the classifier that takes precedence classifies.
+
+### View flags required by shadows, masks, and map draping
+
+Solar shadows, planar classification and clip masks, and background map draping are each rendered with view flags they require - for example, shadows are rendered without transparency or edges. Previously, a reference's or model's view flag overrides, including those of reality models, could undo these flags. For example, translucent reality model geometry cast no shadows. The required flags now always apply, so:
+
+- Translucent geometry of reality models and of models whose view flag overrides enable transparency now casts shadows.
+- Reality models used as planar clip masks are drawn into the mask without textures or lighting.
+- A model whose view flag overrides set the wireframe render mode now casts shadows from its surfaces.
+
+The display of these models in the view itself is unchanged.
+
+### Model clips with an outside clip color
+
+When the [ClipStyle.outsideColor]($common) is defined, geometry outside a [ModelClipGroup]($common)'s clip is now drawn in that color. Previously, the model's clip was not applied at all, so the geometry was drawn as if unclipped.
 
 ## Backend
 
