@@ -103,6 +103,9 @@
     "OpenIModel": {
       "keyin": "dta file open"
     },
+    "OpenCheckpoint": {
+      "keyin": "dta open checkpoint"
+    },
     "CloseIModel": {
       "keyin": "dta file close"
     },
@@ -171,6 +174,9 @@
     },
     "GenerateElementGraphics": {
       "keyin": "dta gen graphics"
+    },
+    "LoadExternalSavedViews": {
+      "keyin": "dta load esv"
     },
     "Macro": {
       "keyin": "dta macro"

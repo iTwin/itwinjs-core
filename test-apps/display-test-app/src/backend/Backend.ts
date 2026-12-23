@@ -187,6 +187,15 @@ class DisplayTestAppRpc extends DtaRpcInterface {
     return (await IModelHost.authorizationClient?.getAccessToken()) ?? "";
   }
 
+  public override async logInfo(message: string): Promise<void> {
+    Logger.logInfo("SVT", message);
+  }
+
+  public override async getCheckpointContainerUrl(iModelKey: string): Promise<string | undefined> {
+    const container = IModelDb.tryFindByKey(iModelKey)?.cloudContainer;
+    return container ? `${container.baseUri}/${container.containerId}` : undefined;
+  }
+
   // See [[DtaRpcInterface.invokeFrontendIpc]] for what this demonstrates.
   public override async invokeFrontendIpc(): Promise<DtaFrontendInfoResult> {
     const info = await dtaFrontendIpc.getFrontendInfo();
@@ -338,7 +347,8 @@ async function initializeAuthorizationClient(): Promise<ElectronMainAuthorizatio
       redirectUris:
         process.env.IMJS_OIDC_ELECTRON_TEST_REDIRECT_URI !== undefined ?
           [process.env.IMJS_OIDC_ELECTRON_TEST_REDIRECT_URI] : ["http://localhost:3000/signin-callback"],
-      issuerUrl: `https://${process.env.IMJS_URL_PREFIX ?? ""}ims.bentley.com`,
+      // There is no "dev-ims": the dev environment signs in with the qa issuer.
+      issuerUrl: `https://${process.env.IMJS_URL_PREFIX === "dev-" ? "qa-" : (process.env.IMJS_URL_PREFIX ?? "")}ims.bentley.com`,
     });
   }
   // Note: Mobile's default auth client works, and will be used if we get here on mobile.
