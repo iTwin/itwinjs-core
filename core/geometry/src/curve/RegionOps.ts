@@ -9,6 +9,7 @@
 
 import { assert } from "@itwin/core-bentley";
 import { Geometry } from "../Geometry";
+import { Angle } from "../geometry3d/Angle";
 import { FrameBuilder } from "../geometry3d/FrameBuilder";
 import { GrowableXYZArray } from "../geometry3d/GrowableXYZArray";
 import {
@@ -40,6 +41,7 @@ import { CurveWireMomentsXYZ } from "./CurveWireMomentsXYZ";
 import { GeometryQuery } from "./GeometryQuery";
 import { ChainCollectorContext } from "./internalContexts/ChainCollectorContext";
 import { PolygonWireOffsetContext } from "./internalContexts/PolygonOffsetContext";
+import { RectangleCoverageContext } from "./internalContexts/RectangleCoverageContext";
 import { TransferWithSplitArcs } from "./internalContexts/TransferWithSplitArcs";
 import { LineSegment3d } from "./LineSegment3d";
 import { LineString3d } from "./LineString3d";
@@ -140,6 +142,54 @@ export interface RegionBooleanXYOptions {
   operationGroupA?: RegionBinaryOpType;
   /** Operation to apply to the regions of the second argument. Default/unsupported is union. Subtraction operations are not supported. */
   operationGroupB?: RegionBinaryOpType;
+}
+
+/**
+ * Interface bundling options for [[RegionOps.computeRectangleCoverage]].
+ * @public
+ */
+export interface RectangleCoverageOptions {
+  /** Length of the side of a rectangle along the local x-axis. */
+  width: number;
+  /** Length of the side of a rectangle along the local y-axis. */
+  height: number;
+  /** CCW angle measured from the global x-axis to the local x-axis (CW if negative). */
+  orientation: Angle;
+  /**
+   * Minimum required overlap distance `d` between every pair of neighboring rectangles, enforced independently
+   * along both the x- and y-axes. Must satisfy `0 <= minOverlap < min(width, height) / 2`.
+   */
+  minOverlap: number;
+  /**
+   * Number of best candidate covers, ranked by the metric, that are refined by shifting their boundary
+   * rectangles. The best refined cover is returned. Default is `10`.
+   */
+  topKCandidates?: number;
+  /**
+   * Weights to specify the importance of each term in the metric — a weighted sum of:
+   * excess rectangle count, excess neighbor overlap above the required minimum, total rectangle
+   * area lying outside the shape, and boundary rectangle displacement from the grid. The metric
+   * is only used to rank candidates that already satisfy the coverage and minimum-overlap
+   * constraints. Each weight is between 0 and 1 and is a plain linear coefficient of its term:
+   * `0` = ignore, `1` = max importance. Omitted fields fall back to the tuned defaults.
+   */
+  weights?: {
+    /** Weight on excess rectangle count. Raise to prefer solutions with fewer rectangles. Default is `1.0`. */
+    count?: number;
+    /** Weight on rectangle area outside the shape. Raise to prefer tighter coverage. Default is `0.5`. */
+    outsideArea?: number;
+    /**
+     * Weight on excess overlap above `d`. Raise to prefer solutions where neighbors overlap by close to the
+     * minimum. Default is `0.2`.
+     */
+    excessOverlap?: number;
+    /**
+     * Weight on boundary rectangle displacement from the grid. Raise to prefer alignment
+     * even for boundary rectangles. Internal rectangles are always perfectly grid-aligned
+     * by construction and are unaffected by this weight. Default is `0.1`.
+     */
+    boundaryAlignment?: number;
+  };
 }
 
 /**
@@ -1403,7 +1453,19 @@ export class RegionOps {
     });
     return convexPolygons;
   }
+  /**
+   * Compute covering rectangles for the given shape.
+   * @param shape The 2D region to cover. z-coordinates are ignored.
+   * @param options list of rectangle coverage options.
+   * @returns covering rectangles encapsulated as a single `UnionRegion` whose child loops
+   * are each a closed 4-corner rectangle. The `UnionRegion` is empty if `options.minOverlap` is not in
+   * `[0, min(width, height) / 2)`.
+   */
+  public static computeRectangleCoverage(shape: AnyRegion, options: RectangleCoverageOptions): UnionRegion {
+    return RectangleCoverageContext.computeCoverage(shape, options);
+  }
 }
+
 /** @internal */
 function pushToInOnOutArrays(
   curve: AnyCurve, select: number, arrayNegative: AnyCurve[], array0: AnyCurve[], arrayPositive: AnyCurve[],
