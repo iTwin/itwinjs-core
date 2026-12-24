@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from "vitest";
-import { IndexedPolyface, LineString3d, Loop, Path, Point3d, Range3d, Transform } from "@itwin/core-geometry";
+import { AnyRegion, IndexedPolyface, LineString3d, Loop, ParityRegion, Path, Point3d, PolyfaceQuery, Range3d, Transform, UnionRegion } from "@itwin/core-geometry";
 import { ColorDef, GraphicParams } from "@itwin/core-common";
 import { DisplayParams } from "../../../common/internal/render/DisplayParams";
 import { Geometry } from "../../../common/internal/render/GeometryPrimitives";
@@ -28,7 +28,7 @@ function pointIsInPolyface(pt: Point3d, pf: IndexedPolyface): boolean {
 }
 
 describe("GeometryPrimitives tests", () => {
-  it("should produce PrimitiveLoopGeometry with strokes and polyface", () => {
+  it("should produce PrimitiveRegionGeometry with strokes and polyface", () => {
     const points: Point3d[] = [];
     points.push(new Point3d(0, 0, 0));
     points.push(new Point3d(1, 0, 0));
@@ -47,7 +47,7 @@ describe("GeometryPrimitives tests", () => {
     gfParams.fillColor = ColorDef.black; // forces region outline flag
     const displayParams: DisplayParams = DisplayParams.createForMesh(gfParams, false);
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     // query stroke list from loopGeom
     const strokesPrimList: StrokesPrimitiveList | undefined = loopGeom.getStrokes(0.0);
@@ -90,6 +90,48 @@ describe("GeometryPrimitives tests", () => {
     } while (visitor.moveToNextFacet());
     expect(numFacets).to.be.lessThan(4);
     */
+  });
+
+  function makeRegionGeometry(region: AnyRegion): Geometry {
+    const gfParams = new GraphicParams();
+    gfParams.lineColor = ColorDef.white;
+    gfParams.fillColor = ColorDef.black; // forces region outline flag
+    const displayParams = DisplayParams.createForMesh(gfParams, false);
+    return Geometry.createFromRegion(region, Transform.createIdentity(), region.range(), displayParams, false, undefined);
+  }
+
+  function getFacetArea(geom: Geometry): number {
+    const pfPrimList = geom.getPolyfaces(0);
+    expect(pfPrimList).toBeDefined();
+    expect(pfPrimList!.length).toEqual(1);
+    return PolyfaceQuery.sumFacetAreas(pfPrimList![0].indexedPolyface);
+  }
+
+  it("should produce PrimitiveRegionGeometry with holes for a non-xy ParityRegion", () => {
+    // 4x4 square with a 2x2 hole, in the xz plane.
+    const outer = Loop.createPolygon([new Point3d(0, 0, 0), new Point3d(4, 0, 0), new Point3d(4, 0, 4), new Point3d(0, 0, 4)]);
+    const hole = Loop.createPolygon([new Point3d(1, 0, 1), new Point3d(1, 0, 3), new Point3d(3, 0, 3), new Point3d(3, 0, 1)]);
+    const geom = makeRegionGeometry(ParityRegion.create(outer, hole));
+
+    expect(getFacetArea(geom)).toBeCloseTo(12);
+
+    const strokesPrimList = geom.getStrokes(0);
+    expect(strokesPrimList).toBeDefined();
+    expect(strokesPrimList!.length).toEqual(1);
+    const outlines = strokesPrimList![0].strokes;
+    expect(outlines.length).toEqual(2);
+    for (const outline of outlines)
+      for (const pt of outline.points)
+        expect(pt.y).toEqual(0);
+  });
+
+  it("should produce PrimitiveRegionGeometry for a UnionRegion", () => {
+    const a = Loop.createPolygon([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0), new Point3d(0, 1, 0)]);
+    const b = Loop.createPolygon([new Point3d(2, 0, 0), new Point3d(4, 0, 0), new Point3d(4, 1, 0), new Point3d(2, 1, 0)]);
+    const geom = makeRegionGeometry(UnionRegion.create(a, b));
+
+    expect(getFacetArea(geom)).toBeCloseTo(3);
+    expect(geom.getStrokes(0)![0].strokes.length).toEqual(2);
   });
 
   it("should produce PrimitivePathGeometry with strokes and no polyfaces", () => {

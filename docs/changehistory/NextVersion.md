@@ -15,6 +15,7 @@ publish: false
     - [Linked iModel display fixes](#linked-imodel-display-fixes)
     - [View flags required by shadows, masks, and map draping](#view-flags-required-by-shadows-masks-and-map-draping)
     - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
+    - [Planar regions with holes in graphic builders](#planar-regions-with-holes-in-graphic-builders)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -117,6 +118,10 @@ The display of these models in the view itself is unchanged.
 ### Model clips with an outside clip color
 
 When the [ClipStyle.outsideColor]($common) is defined, geometry outside a [ModelClipGroup]($common)'s clip is now drawn in that color. Previously, the model's clip was not applied at all, so the geometry was drawn as if unclipped.
+
+### Planar regions with holes in graphic builders
+
+[GraphicAssembler.addRegion]($frontend) adds any planar region to a [GraphicBuilder]($frontend) or [GraphicDescriptionBuilder]($frontend), including a [ParityRegion]($core-geometry), which can have holes, and a [UnionRegion]($core-geometry), made of multiple separate areas. Previously only a single [Loop]($core-geometry) could be added, via [GraphicAssembler.addLoop]($frontend). The new [GraphicRegion]($frontend) primitive (`{ type: "region", region }`) lets you pass a parity or union region to [GraphicAssembler.addPrimitive]($frontend) too.
 
 ## Backend
 

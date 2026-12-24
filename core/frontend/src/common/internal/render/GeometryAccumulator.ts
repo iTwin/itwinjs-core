@@ -6,7 +6,7 @@
  * @module Rendering
  */
 
-import { IndexedPolyface, Loop, Path, Point3d, Range3d, SolidPrimitive, Transform } from "@itwin/core-geometry";
+import { AnyRegion, IndexedPolyface, Path, Point3d, Range3d, SolidPrimitive, Transform } from "@itwin/core-geometry";
 import { AnalysisStyleDisplacement, Feature } from "@itwin/core-common";
 import { DisplayParams } from "./DisplayParams";
 import { MeshBuilderMap } from "./MeshBuilderMap";
@@ -58,13 +58,13 @@ export class GeometryAccumulator {
     return transform;
   }
 
-  public addLoop(loop: Loop, displayParams: DisplayParams, transform: Transform, disjoint: boolean): boolean {
-    const range = this.getPrimitiveRange(loop);
+  public addRegion(region: AnyRegion, displayParams: DisplayParams, transform: Transform, disjoint: boolean): boolean {
+    const range = this.getPrimitiveRange(region);
     if (!range)
       return false;
 
     const xform = this.calculateTransform(transform, range);
-    return this.addGeometry(Geometry.createFromLoop(loop, xform, range, displayParams, disjoint, this.currentFeature));
+    return this.addGeometry(Geometry.createFromRegion(region, xform, range, displayParams, disjoint, this.currentFeature));
   }
 
   public addLineString(pts: Point3d[], displayParams: DisplayParams, transform: Transform): boolean {

@@ -13,6 +13,7 @@ import { AnalysisStyleDisplacement } from '@itwin/core-common';
 import { Angle } from '@itwin/core-geometry';
 import { AngleSweep } from '@itwin/core-geometry';
 import { AnyCurvePrimitive } from '@itwin/core-geometry';
+import { AnyRegion } from '@itwin/core-geometry';
 import { Arc3d } from '@itwin/core-geometry';
 import { Atmosphere } from '@itwin/core-common';
 import { AuthorizationClient } from '@itwin/core-common';
@@ -227,6 +228,7 @@ import { OrderedComparator } from '@itwin/core-bentley';
 import { OrderedId64Array } from '@itwin/core-bentley';
 import { OrderedId64Iterable } from '@itwin/core-bentley';
 import { PackedFeatureTable } from '@itwin/core-common';
+import { ParityRegion } from '@itwin/core-geometry';
 import { ParseResults } from '@itwin/appui-abstract';
 import { ParserSpec } from '@itwin/core-quantity';
 import { Path } from '@itwin/core-geometry';
@@ -345,6 +347,7 @@ import { UiAdmin } from '@itwin/appui-abstract';
 import { Uint16ArrayBuilder } from '@itwin/core-bentley';
 import { UintArray } from '@itwin/core-bentley';
 import { UintArrayBuilder } from '@itwin/core-bentley';
+import { UnionRegion } from '@itwin/core-geometry';
 import { UnitConversionProps } from '@itwin/core-quantity';
 import { UnitProps } from '@itwin/core-quantity';
 import { UnitsProvider } from '@itwin/core-quantity';
@@ -4570,6 +4573,7 @@ export abstract class GraphicAssembler {
     addRangeBox(range: Range3d, solid?: boolean): void;
     addRangeBoxFromCorners(p: Point3d[]): void;
     addRangeBoxSidesFromCorners(p: Point3d[]): void;
+    addRegion(region: AnyRegion): void;
     addShape(points: Point3d[]): void;
     addShape2d(points: Point2d[], zDepth: number): void;
     addSolidPrimitive(primitive: SolidPrimitive): void;
@@ -4803,11 +4807,19 @@ export interface GraphicPolyface {
 }
 
 // @public
-export type GraphicPrimitive = GraphicLineString | GraphicLineString2d | GraphicPointString | GraphicPointString2d | GraphicShape | GraphicShape2d | GraphicArc | GraphicArc2d | GraphicPath | GraphicLoop | GraphicPolyface | GraphicSolidPrimitive;
+export type GraphicPrimitive = GraphicLineString | GraphicLineString2d | GraphicPointString | GraphicPointString2d | GraphicShape | GraphicShape2d | GraphicArc | GraphicArc2d | GraphicPath | GraphicLoop | GraphicRegion | GraphicPolyface | GraphicSolidPrimitive;
 
 // @public
 export interface GraphicPrimitive2d {
     zDepth: number;
+}
+
+// @public
+export interface GraphicRegion {
+    // (undocumented)
+    region: ParityRegion | UnionRegion;
+    // (undocumented)
+    type: "region";
 }
 
 // @internal (undocumented)

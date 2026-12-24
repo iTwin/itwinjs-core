@@ -305,6 +305,7 @@ public;interface;GraphicPointString2d
 public;interface;GraphicPolyface
 public;type;GraphicPrimitive
 public;interface;GraphicPrimitive2d
+public;interface;GraphicRegion
 internal;interface;GraphicsGeometryRenderer
 public;interface;GraphicShape
 public;interface;GraphicShape2d

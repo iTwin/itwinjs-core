@@ -110,7 +110,7 @@ describe("GeometryList", () => {
     const gp = new GraphicParams();
     const dp = DisplayParams.createForLinear(gp);
     const loop = Loop.create(LineString3d.createRegularPolygonXY(Point3d.createZero(), 4, 1, true));
-    const loopG0 = Geometry.createFromLoop(loop, Transform.createIdentity(), loop.range(), dp, false, undefined);
+    const loopG0 = Geometry.createFromRegion(loop, Transform.createIdentity(), loop.range(), dp, false, undefined);
     glist0.push(loopG0);
     verifyGeometryQueries(loopG0, false, true, false); // maybe this has to change someday?
     const strokes = loopG0.getStrokes(0.001);
