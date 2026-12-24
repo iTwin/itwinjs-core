@@ -8,7 +8,7 @@
 
 import { assert, Id64String } from "@itwin/core-bentley";
 import {
-  AnyCurvePrimitive, Arc3d, Box, CurvePrimitive, IndexedPolyface, LineSegment3d, LineString3d, Loop, Path, Point2d, Point3d, Polyface, Range3d, SolidPrimitive, Transform,
+  AnyCurvePrimitive, AnyRegion, Arc3d, Box, CurvePrimitive, IndexedPolyface, LineSegment3d, LineString3d, Loop, Path, Point2d, Point3d, Polyface, Range3d, SolidPrimitive, Transform,
 } from "@itwin/core-geometry";
 import { AnalysisStyle, ColorDef, Feature, Frustum, Gradient, GraphicParams, LinePixels, Npc, RenderTexture } from "@itwin/core-common";
 import { _accumulator, _implementationProhibited } from "../internal/Symbols";
@@ -64,7 +64,7 @@ export abstract class GraphicAssembler {
   /** If true, the order in which geometry is added to the builder is preserved.
    * This enables overlay and background graphics, which draw without using the depth buffer, to specify which geometry display in front of others when
    * they overlap.
-   * For example, to draw an overlay containing a red shape with a white outline, you would add the shape to the GraphicAssember first, followed by its outline,
+   * For example, to draw an overlay containing a red shape with a white outline, you would add the shape to the GraphicAssembler first, followed by its outline,
    * to ensure the outline draws on top of the shape.
    * This incurs a performance penalty due to the increased number of draw calls, and is never useful for graphics that draw using the depth buffer.
    */
@@ -118,7 +118,7 @@ export abstract class GraphicAssembler {
     return this.type === GraphicType.ViewBackground;
   }
 
-  /** True if the builder produces a graphic of [[GraphicType.WorldOverlay]] or [[GraphicType.ViewOerlay]]. */
+  /** True if the builder produces a graphic of [[GraphicType.WorldOverlay]] or [[GraphicType.ViewOverlay]]. */
   public get isOverlay(): boolean {
     return this.type === GraphicType.ViewOverlay || this.type === GraphicType.WorldOverlay;
   }
@@ -197,7 +197,7 @@ export abstract class GraphicAssembler {
    */
   public addShape(points: Point3d[]): void {
     const loop = Loop.create(LineString3d.create(points));
-    this[_accumulator].addLoop(loop, this.getMeshDisplayParams(), this.placement, false);
+    this[_accumulator].addRegion(loop, this.getMeshDisplayParams(), this.placement, false);
   }
 
   /**
@@ -230,7 +230,7 @@ export abstract class GraphicAssembler {
     }
     const displayParams = curve.isAnyRegionType ? this.getMeshDisplayParams() : this.getLinearDisplayParams();
     if (curve instanceof Loop)
-      this[_accumulator].addLoop(curve, displayParams, this.placement, false);
+      this[_accumulator].addRegion(curve, displayParams, this.placement, false);
     else
       this[_accumulator].addPath(curve, displayParams, this.placement, false);
   }
@@ -259,7 +259,19 @@ export abstract class GraphicAssembler {
 
   /** Append a 3d planar region to the builder. */
   public addLoop(loop: Loop): void {
-    this[_accumulator].addLoop(loop, this.getMeshDisplayParams(), this.placement, false);
+    this[_accumulator].addRegion(loop, this.getMeshDisplayParams(), this.placement, false);
+  }
+
+  /** Append a 3d planar region to the builder. Unlike [[addLoop]], the region may contain holes ([ParityRegion]($core-geometry)) or
+   * multiple disjoint areas ([UnionRegion]($core-geometry)).
+   * @note For best results, [ParityRegion]($core-geometry) inputs should be correctly oriented and [UnionRegion]($core-geometry) inputs should consist of non-overlapping children;
+   * see [RegionOps.sortOuterAndHoleLoopsXY]($core-geometry) and [RegionOps.regionBooleanXY]($core-geometry).
+   */
+  public addRegion(region: AnyRegion): void {
+    if (region instanceof Loop)
+      this.addLoop(region);
+    else
+      this[_accumulator].addRegion(region, this.getMeshDisplayParams(), this.placement, false);
   }
 
   /** Append a [CurvePrimitive]($core-geometry) to the builder. */
@@ -330,6 +342,9 @@ export abstract class GraphicAssembler {
         break;
       case "loop":
         this.addLoop(primitive.loop);
+        break;
+      case "region":
+        this.addRegion(primitive.region);
         break;
       case "polyface":
         this.addPolyface(primitive.polyface, true === primitive.filled);

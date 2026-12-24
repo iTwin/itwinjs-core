@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it } from "vitest";
-import { Arc3d, Loop, Path, Point2d, Point3d, Polyface, SolidPrimitive } from "@itwin/core-geometry";
+import { AnyRegion, Arc3d, Loop, ParityRegion, Path, Point2d, Point3d, Polyface, SolidPrimitive, UnionRegion } from "@itwin/core-geometry";
 import { GraphicBuilder } from "../../render/GraphicBuilder";
 import { GraphicType } from "../../common/render/GraphicType";
 import { GraphicPrimitive } from "../../common/render/GraphicPrimitive";
@@ -42,6 +42,7 @@ describe("GraphicPrimitive", () => {
     public override addArc2d(arc: Arc3d, isEllipse: boolean, filled: boolean, zDepth: number) { this.primitive = { type: "arc2d", arc, isEllipse, filled, zDepth }; }
     public override addPath(path: Path) { this.primitive = { type: "path", path }; }
     public override addLoop(loop: Loop) { this.primitive = { type: "loop", loop }; }
+    public override addRegion(region: AnyRegion) { this.primitive = { type: "region", region: region as ParityRegion | UnionRegion }; }
     public override addPolyface(polyface: Polyface, filled: boolean) { this.primitive = { type: "polyface", polyface, filled }; }
     public override addSolidPrimitive(solidPrimitive: SolidPrimitive) { this.primitive = { type: "solidPrimitive", solidPrimitive }; }
 
@@ -58,6 +59,10 @@ describe("GraphicPrimitive", () => {
     const pts2d = [ new Point2d(3, 4) ];
     const zDepth = 42;
     const arc = Arc3d.createXYZXYZXYZ(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    const region = ParityRegion.create(
+      Loop.createPolygon([new Point3d(0, 0, 0), new Point3d(4, 0, 0), new Point3d(4, 4, 0)]),
+      Loop.createPolygon([new Point3d(2, 1, 0), new Point3d(3, 2, 0), new Point3d(3, 1, 0)]),
+    );
 
     type Test = [GraphicPrimitive, GraphicPrimitive | undefined];
     const tests: Test[] = [
@@ -73,6 +78,7 @@ describe("GraphicPrimitive", () => {
       [ { type: "arc2d", zDepth, arc } , { type: "arc2d", arc, isEllipse: false, filled: false, zDepth } ],
       [ { type: "arc2d", zDepth, arc, isEllipse: true, filled: true }, undefined ],
       [ { type: "arc2d", zDepth, arc, isEllipse: false, filled: false }, undefined ],
+      [ { type: "region", region }, undefined ],
     ];
 
     const builder = new Builder();

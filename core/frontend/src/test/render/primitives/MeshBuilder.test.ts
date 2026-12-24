@@ -139,7 +139,7 @@ describe("Mesh Builder Tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange.isNull).toBe(false);
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     // query polyface list from loopGeom
     const pfPrimList: PolyfacePrimitiveList | undefined = loopGeom.getPolyfaces(0);
@@ -187,7 +187,7 @@ describe("Mesh Builder Tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange).not.toBeNull();
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     // query polyface list from loopGeom
     const pfPrimList: PolyfacePrimitiveList | undefined = loopGeom.getPolyfaces(0);
@@ -235,7 +235,7 @@ describe("Mesh Builder Tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange).not.toBeNull();
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     // query polyface list from loopGeom
     const pfPrimList: PolyfacePrimitiveList | undefined = loopGeom.getPolyfaces(0);
@@ -283,7 +283,7 @@ describe("Mesh Builder Tests", () => {
 
     const loopRange: Range3d = new Range3d();
     loop.range(undefined, loopRange);
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
     // query polyface list from loopGeom
     const pfPrimList: PolyfacePrimitiveList | undefined = loopGeom.getPolyfaces(0);
     if (pfPrimList === undefined)
