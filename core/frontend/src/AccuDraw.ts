@@ -308,7 +308,7 @@ export class AccuDraw {
   private _lastDistance = 0; // previous saved distance or distance indexing tick
   private _tolerance = 0; // computed view based indexing tolerance
   private _percentChanged = 0; // Compass animation state
-  private _compassAnimation?: { animator: Animator, startAxes?: ThreeAxes }; // startAxes is only defined for change of rotation
+  private _compassAnimation?: { vp: ScreenViewport, animator: Animator, startAxes?: ThreeAxes, startRadius?: number }; // startAxes for change of rotation, startRadius for change of mode
   private _threshold = 0; // Threshold for automatic x/y field focus change.
   private _lastSnapDetail?: { point: Point3d, matrix: Matrix3d, sourceId: Id64String, isTentative: boolean, deselect?: boolean, indexed?: true };
   /** @internal */
@@ -944,7 +944,7 @@ export class AccuDraw {
     }
 
     // Start from the current mid-animation orientation when interrupting an in progress change of rotation...
-    const startAxes = (undefined !== this._compassAnimation?.startAxes ? ThreeAxes.createFromMatrix3d(this.getDisplayRotation()) : oldRotation);
+    const startAxes = (undefined !== this.getActiveCompassAnimation()?.startAxes ? ThreeAxes.createFromMatrix3d(this.getDisplayRotation()) : oldRotation);
 
     this.axes.setFrom(newRotation);
     this.flags.redrawCompass = true;
@@ -953,7 +953,7 @@ export class AccuDraw {
     if (!animate || this.flags.compassAnimationSeconds <= 0.0 || !vp || !isChanged)
       return;
 
-    this.animateCompassChange(vp, startAxes);
+    this.animateCompassChange(vp, { startAxes });
   }
 
   /**
@@ -1799,6 +1799,9 @@ export class AccuDraw {
 
   /** @internal */
   public changeCompassMode(animate: boolean = false): void {
+    // Start from the current mid-animation shape when interrupting an in progress change of mode...
+    const startRadius = this.getDisplayFrameRadius();
+
     this.unlockAllFields(); // Clear locks for the current mode and send change notifications...
     this.setCompassMode(CompassMode.Polar === this.compassMode ? CompassMode.Rectangular : CompassMode.Polar);
 
@@ -1806,7 +1809,7 @@ export class AccuDraw {
     if (!animate || this.flags.compassAnimationSeconds <= 0.0 || !viewport)
       return;
 
-    this.animateCompassChange(viewport);
+    this.animateCompassChange(viewport, { startRadius });
   }
 
   /** @internal */
@@ -2092,7 +2095,7 @@ export class AccuDraw {
   }
 
   /** Animate the compass from its previous orientation (change of rotation) or shape (change of mode) to the current state. */
-  private animateCompassChange(vp: ScreenViewport, startAxes?: ThreeAxes): void {
+  private animateCompassChange(vp: ScreenViewport, start: { startAxes: ThreeAxes } | { startRadius: number }): void {
     const startTime = BeTimePoint.now();
     const duration = BeDuration.fromSeconds(this.flags.compassAnimationSeconds).milliseconds;
 
@@ -2122,14 +2125,29 @@ export class AccuDraw {
       interrupt: () => finish(),
     };
 
-    this._compassAnimation = { animator, startAxes };
+    this._compassAnimation = { vp, animator, ...start };
     vp.setAnimator(animator);
+  }
+
+  /** The in progress compass animation, ignored if it isn't for the current view (ex. viewport was dropped mid-animation). */
+  private getActiveCompassAnimation() {
+    return (this._compassAnimation?.vp === this.currentView ? this._compassAnimation : undefined);
+  }
+
+  /** Get the fillet radius for the compass frame, 0 for rectangular and 1 for polar, or in between during a change of mode animation. */
+  private getDisplayFrameRadius(): number {
+    const endRadius = (CompassMode.Polar === this.compassMode ? 1.0 : 0.0);
+    const startRadius = this.getActiveCompassAnimation()?.startRadius;
+    if (undefined === startRadius)
+      return endRadius;
+
+    return Geometry.interpolate(startRadius, this._percentChanged, endRadius);
   }
 
   /** Get the compass rotation to display, which is mid-way between the previous and current rotation during a change of rotation animation. */
   private getDisplayRotation(): Matrix3d {
     const endMatrix = this.axes.toMatrix3d();
-    const startAxes = this._compassAnimation?.startAxes;
+    const startAxes = this.getActiveCompassAnimation()?.startAxes;
     if (undefined === startAxes)
       return endMatrix;
 
@@ -2386,7 +2404,7 @@ export class AccuDraw {
     builder.setSymbology(shadowColor, fillColor, 1);
     const center = Point3d.createZero();
 
-    const modeAnimation = (undefined !== this._compassAnimation && undefined === this._compassAnimation.startAxes);
+    const modeAnimation = (undefined !== this.getActiveCompassAnimation()?.startRadius);
 
     if (!modeAnimation) {
       if (CompassMode.Polar === this.compassMode) {
@@ -2405,7 +2423,7 @@ export class AccuDraw {
       }
     } else {
       // Morph between square (radius 0) and circle (radius 1) by filleting the corners of the rectangular frame...
-      const radius = (CompassMode.Polar === this.compassMode ? this._percentChanged : 1.0 - this._percentChanged);
+      const radius = this.getDisplayFrameRadius();
       const pts: Point3d[] = [
         new Point3d(-1.0, 1.0, 0.0),
         new Point3d(1.0, 1.0, 0.0),
