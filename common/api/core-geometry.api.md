@@ -5516,6 +5516,21 @@ export class Ray3d implements BeJSONFunctions {
 }
 
 // @public
+export interface RectangleCoverageOptions {
+    height: number;
+    minOverlap: number;
+    orientation: Angle;
+    topKCandidates?: number;
+    weights?: {
+        count?: number;
+        outsideArea?: number;
+        excessOverlap?: number;
+        boundaryAlignment?: number;
+    };
+    width: number;
+}
+
+// @public
 export class RecurseToCurvesGeometryHandler extends GeometryHandler {
     handleAkimaCurve3d(_g: AkimaCurve3d): any;
     handleArc3d(_g: Arc3d): any;
@@ -5622,6 +5637,7 @@ export class RegionOps {
         chains?: AnyChain;
     };
     static computeMinimumArea(distanceTolerance?: number): number;
+    static computeRectangleCoverage(shape: AnyRegion, options: RectangleCoverageOptions): UnionRegion;
     static computeXYArea(region: AnyRegion): number | undefined;
     static computeXYAreaMoments(region: AnyRegion): MomentData | undefined;
     static computeXYAreaTolerance(range: Range3d, distanceTolerance?: number): number;

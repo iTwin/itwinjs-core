@@ -8,7 +8,7 @@
  */
 
 import { assert } from "@itwin/core-bentley";
-import { AxisIndex, Geometry } from "../Geometry";
+import { Geometry } from "../Geometry";
 import { Angle } from "../geometry3d/Angle";
 import { FrameBuilder } from "../geometry3d/FrameBuilder";
 import { GrowableXYZArray } from "../geometry3d/GrowableXYZArray";
@@ -19,7 +19,7 @@ import { Point3dArrayCarrier } from "../geometry3d/Point3dArrayCarrier";
 import { Point3d, Vector3d } from "../geometry3d/Point3dVector3d";
 import { PolygonOps } from "../geometry3d/PolygonOps";
 import { PolylineCompressionContext } from "../geometry3d/PolylineCompressionByEdgeOffset";
-import { Range2d, Range3d } from "../geometry3d/Range";
+import { Range3d } from "../geometry3d/Range";
 import { Ray3d } from "../geometry3d/Ray3d";
 import { SortablePolygon } from "../geometry3d/SortablePolygon";
 import { Transform } from "../geometry3d/Transform";
@@ -41,6 +41,7 @@ import { CurveWireMomentsXYZ } from "./CurveWireMomentsXYZ";
 import { GeometryQuery } from "./GeometryQuery";
 import { ChainCollectorContext } from "./internalContexts/ChainCollectorContext";
 import { PolygonWireOffsetContext } from "./internalContexts/PolygonOffsetContext";
+import { RectangleCoverageContext } from "./internalContexts/RectangleCoverageContext";
 import { TransferWithSplitArcs } from "./internalContexts/TransferWithSplitArcs";
 import { LineSegment3d } from "./LineSegment3d";
 import { LineString3d } from "./LineString3d";
@@ -56,7 +57,6 @@ import { RegionMomentsXY } from "./RegionMomentsXY";
 import { RegionBooleanContext, RegionGroupMember, RegionGroupOpType, RegionOpsFaceToFaceSearch } from "./RegionOpsClassificationSweeps";
 import { StrokeOptions } from "./StrokeOptions";
 import { UnionRegion } from "./UnionRegion";
-import { Matrix3d } from "../geometry3d/Matrix3d";
 
 /**
  * * `properties` is a string with special characters indicating
@@ -161,6 +161,11 @@ export interface RectangleCoverageOptions {
    */
   minOverlap: number;
   /**
+   * Number of best candidate covers, ranked by the metric, that are refined by shifting their boundary
+   * rectangles. The best refined cover is returned. Default is `10`.
+   */
+  topKCandidates?: number;
+  /**
    * Weights to specify the importance of each term in the metric — a weighted sum of:
    * excess rectangle count, excess neighbor overlap above the required minimum, total rectangle
    * area lying outside the shape, and boundary rectangle displacement from the grid. The metric
@@ -185,15 +190,6 @@ export interface RectangleCoverageOptions {
      */
     boundaryAlignment?: number;
   };
-}
-
-/** Candidate covering rectangle, in the local frame, with its grid cell and internal/boundary label. */
-interface CandidateRectangle {
-  range: Range2d;
-  row: number;
-  col: number;
-  /** false iff all 8 grid neighbors are present in the candidate set at the time of classification. */
-  isBoundary: boolean;
 }
 
 /**
@@ -1466,115 +1462,7 @@ export class RegionOps {
    * `[0, min(width, height) / 2)`.
    */
   public static computeRectangleCoverage(shape: AnyRegion, options: RectangleCoverageOptions): UnionRegion {
-    const { width: w, height: h, minOverlap: d } = options;
-    const tol = Geometry.smallMetricDistance;
-    if (!(d >= 0 && d < w / 2 - tol && d < h / 2 - tol))
-      return UnionRegion.create();
-    // populate metric weights from options, falling back to tuned defaults.
-    const weights = {
-      count: options.weights?.count ?? 1.0,
-      outsideArea: options.weights?.outsideArea ?? 0.5,
-      excessOverlap: options.weights?.excessOverlap ?? 0.2,
-      boundaryAlignment: options.weights?.boundaryAlignment ?? 0.1,
-    };
-
-    // build a transform as rotation by -options.orientation followed by translation by -center of the
-    // shape's range, so that after applying the transform, the shape's range is centered at the origin.
-    const rotationMatrix = Matrix3d.createRotationAroundAxisIndex(AxisIndex.Z, options.orientation.cloneScaled(-1));
-    const rotationOnly = Transform.createFixedPointAndMatrix(Point3d.create(), rotationMatrix);
-    const rotatedShape = shape.cloneTransformed(rotationOnly);
-    const rotatedRange = Range2d.createFrom(rotatedShape.range());
-    const center = rotatedRange.center;
-    const translateOnly = Transform.createTranslationXYZ(-center.x, -center.y, 0);
-    const transform = translateOnly.multiplyTransformTransform(rotationOnly);
-    const translatedRange = rotatedRange.cloneTranslated(translateOnly.origin);
-
-    const stepX = w - d;
-    const stepY = h - d;
-    const rangeWidth = translatedRange.high.x - translatedRange.low.x;
-    const rangeHeight = translatedRange.high.y - translatedRange.low.y;
-    const localShape = rotatedShape.cloneTransformed(translateOnly);
-    const rangeToLoop = (r: Range2d): Loop => Loop.createPolygon([
-      Point3d.create(r.low.x, r.low.y, 0),
-      Point3d.create(r.high.x, r.low.y, 0),
-      Point3d.create(r.high.x, r.high.y, 0),
-      Point3d.create(r.low.x, r.high.y, 0),
-      Point3d.create(r.low.x, r.low.y, 0),
-    ]);
-
-    // Build a candidate cover from a grid whose bottom-left rectangle starts at (ox, oy) below/left of the bottom-left
-    // of translatedRange, with perfect grid alignment and overlap `d`.
-    const buildCandidate = (ox: number, oy: number): CandidateRectangle[] => {
-      const cols = Math.ceil((rangeWidth + ox - w) / stepX) + 1;
-      const rows = Math.ceil((rangeHeight + oy - h) / stepY) + 1;
-      const candidate: CandidateRectangle[] = [];
-      for (let row = 0; row < rows; ++row) {
-        const yLow = translatedRange.low.y - oy + row * stepY;
-        for (let col = 0; col < cols; ++col) {
-          const xLow = translatedRange.low.x - ox + col * stepX;
-          candidate.push({ range: Range2d.createXYXY(xLow, yLow, xLow + w, yLow + h), row, col, isBoundary: true });
-        }
-      }
-
-      // Phase 1: drop rectangles that don't actually intersect the shape (only its bounding range).
-      for (let i = candidate.length - 1; i >= 0; --i) {
-        const overlap = RegionOps.regionBooleanXY(localShape, [rangeToLoop(candidate[i].range)], RegionBinaryOpType.Intersection);
-        if (overlap === undefined)
-          candidate.splice(i, 1);
-      }
-
-      // Classify rectangles: a rectangle is internal iff all 8 grid neighbors are in the candidate (labels are frozen).
-      // `cells` maps a flattened (row, col) to the rectangle currently in that cell.
-      const cells = new Map<number, CandidateRectangle>(candidate.map((rect) => [rect.row * cols + rect.col, rect]));
-      const rectangleAt = (row: number, col: number): CandidateRectangle | undefined =>
-        col >= 0 && col < cols ? cells.get(row * cols + col) : undefined;
-      const collectNeighbors = (rect: CandidateRectangle): CandidateRectangle[] => {
-        const neighbors: CandidateRectangle[] = [];
-        for (let dr = -1; dr <= 1; ++dr) {
-          for (let dc = -1; dc <= 1; ++dc) {
-            const neighbor = (dr !== 0 || dc !== 0) ? rectangleAt(rect.row + dr, rect.col + dc) : undefined;
-            if (neighbor)
-              neighbors.push(neighbor);
-          }
-        }
-        return neighbors;
-      };
-      for (const rect of candidate)
-        rect.isBoundary = collectNeighbors(rect).length < 8;
-
-      // Phase 2: for each boundary rectangle, find the intersection of the shape and the rectangle. If that
-      // intersection is fully covered by the union of the rectangle's overlapping neighbors, remove the rectangle.
-      for (let i = candidate.length - 1; i >= 0; --i) {
-        const rect = candidate[i];
-        if (!rect.isBoundary)
-          continue;
-        const neighborLoops = collectNeighbors(rect).map((neighbor) => rangeToLoop(neighbor.range));
-        if (neighborLoops.length === 0)
-          continue;
-        const shapeInRect = RegionOps.regionBooleanXY(localShape, [rangeToLoop(rect.range)], RegionBinaryOpType.Intersection);
-        if (shapeInRect === undefined || RegionOps.regionBooleanXY(shapeInRect, neighborLoops, RegionBinaryOpType.AMinusB) === undefined)
-          cells.delete(rect.row * cols + rect.col);
-      }
-      return candidate.filter((rect) => cells.has(rect.row * cols + rect.col));
-    };
-
-    // TODO: sweep origin offsets (design doc step 4) and refine; for now use the grid anchored at the range's low corner.
-    const rectangles = buildCandidate(0, 0).map((candidate) => candidate.range);
-
-    // Convert local-frame rectangles to world-frame closed Loops and wrap in a UnionRegion
-    const inverseTransform = transform.inverse()!;
-    const loops: Loop[] = rectangles.map((rect) => {
-      const corners = [
-        Point3d.create(rect.low.x, rect.low.y, 0),
-        Point3d.create(rect.high.x, rect.low.y, 0),
-        Point3d.create(rect.high.x, rect.high.y, 0),
-        Point3d.create(rect.low.x, rect.high.y, 0),
-        Point3d.create(rect.low.x, rect.low.y, 0),
-      ];
-      inverseTransform.multiplyPoint3dArrayInPlace(corners);
-      return Loop.createPolygon(corners);
-    });
-    return UnionRegion.create(...loops);
+    return RectangleCoverageContext.computeCoverage(shape, options);
   }
 }
 

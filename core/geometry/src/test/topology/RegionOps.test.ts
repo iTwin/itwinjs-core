@@ -2961,8 +2961,42 @@ describe("RegionOps.tolerance", () => {
 });
 
 describe("ComputeRectangleCoverage", () => {
-  /** Verify that the rectangles fully cover the shape and that every overlapping pair overlaps by at least minOverlap. */
-  function verifyRectangleCoverage(ck: Checker, shape: AnyRegion, rectangles: UnionRegion, options: RectangleCoverageOptions): void {
+  /** Return the ranges of the rectangles after rotating them by -orientation, i.e., in the axis-aligned local frame. */
+  function getLocalRanges(rectangles: UnionRegion, orientation: Angle): Range2d[] {
+    const toLocal = Transform.createFixedPointAndMatrix(
+      Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), orientation.cloneScaled(-1))!,
+    );
+    return rectangles.children.map((child) => Range2d.createFrom(child.cloneTransformed(toLocal).range()));
+  }
+
+  /** Create a loop from a closed point array or an arc, rotated about the origin by the given angle. */
+  function createShape(geometry: Point3d[] | Arc3d, rotation: Angle = Angle.createDegrees(0)): Loop {
+    const shape = Array.isArray(geometry) ? Loop.createPolygon(geometry) : Loop.create(geometry);
+    shape.tryTransformInPlace(
+      Transform.createFixedPointAndMatrix(Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), rotation)!),
+    );
+    return shape;
+  }
+
+  /** Create an axis-aligned rectangular shape, rotated about the origin by the given angle. */
+  function createRectangleShape(x0: number, y0: number, x1: number, y1: number, rotation?: Angle): Loop {
+    return createShape([
+      Point3d.create(x0, y0), Point3d.create(x1, y0), Point3d.create(x1, y1), Point3d.create(x0, y1), Point3d.create(x0, y0),
+    ], rotation);
+  }
+
+  /**
+   * Compute the coverage, verify that the rectangles fully cover the shape and that every overlapping pair overlaps
+   * by at least minOverlap, and save the geometry.
+   */
+  function computeAndVerify(name: string, shape: Loop, options: RectangleCoverageOptions): UnionRegion {
+    const ck = new Checker(true, true);
+    const allGeometry: GeometryQuery[] = [];
+    GeometryCoreTestIO.captureCloneGeometry(allGeometry, shape);
+    const rectangles = RegionOps.computeRectangleCoverage(shape, options);
+    for (const child of rectangles.children)
+      GeometryCoreTestIO.captureCloneGeometry(allGeometry, child);
+
     ck.testTrue(rectangles.children.length > 0, "computeRectangleCoverage returns rectangles");
 
     // full coverage: nothing of the shape remains after subtracting the rectangles
@@ -2970,10 +3004,7 @@ describe("ComputeRectangleCoverage", () => {
     ck.testUndefined(uncovered, "rectangles fully cover the shape");
 
     // min overlap: rotate by -orientation so that the rectangles are axis-aligned, then check every overlapping pair
-    const toLocal = Transform.createFixedPointAndMatrix(
-      Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), options.orientation.cloneScaled(-1))!,
-    );
-    const localRanges = rectangles.children.map((child) => Range2d.createFrom(child.cloneTransformed(toLocal).range()));
+    const localRanges = getLocalRanges(rectangles, options.orientation);
     const tol = Geometry.smallMetricDistance;
     for (let i = 0; i < localRanges.length; ++i) {
       for (let j = i + 1; j < localRanges.length; ++j) {
@@ -2986,64 +3017,232 @@ describe("ComputeRectangleCoverage", () => {
             `rectangles ${i} and ${j} overlap by at least minOverlap`);
       }
     }
+    GeometryCoreTestIO.saveGeometry(allGeometry, "ComputeRectangleCoverage", name);
+    expect(ck.getNumErrors()).toBe(0);
+    return rectangles;
   }
 
-  it.only("Ellipse", () => {
-    const ck = new Checker(true, true);
-    const allGeometry: GeometryQuery[] = [];
-
-    const ellipse = Arc3d.create(Point3d.create(), Vector3d.create(10, 0, 0), Vector3d.create(0, 31, 0));
+  it("Ellipse", () => {
     const orientation = Angle.createDegrees(30);
-    ellipse.tryTransformInPlace(
-      Transform.createFixedPointAndMatrix(
-        Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), orientation)!
-      )
+    const ellipse = Arc3d.create(Point3d.create(), Vector3d.create(10, 0, 0), Vector3d.create(0, 30, 0));
+    const rectangles = computeAndVerify(
+      "Ellipse", createShape(ellipse, orientation),
+      { width: 12, height: 15, orientation, minOverlap: 2 },
     );
-    GeometryCoreTestIO.captureCloneGeometry(allGeometry, ellipse);
-
-    const options: RectangleCoverageOptions = {
-      width: 4,
-      height: 2,
-      orientation,
-      minOverlap: 0.5,
-    };
-    const shape = Loop.create(ellipse);
-    const rectangles = RegionOps.computeRectangleCoverage(shape, options);
-    GeometryCoreTestIO.captureCloneGeometry(allGeometry, rectangles);
-    verifyRectangleCoverage(ck, shape, rectangles, options);
-
-    GeometryCoreTestIO.saveGeometry(allGeometry, "ComputeRectangleCoverage", "Ellipse");
-    expect(ck.getNumErrors()).toBe(0);
+    expect(rectangles.children.length).toBe(10);
   });
 
-  it.only("L-Shaped", () => {
-    const ck = new Checker(true, true);
-    const allGeometry: GeometryQuery[] = [];
-
+  it("L-Shaped", () => {
     const orientation = Angle.createDegrees(50);
-    // L-shape: 20 wide, 15 tall, with a 3 wide vertical arm and a 5 tall horizontal arm, rotated to the rectangle orientation
-    const shape = Loop.createPolygon([
+    const shape = createShape([
       Point3d.create(0, 0), Point3d.create(20, 0), Point3d.create(20, 5),
       Point3d.create(3, 5), Point3d.create(3, 15), Point3d.create(0, 15), Point3d.create(0, 0),
+    ], orientation);
+    const rectangles = computeAndVerify("L-Shaped", shape, { width: 4, height: 5, orientation, minOverlap: 0.5 });
+    expect(rectangles.children.length).toBe(9);
+  });
+
+  it("RealWorldShape1", () => {
+    const orientation = Angle.createDegrees(-20);
+    const shape = createShape([
+      Point3d.create(3686013.6037984015, 1156764.5747407165), Point3d.create(3686026.0324220755, 1156725.5827266304),
+      Point3d.create(3686071.8914874233, 1156584.8518394032), Point3d.create(3686588.7043328914, 1156377.2550580087),
+      Point3d.create(3686630.2970803347, 1156465.1197369827), Point3d.create(3686708.283481791, 1156695.4395759506),
+      Point3d.create(3686644.291143205, 1156807.511058065), Point3d.create(3686540.8291839394, 1156909.4132893013),
+      Point3d.create(3686411.1984544075, 1156974.7485634105), Point3d.create(3686292.602799068, 1156918.6424483638),
+      Point3d.create(3686019.448315865, 1156770.5996388586), Point3d.create(3686013.6037984015, 1156764.5747407165),
     ]);
-    shape.tryTransformInPlace(
-      Transform.createFixedPointAndMatrix(
-        Point3d.create(), Matrix3d.createRotationAroundVector(Vector3d.unitZ(), orientation)!
-      )
+    const rectangles = computeAndVerify("RealWorldShape1", shape, { width: 400, height: 300, orientation, minOverlap: 50 });
+    expect(rectangles.children.length).toBe(4);
+  });
+
+  it("RealWorldShape2", () => {
+    const orientation = Angle.createDegrees(30);
+    const shape = createShape([
+      Point3d.create(3686019.448315865, 1156770.5996388586), Point3d.create(3686071.8914874233, 1156584.8518394032),
+      Point3d.create(3686373.8709672973, 1156604.2596266626), Point3d.create(3686374.956467702, 1156604.3318787317),
+      Point3d.create(3686376.0340479733, 1156604.4813854229), Point3d.create(3686377.0982170077, 1156604.7073848846),
+      Point3d.create(3686378.143552045, 1156605.0087254753), Point3d.create(3686379.1647262964, 1156605.3838716324),
+      Point3d.create(3686502.4297368373, 1156653.5708469388), Point3d.create(3686503.337837997, 1156653.9369245144),
+      Point3d.create(3686504.2175097438, 1156654.3668525612), Point3d.create(3686505.0642694724, 1156654.8584402646),
+      Point3d.create(3686505.873802289, 1156655.4091826063), Point3d.create(3686506.641983, 1156656.0162731293),
+      Point3d.create(3686507.3648971324, 1156656.6766182398), Point3d.create(3686508.0388608817, 1156657.3868529706),
+      Point3d.create(3686508.6604398824, 1156658.1433581281), Point3d.create(3686509.226466712, 1156658.942278735),
+      Point3d.create(3686509.7340570264, 1156659.779543676), Point3d.create(3686510.1806242615, 1156660.6508864397),
+      Point3d.create(3686566.122318604, 1156773.5117215547), Point3d.create(3686566.4290457494, 1156774.2764371517),
+      Point3d.create(3686566.6606016383, 1156775.0671667878), Point3d.create(3686570.2601587167, 1156789.996994271),
+      Point3d.create(3686570.410619705, 1156790.7799475798), Point3d.create(3686573.6047655847, 1156810.3939596536),
+      Point3d.create(3686573.711728699, 1156811.2006383343), Point3d.create(3686573.741377784, 1156812.013837285),
+      Point3d.create(3686573.3608999085, 1156845.8373289257), Point3d.create(3686573.3256814163, 1156846.521764565),
+      Point3d.create(3686573.2356583434, 1156847.201167489), Point3d.create(3686573.0914112143, 1156847.8711564832),
+      Point3d.create(3686572.893870225, 1156848.5274110404), Point3d.create(3686568.473206692, 1156861.3270367174),
+      Point3d.create(3686568.2715259683, 1156861.8538736184), Point3d.create(3686566.748545448, 1156865.4695640744),
+      Point3d.create(3686566.3935791967, 1156866.2104291415), Point3d.create(3686565.9690252882, 1156866.9137328214),
+      Point3d.create(3686565.47881754, 1156867.5729584661), Point3d.create(3686564.927498102, 1156868.1819978447),
+      Point3d.create(3686564.320175372, 1156868.7352077407), Point3d.create(3686563.66247666, 1156869.2274622398),
+      Point3d.create(3686547.3471430917, 1156879.8112958756), Point3d.create(3686546.661547565, 1156880.2331980995),
+      Point3d.create(3686524.2028416633, 1156892.6331728466), Point3d.create(3686523.533096345, 1156892.9655429646),
+      Point3d.create(3686522.8368308963, 1156893.238018856), Point3d.create(3686522.1193892667, 1156893.4485092242),
+      Point3d.create(3686521.386277938, 1156893.5953985213), Point3d.create(3686518.310599679, 1156894.0726056604),
+      Point3d.create(3686392.8682348416, 1156911.72470476), Point3d.create(3686391.7034433847, 1156911.8832553572),
+      Point3d.create(3686390.922815074, 1156911.9471962575), Point3d.create(3686390.5308720632, 1156911.9666455525),
+      Point3d.create(3686389.355365682, 1156911.974530796), Point3d.create(3686388.181781174, 1156911.9068785077),
+      Point3d.create(3686387.015739843, 1156911.7640880935), Point3d.create(3686387.0149675314, 1156911.763968212),
+      Point3d.create(3686385.85974577, 1156911.5463903823), Point3d.create(3686384.7208890123, 1156911.2550440026),
+      Point3d.create(3686370.4958159775, 1156907.124534127), Point3d.create(3686362.885357313, 1156904.9146983959),
+      Point3d.create(3686339.4685614225, 1156898.1152038383), Point3d.create(3686331.5653928095, 1156895.820374425),
+      Point3d.create(3686327.877877926, 1156894.7496371004), Point3d.create(3686326.760091675, 1156894.3857259492),
+      Point3d.create(3686325.6679943767, 1156893.950753627), Point3d.create(3686019.448315865, 1156770.5996388586),
+    ]);
+    const rectangles = computeAndVerify("RealWorldShape2", shape, { width: 350, height: 200, orientation, minOverlap: 50 });
+    expect(rectangles.children.length).toBe(4);
+  });
+
+  it("RealWorldShape3", () => {
+    const orientation = Angle.createDegrees(-30);
+    const shape = createShape([
+      Point3d.create(3685893.3226163993, 1157092.1078197265), Point3d.create(3685968.038833316, 1156808.1718899321),
+      Point3d.create(3686089.4730107095, 1156418.6055465236), Point3d.create(3686174.7033575727, 1156303.8285683168),
+      Point3d.create(3686190.008256938, 1156285.562602048), Point3d.create(3686234.113952137, 1156237.6885919897),
+      Point3d.create(3686255.5507219615, 1156242.642311776), Point3d.create(3686588.7043328914, 1156377.2550580087),
+      Point3d.create(3686600.587975018, 1156402.3592520012), Point3d.create(3686606.5297960816, 1156414.9113489976),
+      Point3d.create(3686630.2970803347, 1156465.1197369827), Point3d.create(3686708.283481791, 1156695.4395759506),
+      Point3d.create(3686720.9188287435, 1156768.2308098204), Point3d.create(3686692.8126152814, 1156813.7276829726),
+      Point3d.create(3686684.831879493, 1156823.9784712885), Point3d.create(3686663.5129519845, 1156844.9840131733),
+      Point3d.create(3686600.187900422, 1156902.5431930565), Point3d.create(3686571.7853311566, 1156922.9162657512),
+      Point3d.create(3686348.1868625763, 1157064.3241993047), Point3d.create(3685931.9453957747, 1157106.0687059849),
+      Point3d.create(3685914.6385769784, 1157101.281124781), Point3d.create(3685900.845298136, 1157096.5476277021),
+      Point3d.create(3685893.3226163993, 1157092.1078197265),
+    ]);
+    const rectangles = computeAndVerify("RealWorldShape3", shape, { width: 550, height: 450, orientation, minOverlap: 50 });
+    expect(rectangles.children.length).toBe(4);
+  });
+
+  const realWorldOrientation = Angle.createRadians(1.2834985459939836);
+
+  it("RealWorldShape4", () => {
+    const shape = createShape([
+      Point3d.create(3686013.6037984015, 1156764.5747407165), Point3d.create(3686026.032422075, 1156725.5827266301),
+      Point3d.create(3686071.8914874233, 1156584.8518394032), Point3d.create(3686588.704332892, 1156377.2550580085),
+      Point3d.create(3686630.2970803343, 1156465.1197369825), Point3d.create(3686708.283481791, 1156695.4395759506),
+      Point3d.create(3686644.2911432055, 1156807.5110580649), Point3d.create(3686540.82918394, 1156909.4132893013),
+      Point3d.create(3686411.1984544075, 1156974.74856341), Point3d.create(3686292.6027990677, 1156918.6424483636),
+      Point3d.create(3686019.4483158654, 1156770.5996388586), Point3d.create(3686013.6037984015, 1156764.5747407165),
+    ]);
+    const rectangles = computeAndVerify("RealWorldShape4", shape, {
+      orientation: realWorldOrientation, width: 300.22346769063734, height: 391.65144662360035, minOverlap: 60.96,
+    });
+    expect(rectangles.children.length).toBe(4);
+  });
+
+  it("SmallRectangleSingleCover", () => {
+    const rectangles = computeAndVerify(
+      "SmallRectangleSingleCover", createRectangleShape(0, 0, 50, 40),
+      { width: 100, height: 100, orientation: Angle.createDegrees(0), minOverlap: 10 },
     );
-    GeometryCoreTestIO.captureCloneGeometry(allGeometry, shape);
+    expect(rectangles.children.length).toBe(1);
+  });
 
-    const options: RectangleCoverageOptions = {
-      width: 4,
-      height: 5,
-      orientation,
-      minOverlap: 0.5,
-    };
-    const rectangles = RegionOps.computeRectangleCoverage(shape, options);
-    GeometryCoreTestIO.captureCloneGeometry(allGeometry, rectangles);
-    verifyRectangleCoverage(ck, shape, rectangles, options);
+  it("LargeRectangleMultipleRowsAndColumns", () => {
+    const rectangles = computeAndVerify(
+      "LargeRectangleMultipleRowsAndColumns", createRectangleShape(0, 0, 500, 300),
+      { width: 180, height: 180, orientation: Angle.createDegrees(0), minOverlap: 20 },
+    );
+    expect(rectangles.children.length).toBe(6);
+  });
 
-    GeometryCoreTestIO.saveGeometry(allGeometry, "ComputeRectangleCoverage", "L-Shaped");
-    expect(ck.getNumErrors()).toBe(0);
+  it("HorizontalNeighborsOverlapByMinOverlap", () => {
+    const rectangles = computeAndVerify(
+      "HorizontalNeighborsOverlapByMinOverlap", createRectangleShape(0, 0, 500, 100),
+      { width: 180, height: 180, orientation: Angle.createDegrees(0), minOverlap: 30 },
+    );
+    expect(rectangles.children.length).toBe(4);
+  });
+
+  it("VerticalNeighborsOverlapByMinOverlap", () => {
+    const rectangles = computeAndVerify(
+      "VerticalNeighborsOverlapByMinOverlap", createRectangleShape(0, 0, 100, 500),
+      { width: 180, height: 180, orientation: Angle.createDegrees(0), minOverlap: 25 },
+    );
+    expect(rectangles.children.length).toBe(4);
+  });
+
+  it("OffsetSiteIsFullyCovered", () => {
+    const rectangles = computeAndVerify(
+      "OffsetSiteIsFullyCovered", createRectangleShape(-100, -50, 640, 410),
+      { width: 200, height: 200, orientation: Angle.createDegrees(0), minOverlap: 40 },
+    );
+    expect(rectangles.children.length).toBe(15);
+  });
+
+  it("WideNonSquareSite", () => {
+    const rectangles = computeAndVerify(
+      "WideNonSquareSite", createRectangleShape(0, 0, 900, 120),
+      { width: 180, height: 180, orientation: Angle.createDegrees(0), minOverlap: 20 },
+    );
+    expect(rectangles.children.length).toBe(6);
+  });
+
+  it("ExactFitDoesNotAddExtraTile", () => {
+    const rectangles = computeAndVerify(
+      "ExactFitDoesNotAddExtraTile", createRectangleShape(0, 0, 180, 100),
+      { width: 100, height: 100, orientation: Angle.createDegrees(0), minOverlap: 20 },
+    );
+    expect(rectangles.children.length).toBe(2);
+  });
+
+  it("ZeroOrientationMatchesUnrotated", () => {
+    // cspell:word Unrotated
+    const rotation = Angle.createDegrees(30);
+    const unrotated = computeAndVerify(
+      "ZeroOrientationMatchesUnrotated-Unrotated", createRectangleShape(0, 0, 600, 400),
+      { width: 180, height: 180, orientation: Angle.createDegrees(0), minOverlap: 20 },
+    );
+    const rotated = computeAndVerify(
+      "ZeroOrientationMatchesUnrotated-Rotated", createRectangleShape(0, 0, 600, 400, rotation),
+      { width: 180, height: 180, orientation: rotation, minOverlap: 20 },
+    );
+    expect(unrotated.children.length).toBe(12);
+    expect(rotated.children.length).toBe(12);
+  });
+
+  it("RotatedSiteIsCovered", () => {
+    for (const degrees of [30, 36]) {
+      const orientation = Angle.createDegrees(degrees);
+      const rectangles = computeAndVerify(
+        `RotatedSiteIsCovered-${degrees}`, createRectangleShape(0, 0, 600, 400, orientation),
+        { width: 180, height: 180, orientation, minOverlap: 20 },
+      );
+      expect(rectangles.children.length).toBe(12);
+    }
+  });
+
+  it("NinetyDegreeOrientationSwapsDimensions", () => {
+    const shape = createRectangleShape(0, 0, 900, 120);
+    const original = computeAndVerify(
+      "NinetyDegreeOrientationSwapsDimensions", shape,
+      { width: 100, height: 180, orientation: Angle.createDegrees(0), minOverlap: 20 },
+    );
+    const rotated = computeAndVerify(
+      "NinetyDegreeOrientationSwapsDimensions-90", shape,
+      { width: 180, height: 100, orientation: Angle.createDegrees(90), minOverlap: 20 },
+    );
+    expect(original.children.length).toBe(11);
+    expect(rotated.children.length).toBe(11);
+  });
+
+  it("InvalidMinOverlapReturnsEmpty", () => {
+    const shape = createRectangleShape(0, 0, 100, 100);
+    const orientation = Angle.createDegrees(0);
+    const invalidOptions: RectangleCoverageOptions[] = [
+      { width: 0, height: 10, orientation, minOverlap: 0 }, // non-positive width
+      { width: 10, height: 0, orientation, minOverlap: 0 }, // non-positive height
+      { width: 10, height: 20, orientation, minOverlap: 5 }, // d == w/2
+      { width: 20, height: 10, orientation, minOverlap: 5 }, // d == h/2
+      { width: 10, height: 10, orientation, minOverlap: 10 }, // d >= region size
+      { width: 10, height: 10, orientation, minOverlap: -1 }, // negative d
+    ];
+    for (const options of invalidOptions)
+      expect(RegionOps.computeRectangleCoverage(shape, options).children.length, JSON.stringify(options)).toBe(0);
   });
 });
