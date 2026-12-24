@@ -6,12 +6,12 @@
 /** @packageDocumentation
  * @module AccuDraw
  */
-import { BentleyStatus, Id64String } from "@itwin/core-bentley";
+import { BeDuration, BentleyStatus, BeTimePoint, Id64String } from "@itwin/core-bentley";
 import {
-  Arc3d, AxisOrder, CurveCurve, CurveCurveApproachType, CurvePrimitive, Geometry, IModelJson as GeomJson, LineSegment3d, Matrix3d, Plane3dByOriginAndUnitNormal, Point2d, Point3d,
+  Angle, Arc3d, AxisOrder, CurveCurve, CurveCurveApproachType, CurveFactory, CurvePrimitive, Geometry, IModelJson as GeomJson, LineSegment3d, Loop, Matrix3d, Plane3dByOriginAndUnitNormal, Point2d, Point3d,
   PointString3d, Ray3d, Transform, Vector2d, Vector3d,
 } from "@itwin/core-geometry";
-import { ColorByName, ColorDef, GeometryStreamProps, GridOrientationType, LinePixels } from "@itwin/core-common";
+import { ColorByName, ColorDef, Easing, GeometryStreamProps, GridOrientationType, LinePixels } from "@itwin/core-common";
 import { TentativeOrAccuSnap } from "./AccuSnap";
 import { ACSDisplayOptions, AuxCoordSystemState } from "./AuxCoordSys";
 import { HitDetail, SnapDetail, SnapHeat, SnapMode } from "./HitDetail";
@@ -23,6 +23,7 @@ import { ViewTool } from "./tools/ViewTool";
 import { DecorateContext } from "./ViewContext";
 import { linePlaneIntersect } from "./LinePlaneIntersect";
 import { ScreenViewport, Viewport } from "./Viewport";
+import { Animator } from "./ViewAnimation";
 import { ViewState } from "./ViewState";
 import { QuantityType } from "./quantity-formatting/QuantityFormatter";
 import { FormatterSpec, FormatType, ParseError, Parser, ParserSpec, QuantityParseResult } from "@itwin/core-quantity";
@@ -184,7 +185,7 @@ export class Flags {
   public bearingFixToPlane2D = false;
   public inDataPoint = false;
   public ignoreDataButton = false;
-  public animateRotation = false;
+  public compassAnimationSeconds = 0.25; // Compass animation duration in seconds, 0 for no animation.
 }
 
 /** AccuDraw value round off settings. Allows dynamic distance and angle values to be rounded to the nearest increment of the specified units value(s).
@@ -304,11 +305,10 @@ export class AccuDraw {
   private _savedAngleIndex = -1; // Current saved distance index for choosing next/previous value...
   /** @internal */
   public readonly baseAxes = new ThreeAxes(); // Used for "context" base rotation to hold arbitrary rotation w/o needing to change ACS...
-  /** @internal */
-  public readonly lastAxes = new ThreeAxes(); // Last result from UpdateRotation, replaces cM.rMatrix...
   private _lastDistance = 0; // previous saved distance or distance indexing tick
   private _tolerance = 0; // computed view based indexing tolerance
   private _percentChanged = 0; // Compass animation state
+  private _compassAnimation?: { vp: ScreenViewport, animator: Animator, startAxes?: ThreeAxes, startRadius?: number }; // startAxes for change of rotation, startRadius for change of mode
   private _threshold = 0; // Threshold for automatic x/y field focus change.
   private _lastSnapDetail?: { point: Point3d, matrix: Matrix3d, sourceId: Id64String, isTentative: boolean, deselect?: boolean, indexed?: true };
   /** @internal */
@@ -943,17 +943,17 @@ export class AccuDraw {
       this.unlockAllFields();
     }
 
+    // Start from the current mid-animation orientation when interrupting an in progress change of rotation...
+    const startAxes = (undefined !== this.getActiveCompassAnimation()?.startAxes ? ThreeAxes.createFromMatrix3d(this.getDisplayRotation()) : oldRotation);
+
     this.axes.setFrom(newRotation);
-    this.lastAxes.setFrom(newRotation);
     this.flags.redrawCompass = true;
 
     // If animate frame preference is set...
-    if (!animate || !vp)
+    if (!animate || this.flags.compassAnimationSeconds <= 0.0 || !vp || !isChanged)
       return;
 
-    // AccuDrawAnimatorPtr animator = AccuDrawAnimator:: Create();
-    // viewport -> SetAnimator(* animator);
-    // animator -> ChangeOfRotation(Matrix3d:: FromColumnVectors(oldRotation[0], oldRotation[1], oldRotation[2]));
+    this.animateCompassChange(vp, { startAxes });
   }
 
   /**
@@ -1799,16 +1799,17 @@ export class AccuDraw {
 
   /** @internal */
   public changeCompassMode(animate: boolean = false): void {
+    // Start from the current mid-animation shape when interrupting an in progress change of mode...
+    const startRadius = this.getDisplayFrameRadius();
+
     this.unlockAllFields(); // Clear locks for the current mode and send change notifications...
     this.setCompassMode(CompassMode.Polar === this.compassMode ? CompassMode.Rectangular : CompassMode.Polar);
 
     const viewport = this.currentView;
-    if (!animate || !viewport)
+    if (!animate || this.flags.compassAnimationSeconds <= 0.0 || !viewport)
       return;
 
-    // AccuDrawAnimatorPtr animator = AccuDrawAnimator:: Create();
-    // viewport.setAnimator(* animator);
-    // animator -> ChangeOfMode();
+    this.animateCompassChange(viewport, { startRadius });
   }
 
   /** @internal */
@@ -2093,8 +2094,79 @@ export class AccuDraw {
     return false;
   }
 
+  /** Animate the compass from its previous orientation (change of rotation) or shape (change of mode) to the current state. */
+  private animateCompassChange(vp: ScreenViewport, start: { startAxes: ThreeAxes } | { startRadius: number }): void {
+    const startTime = BeTimePoint.now();
+    const duration = BeDuration.fromSeconds(this.flags.compassAnimationSeconds).milliseconds;
+
+    const finish = (): void => {
+      if (this._compassAnimation?.animator !== animator)
+        return; // Superseded by a newer animation...
+      this._compassAnimation = undefined;
+      this._percentChanged = 0.0;
+      vp.invalidateDecorations();
+    };
+
+    const animator: Animator = {
+      animate: () => {
+        if (this._compassAnimation?.animator !== animator)
+          return true;
+
+        const fraction = (BeTimePoint.now().milliseconds - startTime.milliseconds) / duration;
+        if (fraction >= 1.0) {
+          finish();
+          return true;
+        }
+
+        this._percentChanged = Easing.Cubic.Out(Math.max(fraction, 0.0));
+        vp.invalidateDecorations();
+        return false;
+      },
+      interrupt: () => finish(),
+    };
+
+    this._compassAnimation = { vp, animator, ...start };
+    vp.setAnimator(animator);
+  }
+
+  /** The in progress compass animation, ignored if it isn't for the current view (ex. viewport was dropped mid-animation). */
+  private getActiveCompassAnimation() {
+    return (this._compassAnimation?.vp === this.currentView ? this._compassAnimation : undefined);
+  }
+
+  /** Get the fillet radius for the compass frame, 0 for rectangular and 1 for polar, or in between during a change of mode animation. */
+  private getDisplayFrameRadius(): number {
+    const endRadius = (CompassMode.Polar === this.compassMode ? 1.0 : 0.0);
+    const startRadius = this.getActiveCompassAnimation()?.startRadius;
+    if (undefined === startRadius)
+      return endRadius;
+
+    return Geometry.interpolate(startRadius, this._percentChanged, endRadius);
+  }
+
+  /** Get the compass rotation to display, which is mid-way between the previous and current rotation during a change of rotation animation. */
+  private getDisplayRotation(): Matrix3d {
+    const endMatrix = this.axes.toMatrix3d();
+    const startAxes = this.getActiveCompassAnimation()?.startAxes;
+    if (undefined === startAxes)
+      return endMatrix;
+
+    // Rows are the compass axes, find the rotation that takes the start axes to the end axes...
+    const startMatrix = startAxes.toMatrix3d();
+    const delta = endMatrix.multiplyMatrixTransposeMatrix(startMatrix);
+    const axisAngle = delta.getAxisAndAngleOfRotation();
+    if (!axisAngle.ok)
+      return endMatrix;
+
+    const partial = Matrix3d.createRotationAroundVector(axisAngle.axis, Angle.createRadians(axisAngle.angle.radians * this._percentChanged));
+    if (undefined === partial)
+      return endMatrix;
+
+    return startMatrix.multiplyMatrixMatrixTranspose(partial);
+  }
+
   private getDisplayTransform(vp: Viewport): Transform {
-    const rMatrix = (!this.flags.animateRotation || 0.0 === this._percentChanged) ? this.axes.toMatrix3d() : this.lastAxes.toMatrix3d();
+    const rMatrix = this.getDisplayRotation();
     const origin = new Point3d(); // Compass origin is adjusted by active z-lock...
     this.getCompassPlanePoint(origin, vp);
     const scale = vp.pixelsFromInches(this._compassSizeInches) * vp.getPixelSizeAtPoint(origin);
@@ -2332,7 +2404,9 @@ export class AccuDraw {
     builder.setSymbology(shadowColor, fillColor, 1);
     const center = Point3d.createZero();
 
-    if (this.flags.animateRotation || 0.0 === this._percentChanged) {
+    const modeAnimation = (undefined !== this.getActiveCompassAnimation()?.startRadius);
+
+    if (!modeAnimation) {
       if (CompassMode.Polar === this.compassMode) {
         const ellipse = Arc3d.createXYEllipse(center, 1, 1);
         builder.addArc(ellipse, true, true);
@@ -2348,28 +2422,18 @@ export class AccuDraw {
         builder.addLineString(pts);
       }
     } else {
-      let nSides, radius;
-      const minSides = 7, maxSides = 24, factor = 1.0 / 5.0;
-
-      // if currently animating change to polar need to get larger radius...go between 1.0 && 1.0 * sqrt (2.0)
-      if (CompassMode.Polar === this.compassMode) {
-        nSides = minSides + Math.floor(maxSides * this._percentChanged);
-        radius = 1.0 + factor - (factor * this._percentChanged);
-      } else {
-        nSides = (maxSides - Math.floor(maxSides * this._percentChanged)) + minSides;
-        radius = 1.0 + (factor * this._percentChanged);
+      // Morph between square (radius 0) and circle (radius 1) by filleting the corners of the rectangular frame...
+      const radius = this.getDisplayFrameRadius();
+      const pts: Point3d[] = [
+        new Point3d(-1.0, 1.0, 0.0),
+        new Point3d(1.0, 1.0, 0.0),
+        new Point3d(1.0, -1.0, 0.0),
+        new Point3d(-1.0, -1.0, 0.0)];
+      const path = CurveFactory.createFilletsInLineString(pts, Geometry.clamp(radius, 0.0, 1.0), { filletClosure: true });
+      if (undefined !== path) {
+        builder.addLoop(Loop.create(...path.children));
+        builder.addPath(path);
       }
-
-      let angle = 0.0;
-      const delta = (Math.PI * 2) / nSides;
-      const pts: Point3d[] = [];
-
-      for (let iSide = 0; iSide < nSides; iSide++, angle += delta)
-        pts[iSide] = new Point3d(radius * Math.cos(angle), radius * Math.sin(angle), 0.0);
-      pts[nSides] = pts[0].clone();
-
-      builder.addShape(pts);
-      builder.addLineString(pts);
     }
 
     // Display sticky z-lock indicator as frame inset...
