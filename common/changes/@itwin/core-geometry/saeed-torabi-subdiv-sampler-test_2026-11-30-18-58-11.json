@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-geometry",
+      "comment": "Fixed flaky test in itwinjs-core on Windows: SubdivisionSampler times out under coverage",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-geometry"
+}

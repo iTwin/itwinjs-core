@@ -10,7 +10,11 @@ beta;namespace;EditTools
 beta;class;EditTools
 beta;function;makeEditToolIpc
 beta;class;ModifyElementTool
+deprecated;class;ModifyElementTool
+beta;class;ModifyElementToolBase
 beta;class;ModifyElementWithDynamicsTool
+deprecated;class;ModifyElementWithDynamicsTool
+beta;class;ModifyElementWithDynamicsToolBase
 beta;class;ProjectExtentsClipDecoration
 beta;class;ProjectGeolocationMoveTool
 beta;class;ProjectGeolocationNorthTool
@@ -22,6 +26,8 @@ beta;class;ProjectLocationSaveTool
 beta;class;ProjectLocationShowTool
 beta;class;RedoTool
 beta;class;TransformElementsTool
+deprecated;class;TransformElementsTool
+beta;class;TransformElementsToolBase
 beta;interface;TransformGraphicsData
 beta;class;TransformGraphicsProvider
 beta;class;UndoAllTool

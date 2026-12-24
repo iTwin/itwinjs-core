@@ -1,6 +1,81 @@
 # Change Log - @itwin/ecschema-rpcinterface-common
 
-This log was last generated on Tue, 15 Sep 2026 20:26:48 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+_Version update only_
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+_Version update only_
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
+
+## 5.15.0
+Thu, 05 Nov 2026 17:47:37 GMT
+
+_Version update only_
+
+## 5.14.6
+Wed, 04 Nov 2026 17:35:14 GMT
+
+_Version update only_
+
+## 5.14.5
+Tue, 27 Oct 2026 12:19:48 GMT
+
+_Version update only_
+
+## 5.14.4
+Fri, 23 Oct 2026 19:58:24 GMT
+
+_Version update only_
+
+## 5.14.3
+Mon, 12 Oct 2026 17:37:54 GMT
+
+_Version update only_
+
+## 5.14.2
+Tue, 06 Oct 2026 19:48:29 GMT
+
+_Version update only_
+
+## 5.14.1
+Tue, 06 Oct 2026 14:00:55 GMT
+
+_Version update only_
+
+## 5.14.0
+Fri, 02 Oct 2026 14:55:04 GMT
+
+_Version update only_
+
+## 5.13.7
+Thu, 01 Oct 2026 15:15:30 GMT
+
+_Version update only_
+
+## 5.13.6
+Fri, 25 Sep 2026 22:27:22 GMT
+
+_Version update only_
+
+## 5.13.5
+Tue, 22 Sep 2026 22:38:08 GMT
+
+_Version update only_
+
+## 5.13.4
+Fri, 18 Sep 2026 15:11:19 GMT
+
+_Version update only_
 
 ## 5.13.3
 Tue, 15 Sep 2026 20:25:28 GMT

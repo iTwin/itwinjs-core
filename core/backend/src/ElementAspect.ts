@@ -10,7 +10,7 @@ import { ChannelRootAspectProps, ElementAspectProps, EntityReferenceSet, Externa
 import { Entity } from "./Entity";
 import { IModelDb } from "./IModelDb";
 import { assert, Id64String } from "@itwin/core-bentley";
-import { _implicitTxn, _verifyChannel } from "./internal/Symbols";
+import { _implicitTxn, _invalidateChannelCache, _verifyChannel } from "./internal/Symbols";
 import { SheetOwnsSheetInformationAspect } from "./NavigationRelationship";
 import { Sheet } from "./Element";
 import { ECVersion } from "@itwin/ecschema-metadata";
@@ -38,6 +38,8 @@ export interface OnAspectPropsArg extends OnAspectArg {
 export interface OnAspectIdArg extends OnAspectArg {
   /** The Id of the aspect affected by this event */
   aspectId: Id64String;
+  /** The Id of the element that owns the aspect. */
+  elementId?: Id64String;
 }
 
 /** An Element Aspect is a class that defines a set of properties that are related to (and owned by) a single element.
@@ -103,8 +105,8 @@ export class ElementAspect extends Entity {
   protected static onDelete(arg: OnAspectIdArg): void {
     const { aspectId, iModel } = arg;
     iModel.channels[_verifyChannel](arg.model);
-    const { element } = iModel.elements.getAspect(aspectId);
-    iModel.locks.checkExclusiveLock(element.id, "element", "delete aspect");
+    const elementId = arg.elementId ?? iModel.elements.getAspect(aspectId).element.id;
+    iModel.locks.checkExclusiveLock(elementId, "element", "delete aspect");
   }
 
   /** Called after an ElementAspect was deleted.
@@ -138,6 +140,24 @@ export class ChannelRootAspect extends ElementUniqueAspect {
   public static insert(iModel: IModelDb, ownerId: Id64String, channelName: string) {
     const props: ChannelRootAspectProps = { classFullName: this.classFullName, element: { id: ownerId }, owner: channelName };
     iModel[_implicitTxn].insertAspect(props);
+  }
+
+  /** @internal */
+  protected static override onInserted(arg: OnAspectPropsArg): void {
+    super.onInserted(arg);
+    arg.iModel.channels[_invalidateChannelCache]();
+  }
+
+  /** @internal */
+  protected static override onUpdated(arg: OnAspectPropsArg): void {
+    super.onUpdated(arg);
+    arg.iModel.channels[_invalidateChannelCache]();
+  }
+
+  /** @internal */
+  protected static override onDeleted(arg: OnAspectIdArg): void {
+    super.onDeleted(arg);
+    arg.iModel.channels[_invalidateChannelCache]();
   }
 }
 

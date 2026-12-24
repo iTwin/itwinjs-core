@@ -21,7 +21,7 @@ class Env:
     # Note: these are upack version strings.
     avd_ver = '34.0.0-3'
     '''The version of the avd to use.'''
-    sdk_ver = '34.0.0-0'
+    sdk_ver = '34.0.0-1'
     '''The version of the Android SDK to use.'''
     jdk_ver = '21.0.1-0'
     '''The version of the Open JDK to use.'''
@@ -53,6 +53,8 @@ class Env:
     ''' The directory containing the Android test app. '''
     apk_path = f'{script_dir}/android/imodeljs-test-app/app/build/outputs/apk/debug/app-debug.apk'
     ''' The full path to the display-test-app APK. '''
+    test_apk_path = f"{script_dir}/android/imodeljs-test-app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+    ''' The full path to the display-test-app instrumented test APK. '''
     bim_dir = f'{script_dir}/test-models'
     ''' The directory containing the sample bim file. '''
     env_json_path = f'{script_dir}/lib/mobile/env.json'
@@ -88,6 +90,7 @@ class Env:
       adb_cmd: {self.adb_cmd}
    script_dir: {self.script_dir}
      apk_path: {self.apk_path}
+test_apk_path: {self.test_apk_path}
       bim_dir: {self.bim_dir}
 env_json_path: {self.env_json_path}'''
 
@@ -204,12 +207,12 @@ def start_emulator() -> Emulator:
     log('Emulator started.')
     return emulator
 
-def install_apk() -> None:
+def install_apk(apk_path: str) -> None:
     '''
-    Install the display-test-app APK onto the emulator.
+    Install the given APK onto the emulator.
     '''
-    log(f'Installing apk {env.apk_path}...')
-    run_command(f'{env.adb_cmd} install -r -g {env.apk_path}', 'Error installing APK!')
+    log(f'Installing apk {apk_path}...')
+    run_command(f'{env.adb_cmd} install -r -g {apk_path}', 'Error installing APK!')
     log('APK installed.')
 
 def start_app() -> None:
@@ -250,6 +253,65 @@ def run_app() -> bool:
         start_app()
         if wait_for_first_render(i * 4.0 + 1.0):
             return True
+    return False
+
+def prepare_imodel_and_run_app(env_json: dict[str, str]) -> bool:
+    '''
+    Run display-test-app to open a model and wait for its first render.
+    '''
+    bim_file = get_bim_file(env_json)
+    download = should_download(env_json)
+    if bim_file is None and not download:
+        raise Exception('Environment not configured for standalone or download mode!')
+    if download:
+        log(f'Will download iModel.')
+        log(f'IMJS_ITWIN_ID: {env_json["IMJS_ITWIN_ID"]}')
+        log(f'IMJS_IMODEL_ID: {env_json["IMJS_IMODEL_ID"]}')
+    if bim_file is not None:
+        copy_imodel_to_emulator(bim_file)
+    return run_app()
+
+def run_integration_tests() -> bool:
+    '''
+    Run the mobile backend integration tests (app/src/androidTest).
+    '''
+    log('Running mobile backend integration tests...')
+    INTEGRATION_TEST_RUNNER = 'com.bentley.imodeljs_test_app.test/androidx.test.runner.AndroidJUnitRunner'
+    INTEGRATION_TEST_TIMEOUT_SECONDS = 3 * 60
+    try:
+        output = subprocess.run(
+            [env.adb, '-e', 'shell', 'am', 'instrument', '-w', '-r', INTEGRATION_TEST_RUNNER],
+            capture_output=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=INTEGRATION_TEST_TIMEOUT_SECONDS,
+        ).stdout
+    except subprocess.TimeoutExpired:
+        log(f'Mobile backend integration tests timed out after {INTEGRATION_TEST_TIMEOUT_SECONDS} s.')
+        return False
+
+    # `am instrument` exits with 0 even when tests fail, so the result is parsed from its output.
+    # Status codes: 1 = started, 0 = passed, -1 = error, -2 = failed, -3 = ignored, -4 = assumption failed.
+    status_codes = [
+        line.split(':', 1)[1].strip()
+        for line in output.splitlines()
+        if line.startswith('INSTRUMENTATION_STATUS_CODE:')
+    ]
+    started = status_codes.count('1')
+
+    passed = (
+        started > 0
+        and not any(code in ('-1', '-2', '-3', '-4') for code in status_codes)
+        and 'INSTRUMENTATION_CODE: -1' in output
+        and 'FAILURES!!!' not in output
+        and 'Process crashed' not in output
+    )
+    if passed:
+        log(f'Mobile backend integration tests passed ({started} tests).')
+        return True
+
+    log(output)
+    log('Mobile backend integration tests FAILED.')
     return False
 
 def stop_emulator(emulator: Union[Emulator, None]) -> None:
@@ -341,67 +403,39 @@ def make_upack_executable(upack_dir: str) -> None:
         for file in files:
             os.chmod(f'{root}/{file}', 0o755)
 
-def sdk_version_exists(dst_dir: str, version: str) -> bool:
+def upack_version_path(dst_dir: str) -> str:
     '''
-    Check if the given version of the Android SDK is present in the given upack directory.
+    Return the path of the file that records which upack version is installed in the given
+    directory.
     '''
-    parts = version.split('.')
-    if len(parts) != 3:
-        raise Exception(f'SDK Version must have 3 parts!')
-    if parts[1] == '0':
-        version = parts[0]
-    else:
-        version = f'{parts[0]}-ext{parts[1]}'
-    return os.path.exists(f'{dst_dir}/platforms/android-{version}')
-
-def avd_version_exists(dst_dir: str, version: str) -> bool:
-    '''
-    Check if the given version of the Android AVD is present in the given upack directory.
-    '''
-    return os.path.exists(f'{dst_dir}/{env.avd_name}.avd')
-
-def jdk_version_exists(dst_dir: str, version: str) -> bool:
-    '''
-    Check if the given version of the Open JDK is present in the given upack directory.
-    '''
-    parts = version.split('.')
-    if len(parts) != 3:
-        raise Exception(f'JDK Version must have 3 parts!')
-    if '-' in parts[2]:
-        parts[2] = parts[2].split('-')[0]
-    on_jvm_version = False
-    with open(f'{dst_dir}/Info.plist') as file:
-        while line := file.readline():
-            if on_jvm_version:
-                return line.strip() == f'<string>{parts[0]}.{parts[1]}.{parts[2]}</string>'
-            else:
-                on_jvm_version = line.strip() == '<key>JVMVersion</key>'
-    raise Exception(f'Could not find OpenJDK version in Info.plist!')
+    return f'{dst_dir}/.upack_version'
 
 def upack_exists(name: str, version: str) -> bool:
     '''
-    Check if the given upack is present.
+    Check if the given version of the given upack is present.
+
+    A directory that was populated before this script started recording versions has no version
+    file, and is therefore reported as absent so that it gets replaced with a known-good download.
     '''
-    dst_dir = f'{env.upack_dir}/{name}'
-    if not os.path.exists(dst_dir):
+    try:
+        with open(upack_version_path(f'{env.upack_dir}/{name}')) as file:
+            return file.read().strip() == version
+    except OSError:
         return False
-    if name == 'androidavd_macos':
-        return avd_version_exists(dst_dir, version)
-    if name == 'androidsdk_macos':
-        return sdk_version_exists(dst_dir, version)
-    if name == 'openjdk_macos':
-        return jdk_version_exists(dst_dir, version)
-    raise Exception(f'Unknown upack name: {name}!')
 
 def download_upack_if_needed(name: str, version: str) -> None:
     '''
-    Check if the given upack is present, and download it if not.
+    Check if the given version of the given upack is present, and download it if not.
     '''
     dst_dir = f'{env.upack_dir}/{name}'
     if upack_exists(name, version):
-        log(f'upack {name} already present.')
+        log(f'upack {name} {version} already present.')
     else:
-        log(f'Downloading {name} upack...')
+        # Delete any existing contents first. Downloading into a populated directory merges the two,
+        # which can leave behind files from the previous version (or from SDK components that Gradle
+        # auto-installed), resulting in a directory that matches no upack version.
+        shutil.rmtree(dst_dir, ignore_errors=True)
+        log(f'Downloading {name} {version} upack...')
         command = ('az artifacts universal download '
             '--organization "https://dev.azure.com/bentleycs/" '
             '--feed "upack" '
@@ -409,7 +443,9 @@ def download_upack_if_needed(name: str, version: str) -> None:
             f'--version "{version}" '
             f'--path "{dst_dir}"')
         run_command(command, f'Error downloading {name} upack!')
-        log(f'upack {name} downloaded.')
+        with open(upack_version_path(dst_dir), 'w') as file:
+            file.write(f'{version}\n')
+        log(f'upack {name} {version} downloaded.')
     make_upack_executable(dst_dir)
 
 def download_upacks_if_needed() -> None:
@@ -421,23 +457,19 @@ def download_upacks_if_needed() -> None:
         os.mkdir(env.upack_dir)
     download_upack_if_needed('androidavd_macos', env.avd_ver)
     download_upack_if_needed('androidsdk_macos', env.sdk_ver)
-    # If jdk_dir includes a __MACOS subdirectory, it is openjdk 11, and we want 21, so delete the
-    # existing jdk_dir.
-    if os.path.exists(os.path.join(env.jdk_dir, '__MACOSX')):
-        shutil.rmtree(env.jdk_dir)
     download_upack_if_needed('openjdk_macos', env.jdk_ver)
     log('upacks downloaded.')
 
 def build_test_app() -> None:
     '''
-    Build the Android test app using the Android SDK upack.
+    Build the Android test app (and optionally its instrumented test APK) using the Android SDK upack.
     '''
     log('Building Android test app...')
     gradle_env = os.environ.copy()
     gradle_env['ANDROID_HOME'] = env.sdk_dir
     gradle_env['JAVA_HOME'] = env.jdk_dir
     if subprocess.run(
-        ['./gradlew', '--no-daemon', 'build'],
+        ['./gradlew', '--no-daemon', 'build', 'assembleDebugAndroidTest'],
         text=True,
         env=gradle_env,
         cwd=env.test_app_dir
@@ -461,21 +493,30 @@ def main() -> None:
         build_test_app()
         env_json = load_env_json()
         emulator = start_emulator()
-        bim_file = get_bim_file(env_json)
-        download = should_download(env_json)
-        if bim_file == None and not download:
-            raise Exception('Environment not configured for standalone or download mode!')
-        if download:
-            log(f'Will download iModel.')
-            log(f'IMJS_ITWIN_ID: {env_json["IMJS_ITWIN_ID"]}')
-            log(f'IMJS_IMODEL_ID: {env_json["IMJS_IMODEL_ID"]}')
-        install_apk()
-        if bim_file is not None:
-            copy_imodel_to_emulator(bim_file)
-        if run_app():
+        install_apk(env.apk_path)
+        install_apk(env.test_apk_path)
+
+        runs = [
+            ("Integration tests", run_integration_tests),
+            ("App launch", lambda: prepare_imodel_and_run_app(env_json))
+        ]
+
+        results: dict[str, bool] = {}
+        for name, startRun in runs:
+            try:
+                results[name] = startRun()
+            except Exception as e:
+                log(e)
+                results[name] = False
+
+        for name, succeeded in results.items():
+            log(f'{name}: {"SUCCESS" if succeeded else "FAIL"}')
+
+        if all(results.values()):
             exit_code = 0
     except Exception as e:
         log(e)
+
     stop_emulator(emulator)
     stop_adb()
     log('Done')

@@ -2,8 +2,40 @@ parameters:
   - name: nodeVersion # name of the parameter; required
     type: string # data type of the parameter; required
 
+  # Controls which Core full-stack integration suites run:
+  #   full        - Chrome and Electron suites, including graphics-heavy (#graphics) tests.
+  #   no-graphics - Chrome and Electron suites, excluding #graphics-tagged suites.
+  #   graphics    - Only #graphics-tagged suites, in Chrome (they are Chrome-only); build/rebundle
+  #                 only Core full-stack tests and omit secrets and unrelated suites.
+  #   node-compat - Chrome suite only, excluding #graphics-tagged suites. Retains the
+  #                 cross-layer contracts that exercise the host Node backend (remote iModel
+  #                 connections, RPC, briefcase, tile/element-graphics requests) while
+  #                 skipping shader-compilation-bound rendering tests. Electron is omitted
+  #                 because it bundles its own Node runtime, so the host Node version does
+  #                 not affect it.
+  - name: coreFullStackTests
+    type: string
+    default: full
+    values:
+      - full
+      - no-graphics
+      - graphics
+      - node-compat
+
+  # Shared caller input: native and compatibility lanes use 0 for fresh builds.
+  - name: rushBuildCacheEnabled
+    type: number
+    default: 1
+  - name: cacheMode
+    type: string
+    default: "read"
+    values:
+      - "off"
+      - "read"
+
 steps:
-  - template: setup-integration-users.yaml
+  - ${{ if ne(parameters.coreFullStackTests, 'graphics') }}:
+      - template: setup-integration-users.yaml
 
   - task: UseNode@1
     displayName: "Use Node ${{ parameters.nodeVersion }}"
@@ -19,37 +51,46 @@ steps:
   - script: node ./common/scripts/install-run-rush install
     displayName: rush install
 
-  - script: |
-      # full-stack-tests/backend/package.json
-      node ./common/scripts/install-run-rush build -v --to backend-integration-tests
-      # full-stack-tests/core/package.json
-      node ./common/scripts/install-run-rush build -v --to core-full-stack-tests
-      # full-stack-tests/ecschema-rpc-interface/package.json
-      node ./common/scripts/install-run-rush build -v --to @itwin/ecschema-rpcinterface-tests
-      # full-stack-tests/rpc/package.json
-      node ./common/scripts/install-run-rush build -v --to rpc-full-stack-tests
-      # full-stack-tests/rpc-interface/package.json
-      node ./common/scripts/install-run-rush build -v --to rpcinterface-full-stack-tests
-
-      node ./common/scripts/install-run-rush webpack:test -v
-    displayName: "Rush build"
-
-  # Electron 42+ no longer downloads the binary during npm install (postinstall removed).
-  # Ensure the binary is present before configuring the AppArmor profile.
-  - script: |
-      ELECTRON_DIR=$(find $PWD/common/temp/node_modules/.pnpm -path "*/electron@*/node_modules/electron" -type d 2>/dev/null | head -n 1)
-      if [ ! -d "$ELECTRON_DIR" ]; then
-        echo "##vso[task.logissue type=warning]Unable to find Electron package directory"
-      elif [ -f "$ELECTRON_DIR/dist/electron" ]; then
-        echo "Electron binary already present"
-      elif [ -f "$ELECTRON_DIR/install.js" ]; then
-        echo "Downloading Electron binary..."
-        node "$ELECTRON_DIR/install.js"
-      else
-        echo "##vso[task.logissue type=warning]Unable to find Electron install script at $ELECTRON_DIR/install.js"
-      fi
+  # Electron 42+ installs lazily; prepare it before concurrent consumers can race extraction.
+  - script: node node_modules/electron/install.js
     displayName: "Ensure Electron binary is downloaded"
-    condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
+    workingDirectory: "tools/vitest-browser-bridge"
+    timeoutInMinutes: 5
+    retryCountOnTaskFailure: 1
+
+  # Build every package needed by the integration test suites in a single Rush
+  # invocation. Keep rebundling with this job's environment even after a restore;
+  # secret-bearing Core bundles are excluded from caching altogether.
+  #
+  # Static job variables also allow cache-off requests from callers of older templates.
+  # The shared build cache is read-only here: these
+  # pipelines can be queued manually against arbitrary refs, so they must never
+  # publish to the shared cache. Cache entries are written only by trusted
+  # master/release CI builds (see core-build.yaml).
+  - ${{ if eq(parameters.coreFullStackTests, 'graphics') }}:
+      - template: rush-build-step.yaml
+        parameters:
+          cacheMode: ${{ iif(or(eq(parameters.rushBuildCacheEnabled, 0), eq(parameters.cacheMode, 'off')), 'off', 'read') }}
+          args: -v --to core-full-stack-tests
+
+      - script: npm run -s --if-present webpack:test
+        workingDirectory: full-stack-tests/core
+        displayName: "Rebundle integration tests with current environment"
+
+  - ${{ if ne(parameters.coreFullStackTests, 'graphics') }}:
+      - template: rush-build-step.yaml
+        parameters:
+          cacheMode: ${{ iif(or(eq(parameters.rushBuildCacheEnabled, 0), eq(parameters.cacheMode, 'off')), 'off', 'read') }}
+          args: >
+            -v
+            --to backend-integration-tests
+            --to core-full-stack-tests
+            --to @itwin/ecschema-rpcinterface-tests
+            --to rpc-full-stack-tests
+            --to rpcinterface-full-stack-tests
+
+      - script: node ./common/scripts/install-run-rush webpack:test -v
+        displayName: "Rebundle integration tests with current environment"
 
   # Starting Ubuntu 24.04, unprivileged user namespaces are restricted by default via AppArmor.
   # Electron's sandbox requires user namespaces, so we create an AppArmor profile that grants the 'userns' permission to the Electron binary.
@@ -75,133 +116,188 @@ steps:
     displayName: "Setup AppArmor profile for Electron"
     condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  - script: npm run test:integration
-    workingDirectory: "full-stack-tests/backend"
-    env:
-      NODE_ENV: development
-    displayName: "Run Backend Tests"
-    condition: succeededOrFailed()
+  - ${{ if ne(parameters.coreFullStackTests, 'graphics') }}:
+      - script: npm run test:integration
+        workingDirectory: "full-stack-tests/backend"
+        env:
+          NODE_ENV: development
+        displayName: "Run Backend Tests"
+        condition: succeededOrFailed()
 
-  # Linux agents do not have a real display so use the virtual framebuffer
-  - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration
-    workingDirectory: "full-stack-tests/core"
-    env:
-      NODE_ENV: development
-    displayName: "Run Core Full Stack Tests"
-    condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
+  - ${{ if eq(parameters.coreFullStackTests, 'full') }}:
+      # Linux agents do not have a real display so use the virtual framebuffer
+      - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration
+        workingDirectory: "full-stack-tests/core"
+        env:
+          NODE_ENV: development
+        displayName: "Run Core Full Stack Tests"
+        condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  # MacOS and Windows agents work without any virtual display
-  - script: npm run test:integration
-    workingDirectory: "full-stack-tests/core"
-    env:
-      NODE_ENV: development
-    displayName: "Run Core Full Stack Tests"
-    condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
+      # MacOS and Windows agents work without any virtual display
+      - script: npm run test:integration
+        workingDirectory: "full-stack-tests/core"
+        env:
+          NODE_ENV: development
+        displayName: "Run Core Full Stack Tests"
+        condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
 
-  - script: npm run test:integration
-    workingDirectory: "full-stack-tests/ecschema-rpc-interface"
-    env:
-      NODE_ENV: development
-    displayName: "Run ECSchema RPC Interface Tests"
-    condition: succeededOrFailed()
+  - ${{ if or(eq(parameters.coreFullStackTests, 'no-graphics'), eq(parameters.coreFullStackTests, 'graphics')) }}:
+      - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration:${{ parameters.coreFullStackTests }}
+        workingDirectory: "full-stack-tests/core"
+        env:
+          NODE_ENV: development
+        displayName: "Run Core Full Stack Tests (${{ parameters.coreFullStackTests }})"
+        condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  # By default linux agents do not have a real display so use the virtual framebuffer
-  - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test
-    workingDirectory: "full-stack-tests/rpc"
-    env:
-      NODE_ENV: development
-    displayName: "Run RPC Full Stack Tests"
-    condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
+      - script: npm run test:integration:${{ parameters.coreFullStackTests }}
+        workingDirectory: "full-stack-tests/core"
+        env:
+          NODE_ENV: development
+        displayName: "Run Core Full Stack Tests (${{ parameters.coreFullStackTests }})"
+        condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
 
-  # MacOS and Windows agents work without any virtual display
-  - script: npm run test
-    workingDirectory: "full-stack-tests/rpc"
-    displayName: "Run RPC Full Stack Tests"
-    condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
+  # Node-compat: Chrome suite only (Certa's backend runs in the host Node process, so
+  # these tests exercise the selected Node version); #graphics-tagged suites excluded.
+  # Electron is omitted because it bundles its own Node runtime.
+  - ${{ if eq(parameters.coreFullStackTests, 'node-compat') }}:
+      - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration:chrome:no-graphics
+        workingDirectory: "full-stack-tests/core"
+        env:
+          NODE_ENV: development
+        displayName: "Run Core Full Stack Tests (Chrome, no #graphics)"
+        condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  - script: npm run test:integration
-    workingDirectory: "full-stack-tests/rpc-interface"
-    env:
-      NODE_ENV: development
-    displayName: "Run RPC Interface Full Stack Tests"
-    condition: succeededOrFailed()
+      - script: npm run test:integration:chrome:no-graphics
+        workingDirectory: "full-stack-tests/core"
+        env:
+          NODE_ENV: development
+        displayName: "Run Core Full Stack Tests (Chrome, no #graphics)"
+        condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
 
-  # By default linux agents do not have a real display so use the virtual framebuffer
-  - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration:frontend
-    workingDirectory: "core/electron"
-    env:
-      NODE_ENV: development
-    displayName: "Run Electron Frontend Tests"
-    condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
+  - ${{ if ne(parameters.coreFullStackTests, 'graphics') }}:
+      - script: npm run test:integration
+        workingDirectory: "full-stack-tests/ecschema-rpc-interface"
+        env:
+          NODE_ENV: development
+        displayName: "Run ECSchema RPC Interface Tests"
+        condition: succeededOrFailed()
 
-  # MacOS and Windows agents work without any virtual display
-  - script: npm run test:integration:frontend
-    workingDirectory: "core/electron"
-    env:
-      NODE_ENV: development
-    displayName: "Run Electron Frontend Tests"
-    condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
+      # By default linux agents do not have a real display so use the virtual framebuffer
+      - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test
+        workingDirectory: "full-stack-tests/rpc"
+        env:
+          NODE_ENV: development
+        displayName: "Run RPC Full Stack Tests"
+        condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  # By default linux agents do not have a real display so use the virtual framebuffer
-  - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration:backend
-    workingDirectory: "core/electron"
-    env:
-      NODE_ENV: development
-    displayName: "Run Electron Backend Tests"
-    condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
+      # MacOS and Windows agents work without any virtual display
+      - script: npm run test
+        workingDirectory: "full-stack-tests/rpc"
+        displayName: "Run RPC Full Stack Tests"
+        condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
 
-  # MacOS and Windows agents work without any virtual display
-  - script: npm run test:integration:backend
-    workingDirectory: "core/electron"
-    displayName: "Run Electron Backend Tests"
-    condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
+      - script: npm run test:integration
+        workingDirectory: "full-stack-tests/rpc-interface"
+        env:
+          NODE_ENV: development
+        displayName: "Run RPC Interface Full Stack Tests"
+        condition: succeededOrFailed()
 
-  - task: PublishTestResults@2
-    displayName: "Publish Backend Test Results"
-    inputs:
-      testResultsFiles: "full-stack-tests/backend/lib/test/junit_results.xml"
-      testRunTitle: "Core - Backend Tests - ${{ parameters.nodeVersion }}"
-    continueOnError: true
-    condition: succeededOrFailed()
+      # By default linux agents do not have a real display so use the virtual framebuffer
+      - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration:frontend
+        workingDirectory: "core/electron"
+        env:
+          NODE_ENV: development
+        displayName: "Run Electron Frontend Tests"
+        condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  - task: PublishTestResults@2
-    displayName: "Publish Core Integration Test Results"
-    inputs:
-      testResultsFiles: "full-stack-tests/core/lib/test/junit_results.xml"
-      testRunTitle: "Core - Integration Tests - ${{ parameters.nodeVersion }}"
-    condition: succeededOrFailed()
+      # MacOS and Windows agents work without any virtual display
+      - script: npm run test:integration:frontend
+        workingDirectory: "core/electron"
+        env:
+          NODE_ENV: development
+        displayName: "Run Electron Frontend Tests"
+        condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
 
-  - task: PublishTestResults@2
-    displayName: "Publish ECSchema Rpc Interface Integration Test Results"
-    inputs:
-      testResultsFiles: "full-stack-tests/ecschema-rpc-interface/ecschema-rpcinterface-tests-result/ecschema-rpcinterface-tests-result.xml"
-      testRunTitle: "ECSchema Rpc Interface - Integration Tests - ${{ parameters.nodeVersion }}"
-    condition: succeededOrFailed()
+      # By default linux agents do not have a real display so use the virtual framebuffer
+      - script: xvfb-run --auto-servernum --server-args='-screen 0, 1600x900x24' npm run test:integration:backend
+        workingDirectory: "core/electron"
+        env:
+          NODE_ENV: development
+        displayName: "Run Electron Backend Tests"
+        condition: and(succeededOrFailed(), eq(variables['Agent.OS'], 'Linux'))
 
-  - task: PublishTestResults@2
-    displayName: "Publish RPC Full Stack Test Results"
-    inputs:
-      testResultsFiles: "full-stack-tests/rpc/lib/test/junit_results.xml"
-      testRunTitle: "RPC Full Stack - ${{ parameters.nodeVersion }}"
-    condition: succeededOrFailed()
+      # MacOS and Windows agents work without any virtual display
+      - script: npm run test:integration:backend
+        workingDirectory: "core/electron"
+        displayName: "Run Electron Backend Tests"
+        condition: and(succeededOrFailed(), ne(variables['Agent.OS'], 'Linux'))
 
-  - task: PublishTestResults@2
-    displayName: "Publish Rpc Interface Integration Test Results"
-    inputs:
-      testResultsFiles: "full-stack-tests/rpc-interface/full_stack_test_results/full_stack_test_result.xml"
-      testRunTitle: "Rpc Interface - Integration Tests - ${{ parameters.nodeVersion }}"
-    condition: succeededOrFailed()
+      - task: PublishTestResults@2
+        displayName: "Publish Backend Test Results"
+        inputs:
+          testResultsFiles: "full-stack-tests/backend/lib/test/junit_results.xml"
+          testRunTitle: "Core - Backend Tests - ${{ parameters.nodeVersion }}"
+        continueOnError: true
+        condition: succeededOrFailed()
 
-  - task: PublishTestResults@2
-    displayName: "Publish Presentation Integration Test Results"
-    inputs:
-      testResultsFiles: full-stack-tests/presentation/lib/test/junit_results.xml
-      testRunTitle: "Presentation - Integration Tests - ${{ parameters.nodeVersion }}"
-    condition: succeededOrFailed()
+      # Chrome results are produced by full, no-graphics and node-compat modes.
+      - task: PublishTestResults@2
+        displayName: "Publish Core Integration Test Results (Chrome)"
+        inputs:
+          testResultsFiles: "full-stack-tests/core/lib/test/junit_results_chrome.xml"
+          testRunTitle: "Core - Integration Tests (Chrome) - ${{ parameters.nodeVersion }}"
+        condition: succeededOrFailed()
 
-  - task: PublishTestResults@2
-    displayName: "Publish Electron Test Results"
-    inputs:
-      testResultsFiles: core/electron/lib/test/*_junit_results.xml
-      testRunTitle: "Core - Electron Tests - ${{ parameters.nodeVersion }}"
-    condition: succeededOrFailed()
+      - ${{ if or(eq(parameters.coreFullStackTests, 'full'), eq(parameters.coreFullStackTests, 'no-graphics')) }}:
+          - task: PublishTestResults@2
+            displayName: "Publish Core Integration Test Results (Electron)"
+            inputs:
+              testResultsFiles: "full-stack-tests/core/lib/test/junit_results_electron.xml"
+              testRunTitle: "Core - Integration Tests (Electron) - ${{ parameters.nodeVersion }}"
+            condition: succeededOrFailed()
+
+      - task: PublishTestResults@2
+        displayName: "Publish ECSchema Rpc Interface Integration Test Results"
+        inputs:
+          testResultsFiles: "full-stack-tests/ecschema-rpc-interface/ecschema-rpcinterface-tests-result/ecschema-rpcinterface-tests-result.xml"
+          testRunTitle: "ECSchema Rpc Interface - Integration Tests - ${{ parameters.nodeVersion }}"
+        condition: succeededOrFailed()
+
+      - task: PublishTestResults@2
+        displayName: "Publish RPC Full Stack Test Results"
+        inputs:
+          testResultsFiles: "full-stack-tests/rpc/lib/test/*_junit_results.xml"
+          testRunTitle: "RPC Full Stack - ${{ parameters.nodeVersion }}"
+        condition: succeededOrFailed()
+
+      - task: PublishTestResults@2
+        displayName: "Publish Rpc Interface Integration Test Results"
+        inputs:
+          testResultsFiles: "full-stack-tests/rpc-interface/full_stack_test_results/full_stack_test_result.xml"
+          testRunTitle: "Rpc Interface - Integration Tests - ${{ parameters.nodeVersion }}"
+        condition: succeededOrFailed()
+
+      - task: PublishTestResults@2
+        displayName: "Publish Presentation Integration Test Results"
+        inputs:
+          testResultsFiles: full-stack-tests/presentation/lib/test/junit_results.xml
+          testRunTitle: "Presentation - Integration Tests - ${{ parameters.nodeVersion }}"
+        condition: succeededOrFailed()
+
+      - task: PublishTestResults@2
+        displayName: "Publish Electron Test Results"
+        inputs:
+          testResultsFiles: core/electron/lib/test/*_junit_results.xml
+          testRunTitle: "Core - Electron Tests - ${{ parameters.nodeVersion }}"
+        condition: succeededOrFailed()
+
+  - ${{ if eq(parameters.coreFullStackTests, 'graphics') }}:
+      - task: PublishTestResults@2
+        displayName: "Publish Core Graphics Integration Test Results (chrome)"
+        inputs:
+          testResultsFiles: "full-stack-tests/core/lib/test/junit_results_graphics_chrome.xml"
+          testRunTitle: "Core - Graphics Integration Tests (chrome) - $(Agent.OS) - $(System.JobName) - ${{ parameters.nodeVersion }}"
+          failTaskOnFailedTests: true
+          failTaskOnMissingResultsFile: true
+        condition: succeededOrFailed()

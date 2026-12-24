@@ -11,8 +11,10 @@ import {
   ArcGISMapLayerImageryProvider,
   ArcGisUtilities,
   BingMapsImageryLayerProvider,
+  CesiumIonImageryProvider,
   ImageryMapLayerTreeReference,
   MapBoxLayerImageryProvider,
+  MapLayerAuthenticationFailedError,
   MapLayerFormat,
   MapLayerImageryProvider,
   MapLayerSource,
@@ -63,7 +65,12 @@ class WmsMapLayerFormat extends ImageryMapLayerFormat {
     try {
       let subLayers: MapSubLayerProps[] | undefined;
       const maxVisibleSubLayers = 50;
-      const capabilities = await WmsCapabilities.create(url, (userName && password ? {user: userName, password} : undefined), ignoreCache, source.collectQueryParams());
+      const capabilities = await WmsCapabilities.create(url, {
+        credentials: (userName && password ? {user: userName, password} : undefined),
+        ignoreCache,
+        queryParams: source.collectQueryParams(),
+        formatId: source.formatId,
+      });
       if (capabilities !== undefined) {
         subLayers = capabilities.getSubLayers(false);
         const rootsSubLayer = subLayers?.find((sublayer) => sublayer.parent === undefined);
@@ -116,7 +123,9 @@ class WmsMapLayerFormat extends ImageryMapLayerFormat {
         return { status: MapLayerSourceStatus.UntrustedOrigin, blockedOrigin };
       }
       let status = MapLayerSourceStatus.InvalidUrl;
-      if (err?.status === 401) {
+      if (err instanceof MapLayerAuthenticationFailedError) {
+        status = MapLayerSourceStatus.RequireAuth;
+      } else if (err?.status === 401) {
         status = ((userName && password) ? MapLayerSourceStatus.InvalidCredentials : MapLayerSourceStatus.RequireAuth);
       }
       return { status};
@@ -146,7 +155,12 @@ class WmtsMapLayerFormat extends ImageryMapLayerFormat {
     const { url, userName, password } = source;
     try {
       const subLayers: MapSubLayerProps[] = [];
-      const capabilities = await WmtsCapabilities.create(url, (userName && password ? {user: userName, password} : undefined), ignoreCache, source.collectQueryParams());
+      const capabilities = await WmtsCapabilities.create(url, {
+        credentials: (userName && password ? {user: userName, password} : undefined),
+        ignoreCache,
+        queryParams: source.collectQueryParams(),
+        formatId: source.formatId,
+      });
       if (!capabilities)
         return { status: MapLayerSourceStatus.InvalidUrl };
 
@@ -195,7 +209,9 @@ class WmtsMapLayerFormat extends ImageryMapLayerFormat {
         return { status: MapLayerSourceStatus.UntrustedOrigin, blockedOrigin };
       }
       let status = MapLayerSourceStatus.InvalidUrl;
-      if (err?.status === 401) {
+      if (err instanceof MapLayerAuthenticationFailedError) {
+        status = MapLayerSourceStatus.RequireAuth;
+      } else if (err?.status === 401) {
         status = ((userName && password) ? MapLayerSourceStatus.InvalidCredentials : MapLayerSourceStatus.RequireAuth);
       }
       return { status};
@@ -249,6 +265,22 @@ class TileUrlMapLayerFormat extends ImageryMapLayerFormat {
   public static override createImageryProvider(settings: ImageMapLayerSettings): MapLayerImageryProvider | undefined { return new TileUrlImageryProvider(settings); }
 }
 
+class CesiumIonImageryMapLayerFormat extends ImageryMapLayerFormat {
+  public static override formatId = "CesiumIonImagery";
+
+  public static override createImageryProvider(settings: ImageMapLayerSettings): MapLayerImageryProvider | undefined {
+    return new CesiumIonImageryProvider(settings);
+  }
+
+  public static override async validateSource(url: string): Promise<MapLayerSourceValidation> {
+    return CesiumIonImageryProvider.validateSource(url);
+  }
+
+  public static override async validate(args: ValidateSourceArgs): Promise<MapLayerSourceValidation> {
+    return CesiumIonImageryProvider.validateSource(args.source.url);
+  }
+}
+
 /** @internal */
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- BingMapsMapLayerFormat is deprecated but must remain registered for legacy persisted styles.
-export const internalMapLayerImageryFormats = [WmsMapLayerFormat, WmtsMapLayerFormat, ArcGISMapLayerFormat, BingMapsMapLayerFormat, MapBoxImageryMapLayerFormat, TileUrlMapLayerFormat];
+export const internalMapLayerImageryFormats = [WmsMapLayerFormat, WmtsMapLayerFormat, ArcGISMapLayerFormat, BingMapsMapLayerFormat, MapBoxImageryMapLayerFormat, TileUrlMapLayerFormat, CesiumIonImageryMapLayerFormat];

@@ -10,6 +10,7 @@ import { assert, BentleyStatus, GuidString } from "@itwin/core-bentley";
 import { IModelError, RealityData, RealityDataProvider, RealityDataSourceKey, RealityDataSourceProps } from "@itwin/core-common";
 import { CesiumIonAssetProvider, getCesiumAccessClient, getCesiumAccessTokenAndEndpointUrl, getCesiumAssetUrl, getCesiumOSMBuildingsUrl } from "./tile/internal";
 import { PublisherProductInfo, RealityDataSource, SpatialLocationAndExtents } from "./RealityDataSource";
+import { CesiumAssetEndpoint } from "./CesiumAccessClient";
 
 /** This class provides access to the reality data provider services.
  * It encapsulates access to a reality data whether it be from local access, http or ProjectWise Context Share.
@@ -24,6 +25,8 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
   private _tilesetUrl: string | undefined;
   /** For use by all Reality Data. For RD stored on PW Context Share, represents the portion from the root of the Azure Blob Container*/
   private _baseUrl: string = "";
+  /** Origin of the root tileset endpoint URL. `_requestAuthorization` is only sent to this origin. */
+  private _origin?: string;
   /** Request authorization for non PW ContextShare requests.*/
   private _requestAuthorization?: string;
 
@@ -75,13 +78,21 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
   // otherwise the full path to root document is given.
   // The base URL contains the base URL from which tile relative path are constructed.
   // The tile's path root will need to be reinserted for child tiles to return a 200
-  private setBaseUrl(url: string): void {
-    const urlParts = url.split("/");
+  protected setBaseUrl(url: string): void {
+    try {
+      const newUrl = new URL(url);
+      this._origin = newUrl.origin !== "null" ? newUrl.origin : undefined;
+      if (newUrl.protocol === "http:" || newUrl.protocol === "https:" || newUrl.protocol === "file:") {
+        this._baseUrl = new URL(".", newUrl).href;
+        return;
+      }
+    } catch {
+      this._origin = undefined;
+    }
+    const urlWithoutQueryOrHash = url.split(/[?#]/, 1)[0];
+    const urlParts = urlWithoutQueryOrHash.split("/");
     urlParts.pop();
-    if (urlParts.length === 0)
-      this._baseUrl = "";
-    else
-      this._baseUrl = `${urlParts.join("/")}/`;
+    this._baseUrl = urlParts.length === 0 ? "" : `${urlParts.join("/")}/`;
   }
 
   /**
@@ -111,27 +122,20 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
     // The following is only if the reality data is not stored on PW Context Share.
     const cesiumAsset = CesiumIonAssetProvider.parseCesiumUrl(url);
     if (cesiumAsset) {
-      let resolvedToken: string | undefined;
-      let resolvedUrl: string | undefined;
+      let endpoint: CesiumAssetEndpoint | undefined;
       if (cesiumAsset.key) {
         // Legacy key-bearing URL (e.g. persisted saved view) - authenticate directly with the embedded Ion key.
         // Such URLs are intentionally exempt from the cesiumAccess-over-cesiumIonKey precedence rule and are not
         // routed through a registered CesiumAccessClient; see [[CesiumAccessClient]].
-        const tokenAndUrl = await getCesiumAccessTokenAndEndpointUrl(`${cesiumAsset.id}`, cesiumAsset.key);
-        resolvedToken = tokenAndUrl.token;
-        resolvedUrl = tokenAndUrl.url;
+        const result = await getCesiumAccessTokenAndEndpointUrl(`${cesiumAsset.id}`, cesiumAsset.key);
+        endpoint = "endpoint" in result ? result.endpoint : undefined;
       } else {
         // delegate to the registered CesiumAccessClient
-        const client = getCesiumAccessClient();
-        const endpoint = await client.getAssetEndpoint(`${cesiumAsset.id}`, iTwinId);
-        if (endpoint) {
-          resolvedToken = endpoint.accessToken;
-          resolvedUrl = endpoint.url;
-        }
+        endpoint = await getCesiumAccessClient().getAssetEndpoint(`${cesiumAsset.id}`, iTwinId);
       }
-      if (resolvedUrl && resolvedToken) {
-        url = resolvedUrl;
-        this._requestAuthorization = `Bearer ${resolvedToken}`;
+      if (endpoint?.url && endpoint.accessToken) {
+        url = endpoint.url;
+        this._requestAuthorization = `Bearer ${endpoint.accessToken}`;
       }
     }
 
@@ -142,24 +146,36 @@ export class RealityDataSourceCesiumIonAssetImpl implements RealityDataSource {
     return request(url, "json", { headers });
   }
 
+  private resolveTileRequest(name: string): { url: string, sameOrigin: boolean } {
+    try {
+      const resolved = this._baseUrl ? new URL(name, this._baseUrl) : new URL(name);
+      return {
+        url: resolved.toString(),
+        sameOrigin: this._origin !== undefined && resolved.origin === this._origin,
+      };
+    } catch {
+      return { url: `${this._baseUrl}${name}`, sameOrigin: false };
+    }
+  }
+
   /**
    * Returns the tile content. The path to the tile is relative to the base url of present reality data whatever the type.
    */
   public async getTileContent(name: string): Promise<ArrayBuffer> {
-    const tileUrl = this._baseUrl + name;
-    const headers = { authorization: this._requestAuthorization };
+    const { url, sameOrigin } = this.resolveTileRequest(name);
+    const headers = sameOrigin && this._requestAuthorization ? { authorization: this._requestAuthorization } : undefined;
 
-    return request(tileUrl, "arraybuffer", { headers });
+    return request(url, "arraybuffer", headers ? { headers } : undefined);
   }
 
   /**
    * Returns the tile content in json format. The path to the tile is relative to the base url of present reality data whatever the type.
    */
   public async getTileJson(name: string): Promise<any> {
-    const tileUrl = this._baseUrl + name;
-    const headers = { authorization: this._requestAuthorization };
+    const { url, sameOrigin } = this.resolveTileRequest(name);
+    const headers = sameOrigin && this._requestAuthorization ? { authorization: this._requestAuthorization } : undefined;
 
-    return request(tileUrl, "json", { headers });
+    return request(url, "json", headers ? { headers } : undefined);
   }
 
   public getTileContentType(url: string): "tile" | "tileset" {

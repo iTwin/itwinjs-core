@@ -19,6 +19,8 @@ import { ViewingSpace } from "../ViewingSpace";
 import { CoordSystem } from "../CoordSystem";
 import { Tile, TileGraphicType, TileTree } from "./internal";
 import { RenderTextureDrape } from "../internal/render/RenderTextureDrape";
+import { IModelDisplayReference } from "../IModelDisplayReference";
+import { resolveIModelDisplayReference } from "../internal/ForeignIModelRef";
 
 const scratchRange = new Range3d();
 const scratchPoint = Point3d.create();
@@ -48,6 +50,10 @@ export interface TileDrawArgParams {
   parentsAndChildrenExclusive: boolean;
   /** Symbology overrides to apply to the tiles. */
   symbologyOverrides: FeatureSymbology.Overrides | undefined;
+  /** See [[GraphicBranch.symbologyOverridesSource]].
+   * @internal
+   */
+  symbologyOverridesSource?: IModelDisplayReference;
   /** Optionally customizes the view's symbology overrides for the tiles. */
   appearanceProvider?: FeatureAppearanceProvider;
   /** Optionally overrides the view's hidden line settings. */
@@ -67,8 +73,6 @@ export interface TileDrawArgParams {
   boundingRange?: Range3d;
   /** @alpha */
   maximumScreenSpaceError?: number;
-  /** @alpha */
-  transformFromIModel?: Transform;
 }
 
 /**
@@ -85,6 +89,8 @@ export class TileDrawArgs {
   public readonly tree: TileTree;
   /** Optional clip volume applied to the tiles. */
   public clipVolume: RenderClipVolume | undefined;
+  /** False if tiles outside [[clipVolume]] are to be drawn in the clip style's outside color rather than culled. */
+  private readonly _cullToClip: boolean;
   /** The context in which the tiles will be drawn, exposing, e.g., the [[Viewport]] and accepting [[RenderGraphic]]s to be drawn. */
   public readonly context: SceneContext;
   /** Describes the viewed volume. */
@@ -119,6 +125,10 @@ export class TileDrawArgs {
   public get viewFlagOverrides(): ViewFlagOverrides { return this.graphics.viewFlagOverrides; }
   /** If defined, replaces the view's own symbology overrides when drawing the tiles. */
   public get symbologyOverrides(): FeatureSymbology.Overrides | undefined { return this.graphics.symbologyOverrides; }
+  /** See [[GraphicBranch.symbologyOverridesSource]]. Forwarded by subclasses that copy draw args via their constructor.
+   * @internal
+   */
+  public get symbologyOverridesSource(): IModelDisplayReference | undefined { return this.graphics.symbologyOverridesSource; }
   /** If defined, tiles will be culled if they do not intersect this clip. */
   public intersectionClip?: ClipVector;
   /** If defined, a bounding range in tile tree coordinates outside of which tiles should not be selected. */
@@ -131,8 +141,6 @@ export class TileDrawArgs {
   public readonly groupNodeId?: number;
   /** @alpha */
   public maximumScreenSpaceError;
-  /** @alpha */
-  public transformFromIModel?: Transform;
 
   /** Compute the size in pixels of the specified tile at the point on its bounding sphere closest to the camera. */
   public getPixelSize(tile: Tile): number {
@@ -277,14 +285,19 @@ export class TileDrawArgs {
     this.groupNodeId = params.groupNodeId;
     this.boundingRange = params.boundingRange;
     this.maximumScreenSpaceError = params.maximumScreenSpaceError ?? 16; // 16 is Cesium's default.
-    this.transformFromIModel = params.transformFromIModel;
 
-    // Do not cull tiles based on clip volume if tiles outside clip are supposed to be drawn but in a different color.
-    if (undefined !== clipVolume && !context.viewport.view.displayStyle.settings.clipStyle.outsideColor)
-      this.clipVolume = clipVolume;
+    // The reference that owns the tiles may override the view's clip style and view flags.
+    const iModelRef = this._branchIModelRef;
+    const clipStyle = iModelRef.activeClipStyle;
+
+    // Do not cull tiles based on clip volumes if tiles outside them are supposed to be drawn but in a different color.
+    // The clip volume must still be applied to the graphics, to distinguish the geometry inside it from that outside.
+    this.clipVolume = clipVolume;
+    this._cullToClip = undefined === clipStyle.outsideColor;
 
     this.graphics.setViewFlagOverrides(viewFlagOverrides);
     this.graphics.symbologyOverrides = symbologyOverrides;
+    this.graphics.symbologyOverridesSource = params.symbologyOverridesSource;
     this.graphics.animationId = tree.modelId;
 
     this.viewingSpace = context.viewingSpace;
@@ -294,10 +307,8 @@ export class TileDrawArgs {
     this.drape = context.getTextureDrapeForModel(tree.modelId);
 
     // NB: If the tile tree has its own clip, do not also apply the view's clip.
-    if (context.viewFlags.clipVolume && false !== viewFlagOverrides.clipVolume && undefined === clipVolume) {
-      const outsideClipColor = context.viewport.displayStyle.settings.clipStyle.outsideColor;
-      this.viewClip = undefined === outsideClipColor ? context.viewport.view.getViewClip() : undefined;
-    }
+    if (iModelRef.activeViewFlags.clipVolume && false !== viewFlagOverrides.clipVolume && undefined === clipVolume)
+      this.viewClip = this._cullToClip ? context.viewport.view.getViewClip() : undefined;
 
     this.parentsAndChildrenExclusive = parentsAndChildrenExclusive;
     if (context.viewport.isCameraOn)
@@ -327,9 +338,11 @@ export class TileDrawArgs {
     return 0.5 * range.low.distance(range.high);
   }
 
-  /** @internal */
+  /** The clip against which tiles are culled. Undefined if tiles outside [[clipVolume]] are to be drawn in the clip style's outside color.
+   * @internal
+   */
   public get clip(): ClipVector | undefined {
-    return undefined !== this.clipVolume ? this.clipVolume.clipVector : undefined;
+    return this._cullToClip ? this.clipVolume?.clipVector : undefined;
   }
 
   /** Add a provider to supplement or override the symbology overrides for the view.
@@ -344,6 +357,20 @@ export class TileDrawArgs {
   /** Optionally customizes aspects of the view's [[FeatureSymbology.Overrides]]. */
   public get appearanceProvider(): FeatureAppearanceProvider | undefined {
     return this._appearanceProvider;
+  }
+
+  /** The iModel reference to which the tiles' graphics - and the hits they produce - are attributed.
+   * @internal
+   */
+  protected get _branchIModelRef(): IModelDisplayReference {
+    const contextRef = this.context.iModelRef;
+    if (this.tree.iModel === contextRef.iModel)
+      return contextRef;
+
+    // The tree originates from an IModelConnection other than the one being drawn - e.g., it was supplied by a
+    // TiledGraphicsProvider. Attribute its graphics to a reference to its own iModel so that picking, snapping,
+    // tooltips, and hilite use that iModel.
+    return resolveIModelDisplayReference(this.context.viewport.view.iModelRefs, this.tree.iModel);
   }
 
   /** @internal */
@@ -361,8 +388,7 @@ export class TileDrawArgs {
       return undefined;
 
     const opts: GraphicBranchOptions = {
-      iModel: this.tree.iModel,
-      transformFromIModel: this.transformFromIModel,
+      iModelRef: this._branchIModelRef,
       clipVolume: this.clipVolume,
       classifierOrDrape: this.planarClassifier ?? this.drape,
       appearanceProvider: this.appearanceProvider,

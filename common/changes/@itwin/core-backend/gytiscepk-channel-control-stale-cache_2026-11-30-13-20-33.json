@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Fix `ChannelControl` allowing writes to a model in the same session after `makeChannelRoot` moved it into a channel that is not allowed.",
+      "type": "none",
+      "packageName": "@itwin/core-backend"
+    }
+  ],
+  "packageName": "@itwin/core-backend",
+  "email": "98940208+GytisCepk@users.noreply.github.com"
+}

@@ -67,6 +67,9 @@ export interface ArcGisGenerateTokenOptions {
   // Applications are responsible for renewing expired tokens;
   // expired tokens will be rejected by the server on subsequent requests that use the token.
   expiration?: number;   // in minutes, defaults to 60 minutes
+
+  // Optional normalized origins explicitly trusted to receive cross-origin generateToken credential POSTs.
+  trustedTokenServiceOrigins?: readonly string[];
 }
 
 /** @internal */
@@ -76,6 +79,67 @@ export class ArcGisTokenGenerator {
 
   // Cache info url to avoid fetching/parsing twice for the same base url.
   private static _tokenServiceUrlCache = new Map<string, string>();
+
+  public static clearTokenServiceUrlCache(): void {
+    ArcGisTokenGenerator._tokenServiceUrlCache.clear();
+  }
+
+  private static isLoopbackHost(hostname: string): boolean {
+    const lower = hostname.toLowerCase();
+    return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]";
+  }
+
+  private static hasHttpAuthorityScheme(url: string): boolean {
+    return /^https?:\/\//i.test(url.trim());
+  }
+
+  public static isTokenServiceUrlAllowed(
+    tokenServicesUrl: string,
+    arcGisRestServiceUrl: string,
+    trustedTokenServiceOrigins?: readonly string[],
+  ): boolean {
+    if (!ArcGisTokenGenerator.hasHttpAuthorityScheme(tokenServicesUrl) || !ArcGisTokenGenerator.hasHttpAuthorityScheme(arcGisRestServiceUrl)) {
+      return false;
+    }
+
+    let tokenUrl: URL;
+    let serviceUrl: URL;
+    try {
+      tokenUrl = new URL(tokenServicesUrl);
+      serviceUrl = new URL(arcGisRestServiceUrl);
+    } catch {
+      return false;
+    }
+
+    if (tokenUrl.username !== "" || tokenUrl.password !== "") {
+      return false;
+    }
+
+    const isHttps = tokenUrl.protocol === "https:";
+    const isAllowedLoopbackHttp =
+      tokenUrl.protocol === "http:" &&
+      serviceUrl.protocol === "http:" &&
+      ArcGisTokenGenerator.isLoopbackHost(tokenUrl.hostname);
+    if (!isHttps && !isAllowedLoopbackHttp) {
+      return false;
+    }
+
+    if (tokenUrl.origin === serviceUrl.origin) {
+      return true;
+    }
+
+    if (!trustedTokenServiceOrigins || trustedTokenServiceOrigins.length === 0) {
+      return false;
+    }
+
+    return trustedTokenServiceOrigins.some((trustedOrigin) => {
+      try {
+        return new URL(trustedOrigin).origin === tokenUrl.origin;
+      } catch {
+        return false;
+      }
+    });
+  }
 
   public static async fetchTokenServiceUrl(arcGisRestServiceUrl: string): Promise<string | undefined> {
     const lowerUrl = arcGisRestServiceUrl.toLowerCase();
@@ -94,7 +158,8 @@ export class ArcGisTokenGenerator {
   }
 
   public static getTokenServiceFromInfoJson(json: any): string | undefined {
-    return json.authInfo?.isTokenBasedSecurity ? json?.authInfo?.tokenServicesUrl : undefined;
+    const candidate = json?.authInfo?.isTokenBasedSecurity ? json?.authInfo?.tokenServicesUrl : undefined;
+    return typeof candidate === "string" && candidate.length > 0 ? candidate : undefined;
   }
 
   public async getTokenServiceUrl(baseUrl: string): Promise<string | undefined> {
@@ -103,16 +168,29 @@ export class ArcGisTokenGenerator {
       return cached;
 
     const tokenServiceUrl = await ArcGisTokenGenerator.fetchTokenServiceUrl(baseUrl);
-    if (tokenServiceUrl !== undefined)
-      ArcGisTokenGenerator._tokenServiceUrlCache.set(baseUrl, tokenServiceUrl);
+    if (tokenServiceUrl !== undefined && ArcGisTokenGenerator.hasHttpAuthorityScheme(tokenServiceUrl)) {
+      try {
+        const parsed = new URL(tokenServiceUrl.trim());
+        if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.username === "" && parsed.password === "") {
+          const canonicalUrl = parsed.href;
+          ArcGisTokenGenerator._tokenServiceUrlCache.set(baseUrl, canonicalUrl);
+          return canonicalUrl;
+        }
+      } catch {
+        return undefined;
+      }
+    }
 
-    return tokenServiceUrl;
+    return undefined;
   }
 
   // base url:  ArcGis REST service base URL (format must be "https://<host>/<instance>/rest/")
   public async generate(arcGisRestServiceUrl: string, userName: string, password: string, options: ArcGisGenerateTokenOptions): Promise<any> {
     const tokenServiceUrl = await this.getTokenServiceUrl(arcGisRestServiceUrl);
     if (!tokenServiceUrl)
+      return undefined;
+
+    if (!ArcGisTokenGenerator.isTokenServiceUrlAllowed(tokenServiceUrl, arcGisRestServiceUrl, options.trustedTokenServiceOrigins))
       return undefined;
 
     let token: undefined;
@@ -129,12 +207,10 @@ export class ArcGisTokenGenerator {
       // Compose the client param
       let clientStr = "";
       if (options.client === ArcGisTokenClientType.referer) {
-        let refererStr = "";
-        if (options.referer === undefined) {
-          refererStr = encodeURIComponent(location.origin);     // default to application origin
-        } else {
-          refererStr = encodeURIComponent(options.referer);
-        }
+        const refererOrigin = options.referer ?? globalThis.location?.origin;
+        if (!refererOrigin)
+          return undefined;
+        const refererStr = encodeURIComponent(refererOrigin);
 
         clientStr = `&client=referer&referer=${refererStr}`;
       } else if (options.client === ArcGisTokenClientType.ip) {
@@ -149,6 +225,7 @@ export class ArcGisTokenGenerator {
         method: "POST",
         body: `username=${encodedUsername}&password=${encodedPassword}${clientStr}${expirationStr}&f=pjson`,
         headers: { "content-type": "application/x-www-form-urlencoded" },
+        redirect: "error",
       };
 
       const response = await fetch(tokenServiceUrl, httpRequestOptions);

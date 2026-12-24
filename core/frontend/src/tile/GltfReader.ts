@@ -1490,7 +1490,7 @@ export abstract class GltfReader {
 
   protected readMeshPrimitive(primitive: GltfMeshPrimitive, featureTable?: FeatureTable, pseudoRtcBias?: Vector3d): GltfPrimitiveData | undefined {
     const meshMode = JsonUtils.asInt(primitive.mode, GltfMeshMode.Triangles);
-    if (meshMode === GltfMeshMode.Points && !this._vertexTableRequired) {
+if (meshMode === GltfMeshMode.Points && primitive.indices === undefined) {
       const pointCloud = this.readPointCloud2(primitive, undefined !== featureTable);
       if (pointCloud)
         return pointCloud;
@@ -2050,6 +2050,9 @@ export abstract class GltfReader {
       featureIdBuffers.set(featureIdDesc.attribute, {buffer, stride: bufferView.stride});
     }
 
+    if (featureIdBuffers.size === 0)
+      return undefined;
+
     const itwinFeatureIndices: number[] = [];
     const vertexPropsMap = new Map<string, string>();
     for (let vertexId = 0;  vertexId < vertexCount;  vertexId++) {
@@ -2456,7 +2459,10 @@ export abstract class GltfReader {
   protected resolveUrl(uri: string): string | undefined {
     try {
       const resolved = new URL(uri, this._baseUrl);
-      resolved.search = this._baseUrl?.search ?? "";
+      // Only forward the base URL's query (which may contain credentials) to the same non-opaque origin.
+      if (this._baseUrl && this._baseUrl.origin !== "null" && resolved.origin === this._baseUrl.origin)
+        resolved.search = this._baseUrl.search;
+
       return resolved.toString();
     } catch {
       return undefined;

@@ -6,7 +6,7 @@
  * @module SelectionSet
  */
 
-import { Id64, Id64Arg, Id64String } from "@itwin/core-bentley";
+import { Id64, Id64Arg, Id64Set, Id64String } from "@itwin/core-bentley";
 import { Point3d } from "@itwin/core-geometry";
 import { ColorDef } from "@itwin/core-common";
 import {
@@ -21,7 +21,10 @@ import { PrimitiveTool } from "./PrimitiveTool";
 import { BeButton, BeButtonEvent, BeModifierKeys, BeTouchEvent, CoordinateLockOverrides, CoreTools, EventHandled, InputSource } from "./Tool";
 import { ManipulatorToolEvent } from "./ToolAdmin";
 import { ToolAssistance, ToolAssistanceImage, ToolAssistanceInputMethod, ToolAssistanceInstruction, ToolAssistanceSection } from "./ToolAssistance";
-import { ElementSetTool } from "./ElementSetTool";
+import { ToolSettings } from "./ToolSettings";
+import { IModelConnection } from "../IModelConnection";
+import { IModelDisplayReference } from "../IModelDisplayReference";
+import { getAreaOrVolumeSelectionCandidates, getElementIdsForIModelConnection } from "../internal/DragSelection";
 
 // cSpell:ignore buttongroup
 
@@ -67,11 +70,12 @@ export enum SelectionProcessing {
 }
 
 /** Tool for picking a set of elements of interest, selected by the user.
+ * Elements from iModels linked to the view are selectable when [[ToolSettings.selectionToolAllowExternalIModels]] is true.
  * @public
  */
 export class SelectionTool extends PrimitiveTool {
-  public static override hidden = false;
   public static override toolId = "Select";
+  public static override hidden = false;
   public static override iconSpec = "icon-cursor";
   protected _isSelectByPoints = false;
   protected _isSuspended = false;
@@ -86,6 +90,29 @@ export class SelectionTool extends PrimitiveTool {
   protected wantEditManipulators(): boolean { return SelectionMethod.Pick === this.selectionMethod; }
   protected wantPickableDecorations(): boolean { return this.wantEditManipulators(); } // Allow pickable decorations selection to be independent of manipulators...
   protected wantToolSettings(): boolean { return true; }
+  protected get allowExternalIModels(): boolean { return ToolSettings.selectionToolAllowExternalIModels; }
+  protected get selectionIModels(): Iterable<IModelConnection> { return this.allowExternalIModels ? this.iModels : [this.iModel]; }
+  protected get isAnySelectionSetActive(): boolean {
+    for (const iModel of this.selectionIModels)
+      if (iModel.selectionSet.isActive)
+        return true;
+
+    return false;
+  }
+
+  protected isHitSelected(hit: HitDetail): boolean {
+    return hit.iModel.selectionSet.elements.has(hit.sourceId);
+  }
+
+  /** Applies a selection operation to geometry displayed through a reference.
+   * @beta
+   */
+  protected async processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean> {
+    if (![...this.selectionIModels].includes(ref.iModel))
+      return false;
+
+    return this.processSelections(new Map([[ref, ids]]), process);
+  }
 
   public get selectionMethod(): SelectionMethod { return this._selectionMethodValue.value as SelectionMethod; }
   public set selectionMethod(method: SelectionMethod) { this._selectionMethodValue.value = method; }
@@ -144,7 +171,7 @@ export class SelectionTool extends PrimitiveTool {
               iconSpec: "icon-select-minus",
               isEnabledFunction: () => {
                 const tool = IModelApp.toolAdmin.activeTool;
-                return tool instanceof PrimitiveTool ? tool.iModel.selectionSet.isActive : false;
+                return tool instanceof SelectionTool ? tool.isAnySelectionSetActive : false;
               },
             },
           ],
@@ -238,42 +265,22 @@ export class SelectionTool extends PrimitiveTool {
 
     this.initLocateElements(enableLocate, false, enableLocate ? "default" : IModelApp.viewManager.crossHairCursor, CoordinateLockOverrides.All);
     IModelApp.locateManager.options.allowDecorations = true; // Always locate to display tool tip even if we reject for adding to selection set...
+    IModelApp.locateManager.options.allowExternalIModels = this.allowExternalIModels;
     this.showPrompt(mode, method);
   }
 
   protected processMiss(_ev: BeButtonEvent): boolean {
-    if (!this.iModel.selectionSet.isActive)
-      return false;
-    this.iModel.selectionSet.emptyAll();
-    return true;
-  }
-
-  public updateSelection(elementId: Id64Arg, process: SelectionProcessing): boolean {
-    let returnValue = false;
-    switch (process) {
-      case SelectionProcessing.AddElementToSelection:
-        returnValue = this.iModel.selectionSet.add(elementId);
-        break;
-      case SelectionProcessing.RemoveElementFromSelection:
-        returnValue = this.iModel.selectionSet.remove(elementId);
-        break;
-      case SelectionProcessing.InvertElementInSelection: // (if element is in selection remove it else add it.)
-        returnValue = this.iModel.selectionSet.invert(elementId);
-        break;
-      case SelectionProcessing.ReplaceSelectionWithElement:
-        this.iModel.selectionSet.replace(elementId);
-        returnValue = true;
-        break;
-      default:
-        return false;
+    let changed = false;
+    // Miss should clear ALL selections, intentionally not iterating selectionIModels...
+    for (const iModel of this.iModels) {
+      if (iModel.selectionSet.isActive) {
+        iModel.selectionSet.emptyAll();
+        changed = true;
+      }
     }
-    // always force UI to sync display of options since the select option of Remove should only be enabled if the selection set has elements.
-    if (returnValue)
-      this.syncSelectionMode();
-    return returnValue;
-  }
 
-  public async processSelection(elementId: Id64Arg, process: SelectionProcessing): Promise<boolean> { return this.updateSelection(elementId, process); }
+    return changed;
+  }
 
   protected useOverlapSelection(ev: BeButtonEvent): boolean {
     if (undefined === ev.viewport)
@@ -331,8 +338,8 @@ export class SelectionTool extends PrimitiveTool {
     if (!vp)
       return false;
 
-    const filter = (id: Id64String) => { return !Id64.isTransient(id); };
-    const contents = await ElementSetTool.getAreaOrVolumeSelectionCandidates(vp, origin, corner, method, overlap, this.wantPickableDecorations() ? undefined : filter, this.wantPickableDecorations());
+    const filter = (elem: { id: Id64String }) => { return !Id64.isTransient(elem.id); };
+    const contents = await getAreaOrVolumeSelectionCandidates(vp, origin, corner, method, overlap, this.allowExternalIModels, this.wantPickableDecorations() ? undefined : filter, this.wantPickableDecorations());
 
     if (0 === contents.size) {
       if (!ev.isControlKey && this.wantSelectionClearOnMiss(ev) && this.processMiss(ev)) {
@@ -345,14 +352,14 @@ export class SelectionTool extends PrimitiveTool {
     switch (this.selectionMode) {
       case SelectionMode.Replace:
         if (!ev.isControlKey)
-          return this.processSelection(contents, SelectionProcessing.ReplaceSelectionWithElement);
-        return this.processSelection(contents, SelectionProcessing.InvertElementInSelection);
+          return this.processSelections(contents, SelectionProcessing.ReplaceSelectionWithElement);
+        return this.processSelections(contents, SelectionProcessing.InvertElementInSelection);
 
       case SelectionMode.Add:
-        return this.processSelection(contents, SelectionProcessing.AddElementToSelection);
+        return this.processSelections(contents, SelectionProcessing.AddElementToSelection);
 
       case SelectionMode.Remove:
-        return this.processSelection(contents, SelectionProcessing.RemoveElementFromSelection);
+        return this.processSelections(contents, SelectionProcessing.RemoveElementFromSelection);
     }
   }
 
@@ -411,15 +418,15 @@ export class SelectionTool extends PrimitiveTool {
 
     switch (this.selectionMode) {
       case SelectionMode.Replace:
-        await this.processSelection(hit.sourceId, ev.isControlKey ? SelectionProcessing.InvertElementInSelection : SelectionProcessing.ReplaceSelectionWithElement);
+        await this.processSelectionForReference(hit.sourceId, hit.feature.iModelRef, ev.isControlKey ? SelectionProcessing.InvertElementInSelection : SelectionProcessing.ReplaceSelectionWithElement);
         break;
 
       case SelectionMode.Add:
-        await this.processSelection(hit.sourceId, SelectionProcessing.AddElementToSelection);
+        await this.processSelectionForReference(hit.sourceId, hit.feature.iModelRef, SelectionProcessing.AddElementToSelection);
         break;
 
       case SelectionMode.Remove:
-        await this.processSelection(hit.sourceId, SelectionProcessing.RemoveElementFromSelection);
+        await this.processSelectionForReference(hit.sourceId, hit.feature.iModelRef, SelectionProcessing.RemoveElementFromSelection);
         break;
     }
     return EventHandled.Yes;
@@ -478,7 +485,7 @@ export class SelectionTool extends PrimitiveTool {
 
     // Check for overlapping hits...
     const lastHit = SelectionMode.Remove === this.selectionMode ? undefined : IModelApp.locateManager.currHit;
-    if (lastHit && this.iModel.selectionSet.elements.has(lastHit.sourceId)) {
+    if (lastHit && this.isHitSelected(lastHit)) {
       const autoHit = IModelApp.accuSnap.currHit;
 
       // Play nice w/auto-locate, only remove previous hit if not currently auto-locating or over previous hit
@@ -491,11 +498,11 @@ export class SelectionTool extends PrimitiveTool {
 
         // remove element(s) previously selected if in replace mode, or if we have a next element in add mode
         if (SelectionMode.Replace === this.selectionMode || undefined !== nextHit)
-          await this.processSelection(lastHit.sourceId, SelectionProcessing.RemoveElementFromSelection);
+          await this.processSelectionForReference(lastHit.sourceId, lastHit.feature.iModelRef, SelectionProcessing.RemoveElementFromSelection);
 
         // add element(s) located via reset button
         if (undefined !== nextHit)
-          await this.processSelection(nextHit.sourceId, SelectionProcessing.AddElementToSelection);
+          await this.processSelectionForReference(nextHit.sourceId, nextHit.feature.iModelRef, SelectionProcessing.AddElementToSelection);
 
         return EventHandled.Yes;
       }
@@ -550,6 +557,11 @@ export class SelectionTool extends PrimitiveTool {
   }
 
   public override async filterHit(hit: HitDetail, out?: LocateResponse): Promise<LocateFilterStatus> {
+    // NOTE: Filter foreign connections using hit’s viewport, not selectionIModels...
+    const iModels = this.allowExternalIModels ? hit.viewport.iModelRefs.iModels : [hit.viewport.iModel];
+    if (![...iModels].includes(hit.iModel))
+      return LocateFilterStatus.Reject;
+
     if (!this.wantPickableDecorations() && !hit.isElementHit)
       return LocateFilterStatus.Reject;
 
@@ -557,7 +569,7 @@ export class SelectionTool extends PrimitiveTool {
     if (SelectionMode.Replace === mode)
       return LocateFilterStatus.Accept;
 
-    const isSelected = this.iModel.selectionSet.elements.has(hit.sourceId);
+    const isSelected = this.isHitSelected(hit);
     const status = ((SelectionMode.Add === mode ? !isSelected : isSelected) ? LocateFilterStatus.Accept : LocateFilterStatus.Reject);
     if (out && LocateFilterStatus.Reject === status)
       out.explanation = CoreTools.translate(`ElementSet.Error.${isSelected ? "AlreadySelected" : "NotSelected"}`);
@@ -580,10 +592,9 @@ export class SelectionTool extends PrimitiveTool {
     this.initSelectTool();
   }
 
-  public static async startTool(): Promise<boolean> { return new SelectionTool().run(); }
-
-  private syncSelectionMode(): void {
-    if (SelectionMode.Remove === this.selectionMode && !this.iModel.selectionSet.isActive) {
+  /** @internal */
+  protected syncSelectionMode(): void {
+    if (SelectionMode.Remove === this.selectionMode && !this.isAnySelectionSetActive) {
       // No selection active resetting selection mode since there is nothing to Remove
       this.selectionMode = SelectionMode.Replace;
       this.initSelectTool();
@@ -609,7 +620,7 @@ export class SelectionTool extends PrimitiveTool {
     });
 
     // Make sure a mode of SelectionMode.Remove is valid
-    if (SelectionMode.Remove === this.selectionMode && !this.iModel.selectionSet.isActive) {
+    if (SelectionMode.Remove === this.selectionMode && !this.isAnySelectionSetActive) {
       this.selectionMode = SelectionMode.Replace;
       IModelApp.toolAdmin.toolSettingsState.saveToolSettingProperty(this.toolId, { propertyName: SelectionTool._modesName, value: this._selectionModeValue });
     }
@@ -648,4 +659,123 @@ export class SelectionTool extends PrimitiveTool {
       this.initSelectTool();
     return true; // return true if change is valid
   }
+
+  /** Updates the selection set of the view's primary iModel.
+   * When replacing the selection, the selection sets of the view's other iModels are cleared.
+   */
+  public updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean {
+    let returnValue = false;
+    switch (process) {
+      case SelectionProcessing.AddElementToSelection:
+        returnValue = this.iModel.selectionSet.add(ids);
+        break;
+      case SelectionProcessing.RemoveElementFromSelection:
+        returnValue = this.iModel.selectionSet.remove(ids);
+        break;
+      case SelectionProcessing.InvertElementInSelection:
+        returnValue = this.iModel.selectionSet.invert(ids);
+        break;
+      case SelectionProcessing.ReplaceSelectionWithElement:
+        // Replace ALL selections, not just primary...
+        for (const iModel of this.iModels) {
+          if (iModel === this.iModel)
+            iModel.selectionSet.replace(ids);
+          else
+            iModel.selectionSet.emptyAll();
+        }
+        returnValue = true;
+        break;
+      default:
+        return false;
+    }
+
+    if (returnValue)
+      this.syncSelectionMode();
+
+    return returnValue;
+  }
+
+  /** Updates the selection sets of the specified iModels.
+   * When replacing the selection, the selection sets of the view's other iModels are cleared.
+   * @beta
+   */
+  public updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean {
+    let returnValue = false;
+    for (const [iModel, ids] of elementIds) {
+      switch (process) {
+        case SelectionProcessing.AddElementToSelection:
+          if (iModel.selectionSet.add(ids))
+            returnValue = true;
+          break;
+        case SelectionProcessing.RemoveElementFromSelection:
+          if (iModel.selectionSet.remove(ids))
+            returnValue = true;
+          break;
+        case SelectionProcessing.InvertElementInSelection:
+          if (iModel.selectionSet.invert(ids))
+            returnValue = true;
+          break;
+        case SelectionProcessing.ReplaceSelectionWithElement:
+          iModel.selectionSet.replace(ids);
+          returnValue = true;
+          break;
+        default:
+          return false;
+      }
+    }
+
+    if (SelectionProcessing.ReplaceSelectionWithElement === process) {
+      for (const iModel of this.iModels) {
+        if (!elementIds.has(iModel) && iModel.selectionSet.isActive) {
+          iModel.selectionSet.emptyAll();
+          returnValue = true;
+        }
+      }
+    }
+
+    if (returnValue)
+      this.syncSelectionMode();
+
+    return returnValue;
+  }
+
+  /** Applies a selection operation to elements from the view's primary iModel.
+   * Called instead of [[processMultiSelections]] when [[allowExternalIModels]] is false.
+   */
+  public async processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean> { return this.updateSelection(ids, process); }
+
+  /** Applies a selection operation to elements from the view's primary and linked iModels.
+   * Called instead of [[processSelection]] when [[allowExternalIModels]] is true.
+   * @beta
+   */
+  public async processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean> { return this.updateMultiSelections(elementIds, process); }
+
+  /** Applies a complete selection operation across display references.
+   * If [[allowExternalIModels]] is true, the Ids are grouped by iModel and passed to [[processMultiSelections]].
+   * Otherwise, the primary iModel's Ids are passed to [[processSelection]].
+   * @beta
+   */
+  protected async processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean> {
+    if (this.allowExternalIModels) {
+      const byIModel = new Map<IModelConnection, Id64Set>();
+      for (const [ref, refIds] of elementIds) {
+        let selectedIds = byIModel.get(ref.iModel);
+        if (!selectedIds)
+          byIModel.set(ref.iModel, selectedIds = new Set());
+
+        for (const id of Id64.iterable(refIds))
+          selectedIds.add(id);
+      }
+
+      return this.processMultiSelections(byIModel, process);
+    }
+
+    const ids = getElementIdsForIModelConnection(elementIds, this.iModel);
+    if (0 === Id64.sizeOf(ids))
+      return false;
+
+    return this.processSelection(ids, process);
+  }
+
+  public static async startTool(): Promise<boolean> { return new SelectionTool().run(); }
 }

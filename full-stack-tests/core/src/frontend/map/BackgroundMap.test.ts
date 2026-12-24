@@ -2,8 +2,8 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { assert, expect } from "chai";
-import { Id64 } from "@itwin/core-bentley";
+import { expect } from "vitest";
+import { Id64, ProcessDetector } from "@itwin/core-bentley";
 import { BackgroundMapProps, BackgroundMapSettings, ColorDef } from "@itwin/core-common";
 import { IModelConnection, Pixel } from "@itwin/core-frontend";
 import { TestUtility } from "../TestUtility";
@@ -11,12 +11,13 @@ import { testOnScreenViewport, TestViewport } from "../TestViewport";
 import { TestSnapshotConnection } from "../TestSnapshotConnection";
 
 // Set of tests require a BingMap key to be defined
-describe("Background map (#integration)", () => {
+const describeChrome = ProcessDetector.isElectronAppFrontend ? describe.skip : describe;
+describeChrome("Background map (#integration)", () => {
   let imodel: IModelConnection;
 
-  before(async () => {
-    assert.isDefined(process.env.TEST_BING_MAPS_KEY, "The test requires that a Bing Maps key is configured.");
-    assert.isDefined(process.env.TEST_MAPBOX_KEY, "The test requires that a MapBox key is configured.");
+  beforeAll(async () => {
+    expect(process.env.TEST_BING_MAPS_KEY).toBeDefined();
+    expect(process.env.TEST_MAPBOX_KEY).toBeDefined();
 
     await TestUtility.startFrontend({
       ...TestUtility.iModelAppOptions,
@@ -39,7 +40,7 @@ describe("Background map (#integration)", () => {
     imodel = await TestSnapshotConnection.openFile("mirukuru.ibim");
   });
 
-  after(async () => {
+  afterAll(async () => {
     if (imodel)
       await imodel.close();
 
@@ -66,8 +67,8 @@ describe("Background map (#integration)", () => {
       // Test what's rendered to the screen.
       const expectColor = (x: number, y: number, expectedColor: PixelType) => {
         const actualColor = vp.readColor(x, y);
-        expect(actualColor.equalsColorDef(ColorDef.white)).to.equal("model" === expectedColor);
-        expect(actualColor.equalsColorDef(vp.view.backgroundColor)).to.equal("bg" === expectedColor);
+        expect(actualColor.equalsColorDef(ColorDef.white)).toBe("model" === expectedColor);
+        expect(actualColor.equalsColorDef(vp.view.backgroundColor)).toBe("bg" === expectedColor);
       };
 
       expectColor(cx, cy, expectedCenterColor);
@@ -77,13 +78,13 @@ describe("Background map (#integration)", () => {
       const expectPixel = (x: number, y: number, expectedPixel: PixelType) => {
         const actualPixel = vp.readPixel(x, y, true);
         if ("bg" === expectedPixel) {
-          expect(actualPixel.type).to.equal(Pixel.GeometryType.None);
+          expect(actualPixel.type).toBe(Pixel.GeometryType.None);
           return;
         }
 
-        expect(actualPixel.type).to.equal(Pixel.GeometryType.Surface);
-        expect(actualPixel.modelId).not.to.be.undefined;
-        expect(Id64.isTransient(actualPixel.modelId!)).to.equal("map" === expectedPixel);
+        expect(actualPixel.type).toBe(Pixel.GeometryType.Surface);
+        expect(actualPixel.modelId).not.toBeUndefined();
+        expect(Id64.isTransient(actualPixel.modelId!)).toBe("map" === expectedPixel);
       };
 
       expectPixel(cx, cy, expectedCenterFeature);

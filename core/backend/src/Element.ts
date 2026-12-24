@@ -6,23 +6,27 @@
  * @module Elements
  */
 
-import { CompressedId64Set, GuidString, Id64, Id64String, JsonUtils, OrderedId64Array } from "@itwin/core-bentley";
+import { CompressedId64Set, GuidString, Id64, Id64String, IModelStatus, JsonUtils, OrderedId64Array } from "@itwin/core-bentley";
 import {
   AxisAlignedBox3d, BisCodeSpec, Code, CodeScopeProps, CodeSpec, ConcreteEntityTypes, DefinitionElementProps, DefinitionSetProps, DrawingProps, ElementAlignedBox3d,
   ElementProps, EntityMetaData, EntityReferenceSet, GeometricElement2dProps, GeometricElement3dProps, GeometricElementProps,
-  GeometricModel2dProps, GeometricModel3dProps, GeometryPartProps, GeometryStreamProps, IModel, InformationPartitionElementProps, LineStyleProps, ModelProps, PhysicalElementProps, PhysicalTypeProps, Placement2d, Placement2dProps, Placement3d, Placement3dProps, ProjectInformation, ProjectInformationRecordProps, Rank, RelatedElement, RenderSchedule,
+  GeometricModel2dProps, GeometricModel3dProps, GeometryPartProps, GeometryStreamProps, IModel, IModelError, InformationPartitionElementProps, LineStyleProps, ModelProps, PhysicalElementProps, PhysicalTypeProps, Placement2d, Placement2dProps, Placement3d, Placement3dProps, ProjectInformation, ProjectInformationRecordProps, Rank, RelatedElement, RenderSchedule,
   RenderTimelineProps, RepositoryLinkProps, SectionDrawingLocationProps, SectionDrawingProps, SectionType,
-  SheetBorderTemplateProps, SheetProps, SheetTemplateProps, SubjectProps, TypeDefinition, TypeDefinitionElementProps, UrlLinkProps
+  SheetBorderPrototypeProps, SheetBorderTemplateProps, SheetProps, SheetPrototypeProps, SheetTemplateProps, SubjectProps, TypeDefinition, TypeDefinitionElementProps, UrlLinkProps
 } from "@itwin/core-common";
 import { ClipVector, LowAndHighXYZProps, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
-import { CustomHandledProperty, DeserializeEntityArgs, ECSqlRow, Entity } from "./Entity";
+import { CustomHandledProperty, DeserializeEntityArgs, ECSqlRow, Entity, EntityClassType } from "./Entity";
 import { EditTxn } from "./EditTxn";
 import { IModelDb, InsertElementOptions } from "./IModelDb";
 import { IModelElementCloneContext } from "./IModelElementCloneContext";
-import { DefinitionModel, DrawingModel, PhysicalModel, SectionDrawingModel } from "./Model";
-import { SubjectOwnsProjectInformationRecord, SubjectOwnsSubjects } from "./NavigationRelationship";
+import { DefinitionModel, DrawingModel, GraphicalModel3d, Model, PhysicalModel, SectionDrawingModel, SheetModel } from "./Model";
+import { DrawingModelBreaksDownSheetBorderPrototype, SheetModelBreaksDownSheetPrototype, SheetPrototypeHasSheetBorderPrototype, SubjectOwnsProjectInformationRecord, SubjectOwnsSubjects } from "./NavigationRelationship";
 import { _cache, _elementWasCreated, _implicitTxn, _nativeDb, _onReservedElementInsert, _verifyChannel } from "./internal/Symbols";
 import { ECVersion, EntityClass } from "@itwin/ecschema-metadata";
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+}
 
 /** Argument for the `Element.onXxx` static methods
  * @beta
@@ -185,7 +189,7 @@ export interface OnElementDependencyArg extends OnElementArg {
 export class Element extends Entity {
   public static override get className(): string { return "Element"; }
   /** @internal */
-  public static override get protectedOperations() { return ["onInsert", "onUpdate", "onDelete"]; }
+  public static override get protectedOperations() { return ["onInsert", "onUpdate", "onDelete", "onSubModelInsert"]; }
 
   /** The ModelId of the [Model]($docs/bis/guide/fundamentals/model-fundamentals.md) containing this element */
   public readonly model: Id64String;
@@ -453,12 +457,34 @@ export class Element extends Entity {
     arg.iModel.elements[_cache].delete({ id: arg.parentId });
   }
 
-  /** Called when an instance of this class is being *sub-modeled* by a new Model.
-   * @note throw an exception if model should not be inserted
+  /** The [[Model]] classes that may *sub-model* an instance of this class.
+   * A sub-model is accepted if its class is, or derives from, one of these classes, including generated JavaScript classes for unregistered EC subclasses.
+   * The default is `undefined`, which permits any Model class.
+   * Domain classes implementing `bis:ISubModeledElement` should override this to restrict their sub-model class.
    * @note `this` is the class of Element to be sub-modeled.
    * @beta
    */
-  protected static onSubModelInsert(_arg: OnSubModelPropsArg): void { }
+  protected static get allowedSubModelClasses(): Array<EntityClassType<Model>> | undefined { return undefined; }
+
+  /** Called when an instance of this class is being *sub-modeled* by a new Model.
+   * The default implementation rejects the model unless its class is one of [[allowedSubModelClasses]] or [[allowedSubModelClasses]] returns undefined.
+   * @note throw an exception if model should not be inserted
+   * @note `this` is the class of Element to be sub-modeled.
+   * @note Overrides must call `super.onSubModelInsert(arg)` to retain inherited class validation.
+   * @beta
+   */
+  protected static onSubModelInsert(arg: OnSubModelPropsArg): void {
+    const allowed = this.allowedSubModelClasses;
+    if (!allowed)
+      return;
+
+    const modelClassName = arg.subModelProps.classFullName.replace(".", ":");
+    const modelClass = arg.iModel.getJsClass<typeof Model>(modelClassName);
+    if (!allowed.some((allowedClass) => modelClass === allowedClass || modelClass.prototype instanceof allowedClass)) {
+      const allowedNames = allowed.map((allowedClass) => allowedClass.name).join(" or ");
+      throw new IModelError(IModelStatus.WrongModel, `A ${this.className} must be sub-modeled by a ${allowedNames}, not a ${modelClassName}`);
+    }
+  }
 
   /** Called after an instance of this class was *sub-modeled* by a new Model.
    * @note `this` is the class of Element that is now sub-modeled.
@@ -655,17 +681,19 @@ export class Element extends Entity {
 
   /** Get a list of HTML strings that describe this Element for the tooltip. Strings will be listed on separate lines in the tooltip.
    * Any instances of the pattern `%{tag}` will be replaced by the localized value of tag.
+   * @note Treat the returned strings as untrusted HTML. If you render the tooltip yourself, localize the strings first,
+   * then sanitize the resulting HTML before inserting it into the DOM.
    */
   public getToolTipMessage(): string[] {
     const addKey = (key: string) => `<b>%{iModelJs:Element.${key}}:</b> `; // %{iModelJs:Element.xxx} is replaced with localized value of xxx in frontend.
     const msg: string[] = [];
-    const display = this.getDisplayLabel();
+    const display = escapeHtml(this.getDisplayLabel());
     msg.push(display ? display : `${addKey("Id") + this.id}, ${addKey("Type")}${this.className}`);
 
     if (this instanceof GeometricElement)
-      msg.push(addKey("Category") + this.iModel.elements.getElement(this.category).getDisplayLabel());
+      msg.push(addKey("Category") + escapeHtml(this.iModel.elements.getElement(this.category).getDisplayLabel()));
 
-    msg.push(addKey("Model") + this.iModel.elements.getElement(this.model).getDisplayLabel());
+    msg.push(addKey("Model") + escapeHtml(this.iModel.elements.getElement(this.model).getDisplayLabel()));
     return msg;
   }
 
@@ -1220,6 +1248,12 @@ export abstract class PhysicalElement extends SpatialElement {
     val.physicalMaterial = this.physicalMaterial?.toJSON();
     return val;
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (undefined !== this.physicalMaterial && Id64.isValidId64(this.physicalMaterial.id))
+      referenceIds.addElement(this.physicalMaterial.id);
+  }
 }
 
 /** Identifies a *tracked* real world location but has no mass and cannot be *touched*.
@@ -1259,6 +1293,12 @@ export class SectionDrawingLocation extends SpatialLocationElement {
       ...super.toJSON(),
       sectionView: this.sectionView.toJSON(),
     };
+  }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (Id64.isValidId64(this.sectionView.id))
+      referenceIds.addElement(this.sectionView.id);
   }
 }
 
@@ -1413,6 +1453,11 @@ export class Drawing extends Document {
   /** The name of the DrawingModel class modeled by this element type. */
   protected static get drawingModelFullClassName(): string { return DrawingModel.classFullName; }
 
+  /** A Drawing must be sub-modeled by a [[DrawingModel]].
+   * @beta
+   */
+  protected static override get allowedSubModelClasses(): Array<EntityClassType<Model>> { return [DrawingModel]; }
+
   /** Create a Code for a Drawing given a name that is meant to be unique within the scope of the specified DocumentListModel.
    * @param iModel  The IModelDb
    * @param scopeModelId The Id of the DocumentListModel that contains the Drawing and provides the scope for its name.
@@ -1488,6 +1533,11 @@ export class SectionDrawing extends Drawing {
 
   protected static override get drawingModelFullClassName(): string { return SectionDrawingModel.classFullName; }
 
+  /** A SectionDrawing may be sub-modeled by a [[DrawingModel]] (including [[SectionDrawingModel]]) or a [[GraphicalModel3d]].
+   * @beta
+   */
+  protected static override get allowedSubModelClasses(): Array<EntityClassType<Model>> { return [DrawingModel, GraphicalModel3d]; }
+
   protected constructor(props: SectionDrawingProps, iModel: IModelDb) {
     super(props, iModel);
     this.sectionType = JsonUtils.asInt(props.sectionType, SectionType.Section);
@@ -1525,15 +1575,23 @@ export class SectionDrawing extends Drawing {
 
     return props;
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (Id64.isValidId64(this.spatialView.id))
+      referenceIds.addElement(this.spatialView.id);
+  }
 }
 
 /** The template for a SheetBorder
- * @public @preview
+ * @public
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[SheetBorderPrototype]] instead.
  */
 export class SheetBorderTemplate extends Document {
   public static override get className(): string { return "SheetBorderTemplate"; }
   public height?: number;
   public width?: number;
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   protected constructor(props: SheetBorderTemplateProps, iModel: IModelDb) {
     super(props, iModel);
     this.height = props.height;
@@ -1542,7 +1600,8 @@ export class SheetBorderTemplate extends Document {
 }
 
 /** The template for a [[Sheet]]
- * @public @preview
+ * @public
+ * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[SheetPrototype]] instead.
  */
 export class SheetTemplate extends Document {
   public static override get className(): string { return "SheetTemplate"; }
@@ -1550,6 +1609,7 @@ export class SheetTemplate extends Document {
   public width?: number;
   public border?: Id64String;
 
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   protected constructor(props: SheetTemplateProps, iModel: IModelDb) {
     super(props, iModel);
     this.height = props.height;
@@ -1572,21 +1632,40 @@ export class Sheet extends Document {
   public height: number;
   public width: number;
   public scale?: number;
+  /** The [[SheetTemplate]] this sheet was created from, if any.
+   * @deprecated in 5.16.0 - will not be removed until after 2027-03-03. Use [[Sheet.sheetPrototype]] instead.
+   */
   public sheetTemplate?: Id64String;
+  /** The [[SheetPrototype]] this sheet was created from, if any.
+   * A legacy Sheet may also have a [[Sheet.sheetTemplate]]; the sheetPrototype takes precedence, and new Sheets should set only the sheetPrototype.
+   * @beta
+   */
+  public sheetPrototype?: RelatedElement;
 
   protected constructor(props: SheetProps, iModel: IModelDb) {
     super(props, iModel);
     this.height = JsonUtils.asDouble(props.height);
     this.width = JsonUtils.asDouble(props.width);
     this.scale = props.scale;
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.sheetTemplate = props.sheetTemplate ? Id64.fromJSON(props.sheetTemplate) : undefined;
+    this.sheetPrototype = RelatedElement.fromJSON(props.sheetPrototype);
   }
 
   protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
     super.collectReferenceIds(referenceIds);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     if (undefined !== this.sheetTemplate)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       referenceIds.addElement(this.sheetTemplate);
+    if (undefined !== this.sheetPrototype)
+      referenceIds.addElement(this.sheetPrototype.id);
   }
+
+  /** A Sheet must be sub-modeled by a [[SheetModel]].
+   * @beta
+   */
+  protected static override get allowedSubModelClasses(): Array<EntityClassType<Model>> { return [SheetModel]; }
 
   /** Create a Code for a Sheet given a name that is meant to be unique within the scope of the specified DocumentListModel.
    * @param iModel  The IModelDb
@@ -1845,6 +1924,12 @@ export abstract class PhysicalType extends TypeDefinitionElement {
     val.physicalMaterial = this.physicalMaterial?.toJSON();
     return val;
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (undefined !== this.physicalMaterial && Id64.isValidId64(this.physicalMaterial.id))
+      referenceIds.addElement(this.physicalMaterial.id);
+  }
   /** Create a Code for a PhysicalType element given a name that is meant to be unique within the scope of the specified DefinitionModel.
    * @param iModel  The IModelDb
    * @param scopeModelId The Id of the DefinitionModel that contains the PhysicalType element and provides the scope for its name.
@@ -1958,6 +2043,11 @@ export class TemplateRecipe2d extends RecipeDefinitionElement {
   public static override get className(): string { return "TemplateRecipe2d"; }
   protected constructor(props: ElementProps, iModel: IModelDb) { super(props, iModel); }
 
+  /** A TemplateRecipe2d must be sub-modeled by a [[DrawingModel]].
+   * @beta
+   */
+  protected static override get allowedSubModelClasses(): Array<EntityClassType<Model>> { return [DrawingModel]; }
+
   /** Create a Code for a TemplateRecipe2d given a name that is meant to be unique within the scope of its Model.
    * @param iModelDb The IModelDb
    * @param definitionModelId The Id of the [DefinitionModel]($backend) that contains this TemplateRecipe2d element.
@@ -2006,6 +2096,177 @@ export class TemplateRecipe2d extends RecipeDefinitionElement {
     return txn.insertModel(modelProps); // will be the same value as modeledElementId
   }
 
+}
+
+/** Arguments supplied to [[SheetBorderPrototype.create]].
+ * @beta
+ */
+export interface SheetBorderPrototypeCreateArgs {
+  /** The iModel in which to create the new element. */
+  iModel: IModelDb;
+  /** The Id of the [[DefinitionModel]] that will contain the new element. */
+  definitionModelId: Id64String;
+  /** The new element's code. Defaults to an empty code. */
+  code?: Code;
+  /** Height of the sheet border, in meters. */
+  height?: number;
+  /** Width of the sheet border, in meters. */
+  width?: number;
+  /** Whether the new element is private to the application that creates it. */
+  isPrivate?: boolean;
+}
+
+const minimumSheetPrototypeBisCoreVersion = new ECVersion(1, 0, 27);
+
+/** A reusable, catalog-shareable border and title-block definition. A SheetBorderPrototype is sub-modeled by a [[DrawingModel]]
+ * holding the border line-art and title-block content that is copied into every [[Sheet]] whose [[SheetPrototype]] references this border.
+ * @note Requires BisCore schema version 01.00.27 or newer.
+ * @beta
+ */
+export class SheetBorderPrototype extends DefinitionElement {
+  public static override get className(): string { return "SheetBorderPrototype"; }
+  /** Height of the sheet border, in meters. */
+  public height?: number;
+  /** Width of the sheet border, in meters. */
+  public width?: number;
+
+  protected constructor(props: SheetBorderPrototypeProps, iModel: IModelDb) {
+    super(props, iModel);
+    this.height = props.height;
+    this.width = props.width;
+  }
+
+  /** A SheetBorderPrototype must be sub-modeled by a [[DrawingModel]]. */
+  protected static override get allowedSubModelClasses(): Array<EntityClassType<Model>> { return [DrawingModel]; }
+
+  /** Create a new SheetBorderPrototype element ready to be inserted into the iModel.
+   * @throws Error if the iModel contains a version of the BisCore schema older than 01.00.27.
+   */
+  public static create(args: SheetBorderPrototypeCreateArgs): SheetBorderPrototype {
+    args.iModel.requireMinimumSchemaVersion("BisCore", minimumSheetPrototypeBisCoreVersion, this.className);
+    const props: SheetBorderPrototypeProps = {
+      classFullName: this.classFullName,
+      model: args.definitionModelId,
+      code: args.code ?? Code.createEmpty(),
+      height: args.height,
+      width: args.width,
+      isPrivate: args.isPrivate,
+    };
+    return new this(props, args.iModel);
+  }
+
+  /** Insert a SheetBorderPrototype and the [[DrawingModel]] that sub-models it.
+   * @returns The Id of the newly inserted SheetBorderPrototype, which is also the Id of its sub-model.
+   * @throws Error if the iModel contains a version of the BisCore schema older than 01.00.27.
+   * @throws [[IModelError]] if there is a problem inserting the element or its sub-model.
+   */
+  public static insert(txn: EditTxn, args: Omit<SheetBorderPrototypeCreateArgs, "iModel">): Id64String {
+    const element = this.create({ ...args, iModel: txn.iModel });
+    const modeledElementId = element.insert(txn);
+    const modelProps: GeometricModel2dProps = {
+      classFullName: DrawingModel.classFullName,
+      modeledElement: new DrawingModelBreaksDownSheetBorderPrototype(modeledElementId),
+      isTemplate: true,
+    };
+    return txn.insertModel(modelProps);
+  }
+}
+
+/** Arguments supplied to [[SheetPrototype.create]].
+ * @beta
+ */
+export interface SheetPrototypeCreateArgs {
+  /** The iModel in which to create the new element. */
+  iModel: IModelDb;
+  /** The Id of the [[DefinitionModel]] that will contain the new element. */
+  definitionModelId: Id64String;
+  /** The new element's code. Defaults to an empty code. */
+  code?: Code;
+  /** The drawing scale applied to sheets created from this prototype. */
+  scale?: number;
+  /** Height of sheets created from this prototype, in meters. */
+  height?: number;
+  /** Width of sheets created from this prototype, in meters. */
+  width?: number;
+  /** The Id of the [[SheetBorderPrototype]] that supplies the border and title-block content, if any. */
+  borderId?: Id64String;
+  /** Whether the new element is private to the application that creates it. */
+  isPrivate?: boolean;
+}
+
+/** A reusable, catalog-shareable definition of a sheet layout. A SheetPrototype is sub-modeled by a [[SheetModel]] holding
+ * the sheet-level content (such as view attachment placeholders and annotations) that is copied into every [[Sheet]] created from it.
+ * A [[Sheet]] records the prototype it was created from via [[Sheet.sheetPrototype]].
+ * @note Requires BisCore schema version 01.00.27 or newer.
+ * @beta
+ */
+export class SheetPrototype extends DefinitionElement {
+  public static override get className(): string { return "SheetPrototype"; }
+  /** The drawing scale applied to sheets created from this prototype. */
+  public scale?: number;
+  /** Height of sheets created from this prototype, in meters. */
+  public height?: number;
+  /** Width of sheets created from this prototype, in meters. */
+  public width?: number;
+  /** The [[SheetBorderPrototype]] that supplies the border and title-block content, if any. */
+  public border?: RelatedElement;
+
+  protected constructor(props: SheetPrototypeProps, iModel: IModelDb) {
+    super(props, iModel);
+    this.scale = props.scale;
+    this.height = props.height;
+    this.width = props.width;
+    this.border = RelatedElement.fromJSON(props.border);
+  }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    if (undefined !== this.border)
+      referenceIds.addElement(this.border.id);
+  }
+
+  /** A SheetPrototype must be sub-modeled by a [[SheetModel]]. */
+  protected static override get allowedSubModelClasses(): Array<EntityClassType<Model>> { return [SheetModel]; }
+
+  /** Create a new SheetPrototype element ready to be inserted into the iModel.
+   * @throws Error if the iModel contains a version of the BisCore schema older than 01.00.27.
+   * @throws Error if `args.borderId` is supplied but does not identify a [[SheetBorderPrototype]].
+   */
+  public static create(args: SheetPrototypeCreateArgs): SheetPrototype {
+    args.iModel.requireMinimumSchemaVersion("BisCore", minimumSheetPrototypeBisCoreVersion, this.className);
+    if (undefined !== args.borderId) {
+      const border = args.iModel.elements.tryGetElement(args.borderId);
+      if (!(border instanceof SheetBorderPrototype))
+        throw new Error(`${args.borderId} is not a SheetBorderPrototype`);
+    }
+    const props: SheetPrototypeProps = {
+      classFullName: this.classFullName,
+      model: args.definitionModelId,
+      code: args.code ?? Code.createEmpty(),
+      scale: args.scale,
+      height: args.height,
+      width: args.width,
+      border: args.borderId ? new SheetPrototypeHasSheetBorderPrototype(args.borderId) : undefined,
+      isPrivate: args.isPrivate,
+    };
+    return new this(props, args.iModel);
+  }
+
+  /** Insert a SheetPrototype and the [[SheetModel]] that sub-models it.
+   * @returns The Id of the newly inserted SheetPrototype, which is also the Id of its sub-model.
+   * @throws Error if the iModel contains a version of the BisCore schema older than 01.00.27.
+   * @throws [[IModelError]] if there is a problem inserting the element or its sub-model.
+   */
+  public static insert(txn: EditTxn, args: Omit<SheetPrototypeCreateArgs, "iModel">): Id64String {
+    const element = this.create({ ...args, iModel: txn.iModel });
+    const modeledElementId = element.insert(txn);
+    const modelProps: GeometricModel2dProps = {
+      classFullName: SheetModel.classFullName,
+      modeledElement: new SheetModelBreaksDownSheetPrototype(modeledElementId),
+      isTemplate: true,
+    };
+    return txn.insertModel(modelProps);
+  }
 }
 
 /** An abstract base class for elements that establishes a particular modeling perspective for its parent Subject.

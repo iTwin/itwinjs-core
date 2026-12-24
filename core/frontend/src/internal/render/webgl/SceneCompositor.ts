@@ -9,10 +9,9 @@
 import { assert, dispose, expectDefined, Id64String } from "@itwin/core-bentley";
 import { Transform, Vector2d, Vector3d } from "@itwin/core-geometry";
 import {
-  ModelFeature, PointCloudDisplaySettings, RenderFeatureTable, RenderMode, SpatialClassifierInsideDisplay, SpatialClassifierOutsideDisplay,
+  PointCloudDisplaySettings, RenderFeatureTable, RenderMode, SpatialClassifierInsideDisplay, SpatialClassifierOutsideDisplay,
 } from "@itwin/core-common";
 import { RenderType } from "@itwin/webgl-compatibility";
-import { IModelConnection } from "../../../IModelConnection";
 import { SceneContext } from "../../../ViewContext";
 import { ViewRect } from "../../../common/ViewRect";
 import { Pixel } from "../../../render/Pixel";
@@ -45,6 +44,7 @@ import { Primitive } from "./Primitive";
 import { ShaderProgramExecutor } from "./ShaderProgram";
 import { EDLMode, EyeDomeLighting } from "./EDL";
 import { FrustumUniformType } from "./FrustumUniforms";
+import { IModelDisplayFeature, IModelDisplayReference } from "../../../IModelDisplayReference";
 
 export function collectTextureStatistics(texture: TextureHandle | undefined, stats: RenderMemory.Statistics): void {
   if (undefined !== texture)
@@ -269,8 +269,8 @@ class FrameBuffers implements WebGLDisposable {
   public idsAndAltZComposite?: FrameBuffer;
   public edlDrawCol?: FrameBuffer;
 
-  public init(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer | undefined): boolean {
-    if (!this.initPotentialMSFbos(textures, depth, depthMS))
+  public init(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer | undefined, boundColor: TextureHandle): boolean {
+    if (!this.initPotentialMSFbos(textures, depth, depthMS, boundColor))
       return false;
 
     this.depthAndOrder = FrameBuffer.create([expectDefined(textures.depthAndOrder)], depth);
@@ -282,7 +282,7 @@ class FrameBuffers implements WebGLDisposable {
 
     assert(undefined === this.opaqueAll);
 
-    if (!this.initPotentialMSMRTFbos(textures, depth, depthMS))
+    if (!this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor))
       return false;
 
     assert(undefined !== textures.accumulation && undefined !== textures.revealage);
@@ -303,9 +303,8 @@ class FrameBuffers implements WebGLDisposable {
       && undefined !== this.pingPong;
   }
 
-  private initPotentialMSFbos(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer | undefined): boolean {
-    const boundColor = System.instance.frameBufferStack.currentColorBuffer;
-    assert(undefined !== boundColor && undefined !== textures.color);
+  private initPotentialMSFbos(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer | undefined, boundColor: TextureHandle): boolean {
+    assert(undefined !== textures.color);
     if (undefined === depthMS) {
       this.opaqueColor = FrameBuffer.create([boundColor], depth);
       this.opaqueAndCompositeColor = FrameBuffer.create([textures.color], depth);
@@ -318,10 +317,8 @@ class FrameBuffers implements WebGLDisposable {
       && undefined !== this.opaqueAndCompositeColor;
   }
 
-  private initPotentialMSMRTFbos(textures: Textures, depth: DepthBuffer, depthMs: DepthBuffer | undefined): boolean {
-    const boundColor = System.instance.frameBufferStack.currentColorBuffer;
+  private initPotentialMSMRTFbos(textures: Textures, depth: DepthBuffer, depthMs: DepthBuffer | undefined, boundColor: TextureHandle): boolean {
     assert(
-      undefined !== boundColor &&
       undefined !== textures.color &&
       undefined !== textures.featureId &&
       undefined !== textures.depthAndOrder &&
@@ -449,26 +446,26 @@ class FrameBuffers implements WebGLDisposable {
     }
   }
 
-  public enableMultiSampling(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer): boolean {
+  public enableMultiSampling(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer, boundColor: TextureHandle): boolean {
     this.opaqueColor = dispose(this.opaqueColor);
     this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    let rVal = this.initPotentialMSFbos(textures, depth, depthMS);
+    let rVal = this.initPotentialMSFbos(textures, depth, depthMS, boundColor);
 
     this.opaqueAll = dispose(this.opaqueAll);
     this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    rVal = this.initPotentialMSMRTFbos(textures, depth, depthMS);
+    rVal = this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
     return rVal;
   }
 
-  public disableMultiSampling(textures: Textures, depth: DepthBuffer): boolean {
+  public disableMultiSampling(textures: Textures, depth: DepthBuffer, boundColor: TextureHandle): boolean {
     this.opaqueAll = dispose(this.opaqueAll);
     this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    if (!this.initPotentialMSMRTFbos(textures, depth, undefined))
+    if (!this.initPotentialMSMRTFbos(textures, depth, undefined, boundColor))
       return false;
 
     this.opaqueColor = dispose(this.opaqueColor);
     this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    return this.initPotentialMSFbos(textures, depth, undefined);
+    return this.initPotentialMSFbos(textures, depth, undefined, boundColor);
   }
 
   public get isDisposed(): boolean {
@@ -617,8 +614,7 @@ class Geometry implements WebGLDisposable, RenderMemory.Consumer {
 
 interface BatchInfo {
   featureTable: RenderFeatureTable;
-  iModel?: IModelConnection;
-  transformFromIModel?: Transform;
+  iModelRef?: IModelDisplayReference;
   tileId?: string;
   viewAttachmentId?: Id64String;
   inSectionDrawingAttachment?: boolean;
@@ -631,7 +627,7 @@ class PixelBuffer implements Pixel.Buffer {
   private readonly _featureId?: Uint32Array;
   private readonly _depthAndOrder?: Uint32Array;
   private readonly _batchState: BatchState;
-  private readonly _scratchModelFeature = ModelFeature.create();
+  private readonly _scratchFeature: IModelDisplayFeature;
 
   private get _numPixels(): number { return this._rect.width * this._rect.height; }
 
@@ -653,32 +649,21 @@ class PixelBuffer implements Pixel.Buffer {
     return pixelIndex < data.length ? data[pixelIndex] : undefined;
   }
 
-  private getFeature(pixelIndex: number, result: ModelFeature): ModelFeature | undefined {
-    const featureId = this.getFeatureId(pixelIndex);
-    return undefined !== featureId ? this._batchState.getFeature(featureId, result) : undefined;
-  }
+  private getPixelFeatureInfo(pixelIndex: number, outFeature: IModelDisplayFeature): BatchInfo | undefined {
+    const featureId = undefined !== this._featureId ? this.getPixel32(this._featureId, pixelIndex) : undefined;
+    if (undefined === featureId || undefined === this._batchState.getFeature(featureId, outFeature))
+      return undefined;
 
-  private getFeatureId(pixelIndex: number): number | undefined {
-    return undefined !== this._featureId ? this.getPixel32(this._featureId, pixelIndex) : undefined;
-  }
+    const batch = this._batchState.find(featureId);
+    if (undefined === batch)
+      return undefined;
 
-  private getBatchInfo(pixelIndex: number): BatchInfo | undefined {
-    const featureId = this.getFeatureId(pixelIndex);
-    if (undefined !== featureId) {
-      const batch = this._batchState.find(featureId);
-      if (undefined !== batch) {
-        return {
-          featureTable: batch.featureTable,
-          iModel: batch.batchIModel,
-          transformFromIModel: batch.transformFromBatchIModel,
-          tileId: batch.tileId,
-          viewAttachmentId: batch.viewAttachmentId,
-          inSectionDrawingAttachment: batch.inSectionDrawingAttachment,
-        };
-      }
-    }
-
-    return undefined;
+    return {
+      featureTable: batch.featureTable,
+      tileId: batch.tileId,
+      viewAttachmentId: batch.viewAttachmentId,
+      inSectionDrawingAttachment: batch.inSectionDrawingAttachment,
+    };
   }
 
   private readonly _scratchUint32Array = new Uint32Array(1);
@@ -723,8 +708,7 @@ class PixelBuffer implements Pixel.Buffer {
     let planarity = px.planarity;
 
     const haveFeatureIds = Pixel.Selector.None !== (this._selector & Pixel.Selector.Feature);
-    const feature = haveFeatureIds ? this.getFeature(index, this._scratchModelFeature) : undefined;
-    const batchInfo = haveFeatureIds ? this.getBatchInfo(index) : undefined;
+    const batchInfo = haveFeatureIds ? this.getPixelFeatureInfo(index, this._scratchFeature) : undefined;
     if (Pixel.Selector.None !== (this._selector & Pixel.Selector.GeometryAndDistance) && undefined !== this._depthAndOrder) {
       const depthAndOrder = this.getPixel32(this._depthAndOrder, index);
       if (undefined !== depthAndOrder) {
@@ -763,24 +747,20 @@ class PixelBuffer implements Pixel.Buffer {
       }
     }
 
-    let featureTable, iModel, transformToIModel, tileId, viewAttachmentId, inSectionDrawingAttachment;
+    let featureTable, tileId, viewAttachmentId, inSectionDrawingAttachment;
     if (undefined !== batchInfo) {
       featureTable = batchInfo.featureTable;
-      iModel = batchInfo.iModel;
-      transformToIModel = batchInfo.transformFromIModel;
       tileId = batchInfo.tileId;
       viewAttachmentId = batchInfo.viewAttachmentId;
       inSectionDrawingAttachment = batchInfo.inSectionDrawingAttachment;
     }
 
     return new Pixel.Data({
-      feature,
+      feature: undefined !== batchInfo ? this._scratchFeature : undefined,
       distanceFraction,
       type: geometryType,
       planarity,
       batchType: featureTable?.type,
-      iModel,
-      transformFromIModel: transformToIModel,
       tileId,
       viewAttachmentId,
       inSectionDrawingAttachment,
@@ -788,6 +768,9 @@ class PixelBuffer implements Pixel.Buffer {
   }
 
   private constructor(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor) {
+    const iModelRef = compositor.target.currentBranch.iModelRef;
+    assert(undefined !== iModelRef);
+    this._scratchFeature = IModelDisplayFeature.create(iModelRef);
     this._rect = rect.clone();
     this._selector = selector;
     this._batchState = compositor.target.uniforms.batch.state;
@@ -1695,7 +1678,7 @@ class Compositor extends SceneCompositor {
       this._depthMS = undefined;
     if (this._depth !== undefined) {
       return this._textures.init(this._width, this._height, this._antialiasSamples)
-        && this._fbos.init(this._textures, this._depth, this._depthMS)
+        && this._fbos.init(this._textures, this._depth, this._depthMS, expectDefined(this.target.outputColorTexture))
         && this._geom.init(this._textures)
         && this.eyeDomeLighting.init(this._width, this._height, this._depth);
     }
@@ -1713,12 +1696,12 @@ class Compositor extends SceneCompositor {
       return false;
 
     assert(undefined !== this._depth && undefined !== this._depthMS);
-    return this._fbos.enableMultiSampling(this._textures, this._depth, this._depthMS);
+    return this._fbos.enableMultiSampling(this._textures, this._depth, this._depthMS, expectDefined(this.target.outputColorTexture));
   }
 
   protected disableMultiSampling(): boolean {
     assert(undefined !== this._depth);
-    if (!this._fbos.disableMultiSampling(this._textures, this._depth))
+    if (!this._fbos.disableMultiSampling(this._textures, this._depth, expectDefined(this.target.outputColorTexture)))
       return false;
 
     // Want to disable multisampling without deleting & reallocating other stuff.
@@ -1797,7 +1780,7 @@ class Compositor extends SceneCompositor {
       transform: Transform.createIdentity(),
       clipVolume: top.clipVolume,
       planarClassifier: top.planarClassifier,
-      iModel: top.iModel,
+      iModelRef: top.iModelRef,
       is3d: top.is3d,
       edgeSettings: top.edgeSettings,
       contourLine: top.contourLine,
@@ -2172,7 +2155,8 @@ class Compositor extends SceneCompositor {
     // and this stage can be skipped.  In order for this to work the list of commands needs to get reduced to only the ones which draw hilited volumes.
     // We cannot use the hillite shader to draw them since it doesn't handle logZ properly (it doesn't need to since it is only used elsewhere when Z write is turned off)
     // and we don't really want another whole set of hilite shaders just for this.
-    const cmdsSelected = extractHilitedVolumeClassifierCommands(this.target.hilites, commands.getCommands(RenderPass.HiliteClassification));
+
+    const cmdsSelected = extractHilitedVolumeClassifierCommands(commands.getCommands(RenderPass.HiliteClassification));
     commands.replaceCommands(RenderPass.HiliteClassification, cmdsSelected); // replace the hilite command list for use in hilite pass as well.
     // if (cmdsSelected.length > 0 && insideFlags !== this.target.activeVolumeClassifierProps!.flags.selected) {
     if (!doColorByElement && cmdsSelected.length > 0 && insideFlags !== SpatialClassifierInsideDisplay.Hilite) { // assume selected ones are always hilited
@@ -2232,7 +2216,7 @@ class Compositor extends SceneCompositor {
 
     // Process the flashed classifier if there is one.
     // Like the selected volumes, we do not need to do this step if we used by-element-color since the flashing is included in the element color.
-    const flashedClassifierCmds = extractFlashedVolumeClassifierCommands(this.target.flashedId, cmdsByIndex, numCmdsPerClassifier);
+    const flashedClassifierCmds = extractFlashedVolumeClassifierCommands(this.target.flashedElem?.id, cmdsByIndex, numCmdsPerClassifier);
     if (undefined !== flashedClassifierCmds && !doColorByElement) {
       // Set the stencil for this one classifier.
       fbStack.execute(this._fbos.stencilSet, false, this.useMsBuffers, () => {

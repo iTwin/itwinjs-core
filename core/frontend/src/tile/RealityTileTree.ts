@@ -293,6 +293,7 @@ export class RealityTileTree extends TileTree {
           graphicTypeBranches.set(tileGraphicType, targetBranch = new GraphicBranch(false));
           targetBranch.setViewFlagOverrides(args.graphics.viewFlagOverrides);
           targetBranch.symbologyOverrides = args.graphics.symbologyOverrides;
+          targetBranch.symbologyOverridesSource = args.graphics.symbologyOverridesSource;
         }
       }
 
@@ -351,7 +352,7 @@ export class RealityTileTree extends TileTree {
 
   /** @internal */
   protected collectClassifierGraphics(args: TileDrawArgs, selectedTiles: RealityTile[]) {
-    const classifier = args.context.planarClassifiers.get(this.modelId);
+    const classifier = args.context.getPlanarClassifierForModel(this.modelId);
     if (classifier)
       classifier.collectGraphics(args.context, { modelId: this.modelId, tiles: selectedTiles, location: args.location, isPointCloud: this.isPointCloud });
   }

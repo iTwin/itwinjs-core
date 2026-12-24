@@ -1,6 +1,138 @@
 # Change Log - @itwin/core-backend
 
-This log was last generated on Tue, 15 Sep 2026 20:26:48 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- `EditTxn.deleteElements` is now all-or-nothing: if any element in the expanded delete set is still referenced from outside the set, nothing is deleted and the status is `ConstraintViolation`. `BulkDeleteElementsStatus.PartialSuccess` has been removed. `BulkDeleteElementsResult.failures` reports each blocking element with a `BulkDeleteFailureReason`. Deprecated `skipFKConstraintValidations` (now ignored) and `failedIds`. Successful deletes invalidate instance caches, including surviving elements whose navigation references were cleared.
+- Add the host-wide IModelHost collectCloudSqliteStats startup option to expose main-database Cloud SQLite timings, waited-block counts and bytes through all asynchronous query readers.
+- Add beta EditTxn.insertAspects, updateAspects and deleteAspects for bulk ElementAspect writes. Each call throws on the first problem, and the caller must abandon the txn.
+- Limit the number of Ids the backend expands from compressed Id sets in ViewStore render timelines and array-form Ids.
+- Fix a stack overflow when a text annotation field's value changes as a consequence of updating the annotation.
+- Add synchronous fast path for withQueryReader() using leased native statements with read-ahead batching
+- Add optional iModelId to BlobContainer.MetadataResponse.
+- Add support for Node.js 26
+- Add TxnManager.onChangesDiscarded, raised after BriefcaseDb.discardChanges discards all local changes.
+- clean cache after failed schema imports
+- reduce changeset conflict handler memory usage
+- write data-supplied names as own properties
+- Expose raw SQLite changeset apply flags, a no-local-changes conflict policy, and custom conflict handlers through SQLiteDb.applyChangeset.
+- Assert the changeset size delta contributed by element inserts instead of total changeset size
+- Add SheetPrototype and SheetBorderPrototype elements and Sheet.sheetPrototype (requires BisCore 01.00.27)
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+### Updates
+
+- Limit the number of Ids the backend expands from compressed Id sets in ViewStore render timelines and array-form Ids.
+- Fix a stack overflow when a text annotation field's value changes as a consequence of updating the annotation.
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+### Updates
+
+- Expose raw SQLite changeset apply flags, a no-local-changes conflict policy, and custom conflict handlers through SQLiteDb.applyChangeset.
+
+## 5.15.0
+Thu, 05 Nov 2026 17:47:36 GMT
+
+### Updates
+
+- Return element/model props with Persisted<T> to convey that it has a valid id
+- `EditTxn.deleteElements` is now all-or-nothing: if any element in the expanded delete set is still referenced from outside the set, nothing is deleted and the status is `ConstraintViolation`. `BulkDeleteElementsStatus.PartialSuccess` has been removed. `BulkDeleteElementsResult.failures` reports each blocking element with a `BulkDeleteFailureReason`. Deprecated `skipFKConstraintValidations` (now ignored) and `failedIds`. Successful deletes invalidate instance caches, including surviving elements whose navigation references were cleared.
+- Text annotation fields can index into a String property holding serialized JSON.
+- Quantity and coordinate `FieldRun` values in text annotations now render through the iTwin.js quantity formatting pipeline instead of `toString()`, using the property's KindOfQuantity and the schema's presentation format by default. Apps can supply `FormatSet`s per iModel with `ElementDrivesTextAnnotation.registerFieldFormatting` and evaluate fields in memory with `ElementDrivesTextAnnotation.evaluateFields`. `@itwin/core-quantity` is now a peer dependency of this package.
+- ViewStore.queryViews now validates its query parameters and binds them as SQL parameters.
+- Preserve unchanged geographic coordinate systems during iModel property updates, safely restore the cached CRS after rollback without reentrant writes or stranded transactions when listeners throw, preserve original scoped edit errors even when rollback logging fails, and retry default GCS workspace loading after failed initial connections.
+- Add @beta ChangeUnifier, which merges the rows of ChangesetReaders into EC instances in native code with bounded memory.
+- Add optional iModelId to BlobContainer.MetadataResponse.
+- Added TxnManager.onPrePushValidation.
+- NativeApp.deleteBriefcase now only deletes files in the briefcase cache or valid iModels. BriefcaseManager.deleteBriefcaseFiles only deletes associated files named '<briefcase>-*' or '<briefcase>.*'.
+- Reuse ECSQL column metadata for cached statements in withQueryReader.
+- Promote RebaseManager abort, resume, dispose, rebase events, setCustomHandler, merge state, and RebaseHandler (including recompute, dispose, and shouldReinstate) from @alpha to @beta. Promote TxnManager.rebaser from @internal to @beta. Promote TxnManager.withIndirectTxnMode, withIndirectTxnModeAsync, getMode, getTxnProps, queryTxns, getLastSavedTxnProps, and TxnMode from @alpha to @beta. Mark RebaseManager.resumeSemantic, onConflict, addConflictHandler, and removeConflictHandler as @internal because they depend on internal types.
+- Add Relationships.queryInstances and queryInstancesProps to look up many relationships of a class with batched queries.
+- Bug fix for leader fill color
+- Added check against 0 length elbow when wantElbow is true
+- Move Sheet and Drawing sub-model class validation into Element.onSubModelInsert and allow domain ISubModeledElement classes to define permitted model classes.
+- Add a beta API for discovering available Vertical Coordinate Reference Systems.
+
+## 5.14.6
+Wed, 04 Nov 2026 17:35:14 GMT
+
+_Version update only_
+
+## 5.14.5
+Tue, 27 Oct 2026 12:19:48 GMT
+
+_Version update only_
+
+## 5.14.4
+Fri, 23 Oct 2026 19:58:24 GMT
+
+_Version update only_
+
+## 5.14.3
+Mon, 12 Oct 2026 17:37:54 GMT
+
+### Updates
+
+- Move Sheet and Drawing sub-model class validation into Element.onSubModelInsert and allow domain ISubModeledElement classes to define permitted model classes.
+
+## 5.14.2
+Tue, 06 Oct 2026 19:48:29 GMT
+
+_Version update only_
+
+## 5.14.1
+Tue, 06 Oct 2026 14:00:55 GMT
+
+### Updates
+
+- Reuse ECSQL column metadata for cached statements in withQueryReader.
+
+## 5.14.0
+Fri, 02 Oct 2026 14:55:04 GMT
+
+### Updates
+
+- Added tests and documentation for the experimental Relations() ECSQL table valued function.
+- Text annotation fields can index into a String property holding serialized JSON.
+- Quantity and coordinate `FieldRun` values in text annotations now render through the iTwin.js quantity formatting pipeline instead of `toString()`, using the property's KindOfQuantity and the schema's presentation format by default. Apps can supply `FormatSet`s per iModel with `ElementDrivesTextAnnotation.registerFieldFormatting` and evaluate fields in memory with `ElementDrivesTextAnnotation.evaluateFields`. `@itwin/core-quantity` is now a peer dependency of this package.
+- Added beta ECDb APIs for atomically importing in-memory CSV rows or streaming CSV files.
+- Resolve sqlite_stat1 conflicts during changeset merge and local transaction rebase.
+- Allow SqliteChangesetReader to use a SQLiteDb as its schema source.
+- Add `PropertyFilter.InstanceKeyAndIdentifiers` to read fixed identifiers from a changeset without querying the current iModel.
+- Add download progress reporting and cancellation to pushChanges
+- improve schemasync, split upgrade scenario from regular updates
+- Deprecated "useJsName" from "RowFormatOptions" which is used by "ChangesetReader" api.
+- Escape iModel element labels when constructing HTML tooltip messages.
+
+## 5.13.7
+Thu, 01 Oct 2026 15:15:30 GMT
+
+_Version update only_
+
+## 5.13.6
+Fri, 25 Sep 2026 22:27:22 GMT
+
+_Version update only_
+
+## 5.13.5
+Tue, 22 Sep 2026 22:38:08 GMT
+
+_Version update only_
+
+## 5.13.4
+Fri, 18 Sep 2026 15:11:19 GMT
+
+### Updates
+
+- Resolve sqlite_stat1 conflicts during changeset merge and local transaction rebase.
 
 ## 5.13.3
 Tue, 15 Sep 2026 20:25:28 GMT

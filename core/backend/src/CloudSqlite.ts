@@ -19,6 +19,7 @@ import { IModelHost, KnownLocations } from "./IModelHost";
 import { IModelJsFs } from "./IModelJsFs";
 import { RpcTrace } from "./rpc/tracing";
 import { getOnlineStatus } from "./internal/OnlineStatus";
+import { getCloudCacheDir } from "./internal/CloudCache";
 
 import type { SQLiteDb, VersionedSqliteDb } from "./SQLiteDb";
 
@@ -282,6 +283,21 @@ export namespace CloudSqlite {
      * @note this value is only present when running in daemon mode.
      */
     readonly memoryClientManifest?: string;
+    /** The number of blocks downloaded on demand by the CloudContainer's metadata connection.
+     * This counter is specific to that connection, not an aggregate for the container or cache. Downloads by
+     * database connections opened from this container (including iModel connections) are not included.
+     * This applies in both daemon and daemonless modes; in daemon mode, the counter belongs to the
+     * daemon client serving the metadata connection, not all clients connected to the daemon.
+     */
+    readonly onDemandBlocksDownloaded?: string;
+    /** The number of bytes downloaded on demand by this connection.
+     * @see [[onDemandBlocksDownloaded]] for the connection scope in daemon and daemonless modes.
+     */
+    readonly onDemandBytesDownloaded?: string;
+    /** The cumulative time spent downloading blocks on demand by this connection, in milliseconds.
+     * @see [[onDemandBlocksDownloaded]] for the connection scope in daemon and daemonless modes.
+     */
+    readonly onDemandDownloadTimeMs?: string;
   }
 
   /** The base name of a CloudSqlite database, without any version information.
@@ -1040,7 +1056,7 @@ export namespace CloudSqlite {
     /** create a new CloudCache */
     private static makeCache(args: CreateCloudCacheArg): CloudCache {
       const cacheName = args.cacheName;
-      const rootDir = args.cacheDir ?? join(IModelHost.profileDir, "CloudCaches", cacheName);
+      const rootDir = getCloudCacheDir(args);
       IModelJsFs.recursiveMkDirSync(rootDir);
       const cache = new NativeLibrary.nativeLib.CloudCache({ rootDir, name: cacheName, cacheSize: args.cacheSize ?? "10G" });
       if (Logger.getLevel("CloudSqlite") === LogLevel.Trace) {

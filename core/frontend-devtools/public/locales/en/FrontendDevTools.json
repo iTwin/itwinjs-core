@@ -42,6 +42,21 @@
     "ClearIsolatedElements": {
       "keyin": "fdt clear isolate"
     },
+    "EmphasizeSelectedIModelElements": {
+      "keyin": "fdt emphasize imodel selection"
+    },
+    "EmphasizeVisibleIModelElements": {
+      "keyin": "fdt emphasize imodel visible"
+    },
+    "IsolateSelectedIModelElements": {
+      "keyin": "fdt isolate imodel selection"
+    },
+    "ClearEmphasizedIModelElements": {
+      "keyin": "fdt clear imodel emphasized"
+    },
+    "ClearIsolatedIModelElements": {
+      "keyin": "fdt clear imodel isolate"
+    },
     "ChangeViewFlags": {
       "keyin": "fdt change viewflags"
     },

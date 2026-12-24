@@ -17,6 +17,8 @@ import { DisplayStyle2dState } from "./DisplayStyleState";
 import { Frustum2d } from "./Frustum2d";
 import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
+import { IModelDisplayReference } from "./IModelDisplayReference";
+import { _invalidateRenderedSymbologyOverrides } from "./common/internal/Symbols";
 import { FeatureSymbology } from "./render/FeatureSymbology";
 import { GraphicBranch, GraphicBranchOptions } from "./render/GraphicBranch";
 import { MockRender } from "./internal/render/MockRender";
@@ -126,12 +128,12 @@ class SectionAttachmentInfo {
       this._spatialView = spatialView;
   }
 
-  public createAttachment(toSheet: Transform | undefined): SectionAttachment | undefined {
+  public createAttachment(parent: Viewport): SectionAttachment | undefined {
     if (!this.wantDisplayed || !(this._spatialView instanceof ViewState3d))
       return undefined;
 
     const spatialToDrawing = this._drawingToSpatialTransform.inverse();
-    return spatialToDrawing ? new SectionAttachment(this._spatialView, spatialToDrawing, this._drawingToSpatialTransform, toSheet) : undefined;
+    return spatialToDrawing ? new SectionAttachment(this._spatialView, spatialToDrawing, this._drawingToSpatialTransform, parent) : undefined;
   }
 
   public get sectionDrawingInfo(): SectionDrawingInfo {
@@ -145,10 +147,12 @@ class SectionAttachmentInfo {
 /** A mostly no-op [[RenderTarget]] for a [[SectionAttachment]]. It allocates no webgl resources. */
 class SectionTarget extends MockRender.OffScreenTarget {
   private readonly _attachment: SectionAttachment;
+  private readonly _parent: Viewport;
 
-  public constructor(attachment: SectionAttachment) {
+  public constructor(attachment: SectionAttachment, parent: Viewport) {
     super(IModelApp.renderSystem, new ViewRect(0, 0, 1, 1));
     this._attachment = attachment;
+    this._parent = parent;
   }
 
   public override changeScene(scene: Scene): void {
@@ -157,6 +161,11 @@ class SectionTarget extends MockRender.OffScreenTarget {
 
   public override overrideFeatureSymbology(ovrs: FeatureSymbology.Overrides): void {
     this._attachment.symbologyOverrides = ovrs;
+  }
+
+  // The attachment's graphics are drawn by the drawing's viewport, which looks up linked references' overrides.
+  public override invalidateSymbologyOverrides(source: IModelDisplayReference): void {
+    this._parent[_invalidateRenderedSymbologyOverrides](source);
   }
 }
 
@@ -191,18 +200,19 @@ class SectionAttachment {
     return frustum3d.toRange();
   }
 
-  public constructor(view: ViewState3d, toDrawing: Transform, fromDrawing: Transform, toSheet: Transform | undefined) {
+  public constructor(view: ViewState3d, toDrawing: Transform, fromDrawing: Transform, parent: Viewport) {
     // Save the input for clone(). Attach a copy to the viewport.
     this.toDrawing = toDrawing;
     this._fromDrawing = fromDrawing;
 
-    this.viewport = OffScreenViewport.createViewport(view, new SectionTarget(this), true);
+    this.viewport = OffScreenViewport.createViewport(view, new SectionTarget(this, parent), true);
 
     this.symbologyOverrides = new FeatureSymbology.Overrides(view);
     let clipVolume;
     let clip = this.view.getViewClip();
     if (clip) {
       clip = clip.clone();
+      const toSheet = parent.drawingToSheetTransform;
       const clipTransform = toSheet ? toSheet.multiplyTransformTransform(this.toDrawing) : this.toDrawing;
       clip.transformInPlace(clipTransform);
       clipVolume = IModelApp.renderSystem.createClipVolume(clip);
@@ -326,6 +336,7 @@ export class DrawingViewState extends ViewState2d {
   private readonly _viewedExtents: AxisAlignedBox3d;
   private _attachmentInfo: SectionAttachmentInfo;
   private _attachment?: SectionAttachment;
+  private readonly _removeAttachmentListeners: VoidFunction[] = [];
 
   /** Strictly for testing. @internal */
   public get sectionDrawingProps(): SectionDrawingViewProps | undefined {
@@ -362,11 +373,20 @@ export class DrawingViewState extends ViewState2d {
   public override attachToViewport(args: AttachToViewportArgs): void {
     super.attachToViewport(args);
     assert(undefined === this._attachment);
-    this._attachment = this._attachmentInfo.createAttachment(args.drawingToSheetTransform);
+    this._attachment = this._attachmentInfo.createAttachment(args);
+    const child = this._attachment?.viewport;
+    if (child) {
+      // The drawing embeds the child's graphics and symbology snapshot. Wake it even when its camera is stationary.
+      const wake = () => { if (args.sceneValid) args.invalidateScene(); };
+      this._removeAttachmentListeners.push(child.onSceneInvalidated.addListener(wake), child.primaryIModelRef.onSymbologyOverridesInvalidated.addListener(wake), child.iModelRefs.subcategories.onDrained.addListener(wake));
+    }
   }
 
   /** See [[ViewState.detachFromViewport]]. */
   public override detachFromViewport(): void {
+    for (const remove of this._removeAttachmentListeners)
+      remove();
+    this._removeAttachmentListeners.length = 0;
     super.detachFromViewport();
     this._attachment = dispose(this._attachment);
   }
@@ -510,9 +530,16 @@ export class DrawingViewState extends ViewState2d {
 
   /** @beta */
   public override computeDisplayTransform(args: ComputeDisplayTransformArgs): Transform | undefined {
-    // ###TODO we're currently ignoring model and element Id in args, assuming irrelevant for drawings.
-    // Should probably call super or have super call us.
-    const attach = args.inSectionDrawingAttachment ? this._attachment : undefined;
-    return attach?.toDrawing.clone(args.output);
+    if (!args.inSectionDrawingAttachment)
+      return super.computeDisplayTransform(args);
+
+    const attachment = this._attachment;
+    if (!attachment)
+      return undefined;
+
+    const spatialTransform = attachment.viewport.view.computeDisplayTransform({ ...args, output: undefined });
+    return spatialTransform
+      ? attachment.toDrawing.multiplyTransformTransform(spatialTransform, args.output)
+      : attachment.toDrawing.clone(args.output);
   }
 }

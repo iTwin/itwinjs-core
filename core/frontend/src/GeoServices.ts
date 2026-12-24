@@ -12,7 +12,7 @@ import {
 } from "@itwin/core-bentley";
 import { WritableXYAndZ, XYAndZ, XYZProps } from "@itwin/core-geometry";
 import {
-  GeoCoordinatesRequestProps, GeoCoordinatesResponseProps, GeoCoordStatus, GeographicCRSProps, IModelCoordinatesRequestProps, IModelCoordinatesResponseProps,
+  GeoCoordinatesRequestProps, GeoCoordinatesResponseProps, GeoCoordStatus, GeographicCRS, GeographicCRSProps, IModelCoordinatesRequestProps, IModelCoordinatesResponseProps,
   IModelReadRpcInterface, PointWithStatus,
 } from "@itwin/core-common";
 import { IModelConnection } from "./IModelConnection";
@@ -22,6 +22,8 @@ import { FrontendLoggerCategory } from "./common/FrontendLoggerCategory";
  * @internal exported strictly for tests.
  */
 export interface CoordinateConverterOptions {
+  /** Conversion direction included in error diagnostics. */
+  direction: "geoToIModel" | "iModelToGeo";
   isIModelClosed: () => boolean;
   /** Asynchronously convert each point. The resultant array should have the same number and order of points as the input. */
   requestPoints: (points: XYAndZ[]) => Promise<PointWithStatus[]>;
@@ -72,6 +74,7 @@ export class CoordinateConverter {
   protected readonly _maxPointsPerRequest: number;
   protected readonly _isIModelClosed: () => boolean;
   protected readonly _requestPoints: (points: XYAndZ[]) => Promise<PointWithStatus[]>;
+  private readonly _direction: CoordinateConverterOptions["direction"];
   // If true, [[dispatch]] will schedule another dispatch after it receives a response.
   // This is needed when all the points requested after the most recent dispatch were included in the currently-in-flight request -
   // _pending will be empty but new callers will be awaiting the results of the in-flight request.
@@ -99,6 +102,7 @@ export class CoordinateConverter {
     this._maxPointsPerRequest = Math.max(1, opts.maxPointsPerRequest ?? 300);
     this._isIModelClosed = opts.isIModelClosed;
     this._requestPoints = opts.requestPoints;
+    this._direction = opts.direction;
 
     this._cache = new Dictionary<XYAndZ, PointWithStatus>(compareXYAndZ, cloneXYAndZ);
     this._pending = new SortedArray<XYAndZ>(compareXYAndZ, false, cloneXYAndZ);
@@ -141,7 +145,10 @@ export class CoordinateConverter {
             this._cache.set(requests[j], results[j]);
         }
       }).catch((err) => {
-        Logger.logError(`${FrontendLoggerCategory.Package}.geoservices`, err);
+        Logger.logError(`${FrontendLoggerCategory.Package}.geoservices`, err, () => ({
+          direction: this._direction,
+          pointCount: requests.length,
+        }));
       });
 
       promises.push(promise);
@@ -257,18 +264,25 @@ export interface CachedIModelCoordinatesResponseProps {
 export interface GeoConverterOptions {
   readonly datum: string;
   isIModelClosed: () => boolean;
+  getGcs?: () => GeographicCRS | undefined;
   toIModelCoords: (request: IModelCoordinatesRequestProps) => Promise<PointWithStatus[]>;
   fromIModelCoords: (request: GeoCoordinatesRequestProps) => Promise<PointWithStatus[]>;
 }
 
 /** An object capable of communicating with the backend to convert between coordinates in a geographic coordinate system and coordinates in an [[IModelConnection]]'s own coordinate system.
+ * Conversion results retain the backend's per-point status, including failed vertical conversions. Check each status
+ * before using elevations; [[GeoCoordStatus.VerticalDatumConvertError]] does not provide a reliable converted Z.
+ * Results, including failures, are cached in this converter. Loading grids does not invalidate those cached results.
+ * To retry after resources become available, finish outstanding requests and acquire a fresh converter from
+ * [[GeoServices.getConverter]] instead of reusing the retained instance.
  * @see [[GeoServices.getConverter]] to obtain a converter.
  * @see [GeographicCRS]($common) for more information about geographic coordinate reference systems.
  * @public
  */
 export class GeoConverter {
-  private readonly _geoToIModel: CoordinateConverter;
-  private readonly _iModelToGeo: CoordinateConverter;
+  private _converters: { geoToIModel: CoordinateConverter, iModelToGeo: CoordinateConverter };
+  private _gcs: GeographicCRS | undefined;
+  private readonly _options: GeoConverterOptions;
   /** Used for removing this converter from GeoServices' cache after all requests are completed.
    * @internal
    */
@@ -276,16 +290,48 @@ export class GeoConverter {
 
   /** @internal */
   constructor(opts: GeoConverterOptions) {
-    const isIModelClosed = opts.isIModelClosed;
-    this._geoToIModel = new CoordinateConverter({
-      isIModelClosed,
-      requestPoints: async (geoCoords: XYAndZ[]) => opts.toIModelCoords({ source: opts.datum, geoCoords }),
-    });
+    this._options = opts;
+    this._gcs = opts.getGcs?.();
+    this._converters = this.createConverters();
+  }
 
-    this._iModelToGeo = new CoordinateConverter({
-      isIModelClosed,
-      requestPoints: async (iModelCoords: XYAndZ[]) => opts.fromIModelCoords({ target: opts.datum, iModelCoords }),
-    });
+  private createConverters(): typeof this._converters {
+    const opts = this._options;
+    const isIModelClosed = opts.isIModelClosed;
+    return {
+      geoToIModel: new CoordinateConverter({
+        direction: "geoToIModel",
+        isIModelClosed,
+        requestPoints: async (geoCoords: XYAndZ[]) => opts.toIModelCoords({ source: opts.datum, geoCoords }),
+      }),
+      iModelToGeo: new CoordinateConverter({
+        direction: "iModelToGeo",
+        isIModelClosed,
+        requestPoints: async (iModelCoords: XYAndZ[]) => opts.fromIModelCoords({ target: opts.datum, iModelCoords }),
+      }),
+    };
+  }
+
+  private refreshGcs(): void {
+    const gcs = this._options.getGcs?.();
+    if (gcs !== this._gcs) {
+      this._gcs = gcs;
+      this._converters = this.createConverters();
+    }
+  }
+
+  private async convert(points: XYZProps[], direction: keyof typeof this._converters): Promise<{ points: PointWithStatus[], fromCache: number }> {
+    for (;;) {
+      this.refreshGcs();
+      const converter = this._converters[direction];
+      const result = await converter.convert(points);
+      this.refreshGcs();
+      if (converter !== this._converters[direction])
+        continue;
+
+      this.checkCompletion();
+      return result;
+    }
   }
 
   /** Convert the specified geographic coordinates into iModel coordinates. */
@@ -302,8 +348,7 @@ export class GeoConverter {
 
   /** @internal */
   public async getIModelCoordinatesFromGeoCoordinates(geoPoints: XYZProps[]): Promise<IModelCoordinatesResponseProps> {
-    const result = await this._geoToIModel.convert(geoPoints);
-    this.checkCompletion();
+    const result = await this.convert(geoPoints, "geoToIModel");
     return {
       iModelCoords: result.points,
       fromCache: result.fromCache,
@@ -312,8 +357,7 @@ export class GeoConverter {
 
   /** @internal */
   public async getGeoCoordinatesFromIModelCoordinates(iModelPoints: XYZProps[]): Promise<GeoCoordinatesResponseProps> {
-    const result = await this._iModelToGeo.convert(iModelPoints);
-    this.checkCompletion();
+    const result = await this.convert(iModelPoints, "iModelToGeo");
     return {
       geoCoords: result.points,
       fromCache: result.fromCache,
@@ -321,13 +365,14 @@ export class GeoConverter {
   }
 
   private checkCompletion(): void {
-    if (this._geoToIModel.isIdle && this._iModelToGeo.isIdle)
+    if (this._converters.geoToIModel.isIdle && this._converters.iModelToGeo.isIdle)
       this.onAllRequestsCompleted.raiseEvent();
   }
 
   /** @internal */
   public getCachedIModelCoordinatesFromGeoCoordinates(geoPoints: XYZProps[]): CachedIModelCoordinatesResponseProps {
-    return this._geoToIModel.findCached(geoPoints);
+    this.refreshGcs();
+    return this._converters.geoToIModel.findCached(geoPoints);
   }
 }
 
@@ -361,6 +406,7 @@ export class GeoServices {
   public static createForIModel(iModel: IModelConnection): GeoServices {
     return new GeoServices({
       isIModelClosed: () => iModel.isClosed,
+      getGcs: () => iModel.geographicCoordinateSystem,
       toIModelCoords: async (request) => {
         const rpc = IModelReadRpcInterface.getClientForRouting(iModel.routingContext.token);
         const response = await rpc.getIModelCoordinatesFromGeoCoordinates(iModel.getRpcProps(), request);

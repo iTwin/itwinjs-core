@@ -464,7 +464,7 @@ describe("Sqlite Changeset Reader + ChangesetECAdaptor API", async () => {
         assert.equal(changes[2].ECInstanceId, "0x20000000004");
         assert.isUndefined(changes[2].ECClassId);
         assert.isDefined(changes[2].$meta?.fallbackClassId);
-        assert.equal(changes[2].$meta?.fallbackClassId, "0x3d");
+        assert.equal(otherDb.getClassNameFromId(changes[2].$meta!.fallbackClassId!), "BisCore:GeometricElement2d");
         assert.isUndefined(changes[2].s);
         assert.equal(changes[2].$meta?.classFullName, "BisCore:GeometricElement2d");
         assert.equal(changes[2].$meta?.op, "Updated");
@@ -474,7 +474,7 @@ describe("Sqlite Changeset Reader + ChangesetECAdaptor API", async () => {
         assert.equal(changes[3].ECInstanceId, "0x20000000004");
         assert.isUndefined(changes[3].ECClassId);
         assert.isDefined(changes[3].$meta?.fallbackClassId);
-        assert.equal(changes[3].$meta?.fallbackClassId, "0x3d");
+        assert.equal(otherDb.getClassNameFromId(changes[3].$meta!.fallbackClassId!), "BisCore:GeometricElement2d");
         assert.isUndefined(changes[3].s);
         assert.equal(changes[3].$meta?.classFullName, "BisCore:GeometricElement2d");
         assert.equal(changes[3].$meta?.op, "Updated");
@@ -1307,21 +1307,22 @@ describe("Sqlite Changeset Reader + ChangesetECAdaptor API", async () => {
     assert.equal(secondBriefcaseChangesets.length, 2);
     const [secondBriefcaseChangeset1, secondBriefcaseChangeset2] = secondBriefcaseChangesets;
 
+    // Schema cache rows are rebuilt outside the measured scope, not applied from the changeset.
     expect(secondBriefcaseChangeset1.changesetIndex).to.be.eql(1);
     expect(secondBriefcaseChangeset1.uncompressedSizeBytes).to.be.greaterThan(40000);
-    expect(secondBriefcaseChangeset1.insertedRows).to.be.eql(52);
-    expect(secondBriefcaseChangeset1.updatedRows).to.be.greaterThanOrEqual(921);
+    expect(secondBriefcaseChangeset1.insertedRows).to.be.eql(44);
+    expect(secondBriefcaseChangeset1.updatedRows).to.be.eql(0);
     expect(secondBriefcaseChangeset1.deletedRows).to.be.greaterThanOrEqual(0)
     expect(secondBriefcaseChangeset1.totalFullTableScans).to.be.eql(0);
-    expect(secondBriefcaseChangeset1.perStatementStats.length).to.be.eql(11);
+    expect(secondBriefcaseChangeset1.perStatementStats.length).to.be.eql(7);
 
     expect(secondBriefcaseChangeset2.changesetIndex).to.be.eql(3);
     expect(secondBriefcaseChangeset2.uncompressedSizeBytes).to.be.greaterThan(40000);
     expect(secondBriefcaseChangeset2.insertedRows).to.be.greaterThanOrEqual(0);
-    expect(secondBriefcaseChangeset2.updatedRows).to.be.greaterThanOrEqual(921);
-    expect(secondBriefcaseChangeset2.deletedRows).to.be.eql(52);
+    expect(secondBriefcaseChangeset2.updatedRows).to.be.eql(0);
+    expect(secondBriefcaseChangeset2.deletedRows).to.be.eql(44);
     expect(secondBriefcaseChangeset2.totalFullTableScans).to.be.eql(0);
-    expect(secondBriefcaseChangeset2.perStatementStats.length).to.be.eql(11);
+    expect(secondBriefcaseChangeset2.perStatementStats.length).to.be.eql(7);
 
     // Cleanup
     secondTxn.end();

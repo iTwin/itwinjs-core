@@ -75,6 +75,7 @@ describe("MapLayerImageryProvider authorization", () => {
     const opts = fetchMock.mock.calls[callIndex][1] as RequestInit | undefined;
     return opts?.headers as Headers | undefined;
   };
+  const hasAuthorization = (callIndex = 0): boolean => getRequestHeaders(callIndex)?.has("Authorization") ?? false;
 
   it("attaches basic-auth credentials for same-origin requests", async () => {
     const provider = createProvider({ userName: "user", password: "pwd" });
@@ -89,7 +90,7 @@ describe("MapLayerImageryProvider authorization", () => {
     await provider.makeRequest(crossOriginUrl);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(getRequestHeaders()).toBeUndefined();
+    expect(hasAuthorization()).toBe(false);
   });
 
   it("withholds basic-auth credentials for malformed request URLs", async () => {
@@ -97,7 +98,7 @@ describe("MapLayerImageryProvider authorization", () => {
     await provider.makeRequest("not a valid url");
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(getRequestHeaders()).toBeUndefined();
+    expect(hasAuthorization()).toBe(false);
   });
 
   it("withholds basic-auth credentials for opaque request URLs", async () => {
@@ -105,7 +106,7 @@ describe("MapLayerImageryProvider authorization", () => {
     for (const url of ["file:///c:/tiles/0/0/0", "data:text/plain,x", "about:blank", "myapp://tiles/0/0/0"]) {
       const provider = createProvider({ userName: "user", password: "pwd" });
       await provider.makeRequest(url);
-      expect(getRequestHeaders(fetchMock.mock.calls.length - 1), url).toBeUndefined();
+      expect(hasAuthorization(fetchMock.mock.calls.length - 1), url).toBe(false);
     }
   });
 
@@ -114,14 +115,14 @@ describe("MapLayerImageryProvider authorization", () => {
     const provider = createProvider({ userName: "user", password: "pwd", url: "myapp://tiles/wms" });
     await provider.makeRequest("file:///c:/elsewhere/0/0/0");
 
-    expect(getRequestHeaders()).toBeUndefined();
+    expect(hasAuthorization()).toBe(false);
   });
 
   it("withholds basic-auth credentials from an opaque settings URL even for itself", async () => {
     const provider = createProvider({ userName: "user", password: "pwd", url: "myapp://tiles/wms" });
     await provider.makeRequest("myapp://tiles/wms/0/0/0");
 
-    expect(getRequestHeaders()).toBeUndefined();
+    expect(hasAuthorization()).toBe(false);
   });
 
   it("does not retry with SSO credentials for the settings origin unless whitelisted", async () => {
@@ -306,7 +307,7 @@ describe("MapLayerImageryProvider authorization", () => {
   });
 
   it("escapes html in tooltip text from untrusted origins", async () => {
-    fetchMock.mockResolvedValue(new Response(`<img src="x" onerror="1">`, { status: 200 }));
+    fetchMock.mockResolvedValue(new Response(`<img src="x" onerror="1">`, { status: 200, headers: { "Content-Type": "text/html" } }));
 
     const provider = createProvider();
     const strings: string[] = [];
@@ -314,15 +315,14 @@ describe("MapLayerImageryProvider authorization", () => {
 
     expect(strings).toHaveLength(1);
     expect(strings[0]).not.toContain("<img");
-    // Escaped text renders literally when later assigned to innerHTML.
-    const div = document.createElement("div");
-    div.innerHTML = strings[0];
-    expect(div.querySelector("img")).toBeNull();
-    expect(div.textContent).toEqual(`<img src="x" onerror="1">`);
+    const template = document.createElement("template");
+    template.innerHTML = strings[0];
+    expect(template.content.querySelector("img")).toBeNull();
+    expect(template.content.textContent).toEqual(`<img src="x" onerror="1">`);
   });
 
-  it("preserves html in tooltip text from the settings origin", async () => {
-    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200 }));
+  it("preserves html in tooltip text from the settings origin when Content-Type is HTML", async () => {
+    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } }));
 
     const provider = createProvider();
     const strings: string[] = [];
@@ -331,23 +331,44 @@ describe("MapLayerImageryProvider authorization", () => {
     expect(strings).toEqual(["<b>feature info</b>"]);
   });
 
+  it("escapes non-HTML tooltip responses even from the settings origin", async () => {
+    for (const contentType of ["text/plain; charset=utf-8", "application/vnd.ogc.gml", "text/xml", undefined]) {
+      const response = new Response("<feature><b>1 & 2</b></feature>", { status: 200 });
+      if (contentType !== undefined)
+        response.headers.set("Content-Type", contentType);
+      else
+        response.headers.delete("Content-Type");
+      fetchMock.mockResolvedValueOnce(response);
+
+      const provider = createProvider();
+      const strings: string[] = [];
+      await provider.testToolTipFromUrl(strings, sameOriginUrl);
+
+      expect(strings).toHaveLength(1);
+      const template = document.createElement("template");
+      template.innerHTML = strings[0];
+      expect(template.content.querySelector("feature, b")).toBeNull();
+      expect(template.content.textContent).toEqual("<feature><b>1 & 2</b></feature>");
+    }
+  });
+
   it("escapes html in tooltip text redirected from the settings origin to an untrusted origin", async () => {
-    fetchMock.mockResolvedValue(redirectedTo(new Response("<b>feature info</b>", { status: 200 }), "https://evil.example.net/wms"));
+    fetchMock.mockResolvedValue(redirectedTo(new Response("<b>feature info</b>", { status: 200, headers: { "Content-Type": "text/html" } }), "https://evil.example.net/wms"));
 
     const provider = createProvider();
     const strings: string[] = [];
     await provider.testToolTipFromUrl(strings, sameOriginUrl);
 
     expect(strings).toHaveLength(1);
-    const div = document.createElement("div");
-    div.innerHTML = strings[0];
-    expect(div.querySelector("b")).toBeNull();
-    expect(div.textContent).toEqual("<b>feature info</b>");
+    const template = document.createElement("template");
+    template.innerHTML = strings[0];
+    expect(template.content.querySelector("b")).toBeNull();
+    expect(template.content.textContent).toEqual("<b>feature info</b>");
   });
 
   it("preserves html in tooltip text when restriction is disabled (legacy default)", async () => {
     IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = false;
-    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200 }));
+    fetchMock.mockResolvedValue(new Response("<b>feature info</b>", { status: 200, headers: { "Content-Type": "application/xhtml+xml" } }));
 
     const provider = createProvider();
     const strings: string[] = [];
@@ -575,19 +596,19 @@ describe("WmsUtilities.fetchXml SSO origin restriction", () => {
     const opaqueUrl = "myapp://tiles/wms?request=GetCapabilities&service=WMS";
     fetchMock.mockResolvedValueOnce(new Response("<xml/>", { status: 200 }));
 
-    const xml = await WmsUtilities.fetchXml(opaqueUrl, { user: "user", password: "pwd" });
+    const xml = await WmsUtilities.fetchXml(opaqueUrl, { credentials: { user: "user", password: "pwd" } });
 
     expect(xml).toEqual("<xml/>");
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const opts = fetchMock.mock.calls[0][1] as RequestInit;
-    expect(opts.headers).toBeUndefined();
+    expect((opts.headers as Headers | undefined)?.has("Authorization") ?? false).toBe(false);
   });
 
   it("fails closed when an opaque/custom-protocol WMS source is challenged after withholding basic credentials", async () => {
     const opaqueUrl = "myapp://tiles/wms?request=GetCapabilities&service=WMS";
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }));
 
-    await expect(WmsUtilities.fetchXml(opaqueUrl, { user: "user", password: "pwd" })).rejects.toBeInstanceOf(MapLayerUntrustedOriginError);
+    await expect(WmsUtilities.fetchXml(opaqueUrl, { credentials: { user: "user", password: "pwd" } })).rejects.toBeInstanceOf(MapLayerUntrustedOriginError);
   });
 
   it("retries with SSO credentials for any origin when restriction is disabled (legacy default)", async () => {

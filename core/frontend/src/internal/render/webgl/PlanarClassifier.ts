@@ -199,6 +199,12 @@ class MaskFrameBuffer extends SingleTextureFrameBuffer {
 }
 abstract class CombineTexturesFrameBuffer extends SingleTextureFrameBuffer {
   constructor(textureAndFbo: TextureAndFbo, private _combineGeom: CachedGeometry, private _width: number, private _height: number, private _heightMult: number) { super(textureAndFbo); }
+  public override get isDisposed(): boolean { return super.isDisposed && this._combineGeom.isDisposed; }
+  public override [Symbol.dispose](): void {
+    // The geometry owns its own viewport-quad vertex and index buffers; the textures it samples belong to other buffers.
+    dispose(this._combineGeom);
+    super[Symbol.dispose]();
+  }
   public compose(target: Target): void {
     const system = System.instance;
     const gl = system.context;
@@ -255,7 +261,7 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
   private readonly _plane = expectDefined(Plane3dByOriginAndUnitNormal.create(new Point3d(0, 0, 0), new Vector3d(0, 0, 1)));    // TBD -- Support other planes - default to X-Y for now.
   private readonly _renderState = new RenderState();
   private readonly _renderCommands: RenderCommands;
-  private readonly _branchStack = new BranchStack();
+  private readonly _branchStack: BranchStack;
   private readonly _batchState: BatchState;
   private _planarClipMask?: PlanarClipMaskState;
   private _classifierTreeRef?: SpatialClassifierTileTreeReference;
@@ -285,6 +291,8 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     const flags = this._renderState.flags;
     flags.depthMask = flags.blend = flags.depthTest = false;
 
+    // Commands are built on this stack but executed on the target's - both must resolve branch overrides alike.
+    this._branchStack = new BranchStack((source) => target.getSymbologyOverrides(source));
     this._batchState = new BatchState(this._branchStack);
     this._renderCommands = new RenderCommands(target, this._branchStack, this._batchState);
   }
@@ -337,15 +345,22 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
   public get isDisposed(): boolean { return undefined === this._classifierBuffers; }
 
   public [Symbol.dispose]() {
-    this._classifierBuffers = dispose(this._classifierBuffers);
-    this._maskBuffer = dispose(this._maskBuffer);
-    this._classifierCombinedBuffer = dispose(this._classifierCombinedBuffer);
-    this._classifierAndMaskCombinedBuffer = dispose(this._classifierAndMaskCombinedBuffer);
+    this.disposeBuffers();
     if (this._removeMe) {
       this._removeMe();
       this._removeMe = undefined;
     }
     this._featureSymbologySource.onSourceDisposed.raiseEvent();
+  }
+
+  /** Free the GPU resources sized to the current texture dimensions. Unlike [Symbol.dispose], the classifier remains in use:
+   * its viewport listener and feature symbology source are retained, and the buffers are recreated on demand at the new size.
+   */
+  private disposeBuffers(): void {
+    this._classifierBuffers = dispose(this._classifierBuffers);
+    this._maskBuffer = dispose(this._maskBuffer);
+    this._classifierCombinedBuffer = dispose(this._classifierCombinedBuffer);
+    this._classifierAndMaskCombinedBuffer = dispose(this._classifierAndMaskCombinedBuffer);
   }
 
   public get texture(): Texture | undefined {
@@ -366,6 +381,14 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     if (undefined !== this._classifierBuffers && undefined === this._classifierCombinedBuffer)
       this._classifierCombinedBuffer = ClassifierCombinationBuffer.create(this._width, this._height, this._classifierBuffers.textures.color, this._classifierBuffers.textures.feature);
 
+    return this._classifierCombinedBuffer?.texture;
+  }
+
+  /** The current combined classifier texture, without allocating it. Used when binding draped model map layers, which may
+   * happen mid-render: allocating framebuffers there would disturb the bound framebuffer state, and would resurrect GPU
+   * resources on a classifier that has already been disposed. The texture is recreated whenever the classifier resizes.
+   */
+  public get classifierTexture(): Texture | undefined {
     return this._classifierCombinedBuffer?.texture;
   }
 
@@ -392,7 +415,11 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
   public setSource(classifierTreeRef?: SpatialClassifierTileTreeReference, planarClipMask?: PlanarClipMaskState) {
     this._classifierTreeRef = classifierTreeRef;
     this._classifier = classifierTreeRef?.activeClassifier;
-    this._planarClipMask = planarClipMask;
+    if (planarClipMask !== this._planarClipMask) {
+      // The classifier is reused across frames; a replaced mask requires its overrides to be recomputed.
+      this._planarClipMask = planarClipMask;
+      this._overridesDirty = true;
+    }
   }
 
   public collectGraphics(context: SceneContext, target: PlanarClassifierTarget): void {
@@ -406,20 +433,27 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
 
     this._doDebugFrustum = context.target.debugControl?.displayMaskFrustum ?? false;
 
-    const maxTextureSize = System.instance.maxTexSizeAllow;
-    const requiredHeight = maxTextureSize;
-    const requiredWidth = maxTextureSize;
+    // Size the texture to the view instead of always using the maximum: every frame rasterized 4096x4096
+    // texels regardless of how few screen pixels sampled them. Classification is a nearest-sampled categorical
+    // lookup, so keep 4 texels per screen pixel - the density the fixed 4096 texture gave a 1024px view; views
+    // larger than 960px therefore still get the maximum (image tests at 1890x930 are pixel-identical).
+    // Round up to a multiple of 256 so interactive resizing does not reallocate the buffers on every frame, and use at least
+    // 256 so an empty view rect (e.g. an offscreen viewport not yet sized) cannot produce a degenerate 0x0 texture projection.
+    const viewRect = context.target.viewRect;
+    const viewSize = Math.max(1, viewRect.width, viewRect.height);
+    const requiredWidth = Math.min(System.instance.maxTexSizeAllow, Math.ceil(4 * viewSize / 256) * 256);
+    const requiredHeight = requiredWidth;
     if (requiredWidth !== this._width || requiredHeight !== this._height)
-      this[Symbol.dispose]();
+      this.disposeBuffers();
 
     this._width = requiredWidth;
     this._height = requiredHeight;
     const maskRange = Range3d.createNull();
-    const maskTrees = this._planarClipMask?.getTileTrees(context, target.modelId, maskRange);
+    const maskTrees = this._planarClipMask?.getTileTreesAndContexts(context, target.modelId, maskRange);
     if (!maskTrees && !this._classifierTreeRef)
       return;
 
-    const allTrees = maskTrees ? maskTrees.slice() : new Array<TileTreeReference>();
+    const allTrees = maskTrees ? maskTrees.map((entry) => entry.treeRef) : new Array<TileTreeReference>();
     if (this._classifierTreeRef)
       allTrees.push(this._classifierTreeRef);
 
@@ -439,26 +473,48 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
       this._removeMe();
       this._removeMe = undefined;
     } else if (this._planarClipMask?.usingViewportOverrides && !this._removeMe) {
-      this._removeMe = context.viewport.onFeatureOverridesChanged.addListener(() => {
+      const invalidate = () => {
         this._overridesDirty = true;
-        context.viewport.requestRedraw();
-      });
+        context.viewport.invalidateScene();
+      };
+
+      const removals = [context.viewport.onFeatureOverridesChanged.addListener(invalidate)];
+      // The mask's overrides derive from its reference's. A linked reference's changes don't necessarily change the viewport's feature overrides.
+      if (context.iModelRef !== context.viewport.primaryIModelRef)
+        removals.push(context.iModelRef.onSymbologyOverridesInvalidated.addListener(invalidate));
+
+      this._removeMe = () => removals.forEach((remove) => remove());
     }
 
-    const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[]) => {
+    const drawTree = (treeRef: TileTreeReference, graphics: RenderGraphic[], treeContext: SceneContext) => {
       this._graphics = graphics;
       const frustumPlanes = this._frustum ? FrustumPlanes.fromFrustum(this._frustum) : FrustumPlanes.createEmpty();
-      const drawArgs = GraphicsCollectorDrawArgs.create(context, this, treeRef, frustumPlanes, expectDefined(projection.worldToViewMap));
+      const drawArgs = GraphicsCollectorDrawArgs.create(treeContext, this, treeRef, frustumPlanes, expectDefined(projection.worldToViewMap));
       if (undefined !== drawArgs)
         treeRef.draw(drawArgs);
 
       this._graphics = undefined;
     };
     if (this._classifierTreeRef)
-      drawTree(this._classifierTreeRef, this._classifierGraphics);
+      drawTree(this._classifierTreeRef, this._classifierGraphics, context);
 
-    if (maskTrees)
-      maskTrees.forEach((maskTree) => drawTree(maskTree, this._maskGraphics));
+    if (maskTrees) {
+      const otherContexts = new Set<SceneContext>();
+      for (const { treeRef, context: treeContext } of maskTrees) {
+        drawTree(treeRef, this._maskGraphics, treeContext);
+        if (treeContext !== context)
+          otherContexts.add(treeContext);
+      }
+
+      // Request any tiles that the mask needs from other iModel references along with this context's.
+      for (const otherContext of otherContexts) {
+        for (const missingTile of otherContext.missingTiles)
+          context.insertMissingTile(missingTile);
+
+        if (otherContext.hasMissingTiles)
+          context.markChildrenLoading();
+      }
+    }
 
     // Shader behaves slightly differently when classifying surfaces vs point clouds.
     this._isClassifyingPointCloud = target.isPointCloud;
@@ -549,7 +605,8 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     };
     const prevState = system.currentRenderState.clone(scratchPrevRenderState);
     system.context.viewport(0, 0, this._width, this._height);
-    const vf = target.currentViewFlags.copy(this._classifierTreeRef ? this._classifierTreeRef.viewFlags : maskViewFlags);
+    const forcedViewFlags = this._classifierTreeRef ? this._classifierTreeRef.viewFlags : maskViewFlags;
+    const vf = target.currentViewFlags.copy(forcedViewFlags);
 
     system.applyRenderState(this._renderState);
     const prevPlan = target.plan;
@@ -561,7 +618,12 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
 
     const prevProjMatrix = target.uniforms.frustum.projectionMatrix;
     target.uniforms.frustum.changeProjectionMatrix(PlanarClassifier._postProjectionMatrix.multiplyMatrixMatrix(prevProjMatrix));
-    target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours);
+    target.uniforms.branch.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
+
+    // Commands are collected on a separate branch stack. Give its root the same state as the target's so that collection
+    // agrees with execution - e.g., about which features are visible and which passes require transparency.
+    this._branchStack.changeRenderPlan(vf, target.plan.is3d, target.plan.hline, target.plan.contours, forcedViewFlags);
+    this._branchStack.setSymbologyOverrides(prevOverrides);
 
     const addCmds = (oldCmds: DrawCommands, newCmds: DrawCommands) => {
       if (undefined === newCmds)
@@ -580,17 +642,6 @@ export class PlanarClassifier extends RenderPlanarClassifier implements RenderMe
     const getDrawCommands = (graphics: RenderGraphic[]) => {
       this._batchState.reset();
       renderCommands.reset(target, this._branchStack, this._batchState);
-      if (this._planarClipMask?.overridesModelVisibility) {
-        // We're using batched tiles and the mask is overriding which models are visible versus those visible in the view.
-        // We don't want the BatchedTileTreeReference to hide models that belong in the mask.
-        // The target's root branch's symbology overrides are set up correctly for the mask, and we never push branches to the target
-        // (we have a separate branch stack), so just use the root branch as the appearance provider instead of the branch stack.
-        // NOTE: this doesn't work if we're inside a GraphicalEditingScope displaying temporary graphics for some elements, because those
-        // elements are hidden in the tiles by a FeatureAppearanceProvider. But we'll never use a GraphicalEditingScope with batched tiles,
-        // and non-batched tiles never hide models using symbology overrides.
-        renderCommands.appearanceProvider = target.currentBranch;
-      }
-
       renderCommands.collectGraphicsForPlanarProjection(graphics);
 
       // Draw the classifiers into our attachments.

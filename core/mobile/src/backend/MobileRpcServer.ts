@@ -3,15 +3,16 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as ws from "ws";
 import { IModelError } from "@itwin/core-common";
 import { MobileRpcGateway, MobileRpcProtocol } from "../common/MobileRpcProtocol";
 import { MobileRpcConfiguration } from "../common/MobileRpcManager";
 import { MobileHost } from "./MobileHost";
-import { BentleyStatus, expectDefined, ProcessDetector } from "@itwin/core-bentley";
+import { BentleyStatus, expectDefined, Logger, ProcessDetector } from "@itwin/core-bentley";
 
 interface MobileAddon {
-  notifyListening: (port: number) => void;
+  notifyListening: (port: number, rpcToken: string) => void;
   registerDeviceImpl: () => void;
 }
 
@@ -20,6 +21,9 @@ let addon: MobileAddon | undefined;
 /** @internal */
 export class MobileRpcServer {
   private static _nextId = -1;
+  private static readonly _rpcToken = randomBytes(32).toString("hex");
+
+  public static get rpcToken() { return this._rpcToken; }
 
   public static interop: MobileRpcGateway = {
     handler: (_payload: ArrayBuffer | string) => { throw new IModelError(BentleyStatus.ERROR, "Not implemented."); },
@@ -31,6 +35,9 @@ export class MobileRpcServer {
 
   private _server: ws.Server;
   private _connection: ws | undefined;
+  private _loggedClosedSocket = false;
+  private _sendQueue: Array<string | Uint8Array> = [];
+  private _sending = false;
   private _port: number;
   private _connectionId: number;
   private _pingTimer: NodeJS.Timeout;
@@ -46,9 +53,21 @@ export class MobileRpcServer {
      */
     this._pingTimer = setInterval(() => { }, 5);
     this._port = MobileRpcConfiguration.setup.obtainPort();
-    this._server = new ws.Server({ host: "127.0.0.1", port: this._port });
+    this._server = new ws.Server({
+      host: "127.0.0.1", port: this._port,
+      verifyClient: (info: Parameters<ws.VerifyClientCallbackSync>[0]) => {
+        const protocol = info.req.headers["sec-websocket-protocol"];
+        const expected = Buffer.from(`itwin-rpc.${MobileRpcServer._rpcToken}`);
+        if (typeof protocol !== "string")
+          return false;
+
+        const supplied = Buffer.from(protocol);
+        return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+      },
+    });
     this._connectionId = ++MobileRpcServer._nextId;
     MobileRpcServer.interop.connectionId = this._connectionId;
+    this._resetConnection();
     this._onListening();
     this._onConnection();
   }
@@ -66,7 +85,7 @@ export class MobileRpcServer {
     MobileRpcServer.interop.port = this._port;
 
     if (addon) {
-      addon.notifyListening(this._port);
+      addon.notifyListening(this._port, MobileRpcServer._rpcToken);
     }
 
     if (this._connectionId !== 0) {
@@ -76,8 +95,25 @@ export class MobileRpcServer {
 
   private _onConnection() {
     this._server.on("connection", (connection) => {
+      const previous = this._connection;
+      if (previous) {
+        this._connectionId = ++MobileRpcServer._nextId;
+        MobileRpcServer.interop.connectionId = this._connectionId;
+      }
       this._connection = connection;
-      this._connection.on("message", (data) => this._onConnectionMessage(data));
+      previous?.terminate();
+      this._loggedClosedSocket = false;
+      this._resetConnection();
+      connection.on("message", (data) => {
+        if (connection === this._connection && MobileRpcServer.interop.connectionId === this._connectionId)
+          this._onConnectionMessage(data);
+      });
+      connection.on("error", (error) => this._onSendError(connection, error));
+      connection.on("close", () => {
+        if (connection === this._connection) {
+          this._resetConnection();
+        }
+      });
       this._createSender();
       this._sendPending();
       (global as any).__iTwinJsRpcReady = true;
@@ -91,29 +127,80 @@ export class MobileRpcServer {
         return;
       }
 
-      const connection = expectDefined(this._connection, "No connection.");
-      connection.send(message, (err) => {
-        if (err) {
-          throw err;
-        }
-      });
+      this._send(message);
     };
 
     MobileRpcServer.interop.sendString = sender;
     MobileRpcServer.interop.sendBinary = sender;
   }
 
+  private _onSendError(connection: ws, error: unknown) {
+    if (connection === this._connection) {
+      this._resetConnection();
+    }
+    connection.terminate();
+    try {
+      Logger.logError("core-mobile-backend.MobileRpcServer", "Mobile RPC socket failed.", { connectionId: this._connectionId, error });
+    } catch (logError) {
+      // The app's log forwarder may itself send over the failed socket.
+      process.stderr.write(`Mobile RPC socket failed: ${String(error)}; log forwarding failed: ${String(logError)}\n`);
+    }
+  }
+
+  private _resetConnection() {
+    this._sendQueue.length = 0;
+    this._sending = false;
+    if (MobileRpcServer.interop.connectionId === this._connectionId)
+      MobileRpcServer.interop.reset?.();
+  }
+
+  private _send(message: string | Uint8Array) {
+    const connection = expectDefined(this._connection, "No connection.");
+    if (connection.readyState !== ws.OPEN) {
+      if (!this._loggedClosedSocket) {
+        // Log forwarding can synchronously attempt another send over this socket.
+        this._loggedClosedSocket = true;
+        Logger.logError("core-mobile-backend.MobileRpcServer", "Cannot send mobile RPC message: socket is not open.", {
+          connectionId: this._connectionId, readyState: connection.readyState,
+        });
+      }
+      // Throwing (rather than dropping) lets backend-originated IPC messages observe the transport failure,
+      // so pending IpcHost.invoke calls reject instead of hanging until shutdown. Callers that can safely
+      // drop late replies to a closed connection catch this error.
+      throw new IModelError(BentleyStatus.ERROR, "Mobile RPC socket is not open.");
+    }
+
+    this._sendQueue.push(message);
+    this._flushSendQueue();
+  }
+
+  private _flushSendQueue() {
+    const connection = this._connection;
+    if (this._sending || !this._sendQueue.length || !connection || connection.readyState !== ws.OPEN)
+      return;
+
+    const message = expectDefined(this._sendQueue.shift(), "Expected queued mobile RPC message.");
+    this._sending = true;
+    try {
+      connection.send(message, (error) => {
+        if (error) {
+          this._onSendError(connection, error);
+        } else if (connection === this._connection) {
+          this._sending = false;
+          this._flushSendQueue();
+        }
+      });
+    } catch (error) {
+      this._onSendError(connection, error);
+    }
+  }
+
   private _sendPending() {
     if (this._pendingMessages === undefined)
       return;
 
-    const connection = expectDefined(this._connection, "No connection.");
     for (const message of this._pendingMessages) {
-      connection.send(message, (err) => {
-        if (err) {
-          throw err;
-        }
-      });
+      this._send(message);
     }
     this._pendingMessages.length = 0;
   }
@@ -135,12 +222,21 @@ export class MobileRpcServer {
     MobileRpcServer.interop.handler(message, this._connectionId);
   }
 
+  public suspend() {
+    this.dispose(MobileRpcProtocol.suspendedCloseCode);
+  }
+
   public [Symbol.dispose]() {
+    this.dispose();
+  }
+
+  private dispose(closeCode?: number) {
     clearInterval(this._pingTimer);
+    this._resetConnection();
     if (this._connection) {
       MobileRpcServer.interop.sendString = () => { };
       MobileRpcServer.interop.sendBinary = () => { };
-      this._connection.close();
+      this._connection.close(closeCode);
     }
 
     this._server.close();
@@ -186,7 +282,7 @@ export function setupMobileRpc() {
     }
 
     retainUvLoop = setInterval(() => { }, 1000);
-    server[Symbol.dispose]();
+    server.suspend();
     usePendingSender();
     server = null;
     (global as any).__iTwinJsRpcReady = false;

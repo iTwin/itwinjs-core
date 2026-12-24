@@ -198,6 +198,7 @@ class ModelChangeMonitor {
         for (const modelId of changedModels) {
           if (user.view.viewsModel(modelId)) {
             user.invalidateScene();
+            // eslint-disable-next-line @typescript-eslint/no-deprecated
             user.setFeatureOverrideProviderChanged();
             break;
           }
@@ -486,11 +487,14 @@ export class BriefcaseConnection extends IModelConnection {
       downloadProgressInterval: options?.downloadProgressInterval,
       enableCancellation: !!options?.abortSignal,
     };
+    let changeset: ChangesetIndexAndId;
     try {
-      return this.changeset = await IpcApp.appFunctionIpc.pushChanges(this.key, description, ipcAppOptions);
+      changeset = this.changeset = await IpcApp.appFunctionIpc.pushChanges(this.key, description, ipcAppOptions);
     } finally {
       removeListeners();
     }
+    await this.invalidateSchemaViewIfChanged();
+    return changeset;
   }
 
   /** The current graphical editing scope, if one is in progress.

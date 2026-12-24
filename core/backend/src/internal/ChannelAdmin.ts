@@ -14,7 +14,7 @@ import { IModelDb } from "../IModelDb";
 import { IModelHost } from "../IModelHost";
 import { ElementOwnsChannelRootAspect } from "../NavigationRelationship";
 import { EditTxn } from "../EditTxn";
-import { _implementationProhibited, _implicitTxn, _nativeDb, _verifyChannel } from "./Symbols";
+import { _implementationProhibited, _implicitTxn, _invalidateChannelCache, _nativeDb, _verifyChannel } from "./Symbols";
 import * as semver from "semver";
 
 class ChannelAdmin implements ChannelControl {
@@ -85,6 +85,11 @@ class ChannelAdmin implements ChannelControl {
 
     this._deniedModels.set(modelId, channel);
     return this[_verifyChannel](modelId);
+  }
+
+  public [_invalidateChannelCache](): void {
+    this._allowedModels.clear();
+    this._deniedModels.clear();
   }
 
   public makeChannelRoot(args: { elementId: Id64String, channelKey: ChannelKey, txn: EditTxn }): void;

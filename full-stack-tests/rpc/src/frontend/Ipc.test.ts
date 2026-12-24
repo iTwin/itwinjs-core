@@ -4,11 +4,23 @@
 *--------------------------------------------------------------------------------------------*/
 import { ProcessDetector } from "@itwin/core-bentley";
 import { IpcWebSocketFrontend } from "@itwin/core-common";
-import { executeBackendCallback } from "@itwin/certa/lib/utils/CallbackUtils";
+import { invokeBackendCallback } from "@itwin/vitest-browser-bridge/callbacks/browser";
 import { assert } from "chai";
 import { BackendTestCallbacks } from "../common/SideChannels";
+import { beforeAll } from "vitest";
 
-function orderTest(it: Mocha.TestFunction, socketSource: () => { invoke(channel: string, ...args: any[]): Promise<any> }) {
+interface ElectronIpcApi {
+  invoke(channel: string, ...args: any[]): Promise<any>;
+}
+
+function getElectronIpc(): ElectronIpcApi {
+  const api = (window as Window & { itwinjs?: ElectronIpcApi }).itwinjs;
+  if (api === undefined)
+    throw new Error("The Electron preload API is not available.");
+  return api;
+}
+
+function orderTest(it: (name: string, callback: () => unknown) => unknown, socketSource: () => { invoke(channel: string, ...args: any[]): Promise<any> }) {
   async function onResponse(request: Promise<any>, responses: string[]) {
     const data = await request;
     responses.push(data[0]);
@@ -19,34 +31,35 @@ function orderTest(it: Mocha.TestFunction, socketSource: () => { invoke(channel:
 
     const responses: string[] = [];
 
-    const a = socket.invoke("a", "a");
-    const b = socket.invoke("b", "b");
-    const c = socket.invoke("c", "c");
+    const immediateFirst = socket.invoke("itwin.rpc-test-immediate-first", "immediateFirst");
+    const delayed = socket.invoke("itwin.rpc-test-delayed", "delayed");
+    const immediateSecond = socket.invoke("itwin.rpc-test-immediate-second", "immediateSecond");
 
-    onResponse(a, responses); // eslint-disable-line @typescript-eslint/no-floating-promises
-    onResponse(b, responses); // eslint-disable-line @typescript-eslint/no-floating-promises
-    onResponse(c, responses); // eslint-disable-line @typescript-eslint/no-floating-promises
+    onResponse(immediateFirst, responses); // eslint-disable-line @typescript-eslint/no-floating-promises
+    onResponse(delayed, responses); // eslint-disable-line @typescript-eslint/no-floating-promises
+    onResponse(immediateSecond, responses); // eslint-disable-line @typescript-eslint/no-floating-promises
 
-    await Promise.all([a, b, c]);
-    assert.deepEqual(responses, ["a", "c", "b"]);
+    await Promise.all([immediateFirst, delayed, immediateSecond]);
+    // A delayed handler must not hold back responses from handlers invoked after it.
+    assert.deepEqual(responses, ["immediateFirst", "immediateSecond", "delayed"]);
   });
 }
 
 if (ProcessDetector.isElectronAppFrontend) {
   describe("ElectronIpc", () => {
-    orderTest(it, () => require("electron").ipcRenderer); // eslint-disable-line @typescript-eslint/no-require-imports
+    orderTest(it, getElectronIpc);
   });
 } else {
   describe("IpcWebSocket", () => {
     let socket: IpcWebSocketFrontend;
 
-    before(async () => {
-      assert(await executeBackendCallback(BackendTestCallbacks.startIpcTest));
+    beforeAll(async () => {
+      assert(await invokeBackendCallback(BackendTestCallbacks.startIpcTest));
       socket = new IpcWebSocketFrontend();
     });
 
     it("should support send/receive", async () => {
-      return new Promise(async (resolve) => {
+      return new Promise<void>(async (resolve) => {
         socket.addListener("test", (_evt: Event, ...arg: any[]) => {
           assert.equal(arg[0], 4);
           assert.equal(arg[1], 5);
@@ -56,12 +69,12 @@ if (ProcessDetector.isElectronAppFrontend) {
 
         socket.send("test", 1, 2, 3);
 
-        assert(await executeBackendCallback(BackendTestCallbacks.sendIpcMessage));
+        assert(await invokeBackendCallback(BackendTestCallbacks.sendIpcMessage));
       });
     });
 
     it("should support invoke", async () => {
-      return new Promise(async (resolve) => {
+      return new Promise<void>(async (resolve) => {
         const invoked = await socket.invoke("testinvoke", "hi", 1, 2, 3);
         assert.equal(invoked[0], "hi");
         assert.equal(invoked[1], 1);

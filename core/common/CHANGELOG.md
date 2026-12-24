@@ -1,6 +1,104 @@
 # Change Log - @itwin/core-common
 
-This log was last generated on Tue, 15 Sep 2026 20:26:48 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- Expose host-enabled main-database Cloud SQLite wait/execution timings, waited-block counts and bytes, and correct timing accounting across retries and failures.
+- Add synchronous fast path for withQueryReader() using leased native statements with read-ahead batching
+- Fix QueryOptionsBuilder.setAbbreviateBlobs documentation: blobs are not abbreviated by default.
+- ImageMapLayerSettings: `savedQueryParams` is renamed `queryParams` (matching the persisted JSON property; the old name remains as a deprecated accessor over the same value) and `unsavedQueryParams` is deprecated - inject secret or per-session parameters through a map-layer fetch handler (MapLayerFormatRegistry.addMapLayerFetchHandler in @itwin/core-frontend) instead. Both keep working until removed in the next major version.
+- Support displaying and interacting with linked iModels in a viewport.
+- Add SheetPrototypeProps, SheetBorderPrototypeProps and SheetProps.sheetPrototype
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+_Version update only_
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
+
+## 5.15.0
+Thu, 05 Nov 2026 17:47:36 GMT
+
+### Updates
+
+- Update IModelReadRpcInterface to return element/model props with Persisted<T>.
+- Add `FieldPropertyPath.jsonAccessors` for indexing into a String property of extended type `Json`.
+- Add `QuantityFieldFormatOptions` to `FieldFormatOptions`, letting a `FieldRun` override the KindOfQuantity, persistence unit, and `FormatSet` used to format its value.
+- Allow configuring the concurrent-query SQLite page-cache target per secondary connection in KiB.
+- Always bind the IModelRpcProps parameter of an RPC operation to the protocol token, even if some of its properties are omitted.
+- Improve asynchronous ECSQL paging with bounded native cursor reuse and configurable retention.
+- Render schedule timelines using step interpolation now apply each keyframe's value at that keyframe's own time point instead of one keyframe late.
+- Promote TxnProps and TxnType from @alpha to @beta.
+- Add optional dictionary name and EPSG identifiers to VerticalCRS. Compare all stored vertical CRS properties so fallback corrections and EPSG additions update the iModel.
+
+## 5.14.6
+Wed, 04 Nov 2026 17:35:14 GMT
+
+_Version update only_
+
+## 5.14.5
+Tue, 27 Oct 2026 12:19:48 GMT
+
+_Version update only_
+
+## 5.14.4
+Fri, 23 Oct 2026 19:58:24 GMT
+
+_Version update only_
+
+## 5.14.3
+Mon, 12 Oct 2026 17:37:54 GMT
+
+_Version update only_
+
+## 5.14.2
+Tue, 06 Oct 2026 19:48:29 GMT
+
+_Version update only_
+
+## 5.14.1
+Tue, 06 Oct 2026 14:00:55 GMT
+
+### Updates
+
+- Render schedule timelines using step interpolation now apply each keyframe's value at that keyframe's own time point instead of one keyframe late.
+
+## 5.14.0
+Fri, 02 Oct 2026 14:55:04 GMT
+
+### Updates
+
+- Add `FieldPropertyPath.jsonAccessors` for indexing into a String property of extended type `Json`.
+- Add `QuantityFieldFormatOptions` to `FieldFormatOptions`, letting a `FieldRun` override the KindOfQuantity, persistence unit, and `FormatSet` used to format its value.
+- Add download progress reporting and cancellation to pushChanges
+
+## 5.13.7
+Thu, 01 Oct 2026 15:15:30 GMT
+
+_Version update only_
+
+## 5.13.6
+Fri, 25 Sep 2026 22:27:22 GMT
+
+_Version update only_
+
+## 5.13.5
+Tue, 22 Sep 2026 22:38:08 GMT
+
+_Version update only_
+
+## 5.13.4
+Fri, 18 Sep 2026 15:11:19 GMT
+
+_Version update only_
 
 ## 5.13.3
 Tue, 15 Sep 2026 20:25:28 GMT

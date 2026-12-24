@@ -453,13 +453,14 @@ export interface ElementDrivesElementProps extends RelationshipProps {
  * (The ElementDrivesElement.)
  *
  * #Errors
- * Circular dependencies are not permitted. If a cycle is detected, that is treated as a fatal error. All ElementDrivesElement relationships
- * involved in a cycle will have their status set to 1, indicating a failure.
+ * Circular dependencies are not permitted. If a cycle is detected, saving the changes fails.
  *
- * A callback may call txnManager.reportError to reject an invalid change. It can classify the error as fatal or just a warning.
- * A callback make set the status value of an ElementDrivesElement instance to 1 to indicate a processing failure in that edge.
+ * A callback may call txnManager.reportError to report an invalid change. A fatal error makes saving the changes fail. A non-fatal error is a warning:
+ * the changes are saved, and the status of the relationship being processed is set to 1.
+ * A callback may also set the status value of an ElementDrivesElement instance to 1 to indicate a processing failure in that edge.
  *
- * After BriefcaseDb.saveChanges is called, an app should check db.txns.validationErrors and db.txns.hasFatalError to find out if graph-evaluation failed.
+ * When saving fails, [[EditTxn.saveChanges]] throws an [[IModelError]] with `DbResult.BE_SQLITE_ERROR_PropagateChangesFailed`. The changes must then be
+ * abandoned; every later save fails until they are. db.txns.validationErrors lists the errors reported by callbacks. Cycles are logged, but not listed there.
  *
  * @beta
  */
@@ -635,5 +636,89 @@ export class Relationships {
   public tryGetInstance<T extends Relationship>(relClassFullName: string, criteria: Id64String | SourceAndTarget): T | undefined {
     const relationshipProps = this.tryGetInstanceProps<RelationshipProps>(relClassFullName, criteria);
     return undefined !== relationshipProps ? this._iModel.constructEntity<T>(relationshipProps) : undefined;
+  }
+
+  /** Get the props of multiple Relationship instances of the same class using batched queries.
+   * This produces the same results as calling [[tryGetInstanceProps]] for each entry in `criteria`, but executes at most two queries regardless of the number of entries.
+   * @param relClassFullName The full class name of the relationship in the form of "schema:class"
+   * @param criteria The relationships to look up. Each entry is either a relationship instanceId or the source and target Ids. Entries of both kinds may be mixed.
+   * @param options.usePrimaryConn If `true` (the default), the queries run on the primary connection so that unsaved changes are visible, matching [[tryGetInstanceProps]].
+   * If `false`, they run on a concurrent query connection, which does not see unsaved changes.
+   * @returns An array with the same length and order as `criteria`. Each entry holds the RelationshipProps matching the corresponding criterion, or `undefined` if no such relationship was found.
+   * @see tryGetInstanceProps
+   * @see queryInstances
+   * @beta
+   */
+  public async queryInstancesProps<T extends RelationshipProps>(relClassFullName: string, criteria: ReadonlyArray<Id64String | SourceAndTarget>, options?: { usePrimaryConn?: boolean }): Promise<Array<T | undefined>> {
+    const pairKey = (pair: SourceAndTarget) => `${pair.sourceId}|${pair.targetId}`;
+
+    const ids = new Set<Id64String>();
+    const pairs = new Map<string, [Id64String, Id64String]>();
+    for (const criterion of criteria) {
+      if (typeof criterion === "string") {
+        if (Id64.isValidId64(criterion))
+          ids.add(criterion);
+      } else if (Id64.isValidId64(criterion.sourceId) && Id64.isValidId64(criterion.targetId)) {
+        pairs.set(pairKey(criterion), [criterion.sourceId, criterion.targetId]);
+      }
+    }
+
+    // Each query joins the requested values (as an IdSet or json_each virtual table) to the relationship class. CROSS JOIN makes SQLite iterate
+    // the requested values and look up each one by index, so only the requested relationships are read, regardless of the size of the class.
+    const propsById = new Map<Id64String, T>();
+    const propsByPair = new Map<string, T>();
+    const queries: Array<{ ecsql: string, params: QueryBinder, onProps: (props: T) => void }> = [];
+    if (ids.size > 0) {
+      queries.push({
+        ecsql: `SELECT r.* FROM IdSet(?) p CROSS JOIN ${relClassFullName} r WHERE r.ECInstanceId = p.id`,
+        params: new QueryBinder().bindIdSet(1, ids),
+        onProps: (props) => propsById.set(props.id as Id64String, props),
+      });
+    }
+
+    if (pairs.size > 0) {
+      // json_each yields the ids as hex strings; HexToId converts them to the integer ids stored in the table.
+      queries.push({
+        ecsql: `SELECT r.* FROM json1.json_each(?) p CROSS JOIN ${relClassFullName} r WHERE r.SourceECInstanceId = HexToId(json_extract(p.[value], '$[0]')) AND r.TargetECInstanceId = HexToId(json_extract(p.[value], '$[1]'))`,
+        params: new QueryBinder().bindString(1, JSON.stringify([...pairs.values()])),
+        onProps: (props) => {
+          // A polymorphic query may find more than one relationship for the same pair; keep the first, like tryGetInstanceProps.
+          const key = pairKey(props);
+          if (!propsByPair.has(key))
+            propsByPair.set(key, props);
+        },
+      });
+    }
+
+    if (queries.length > 0) {
+      // Convert rows the same way as tryGetInstanceProps, so that both produce identical props.
+      const ecClass = getRuntimeClass(this._iModel, relClassFullName);
+      const usePrimaryConn = options?.usePrimaryConn ?? true;
+      await Promise.all(queries.map(async (query) => {
+        for await (const row of this._iModel.createQueryReader(query.ecsql, query.params, { rowFormat: QueryRowFormat.UseECSqlPropertyNames, usePrimaryConn })) {
+          const props = reshapeInstanceRow(row.toRow(), ecClass, this._iModel) as T & { className: string };
+          props.classFullName = props.className.replace(".", ":");
+          query.onProps(props);
+        }
+      }));
+    }
+
+    return criteria.map((criterion) => typeof criterion === "string" ? propsById.get(criterion) : propsByPair.get(pairKey(criterion)));
+  }
+
+  /** Get multiple Relationship instances of the same class using batched queries.
+   * This produces the same results as calling [[tryGetInstance]] for each entry in `criteria`, but executes at most two queries regardless of the number of entries.
+   * @param relClassFullName The full class name of the relationship in the form of "schema:class"
+   * @param criteria The relationships to look up. Each entry is either a relationship instanceId or the source and target Ids. Entries of both kinds may be mixed.
+   * @param options.usePrimaryConn If `true` (the default), the queries run on the primary connection so that unsaved changes are visible, matching [[tryGetInstance]].
+   * If `false`, they run on a concurrent query connection, which does not see unsaved changes.
+   * @returns An array with the same length and order as `criteria`. Each entry holds the relationship matching the corresponding criterion, or `undefined` if no such relationship was found.
+   * @see tryGetInstance
+   * @see queryInstancesProps
+   * @beta
+   */
+  public async queryInstances<T extends Relationship>(relClassFullName: string, criteria: ReadonlyArray<Id64String | SourceAndTarget>, options?: { usePrimaryConn?: boolean }): Promise<Array<T | undefined>> {
+    const allProps = await this.queryInstancesProps<RelationshipProps>(relClassFullName, criteria, options);
+    return allProps.map((props) => undefined !== props ? this._iModel.constructEntity<T>(props) : undefined);
   }
 }

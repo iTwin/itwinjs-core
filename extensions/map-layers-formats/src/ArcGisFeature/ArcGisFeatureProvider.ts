@@ -5,7 +5,7 @@
 
 import { base64StringToUint8Array, BentleyError, IModelStatus, Logger } from "@itwin/core-bentley";
 import { Cartographic, ImageMapLayerSettings, ImageSource, ImageSourceFormat, ServerError } from "@itwin/core-common";
-import { ArcGisErrorCode, ArcGISImageryProvider, ArcGISServiceMetadata, ArcGisUtilities, FeatureGraphicsRenderer, HitDetail, ImageryMapTileTree, MapCartoRectangle, MapFeatureInfoOptions, MapLayerFeatureInfo, MapLayerImageryProviderStatus, QuadId, setRequestTimeout } from "@itwin/core-frontend";
+import { ArcGisErrorCode, ArcGISImageryProvider, ArcGISServiceMetadata, ArcGisUtilities, FeatureGraphicsRenderer, HitDetail, ImageryMapTileTree, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerImageryProviderStatus, MapLayerUntrustedOriginError, QuadId, setRequestTimeout } from "@itwin/core-frontend";
 import { Matrix4d, Point3d, Range2d, Transform } from "@itwin/core-geometry";
 import { FeatureCanvasRenderer } from "../Feature/FeatureCanvasRenderer.js";
 import { FeatureDefaultSymbology } from "../Feature/FeatureSymbology.js";
@@ -98,6 +98,8 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
   private _symbologyRenderer: ArcGisSymbologyCanvasRenderer|undefined;
 
   private static readonly _nbSubTiles = 2;     // Number of subtiles for a single axis
+  private static readonly _maxRefinementDepth = 2;
+  private static readonly _maxRequestsPerTile = 21; // 1 + 4 + 16
   public serviceJson: any;
 
   public override get minimumZoomLevel(): number { return this._minDepthFromLod; }
@@ -115,15 +117,16 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
 
     if (json === undefined) {
       // By returning (i.e., not throwing), we ensure the tile tree gets created and the current provider is preserved to report status.
-      if (this.status === MapLayerImageryProviderStatus.UntrustedOrigin)
+      if (this.status === MapLayerImageryProviderStatus.UntrustedOrigin || this.status === MapLayerImageryProviderStatus.RequireAuth)
         return;
       Logger.logError(loggerCategory, "Could not get service JSON");
       throw new ServerError(IModelStatus.ValidationFailed, "");
     }
 
-    if (json?.error?.code === ArcGisErrorCode.TokenRequired
-      || json?.error?.code === ArcGisErrorCode.InvalidToken
-      || json?.error?.code === ArcGisErrorCode.MissingPermissions
+    const errorCode = metadata?.errorCode;
+    if (errorCode === ArcGisErrorCode.TokenRequired
+      || errorCode === ArcGisErrorCode.InvalidToken
+      || errorCode === ArcGisErrorCode.MissingPermissions
     ) {
       // Check again layer status, it might have change during await.
       if (this.status === MapLayerImageryProviderStatus.Valid) {
@@ -193,6 +196,9 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
 
       this._layerMetadata = await this.getLayerMetadata(this._layerId);
       if (!this._layerMetadata) {
+        // By returning (i.e., not throwing), we ensure the tile tree gets created and the current provider is preserved to report status.
+        if (this.status === MapLayerImageryProviderStatus.UntrustedOrigin || this.status === MapLayerImageryProviderStatus.RequireAuth)
+          return;
         Logger.logError(loggerCategory, "Could not layer metadata");
         throw new ServerError(IModelStatus.ValidationFailed, "");
       }
@@ -285,7 +291,11 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
     tmpUrl.searchParams.append("outSR", "3857");
     tmpUrl.searchParams.append("returnExtentOnly", "true");
     tmpUrl.searchParams.append("f", arcgisFeatureFormats.json);
-    const cached = ArcGisFeatureProvider._extentCache.get(tmpUrl.toString());
+    // The cache is keyed by URL only, so responses customized by the fetch handler (e.g.
+    // header-authenticated) must not be shared with or served from differently-customized requests.
+    // Reads are skipped on registration state; writes on the actual provenance of the response, since a
+    // handler may be registered while the request awaits token acquisition or the first-request gate.
+    const cached = this.hasFetchHandler ? undefined : ArcGisFeatureProvider._extentCache.get(tmpUrl.toString());
     if (cached) {
       extentJson = cached;
     } else {
@@ -296,7 +306,8 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
       const response = await this.fetch(tmpUrl, opts);
 
       extentJson = await response.json();
-      ArcGisFeatureProvider._extentCache.set(tmpUrl.toString(), extentJson);
+      if (!this.isManagedByHandler(response))
+        ArcGisFeatureProvider._extentCache.set(tmpUrl.toString(), extentJson);
     }
     return (extentJson ? extentJson.extent : undefined);
   }
@@ -320,11 +331,15 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
       const url = new URL(this._settings.url);
       url.pathname = `${url.pathname}/${layerId}`;
       metadata = await ArcGisUtilities.getServiceJson({
-        url: url.toString(), formatId: this._settings.formatId,
+        url: url.toString(), layerUrl: this._settings.url, layerProperties: this._settings.properties, formatId: this._settings.formatId,
         userName: this._settings.userName, password: this._settings.password,
         queryParams: this._settings.collectQueryParams(), requireToken: this._accessTokenRequired});
-    } catch {
-
+    } catch (err) {
+      // Same status transitions as for the root service metadata; anything else yields no metadata.
+      if (err instanceof MapLayerAuthenticationFailedError)
+        this.reportAuthenticationFailure();
+      else if (err instanceof MapLayerUntrustedOriginError)
+        this.reportBlockedOrigin(err.url);
     }
     return metadata?.content;
   }
@@ -563,16 +578,35 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
       ? new ArcGisPbfFeatureReader(this._settings, this._layerMetadata)
       : new ArcGisJsonFeatureReader(this._settings, this._layerMetadata);
 
-      const getSubEnvelopes = (envelope: ArcGisExtent): ArcGisExtent[] => {
-        const dx = (envelope.xmax - envelope.xmin) * 0.5;
-        const dy = (envelope.xmax - envelope.xmin) * 0.5;
+      let requestCount = 0;
+      let loggedRefinementLimit = false;
+
+      const logCannotRefine = () => {
+        if (!loggedRefinementLimit) {
+          loggedRefinementLimit = true;
+          Logger.logError(loggerCategory, `Request exceeded transfer limit, could not refine request`);
+        }
+      };
+
+      const getSubEnvelopes = (envelope: ArcGisExtent): ArcGisExtent[] | undefined => {
+        const width = envelope.xmax - envelope.xmin;
+        const height = envelope.ymax - envelope.ymin;
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0)
+          return undefined;
+
+        const dx = width * 0.5;
+        const dy = height * 0.5;
+        if (dx <= 0 || dy <= 0)
+          return undefined;
+
+        const spatialReference = envelope.spatialReference ?? { wkid: 102100, latestWkid: 3857 };
         const subEnvelopes: ArcGisExtent[] = [];
         for (let posX = 0; posX < ArcGisFeatureProvider._nbSubTiles; posX++) {
           for (let posY = 0; posY < ArcGisFeatureProvider._nbSubTiles; posY++) {
             subEnvelopes.push({
               xmin: envelope.xmin + (dx * posX), ymin: envelope.ymin + (dy * posY),
               xmax: envelope.xmin + (dx * (posX + 1)), ymax: envelope.ymin + (dy * (posY + 1)),
-              spatialReference: { wkid: 102100, latestWkid: 3857 },
+              spatialReference: { ...spatialReference },
             });
           }
         }
@@ -581,9 +615,14 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
 
       // The strategy here is simple: we make a request for an area that represents the current tile (i.e envelope),
       // the server will either return the requested data OR a 'exceedTransferLimit' message (too much data to transfers).
-      // In the latter case, we subdivide the previous request envelope in for 4 sub-envelopes,
-      // and repeat again until we get data.
-      const renderData = async (envelope?: ArcGisExtent) => {
+      // In the latter case, we subdivide the previous request envelope into 4 sub-envelopes up to a bounded depth and request budget.
+      const renderData = async (envelope?: ArcGisExtent, depth = 0) => {
+        if (requestCount >= ArcGisFeatureProvider._maxRequestsPerTile) {
+          logCannotRefine();
+          return;
+        }
+        requestCount++;
+
         let response: ArcGisFeatureResponse | undefined;
         let responseData: ArcGisResponseData | undefined;
         try {
@@ -605,15 +644,13 @@ export class ArcGisFeatureProvider extends ArcGISImageryProvider {
         }
 
         if (responseData.exceedTransferLimit) {
-          if (response.envelope) {
-            const subEnvelopes = getSubEnvelopes(response.envelope);
-            const renderPromises = [];
-            for (const subEnvelope of subEnvelopes) {
-              renderPromises.push(renderData(subEnvelope));
-            }
-            await Promise.all(renderPromises);
+          const subEnvelopes = (depth < ArcGisFeatureProvider._maxRefinementDepth && response.envelope)
+            ? getSubEnvelopes(response.envelope)
+            : undefined;
+          if (subEnvelopes && requestCount + subEnvelopes.length <= ArcGisFeatureProvider._maxRequestsPerTile) {
+            await Promise.all(subEnvelopes.map(async (subEnvelope) => renderData(subEnvelope, depth + 1)));
           } else {
-            Logger.logError(loggerCategory, `Request exceeded transfer limit, could not refine request`);
+            logCannotRefine();
           }
         } else {
           await featureReader.readAndRender(responseData, renderer);

@@ -2,6 +2,267 @@
   "name": "@itwin/core-backend",
   "entries": [
     {
+      "version": "5.16.0",
+      "tag": "@itwin/core-backend_v5.16.0",
+      "date": "Thu, 03 Dec 2026 12:54:41 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "`EditTxn.deleteElements` is now all-or-nothing: if any element in the expanded delete set is still referenced from outside the set, nothing is deleted and the status is `ConstraintViolation`. `BulkDeleteElementsStatus.PartialSuccess` has been removed. `BulkDeleteElementsResult.failures` reports each blocking element with a `BulkDeleteFailureReason`. Deprecated `skipFKConstraintValidations` (now ignored) and `failedIds`. Successful deletes invalidate instance caches, including surviving elements whose navigation references were cleared."
+          },
+          {
+            "comment": "Add the host-wide IModelHost collectCloudSqliteStats startup option to expose main-database Cloud SQLite timings, waited-block counts and bytes through all asynchronous query readers."
+          },
+          {
+            "comment": "Add beta EditTxn.insertAspects, updateAspects and deleteAspects for bulk ElementAspect writes. Each call throws on the first problem, and the caller must abandon the txn."
+          },
+          {
+            "comment": "Limit the number of Ids the backend expands from compressed Id sets in ViewStore render timelines and array-form Ids."
+          },
+          {
+            "comment": "Fix a stack overflow when a text annotation field's value changes as a consequence of updating the annotation."
+          },
+          {
+            "comment": "Add synchronous fast path for withQueryReader() using leased native statements with read-ahead batching"
+          },
+          {
+            "comment": "Add optional iModelId to BlobContainer.MetadataResponse."
+          },
+          {
+            "comment": "Add support for Node.js 26"
+          },
+          {
+            "comment": "Add TxnManager.onChangesDiscarded, raised after BriefcaseDb.discardChanges discards all local changes."
+          },
+          {
+            "comment": "clean cache after failed schema imports"
+          },
+          {
+            "comment": "reduce changeset conflict handler memory usage"
+          },
+          {
+            "comment": "write data-supplied names as own properties"
+          },
+          {
+            "comment": "Expose raw SQLite changeset apply flags, a no-local-changes conflict policy, and custom conflict handlers through SQLiteDb.applyChangeset."
+          },
+          {
+            "comment": "Assert the changeset size delta contributed by element inserts instead of total changeset size"
+          },
+          {
+            "comment": "Add SheetPrototype and SheetBorderPrototype elements and Sheet.sheetPrototype (requires BisCore 01.00.27)"
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.15.2",
+      "tag": "@itwin/core-backend_v5.15.2",
+      "date": "Tue, 24 Nov 2026 18:00:26 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Limit the number of Ids the backend expands from compressed Id sets in ViewStore render timelines and array-form Ids."
+          },
+          {
+            "comment": "Fix a stack overflow when a text annotation field's value changes as a consequence of updating the annotation."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.15.1",
+      "tag": "@itwin/core-backend_v5.15.1",
+      "date": "Mon, 09 Nov 2026 16:52:11 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Expose raw SQLite changeset apply flags, a no-local-changes conflict policy, and custom conflict handlers through SQLiteDb.applyChangeset."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.15.0",
+      "tag": "@itwin/core-backend_v5.15.0",
+      "date": "Thu, 05 Nov 2026 17:47:36 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Return element/model props with Persisted<T> to convey that it has a valid id"
+          },
+          {
+            "comment": "`EditTxn.deleteElements` is now all-or-nothing: if any element in the expanded delete set is still referenced from outside the set, nothing is deleted and the status is `ConstraintViolation`. `BulkDeleteElementsStatus.PartialSuccess` has been removed. `BulkDeleteElementsResult.failures` reports each blocking element with a `BulkDeleteFailureReason`. Deprecated `skipFKConstraintValidations` (now ignored) and `failedIds`. Successful deletes invalidate instance caches, including surviving elements whose navigation references were cleared."
+          },
+          {
+            "comment": "Text annotation fields can index into a String property holding serialized JSON."
+          },
+          {
+            "comment": "Quantity and coordinate `FieldRun` values in text annotations now render through the iTwin.js quantity formatting pipeline instead of `toString()`, using the property's KindOfQuantity and the schema's presentation format by default. Apps can supply `FormatSet`s per iModel with `ElementDrivesTextAnnotation.registerFieldFormatting` and evaluate fields in memory with `ElementDrivesTextAnnotation.evaluateFields`. `@itwin/core-quantity` is now a peer dependency of this package."
+          },
+          {
+            "comment": "ViewStore.queryViews now validates its query parameters and binds them as SQL parameters."
+          },
+          {
+            "comment": "Preserve unchanged geographic coordinate systems during iModel property updates, safely restore the cached CRS after rollback without reentrant writes or stranded transactions when listeners throw, preserve original scoped edit errors even when rollback logging fails, and retry default GCS workspace loading after failed initial connections."
+          },
+          {
+            "comment": "Add @beta ChangeUnifier, which merges the rows of ChangesetReaders into EC instances in native code with bounded memory."
+          },
+          {
+            "comment": "Add optional iModelId to BlobContainer.MetadataResponse."
+          },
+          {
+            "comment": "Added TxnManager.onPrePushValidation."
+          },
+          {
+            "comment": "NativeApp.deleteBriefcase now only deletes files in the briefcase cache or valid iModels. BriefcaseManager.deleteBriefcaseFiles only deletes associated files named '<briefcase>-*' or '<briefcase>.*'."
+          },
+          {
+            "comment": "Reuse ECSQL column metadata for cached statements in withQueryReader."
+          },
+          {
+            "comment": "Promote RebaseManager abort, resume, dispose, rebase events, setCustomHandler, merge state, and RebaseHandler (including recompute, dispose, and shouldReinstate) from @alpha to @beta. Promote TxnManager.rebaser from @internal to @beta. Promote TxnManager.withIndirectTxnMode, withIndirectTxnModeAsync, getMode, getTxnProps, queryTxns, getLastSavedTxnProps, and TxnMode from @alpha to @beta. Mark RebaseManager.resumeSemantic, onConflict, addConflictHandler, and removeConflictHandler as @internal because they depend on internal types."
+          },
+          {
+            "comment": "Add Relationships.queryInstances and queryInstancesProps to look up many relationships of a class with batched queries."
+          },
+          {
+            "comment": "Bug fix for leader fill color"
+          },
+          {
+            "comment": "Added check against 0 length elbow when wantElbow is true"
+          },
+          {
+            "comment": "Move Sheet and Drawing sub-model class validation into Element.onSubModelInsert and allow domain ISubModeledElement classes to define permitted model classes."
+          },
+          {
+            "comment": "Add a beta API for discovering available Vertical Coordinate Reference Systems."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.14.6",
+      "tag": "@itwin/core-backend_v5.14.6",
+      "date": "Wed, 04 Nov 2026 17:35:14 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.14.5",
+      "tag": "@itwin/core-backend_v5.14.5",
+      "date": "Tue, 27 Oct 2026 12:19:48 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.14.4",
+      "tag": "@itwin/core-backend_v5.14.4",
+      "date": "Fri, 23 Oct 2026 19:58:24 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.14.3",
+      "tag": "@itwin/core-backend_v5.14.3",
+      "date": "Mon, 12 Oct 2026 17:37:54 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Move Sheet and Drawing sub-model class validation into Element.onSubModelInsert and allow domain ISubModeledElement classes to define permitted model classes."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.14.2",
+      "tag": "@itwin/core-backend_v5.14.2",
+      "date": "Tue, 06 Oct 2026 19:48:29 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.14.1",
+      "tag": "@itwin/core-backend_v5.14.1",
+      "date": "Tue, 06 Oct 2026 14:00:55 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Reuse ECSQL column metadata for cached statements in withQueryReader."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.14.0",
+      "tag": "@itwin/core-backend_v5.14.0",
+      "date": "Fri, 02 Oct 2026 14:55:04 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Added tests and documentation for the experimental Relations() ECSQL table valued function."
+          },
+          {
+            "comment": "Text annotation fields can index into a String property holding serialized JSON."
+          },
+          {
+            "comment": "Quantity and coordinate `FieldRun` values in text annotations now render through the iTwin.js quantity formatting pipeline instead of `toString()`, using the property's KindOfQuantity and the schema's presentation format by default. Apps can supply `FormatSet`s per iModel with `ElementDrivesTextAnnotation.registerFieldFormatting` and evaluate fields in memory with `ElementDrivesTextAnnotation.evaluateFields`. `@itwin/core-quantity` is now a peer dependency of this package."
+          },
+          {
+            "comment": "Added beta ECDb APIs for atomically importing in-memory CSV rows or streaming CSV files."
+          },
+          {
+            "comment": "Resolve sqlite_stat1 conflicts during changeset merge and local transaction rebase."
+          },
+          {
+            "comment": "Allow SqliteChangesetReader to use a SQLiteDb as its schema source."
+          },
+          {
+            "comment": "Add `PropertyFilter.InstanceKeyAndIdentifiers` to read fixed identifiers from a changeset without querying the current iModel."
+          },
+          {
+            "comment": "Add download progress reporting and cancellation to pushChanges"
+          },
+          {
+            "comment": "improve schemasync, split upgrade scenario from regular updates"
+          },
+          {
+            "comment": "Deprecated \"useJsName\" from \"RowFormatOptions\" which is used by \"ChangesetReader\" api."
+          },
+          {
+            "comment": "Escape iModel element labels when constructing HTML tooltip messages."
+          }
+        ]
+      }
+    },
+    {
+      "version": "5.13.7",
+      "tag": "@itwin/core-backend_v5.13.7",
+      "date": "Thu, 01 Oct 2026 15:15:30 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.13.6",
+      "tag": "@itwin/core-backend_v5.13.6",
+      "date": "Fri, 25 Sep 2026 22:27:22 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.13.5",
+      "tag": "@itwin/core-backend_v5.13.5",
+      "date": "Tue, 22 Sep 2026 22:38:08 GMT",
+      "comments": {}
+    },
+    {
+      "version": "5.13.4",
+      "tag": "@itwin/core-backend_v5.13.4",
+      "date": "Fri, 18 Sep 2026 15:11:19 GMT",
+      "comments": {
+        "none": [
+          {
+            "comment": "Resolve sqlite_stat1 conflicts during changeset merge and local transaction rebase."
+          }
+        ]
+      }
+    },
+    {
       "version": "5.13.3",
       "tag": "@itwin/core-backend_v5.13.3",
       "date": "Tue, 15 Sep 2026 20:25:28 GMT",

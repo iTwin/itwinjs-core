@@ -17,7 +17,7 @@ import { UiAdmin } from "@itwin/appui-abstract";
 import { AccessToken, BeDuration, BeEvent, BentleyStatus, DbResult, dispose, expectDefined, Guid, GuidString, IModelStatus, Logger, ProcessDetector } from "@itwin/core-bentley";
 import { AuthorizationClient, Localization, RealityDataAccess, RpcConfiguration, RpcInterfaceDefinition, RpcRequest, SerializedRpcActivity } from "@itwin/core-common";
 import { ITwinLocalization } from "@itwin/core-i18n";
-import { FormatsProvider } from "@itwin/core-quantity";
+import { FormatsProvider, UnitSystemKey } from "@itwin/core-quantity";
 import { queryRenderCompatibility, WebGLRenderCompatibilityInfo } from "@itwin/webgl-compatibility";
 import { AccuDraw } from "./AccuDraw";
 import { AccuSnap } from "./AccuSnap";
@@ -36,6 +36,7 @@ import { NotificationManager } from "./NotificationManager";
 import { FormatsProviderManager, QuantityFormatter, QuantityTypeFormatsProvider } from "./quantity-formatting/QuantityFormatter";
 import { RenderSystem } from "./render/RenderSystem";
 import { System } from "./internal/render/webgl/System";
+import { sanitizeHtml, sanitizeTooltipHtml } from "./internal/SanitizeHtml";
 import * as sheetState from "./SheetViewState";
 import * as spatialViewState from "./SpatialViewState";
 import { TentativePoint } from "./TentativePoint";
@@ -161,6 +162,14 @@ export interface IModelAppOptions {
    * @beta
    */
   incrementalSchemaLoading?: "enabled" | "disabled";
+}
+
+/** Options for [[IModelApp.setFormatsProvider]].
+ * @beta
+ */
+export interface SetFormatsProviderOptions {
+  /** The unit system implied by the formats provider. If omitted, the active unit system remains unchanged. */
+  readonly unitSystem?: UnitSystemKey;
 }
 
 /** CSS class name applied to the notice element of a logo card created by [[IModelApp.makeLogoCard]]. */
@@ -350,11 +359,27 @@ export class IModelApp {
 
   /** The [[FormatsProvider]] for this session.
    * @param provider The provider to use for formatting quantities.
+   * @note Prefer [[IModelApp.setFormatsProvider]] when replacing the provider; assigning this property starts an asynchronous reload without returning a promise.
    * @beta
    */
   public static get formatsProvider(): FormatsProvider { return this._formatsProviderManager; }
   public static set formatsProvider(provider: FormatsProvider) {
     this._formatsProviderManager.formatsProvider = provider;
+  }
+
+  /**
+   * Replaces the formats provider and optionally changes the active unit system.
+   * Resolves after the formatter has rebuilt its formatting and parsing caches.
+   * Incompatible provider entries are logged and skipped, so they do not reject this Promise.
+   * If the reload fails, this Promise rejects and the new provider stays installed. The formatter remains usable, but some cached formats may still come from the previous provider.
+   * If a later setFormatsProvider call supersedes this request, this Promise rejects.
+   * It also rejects if the application shuts down first.
+   * @beta
+   */
+  public static async setFormatsProvider(provider: FormatsProvider, options?: SetFormatsProviderOptions): Promise<void> {
+    await this.quantityFormatter.runAndWaitForReload(() => {
+      this._formatsProviderManager.setFormatsProvider(provider, options?.unitSystem);
+    });
   }
 
   /** @alpha */
@@ -675,7 +700,9 @@ export class IModelApp {
     };
   }
 
-  /** Shortcut for creating an HTMLElement with optional parent, className, id, innerHTML, innerText. */
+  /** Shortcut for creating an HTMLElement with optional parent, className, id, innerHTML, innerText.
+   * @note `innerHTML` is not sanitized. Pass only trusted markup; use `innerText` for plain text.
+   */
   public static makeHTMLElement<K extends keyof HTMLElementTagNameMap>(type: K, opt?: {
     /** The parent for the new HTMLElement */
     parent?: HTMLElement;
@@ -683,7 +710,9 @@ export class IModelApp {
     className?: string;
     /** The Id for the new HTMLElement */
     id?: string;
-    /** innerHTML for the new HTMLElement */
+    /** Raw HTML for the new element. Supply only trusted markup; this helper does not sanitize it.
+     * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use `innerText` for plain text or append DOM nodes for formatted content.
+     */
     innerHTML?: string;
     /** innerText for the new HTMLElement */
     innerText?: string;
@@ -694,8 +723,10 @@ export class IModelApp {
         el.className = opt.className;
       if (undefined !== opt.id)
         el.id = opt.id;
-      if (undefined !== opt.innerHTML)
-        el.innerHTML = opt.innerHTML;
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Preserve support for existing callers.
+      const { innerHTML } = opt;
+      if (undefined !== innerHTML)
+        el.innerHTML = innerHTML;
       if (undefined !== opt.innerText)
         el.innerText = opt.innerText;
       if (undefined !== opt.parent)
@@ -765,21 +796,21 @@ export class IModelApp {
    */
   public static makeLogoCard(
     opts: {
-      /** The heading to be put at the top of this logo card inside an <h2>. May include HTML. */
+      /** String headings are sanitized as HTML and wrapped in an `<h2>`. Supply a trusted `HTMLElement` for markup the sanitizer does not allow. */
       heading: string | HTMLElement;
       /** The URL or HTMLImageElement for the icon on this logo card. */
       iconSrc?: string | HTMLImageElement;
       /** The width of the icon, if `iconSrc` is a string. Default is 64. */
       iconWidth?: number;
-      /** A *notice* string to be shown on the logo card. May include HTML.
-       * @note Never pass untrusted (e.g., server-provided) text here — string notices are parsed as HTML. Use [[noticeLines]] instead.
+      /** String notices are sanitized as HTML. Supply a trusted `HTMLElement` for markup the sanitizer does not allow.
+       * @note Use [[noticeLines]] for server-provided text that should be displayed literally.
        */
       notice?: string | HTMLElement;
       /** Lines composing the *notice* shown on the logo card, separated by line breaks and styled like [[notice]].
        * Strings are rendered as plain text — never parsed as HTML — making this the safe choice for untrusted
        * (e.g., server-provided) content such as copyright attributions; supply an `HTMLElement` for a line requiring markup.
        * This option is intended for any caller — including applications and map-layer format extensions — that needs to
-       * display text it does not fully control; prefer it over [[notice]] unless you require raw HTML for your own trusted content.
+       * display text it does not fully control; prefer it over [[notice]] when no HTML parsing is needed.
        * Ignored if [[notice]] is defined.
        */
       noticeLines?: Array<string | HTMLElement>;
@@ -797,16 +828,18 @@ export class IModelApp {
     }
     const noticeCell = IModelApp.makeHTMLElement("td", { parent: card, className: "logo-card-message" });
     if (undefined !== opts.heading) {
-      if (typeof opts.heading === "string")
-        IModelApp.makeHTMLElement("h2", { parent: noticeCell, innerHTML: opts.heading, className: "logo-card-header" });
-      else
+      if (typeof opts.heading === "string") {
+        IModelApp.makeHTMLElement("h2", { parent: noticeCell, className: "logo-card-header" }).appendChild(sanitizeHtml(opts.heading));
+      } else {
         noticeCell.appendChild(opts.heading);
+      }
     }
     if (undefined !== opts.notice) {
-      if (typeof opts.notice === "string")
-        IModelApp.makeHTMLElement("p", { parent: noticeCell, innerHTML: opts.notice, className: logoCardNoticeClassName });
-      else
+      if (typeof opts.notice === "string") {
+        IModelApp.makeHTMLElement("p", { parent: noticeCell, className: logoCardNoticeClassName }).appendChild(sanitizeHtml(opts.notice));
+      } else {
         noticeCell.appendChild(opts.notice);
+      }
     } else if (undefined !== opts.noticeLines) {
       // A <p> cannot legally contain flow content, so use a <div> when a line is an element.
       const containerTag = opts.noticeLines.some((line) => typeof line !== "string") ? "div" : "p";
@@ -833,13 +866,14 @@ export class IModelApp {
   }
 
   /** Format the tooltip strings returned by [[IModelConnection.getToolTipMessage]].
+   * @note The localized strings are sanitized as HTML before rendering. HTML-escape any values that should display as literal text.
    * @alpha
    */
   public static formatElementToolTip(msg: string[]): HTMLElement {
     let out = "";
     msg.forEach((line) => out += `${IModelApp.localization?.getLocalizedKeys(line)}<br>`);
     const div = document.createElement("div");
-    div.innerHTML = out;
+    div.appendChild(sanitizeTooltipHtml(out));
     return div;
   }
 

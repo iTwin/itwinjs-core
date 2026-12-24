@@ -3,283 +3,266 @@ publish: false
 ---
 # NextVersion
 
+<!-- prettier-ignore -->
 - [NextVersion](#nextversion)
-  - [@itwin/core-frontend](#itwincore-frontend)
-    - [Download progress for pushChanges](#download-progress-for-pushchanges)
-  - [@itwin/core-backend](#itwincore-backend)
-    - [Schema sync rework](#schema-sync-rework)
-    - [Import CSV data into ECDb](#import-csv-data-into-ecdb)
-    - [ChangesetReader changes](#changesetreader-changes)
-      - [ChangesetReader row options](#changesetreader-row-options)
-      - [ChangeInstance ECInstanceId and ECClassId](#changeinstance-ecinstanceid-and-ecclassid)
-      - [SQLite changeset schema sources](#sqlite-changeset-schema-sources)
-    - [Reserving elements for concurrent creation](#reserving-elements-for-concurrent-creation)
-    - [Edit from element, model, and aspect callbacks](#edit-from-element-model-and-aspect-callbacks)
-    - [WorkspaceDb file resource APIs deprecated](#workspacedb-file-resource-apis-deprecated)
-    - [Stream element aspects for multiple elements](#stream-element-aspects-for-multiple-elements)
-    - [ECSQL `IS` / `IS NOT` operator now works between two operands](#ecsql-is--is-not-operator-now-works-between-two-operands)
-  - [@itwin/core-common](#itwincore-common)
-    - [Rank support for DefinitionSet](#rank-support-for-definitionset)
-  - [@itwin/core-electron](#itwincore-electron)
-    - [Electron 44 support](#electron-44-support)
-    - [Late RPC responses are ignored during shutdown](#late-rpc-responses-are-ignored-during-shutdown)
-    - [Process-specific Electron ESM/CommonJS entry points](#process-specific-electron-esmcommonjs-entry-points)
-  - [@itwin/core-frontend](#itwincore-frontend)
-    - [Invalidate decorations when element visibility changes](#invalidate-decorations-when-element-visibility-changes)
-    - [OPC point clouds without a vertical datum are now placed using orthometric heights](#opc-point-clouds-without-a-vertical-datum-are-now-placed-using-orthometric-heights)
-    - [EmphasizeElements applies default appearance with no elements emphasized](#emphasizeelements-applies-default-appearance-with-no-elements-emphasized)
-    - [Map-layer security hardening](#map-layer-security-hardening)
-      - [Origin-restricted credentials (opt-in)](#origin-restricted-credentials-opt-in)
-      - [Attribution and tooltip data are no longer rendered as HTML](#attribution-and-tooltip-data-are-no-longer-rendered-as-html)
-  - [@itwin/core-geometry](#itwincore-geometry)
-    - [Simplifying filleted line strings](#simplifying-filleted-line-strings)
-    - [`PlanarRegionProps` refactor](#planarregionprops-refactor)
+  - [Frontend](#frontend)
+    - [Tooltip HTML formatting](#tooltip-html-formatting)
+    - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
+    - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
+    - [ArcGIS token generator origin and HTTPS validation](#arcgis-token-generator-origin-and-https-validation)
+    - [ArcGIS token cache isolation across clients and user sessions](#arcgis-token-cache-isolation-across-clients-and-user-sessions)
+    - [Map layer custom query parameter origin scoping](#map-layer-custom-query-parameter-origin-scoping)
+    - [Linked iModel display fixes](#linked-imodel-display-fixes)
+    - [View flags required by shadows, masks, and map draping](#view-flags-required-by-shadows-masks-and-map-draping)
+    - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
+  - [Backend](#backend)
+    - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
+    - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
+    - [Sheet prototypes](#sheet-prototypes)
+    - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
+    - [Versioned settings for organizations, iTwins, and iModels](#versioned-settings-for-organizations-itwins-and-imodels)
+  - [Common](#common)
+    - [Multiple iModel settings container error](#multiple-imodel-settings-container-error)
+  - [API deprecations](#api-deprecations)
+    - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
+    - [Connection-aware element tools](#connection-aware-element-tools)
+    - [IModelHost settings workspace methods](#imodelhost-settings-workspace-methods)
+  - [Breaking changes](#breaking-changes)
+    - [Settings container versioning rollout](#settings-container-versioning-rollout)
 
-## @itwin/core-common
+## Frontend
 
-### QueryBinder.bindIdSet now throws on invalid ids
+### Tooltip HTML formatting
 
-[QueryBinder.bindIdSet]($common) previously silently ignored string entries that are not valid [Id64String]($bentley)s (for example `"50"` or `""`) during id compression. It now throws a descriptive [ITwinError]($bentley) instead, identifiable via `ITwinError.isError(error, "itwin-QueryBinder", "invalid-arguments")`, so callers can catch and diagnose the invalid entry rather than having it silently dropped.
+Map-layer tooltips and element tooltips built by `IModelApp.formatElementToolTip` now keep only static formatting markup: headings, paragraphs, lists, tables and inline emphasis. Links, images and other media, disclosure widgets, form controls, inline styles, and attributes such as `class`, `title`, `tabindex` and `border` are removed; the text inside a removed element is kept.
 
-**Note:** `bindIdSet` still expects entries typed as `Id64String`. Callers binding ids from untyped or nullable query data (for example a nullable column via [ECSqlReader]($common)) should filter out non-string/`null`/`undefined` values before calling `bindIdSet`, as such entries remain outside the documented contract and are not guaranteed to produce this descriptive error.
+WMS `GetFeatureInfo` responses are displayed as formatted HTML only when the response `Content-Type` is `text/html` or `application/xhtml+xml`. Responses with any other or no `Content-Type`, such as `text/plain` or GML, are displayed as literal text.
 
-### Class metadata in transaction change events
+[IModelApp.makeLogoCard]($frontend) is unchanged. See [Server-supplied text](../learning/frontend/MapLayersAndBasemaps.md#server-supplied-text) for details.
 
-The shared [TxnEntityMetadata]($common) contract is now exported from `@itwin/core-common` and used by both transaction event APIs. [TxnManager.onElementsChanged]($backend) and [TxnManager.onModelsChanged]($backend) expose [TxnChangedEntity.metadata]($backend) for each changed entity. Use `metadata.classFullName` to match an exact ECClass or `metadata.is("Schema:BaseClass")` to include derived classes without resolving class Ids asynchronously.
+### Cesium ion imagery map layers
 
-The frontend [BriefcaseTxns]($frontend) events continue to supply [TxnEntityChanges]($frontend), which has its own metadata and filtering API. The backend and frontend payloads describe the same transaction activity but are different types and should be documented and used separately.
+You can now attach Cesium ion-hosted TMS raster imagery (such as Sentinel-2, asset `3954`) as a map layer using `formatId: "CesiumIonImagery"` and `url: "$CesiumIonAsset=<assetId>:"`.
 
-The existing `TxnEntityMetadata` export from `@itwin/core-frontend` is deprecated; import [TxnEntityMetadata]($common) from `@itwin/core-common` instead.
+- Authentication is resolved at load time from [TileAdmin.Props.cesiumAccess]($frontend) or [TileAdmin.Props.cesiumIonKey]($frontend).
+- Only Cesium ion-hosted `IMAGERY` assets using Web Mercator (`mercator`) or Geodetic (`geodetic`) tiling profiles are supported; third-party services proxied through Cesium ion and custom projections (`profile="none"`) are not supported.
+- [CesiumAssetEndpoint]($frontend) adds `@alpha` optional metadata fields (`type` and `attributions`) and [ImageryMapLayerFormatId]($common) includes `"CesiumIonImagery"`.
 
-## @itwin/core-frontend
+### ArcGIS Enterprise OAuth origin validation
 
-### Download progress for pushChanges
+`@itwin/map-layers-auth` now requires ArcGIS Enterprise `tokenServicesUrl` metadata to match a configured `ArcGisEnterpriseClientId` entry, never point to ArcGIS Online, and match the map layer URL's origin by default. Cached OAuth tokens are no longer returned to untrusted cross-origin map servers that advertise another portal's `tokenServicesUrl`.
 
-Pushing local changes first pulls, applies, and merges any changesets made by other users. That download could not previously be observed or cancelled. A new `@beta` overload of [BriefcaseConnection.pushChanges]($frontend) accepts [PushChangesOptions]($frontend), mirroring the options already available on [BriefcaseConnection.pullChanges]($frontend):
+If your ArcGIS Enterprise deployment federates an ArcGIS Server on a separate origin from the Enterprise portal, list the trusted server origin(s) in `ArcGisEnterpriseClientId.allowedServiceOrigins`:
 
 ```ts
-const abortSignal = new AbortController();
-await briefcase.pushChanges("my changes", {
-  downloadProgressCallback: (progress) => console.log(`${progress.loaded} of ${progress.total} bytes`),
-  downloadProgressInterval: 500,
-  abortSignal: abortSignal.signal,
+const enterpriseClientIds = [{
+  serviceBaseUrl: "https://portal.example.com/portal",
+  clientId: myPortalClientId,
+  allowedServiceOrigins: ["https://gisserver.example.com"],
+}];
+```
+
+### ArcGIS token generator origin and HTTPS validation
+
+`@itwin/map-layers-auth` now validates the `tokenServicesUrl` advertised by an ArcGIS service's `/rest/info` endpoint before `POST`ing username and password credentials in `ArcGisTokenGenerator`:
+
+- `tokenServicesUrl` must use `https:` (plain `http:` is permitted only for loopback addresses `localhost`, `127.0.0.1` and `[::1]` when the service URL itself uses `http:`), must not include embedded credentials, and is fetched with `redirect: "error"`.
+- Cross-origin `tokenServicesUrl` destinations are rejected by default unless their origin is explicitly listed in `ArcGisAccessClient.trustedTokenServiceOrigins` (or `ArcGisOAuthConfig.trustedTokenServiceOrigins`).
+
+```ts
+const accessClient = new ArcGisAccessClient();
+accessClient.trustedTokenServiceOrigins = ["https://portal.example.com"];
+```
+
+### ArcGIS token cache isolation across clients and user sessions
+
+`ArcGisAccessClient` in `@itwin/map-layers-auth` now isolates cached legacy and OAuth2 bearer tokens per client instance instead of sharing process-global static caches across clients:
+
+- Legacy username/password token lookups now verify the supplied password against a per-instance salted SHA-256 verifier before returning a cached token, and invalidate the cached entry if a different password is supplied.
+- OAuth2 tokens are now cached strictly in memory for the owning `ArcGisAccessClient` instance (never persisted to `sessionStorage` or `localStorage`), and OAuth2 redirect `state` values are bound to a per-initialization session nonce so delayed popups from an earlier session are ignored.
+- `ArcGisAccessClient.initialize`, `ArcGisAccessClient.unInitialize`, and the new `@beta` `ArcGisAccessClient.clearTokens` method clear all legacy and OAuth2 tokens owned by the client (including in-flight token requests) and purge any legacy `"arcGisOAuth"` browser storage entries. Call `unInitialize` or `clearTokens` when signing out or switching application accounts.
+
+### Map layer custom query parameter origin scoping
+
+Custom query parameters configured on a map layer ([ImageMapLayerSettings.queryParams]($common) and the deprecated `unsavedQueryParams`) are now appended only when the request URL uses `http:` or `https:` and shares the configured map layer URL's origin, or when the destination origin is explicitly listed in [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend).
+
+Previously, metadata-advertised cross-origin URLs — such as WMTS `ResourceURL` templates, OGC API Features `collections` links, or cross-origin ArcGIS service sub-URLs — received the layer's custom query parameters automatically, which could disclose API keys or tokens embedded in `queryParams` to untrusted hosts.
+
+If a legitimate deployment serves tiles or collections from a separate CDN or federated host that requires the layer's custom query parameters, add that origin to [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend):
+
+```ts
+IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://tiles-cdn.example.com"];
+```
+
+### Linked iModel display fixes
+
+Linked iModels now display with their own settings in several cases where the primary iModel's settings were previously used:
+
+- A linked iModel's [IModelDisplayOverrides.clipStyle]($frontend) and `clipVolume` view flag now control its clip colors and which of its tiles the view clip culls.
+- A linked iModel's contours are now drawn with its own intervals, colors, and widths.
+- Planar clip masks in priority mode now include the visible models of linked iModels.
+- Planar clip masks produced from a linked iModel's models now use that iModel's category and element visibility.
+- When more than one reality model has an active volume classifier, only the classifier that takes precedence classifies.
+
+### View flags required by shadows, masks, and map draping
+
+Solar shadows, planar classification and clip masks, and background map draping are each rendered with view flags they require - for example, shadows are rendered without transparency or edges. Previously, a reference's or model's view flag overrides, including those of reality models, could undo these flags. For example, translucent reality model geometry cast no shadows. The required flags now always apply, so:
+
+- Translucent geometry of reality models and of models whose view flag overrides enable transparency now casts shadows.
+- Reality models used as planar clip masks are drawn into the mask without textures or lighting.
+- A model whose view flag overrides set the wireframe render mode now casts shadows from its surfaces.
+
+The display of these models in the view itself is unchanged.
+
+### Model clips with an outside clip color
+
+When the [ClipStyle.outsideColor]($common) is defined, geometry outside a [ModelClipGroup]($common)'s clip is now drawn in that color. Previously, the model's clip was not applied at all, so the geometry was drawn as if unclipped.
+
+## Backend
+
+### Channel checks after a channel root changes
+
+[ChannelControl]($backend) now re-evaluates which channel a model belongs to as soon as a channel root is created, changed or removed. This applies to [ChannelControl.makeChannelRoot]($backend) and to inserting, updating or deleting a [ChannelRootAspect]($backend) directly, and also when such a change is abandoned, undone or redone.
+
+Previously, a model that had already been written to, or had already been rejected, could keep that outcome for the rest of the session, and the change only took effect once the iModel was reopened. Now:
+
+- Writes to a model that is now in a channel that is not allowed are rejected with a channel constraint error straight away.
+- Writes to a model that is now in an allowed channel are accepted straight away.
+
+If your application makes an existing element a channel root, or changes the channel key of an existing channel root, and then keeps editing the models below it, call [ChannelControl.addAllowedChannel]($backend) with the new channel key first.
+
+### Bulk ElementAspect operations
+
+The new `@beta` [EditTxn.insertAspects]($backend), [EditTxn.updateAspects]($backend) and [EditTxn.deleteAspects]($backend) methods write many [ElementAspect]($backend)s in one call. The aspects can belong to any number of elements and classes. Each owning element is updated once per call instead of once per aspect, which makes these methods faster than calling [EditTxn.insertAspect]($backend), [EditTxn.updateAspect]($backend) or [EditTxn.deleteAspect]($backend) for each aspect, especially when an element has several aspects. The single-aspect methods now use the same native implementation and still throw an [IModelError]($common).
+
+Each bulk method validates its input and calls the per-aspect `onInsert`, `onUpdate` or `onDelete` handlers before it writes anything, and throws on the first problem: an [ITwinError]($bentley) for invalid input, or the unchanged exception of a handler. The handlers before the problem have already run, so the caller must call [EditTxn.abandonChanges]($backend) when one of these methods throws anything. Unlike [EditTxn.updateAspect]($backend), `updateAspects` by default requires the complete props of each aspect: every property that is not in the props is set to undefined. Pass `{ incremental: true }` to keep the stored values of the properties that are not in the props, like `updateAspect` does.
+
+Aspect ids passed to the bulk methods, and to [EditTxn.updateAspect]($backend) and [EditTxn.deleteAspect]($backend), must now be well-formed [Id64String]($bentley)s, such as `"0x1a"`. Ids with leading zeros, uppercase digits or a decimal value were previously accepted by `updateAspect` and `deleteAspect`, and are now rejected. Use [Id64.fromString]($bentley) to normalize them.
+Prefer the bulk methods even for a single aspect: a call with one aspect costs the same as the matching single-aspect method. For `updateAspects`, use the default mode when the complete aspect is available, and `{ incremental: true }` when only the changed properties are.
+
+```ts
+const ids = txn.insertAspects(aspectProps);
+txn.updateAspects(ids.map((id, i) => ({ ...aspectProps[i], id, label: "updated" })));
+txn.deleteAspects(ids);
+```
+
+The per-aspect `onInsert`, `onUpdate`, `onDelete` and matching post-handlers of [ElementAspect]($backend) are still called for every aspect. `onDelete` and `onDeleted` now also receive the owning element in [OnAspectIdArg.elementId]($backend).
+
+See [Bulk ElementAspect Operations]($docs/learning/backend/BulkElementAspects.md) for details.
+
+### Sheet prototypes
+
+BisCore 01.00.27 introduces reusable sheet layouts. The new `@beta` [SheetPrototype]($backend) and [SheetBorderPrototype]($backend) classes are [DefinitionElement]($backend)s, so they live in a [DefinitionModel]($backend) and can be shared through catalogs:
+
+- A `SheetPrototype` records the scale, height and width of the sheets created from it. It is sub-modeled by a [SheetModel]($backend) holding the content to copy onto each new sheet, and may reference a `SheetBorderPrototype` through its `border` property.
+- A `SheetBorderPrototype` is sub-modeled by a [DrawingModel]($backend) holding the border and title-block graphics.
+- A [Sheet]($backend) records the prototype it was created from in the new [SheetProps.sheetPrototype]($common) property.
+
+`SheetPrototype.insert` and `SheetBorderPrototype.insert` insert the element together with its template sub-model. Both require the iModel to contain BisCore 01.00.27 or newer and throw otherwise.
+
+```ts
+const borderId = SheetBorderPrototype.insert(txn, { definitionModelId, height: 0.594, width: 0.841 });
+const prototypeId = SheetPrototype.insert(txn, { definitionModelId, height: 0.594, width: 0.841, scale: 50, borderId });
+// borderId and prototypeId are also the Ids of the sub-models to populate.
+```
+
+Related behavior changes:
+
+- [EditTxn.deleteDefinitionElements]($backend) now deletes an unused definition element that has a sub-model together with that sub-model's contents; previously the call threw. This does not apply to a [DefinitionContainer]($backend), whose sub-model must still be deleted explicitly. A definition is kept, and returned as in use, while something outside the requested set references its sub-model's contents.
+- `deleteDefinitionElements` now keeps a definition element of any class that is still in use, and repeats until nothing more can be deleted, so a requested definition whose last reference came from another deleted definition is deleted in the same call.
+- [ElementTreeDeleter]($backend) no longer deletes the sub-model of a definition element that is still in use.
+- [ViewCreator2d]($frontend) sizes the sheet of a view of a prototype's `SheetModel` from the `SheetPrototype`.
+
+See [SheetPrototype](../bis/domains/drawings-sheets.md#sheetprototype) for the data model.
+
+### Notification when local changes are discarded
+
+The new [TxnManager.onChangesDiscarded]($backend) event *(beta)* is raised after [BriefcaseDb.discardChanges]($backend) permanently discards all of a briefcase's local (unpushed) changes. Applications that keep their own local data tied to those changes can use it to clean that data up. The event receives the parent changeset the briefcase was reverted to. Frontend applications receive the same notification through [BriefcaseTxns.onChangesDiscarded]($frontend).
+
+```ts
+briefcase.txns.onChangesDiscarded.addListener((parentChangeset) => {
+  deleteUnpushedLocalResults(briefcase, parentChangeset);
 });
 ```
 
-Aborting rejects the returned promise and leaves the local changes pending, so the push can be retried later.
+### Versioned settings for organizations, iTwins, and iModels
 
-## @itwin/core-backend
+Cloud settings containers now keep a version history, and iModels can store cloud settings outside the iModel file. Previously, every cloud settings save overwrote `settings-db:0.0.0` in place, and iModel settings required editing the iModel itself.
 
-### Schema sync rework
+A new `@beta` overload of [IModelHost.getITwinWorkspace]($backend) accepts [GetITwinWorkspaceArgs]($backend) (`{ iTwinId, iModelId? }`, a type alias of [SettingsScope]($backend)) alongside the `iTwinId` string shorthand. It returns a caller-owned [OwnedWorkspace]($backend) (`using` via `[Symbol.dispose]()`) that resolves settings from iModel ([SettingsPriority.iModel]($backend)), iTwin ([SettingsPriority.iTwin]($backend)), organization ([SettingsPriority.organization]($backend)), and [IModelHost.appWorkspace]($backend). Cloud and iModel-embedded settings stay separate. [IModelDb.workspace]($backend) does not load cloud iModel settings, and `getITwinWorkspace` does not read iModel-embedded settings or register GCS databases. Keep existing GCS settings in `appWorkspace` or the iModel, and see [Moving settings out of an iModel]($docs/learning/backend/Workspace.md#moving-settings-out-of-an-imodel).
 
-Schema sync lets the briefcases of one iModel import ECSchemas without taking the exclusive schema lock. This new version explicitly splits between updates, which update the sync db, and upgrades which rewrite the sync db and push it with the briefcase at the same time via the new `BriefcaseDb.upgradeSchemas` API.
-
-Updates no longer automatically end up in other users' briefcases when they import schemas. Instead, they only pick the reference closure of what they import, so updates only hit when a briefcase pushes.
-
-A change that would move or destroy existing data is now refused with `BE_SQLITE_ERROR_DataTransformRequired` or the new `BE_SQLITE_ERROR_DataDeletionRequired`; the new `@alpha` `BriefcaseDb.upgradeSchemas` runs those under the exclusive schema lock and lands the changeset and the sync db together. iModels without schema sync are unaffected.
-
-SchemaSync databases now require version 5.0.0. Existing version 4 containers are outside this compatibility boundary and cannot be opened by this release.
-
-### Import CSV data into ECDb
-
-CSV data can be imported into an ECClass from in-memory string rows or streamed from a file. Both beta APIs return the number of inserted rows:
+The new `@beta` [WorkspaceEditor.saveSettingDictionary]($backend) ([SaveSettingDictionaryArgs]($backend)) and [WorkspaceEditor.deleteSettingDictionary]($backend) ([DeleteSettingDictionaryArgs]($backend)) methods update an iTwin or iModel settings container. Both need `settings_write` on the iTwin, not an iModel lock or changeset.
 
 ```ts
-const options = {
-  className: "Example.Person",
-  mapping: [
-    { columnIndex: 0, propertyName: "Name" },
-    { columnIndex: 1, propertyName: "Age" },
-  ],
-};
-
-ecdb.importCSVData([["Alice", "42"], ["Bob", "37"]], options);
-ecdb.importCSVFile(csvFilePath, { ...options, hasHeader: true });
-```
-
-[ECDb.importCSVData]($backend) uses V8 serialization to cross the JavaScript-to-native boundary once. [ECDb.importCSVFile]($backend) reads and parses the file in native code; its path must be accessible to the backend process. Both reuse one ECSQL statement, convert each CSV string according to its mapped EC property type, ignore unmapped columns, and roll back the complete import if parsing, conversion, or insertion fails.
-
-### ChangesetReader changes
-
-#### ChangesetReader row options
-
-The `useJsName` option has been deprecated in the `@beta` `RowFormatOptions` used by [ChangesetReader]($backend). Use `classIdsToClassNames` to resolve class Id values to fully-qualified class names.
-
-#### SQLite changeset schema sources
-
-The `@beta` `SqliteChangesetReader.openFile` method now accepts a plain `SQLiteDb` as its source of table and column metadata. The database must be open and contain every table referenced by the changeset. Set `disableSchemaCheck` to tolerate changeset columns that are not present in the database. A missing table always produces an error for every database type; `disableSchemaCheck` does not relax this requirement. EC-specific consumers such as `ChangesetECAdaptor` continue to require an `IModelDb` or `ECDb`.
-
-### Reserving elements for concurrent creation
-
-Reserve the elements you intend to create, then insert them normally:
-
-```ts
-await briefcase.reservations.reserveElements({
-  elements: [{
-    federationGuid: fedGuid,
-    classFullName: SpatialCategory.classFullName,
-    code: SpatialCategory.createCode(briefcase, IModel.dictionaryId, "Equipment"),
-  }],
+await WorkspaceEditor.saveSettingDictionary({
+  iTwinId,
+  iModelId,
+  name: "myApp",
+  settings: { "myApp/treePrice": 420 },
 });
 
-await briefcase.locks.acquireLocks({ shared: IModel.dictionaryId });
-const categoryId = briefcase.elements.insertElement({
-  classFullName: SpatialCategory.classFullName,
-  model: IModel.dictionaryId,
-  code: SpatialCategory.createCode(briefcase, IModel.dictionaryId, "Equipment"),
-  federationGuid: fedGuid,
-});
+using workspace = await IModelHost.getITwinWorkspace({ iTwinId, iModelId });
+const price = workspace.settings.getNumber("myApp/treePrice"); // 420
+
+await WorkspaceEditor.deleteSettingDictionary({ iTwinId, iModelId, name: "myApp" });
 ```
 
-The insert resolves the reservation by `federationGuid`, uses the pre-reserved element id (so the element gets the same id in every briefcase), and verifies that the insert's class and Code match what was reserved.
+Each save or delete that changes a dictionary publishes a new immutable version under one write lock, with same-process calls serialized per scope. The first publish (for a new container or an existing `0.0.0` container) is always `1.0.0`. Later changes increment by `versionType` (`"patch"` by default, `"minor"`, or `"major"`). Unchanged saves and deletes of absent dictionaries publish nothing. `getITwinWorkspace` loads the latest published version of each container (containers with only `0.0.0` still load).
 
-**How to react:** if your app inserts elements with explicit `federationGuid`s, add a [SynchronousChannel.Reservations.reserveElements]($backend) call before the insert. An unreserved insert now throws an [ElementReservationError]($common) (`reservation-not-found`). Use [SynchronousChannel.Reservations.needsElementReservation]($backend) to check whether an element still needs reserving, and [ElementReservationError.isError]($common) to detect and classify failures. Inserting under the Schema Lock continues to bypass reservation checks, since it already serializes all briefcases. See [Concurrency Control](../learning/backend/ConcurrencyControl.md) for the full workflow.
+See [Workspaces and settings]($docs/learning/backend/Workspace.md#itwin-and-imodel-settings) for full details.
 
-### Edit from element, model, and aspect callbacks
+## Common
 
-A new beta API, [IModelDb.getIndirectTxn]($backend), provides the [EditTxn]($backend) associated with an element, model, or aspect callback. Callbacks whose arguments provide an [IModelDb]($backend) but no transaction can use it to perform additional edits within the transaction that invoked the callback.
+### Multiple iModel settings container error
 
-```ts
-[[include:EditTxn.ElementCallback]]
-```
+Added `"multiple-imodel-settings-containers"` and optional `iModelId` to the `@beta` [ITwinSettingsError]($common). Settings discovery throws this error when an iModel has multiple settings containers in the same iTwin.
 
-The operation that invoked the callback owns the returned transaction. The callback must not start, end, save, abandon, or otherwise manage the transaction lifecycle. Callbacks that receive `indirectEditTxn` directly should continue using that property.
+## API deprecations
 
-### WorkspaceDb file resource APIs deprecated
+### Viewport-scoped feature overrides
 
-The [WorkspaceDb.getFile]($backend), [EditableWorkspaceDb.addFile]($backend), [EditableWorkspaceDb.updateFile]($backend), and [EditableWorkspaceDb.removeFile]($backend) APIs are deprecated. Store binary resources with [EditableWorkspaceDb.addBlob]($backend), or text resources with [EditableWorkspaceDb.addString]($backend), so applications can read their contents directly from the [WorkspaceDb]($backend).
+[FeatureOverrideProvider]($frontend) and the viewport methods for managing these providers are deprecated. Implement the `@beta` [IModelDisplayReferenceFeatureOverrideProvider]($frontend) instead, and add or remove it using [IModelDisplayReference.featureOverrideProviders]($frontend). Call [IModelDisplayReference.invalidateSymbologyOverrides]($frontend) when the provider's state changes.
 
-```ts
-// Before
-editableDb.addFile("equipment-data", localFileName);
-const extractedFileName = workspaceDb.getFile("equipment-data");
+The new callback receives the display reference instead of the viewport. If the provider needs viewport-specific state, retain access to the appropriate viewport separately. A provider belongs to a particular reference: unlike the legacy viewport provider, it does not automatically follow changes to the viewport's primary reference. Manage registration and cleanup when references change.
 
-// After
-editableDb.addBlob("equipment-data", fs.readFileSync(localFileName));
-const contents = workspaceDb.getBlob("equipment-data");
-```
+[EmphasizeElements]($frontend) is deprecated in favor of the `@beta` [EmphasizeIModelElements]($frontend). Pass the desired reference, such as `viewport.primaryIModelRef`, to its `getOrCreate`, `get`, or `clear` methods. Most instance methods use the reference associated with the provider and no longer take a viewport; methods operating on a selection set take a reference.
 
-The deprecated methods remain functional so existing file resources can be read, replaced, migrated, or removed. If still using `addFile()`, new file extensions now reject characters that are invalid in cross-platform filenames, and existing resources with unsafe extension metadata use an extensionless generated cache filename.
+The legacy frontend-devtools emphasis and isolation tools are deprecated in favor of reference-scoped tools. The replacements act on all displayed iModels; see the frontend-devtools README for their key-ins. Subclasses of `EmphasizeElementsTool` can migrate to `EmphasizeIModelElementsTool` and operate on the display references in the supplied viewport.
 
-### Stream element aspects for multiple elements
+### Connection-aware element tools
 
-Use [IModelDb.Elements.queryAspects]($backend) to read the [ElementAspect]($backend) instances owned by a set of elements. The method queries all supplied element Ids together and returns an async iterator, so callers can process each aspect without buffering the complete result set.
+The following legacy classes are deprecated in favor of `@beta` replacements:
 
-Use this method for batch processing, such as exporters and transformers, where calling [IModelDb.Elements.getAspects]($backend) once per element would issue many separate queries. Continue to use `getAspects` when reading a small result from one element and a synchronous array is more convenient.
+| Deprecated | Replacement |
+| --- | --- |
+| [ElementAgenda]($frontend) | [MultiIModelElementAgenda]($frontend) |
+| [ElementSetTool]($frontend) | [MultiIModelElementSetTool]($frontend) |
+| [TransformElementsTool]($editor-frontend) | [TransformElementsToolBase]($editor-frontend) |
+| [ModifyElementTool]($editor-frontend) | [ModifyElementToolBase]($editor-frontend) |
+| [ModifyElementWithDynamicsTool]($editor-frontend) | [ModifyElementWithDynamicsToolBase]($editor-frontend) |
 
-The options support the same polymorphic `aspectClassFullName` filter as `getAspects`, exact class exclusions, and owner-grouped results. Set `usePrimaryConn` when the query must include uncommitted aspects from an active edit transaction.
+The new tool bases select only the primary iModel by default. Override `allowExternalIModels` to accept linked inputs, for example to copy from a link or use a linked element as a read-only cutting element. Linked iModels are not assumed writable; tools that edit them must validate that explicitly. The default transform and modify dynamics operate on primary-iModel elements.
 
-[[include:CoreBackend.IModelDb.QueryAspects]]
+An agenda entry is identified by its iModel connection and element Id. The `elements` array contains Ids from all connections in operation order and must not be modified directly. For linked-aware operations, use `getEntries` or `getEntry` to obtain the retained references, and `getElementIds` to iterate a particular connection's Ids. `getOperationSets` groups Ids by connection and uses that connection's first retained reference's transform; it does not distinguish multiple placements of the same connection. Reference transforms are relative to their parent views. Unqualified Ids and connection arguments omitted from `getElementIds` or `compressIds` refer to the agenda's primary iModel.
 
-### ECSQL `IS` / `IS NOT` operator now works between two operands
+When migrating editor tools, manage edit-command startup and saving through `beginChanges` and `endChanges`, or preserve equivalent logic in a `processAgenda` override. The new transform base requires implementations of both `transformAgenda` and `transformAndCopyAgenda`, and replaces the copy agenda after `endChanges`. For a selection-set operation, it replaces or clears the primary selection and clears selections in the target view's other iModels. Modify-tool acceptance is cached by connection and Id; pass the connection through custom filtering and update any subclass cache that depended on the old `_checkedIds` shape. A dynamics tool's custom feature override callback must accept a display reference instead of a viewport.
 
-The ECSQL `IS` and `IS NOT` operators can now be used between two operands — for example `prop1 IS [NOT] prop2`, where each operand may be any value expression: a property, the `NULL` literal, a constant, a parameter, a function call, an arithmetic expression, etc. These map to SQLite's **null-safe** comparison operators, so `NULL IS NULL` is `TRUE` and `1 IS NULL` is `FALSE`, unlike `=`/`<>` which treat a `NULL` operand as _unknown_.
+When group selection is enabled, assembly query failures now propagate instead of returning a potentially incomplete group.
 
-Previously `IS` / `IS NOT` only supported the right-hand operands `NULL`, the boolean literals `TRUE`/`FALSE`/`UNKNOWN`, and the [ECClass type predicate](../learning/ECSqlReference/ECClassFilter.md) (`IS (ClassName)`). Those forms still take precedence — a right-hand operand that is exactly `NULL`/`TRUE`/`FALSE`/`UNKNOWN`, or a parenthesized **qualified** class name such as `(bis.Element)` (optionally with an `ONLY`/`ALL` prefix or a comma-separated list), keeps its original meaning. A parenthesized _unqualified_ name such as `(prop2)` is instead read as a value expression, so `prop1 IS (prop2)` is a null-safe comparison. A parenthesized _qualified_ name that does not resolve to a known ECClass — for example `(alias.prop)` or `(ts.Status.Active)` — is also treated as a null-safe value expression instead of failing with a "class not found" error; when a qualified name is both a valid class and a valid property path, the type-predicate (class) reading takes precedence.
+[SelectionTool]($frontend) selects elements from linked iModels when the `@beta` [ToolSettings.selectionToolAllowExternalIModels]($frontend) is `true`; it is `false` by default, so existing behavior is unchanged. When enabled, the tool calls the `@beta` [SelectionTool.processMultiSelections]($frontend), which receives the Ids grouped by iModel and calls [SelectionTool.updateMultiSelections]($frontend), instead of [SelectionTool.processSelection]($frontend) and [SelectionTool.updateSelection]($frontend). Subclasses that customize selection should override `processMultiSelections`. The `@beta` `MultiIModelSelectionTool` was removed; enable the setting and use [SelectionTool]($frontend) instead. Its map-based `processSelection` and `updateSelection` methods correspond to `processMultiSelections` and `updateMultiSelections`.
 
-For multi-column operands (such as `Point2d`/`Point3d` and navigation properties) the comparison is expanded column-wise, consistent with `=` and `<>`: `IS` joins the per-column comparisons with `AND`, and `IS NOT` joins them with `OR`.
+### IModelHost settings workspace methods
 
-**Example** — find elements whose code value differs from their user label, or from a value extracted from JSON, treating `NULL` as a comparable value:
+Deprecated `@beta` methods on [IModelHost]($backend):
 
-```sql
-SELECT * FROM bis.Element WHERE CodeValue IS NOT UserLabel
-SELECT * FROM bis.Element WHERE CodeValue IS json_extract(JsonProperties, '$.code')
-```
+- `IModelHost.getITwinWorkspace(props)`: use [IModelHost.getITwinWorkspace]($backend) with `{ iTwinId, iModelId? }`. For offline startup, store container lists and tokens in your [BlobContainer.service]($backend) client (with database blocks in the local Cloud SQLite cache). To inspect an older version, use [Workspace.getWorkspaceDb]($backend). This overload still loads the supplied [WorkspaceDbSettingsProps]($backend) directly.
+- `IModelHost.saveSettingDictionary(iTwinId, name, settings)`: use [WorkspaceEditor.saveSettingDictionary]($backend) with `{ iTwinId, name, settings }`.
+- `IModelHost.deleteSettingDictionary(iTwinId, name)`: use [WorkspaceEditor.deleteSettingDictionary]($backend) with `{ iTwinId, name }`.
 
-See the [ECSQL operators reference](../learning/ECSqlReference/Operators.md#is--is-not-operator-null-safe-comparison) for more details.
+Both deprecated write methods forward to their replacements and follow the same publishing rules.
 
-## @itwin/core-common
+## Breaking changes
 
-### Rank support for DefinitionSet
+### Settings container versioning rollout
 
-[BisCore:DefinitionSet]($docs/bis/domains/BisCore.ecschema.md) (the base class of [DefinitionContainer]($backend) and [DefinitionGroup]($backend)) has a `Rank` property, but the iTwin.js API had no counterpart for it - `Rank` was only exposed for [Category]($backend)/[SubCategory]($backend). The new `@beta` [DefinitionSetProps.rank]($common) property (and the corresponding [DefinitionSet.rank]($backend) member) close that gap, using the same [Rank]($common) enum already used by `CategoryProps.rank`. `rank` is persisted when inserting or updating a `DefinitionContainer` or `DefinitionGroup`, and is read back correctly through [IModelDb.Elements.getElementProps]($backend) and [DefinitionSet.toJSON]($backend).
-
-## @itwin/core-electron
-
-### Late RPC responses are ignored during shutdown
-
-`ElectronApp.shutdown()` disposes any in-flight RPC requests. A response for one of those requests could still arrive from the backend afterwards, and the frontend transport would then dereference the missing request and throw, surfacing as an unhandled rejection while the application was tearing down. Such a response is now ignored instead.
-
-Applications that shut down while requests are outstanding no longer need to filter these errors out of their shutdown paths.
-
-### Process-specific Electron ESM/CommonJS entry points
-
-Use the process-specific entry points when importing from `@itwin/core-electron`:
-
-```ts
-import { ElectronApp } from "@itwin/core-electron/renderer";
-import { ElectronHost } from "@itwin/core-electron/main";
-```
-
-For CommonJS applications, use the same entry-point paths with `require`:
-
-```js
-const { ElectronApp } = require("@itwin/core-electron/renderer");
-const { ElectronHost } = require("@itwin/core-electron/main");
-```
-
-`renderer` resolves to the ESM build for `import` and to the CommonJS build for `require`. `main` resolves to the CommonJS build for both. The package now uses an exports map, so subpaths that are not listed are not supported; in particular, `lib/esm/*` paths and `ElectronPreload` are not public package entry points. The existing `@itwin/core-electron/lib/cjs/*` wildcard paths remain available in this release for compatibility with legacy consumers and will be removed in iTwin.js 6.0. New code should use the process-specific entry points. The Electron preload script remains an internal implementation detail configured by `ElectronHost`.
-
-## @itwin/core-frontend
-
-### Invalidate decorations when element visibility changes
-
-[ViewportDecorator]($frontend)s often produce decoration graphics associated with elements in the scene. Such graphics should be updated if the visibility of the associated element changes. For example, a measurement tool might draw a label near a pipe indicating its length. The label should disappear if the user hides the pipe. To facilitate this, all cached decorations (produced and reused when [ViewportDecorator.useCachedDecorations]($frontend) is `true`) are now recreated in response to potential changes to the visibility of elements in a viewport, including modification of the sets of always- and never-drawn elements, displayed categories and subcategories, and feature symbology overrides.
-
-### OPC point clouds without a vertical datum are now placed using orthometric heights
-
-OPC point clouds whose CRS defines no vertical datum were displayed too high or low by the local geoid-ellipsoid separation, because their heights (conventionally orthometric, meaning measured against the geoid/mean sea level) were treated as ellipsoidal. Such heights are now interpreted as orthometric. If you previously applied a manual vertical offset to compensate for this fact, you may need to remove it.
-
-### EmphasizeElements applies default appearance with no elements emphasized
-
-[EmphasizeElements.addFeatureOverrides]($frontend) now applies [EmphasizeElements.defaultAppearance]($frontend) to de-emphasize all other elements even when no elements are currently emphasized or overridden. Previously, `defaultAppearance` only took effect if the always-drawn element set (established by [EmphasizeElements.emphasizeElements]($frontend) or [EmphasizeElements.isolateElements]($frontend)) was non-empty, so setting `defaultAppearance` directly - for example to de-emphasize the whole view when a tool has no elements to emphasize - had no visible effect. Note that `emphasizeElements` called with an empty set of Ids is still a no-op; use the `defaultAppearance` property setter directly for this scenario.
-
-### Map-layer security hardening
-
-#### Origin-restricted credentials (opt-in)
-
-Map-layer imagery providers send credentials with any request they issue: the basic-auth credentials stored in [ImageMapLayerSettings]($common) are attached to every request URL, and an NTLM or Negotiate http 401 challenge from any server triggers a retry with browser credentials (i.e. SSO / Windows Authentication). Because map-layer URLs may come from user input or from URLs advertised in server capability documents, this can leak credentials to third-party hosts.
-
-Applications can now opt in to restricting credentials to origins they trust:
-
-```ts
-IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins = true;
-IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://tiles.corp.example.com"];
-```
-
-The default is `false`, preserving the existing behavior; while disabled, each request sending credentials to an untrusted origin logs a warning once per origin, so applications can discover the origins they need to whitelist first. Applications — especially those relying on Kerberos / Windows Authentication for map servers — are encouraged to enable the restriction.
-
-Both properties on [MapLayerFormatRegistry]($frontend) are `@beta`, as are the accompanying additions used to report blocked requests: the [MapLayerImageryProviderStatus]($frontend) and [MapLayerSourceStatus]($frontend) members `UntrustedOrigin`, and [MapLayerImageryProvider.blockedOrigins]($frontend).
-
-Because `fetch` follows redirects transparently, a request can deliver browser credentials to an origin other than the one it targeted. While the restriction is enabled, SSO requests that include browser credentials are therefore issued with `redirect: "error"`: every redirect fails before its destination can be evaluated, including same-origin and allowlisted redirects. Applications whose trusted map servers redirect these requests should configure the layer or request to use the final endpoint directly and trust that origin, or disable the restriction if redirects are required. This redirect policy does not apply to caller-supplied Authorization headers or API tokens.
-
-See [Map-layer security](../learning/frontend/MapLayersAndBasemaps.md#map-layer-security) for the full behavior, including redirect handling and how to react to blocked origins.
-
-#### Attribution and tooltip data are no longer rendered as HTML
-
-Attribution and copyright strings received from map servers (ArcGIS service metadata, Bing attribution service, Google Maps viewport info, Google Photorealistic 3D Tiles copyrights) were previously rendered using `innerHTML`, allowing a malicious or compromised server to inject markup or script into the viewport's logo cards and on-screen credits. These strings are now inserted as plain text; visual output is unchanged for legitimate attribution text. The same fix applies to reality-model tooltips (built from batch-table properties supplied by the tileset content), to user-supplied layer and model names shown in tooltips, and to ArcGIS identify results (field names and values shown in map tooltips), which are now HTML-escaped.
-
-WMS `GetFeatureInfo` tooltips, which servers may deliberately format as markup, intentionally remain HTML — scoped to trusted origins when the origin restriction above is enabled.
-
-The behavior of [IModelApp.makeLogoCard]($frontend) itself is unchanged: string `notice` values may still contain HTML. For untrusted text, use the new `noticeLines` option instead — its string entries are always rendered as plain text (never parsed as HTML) with standard logo-card styling, and an `HTMLElement` entry can be supplied for a line requiring markup.
-
-## @itwin/core-geometry
-
-### Simplifying filleted line strings
-
-The [CurveFactory.createFilletsInLineString]($core-geometry) options bundle [CreateFilletsInLineStringOptions]($core-geometry) has a new optional property `CreateFilletsInLineStringOptions.simplifyPath` defaulting to `false`. When set to `true`, the output [Path]($core-geometry) is simplified by removing small segments less than the `CreateFilletsInLineStringOptions.closureTolerance` in length, and by merging adjacent arcs where possible. This is particularly helpful in cleaning up an output `Path` containing fillets that entirely consume an input line string edge (or nearly so).
-
-### `PlanarRegionProps` refactor
-
-The flag `Loop.isInner` did not always survive round-trip through JSON or FlatBuffers due to an oversight. To address this, the `CurveCollection` class and `PlanarRegionProps` schema have been slightly refactored.
-
-`CurveCollection.isInner` is now moved to `Loop.isInner` since `Loop` is the only subclass of `CurveCollection` for which this flag is relevant. As this flag is a) only set by user code, b) does not effect region processing, and c) was previously accessible to `Loop` by virtue of inheritance, this should not break existing code.
-
-The JSON schema `IModelJson.PlanarRegionProps` has been refactored to extend 3 new interfaces: `LoopProps` (which includes `isInner`), `ParityRegionProps`, and `UnionProps`. This has 3 effects:
-  - `PlanarRegionProps.isInner` is a new optional property. In concert with the existing `PlanarRegionProps.loop` property, a `ParityRegionProps` can now specify a `Loop` that has been marked "inner" by the user.
-  - `PlanarRegionProps.parityRegion` is now an array of `LoopProps`, thus each of its entries now inherits the `isInner` property, allowing the specification of the common solid-with-holes type of parity region.
-  - `PlanarRegionProps.unionRegion` is now an array of `LoopProps | ParityRegionProps`, which explicitly disallows illegal nested `UnionRegion`s. Previously, this property could specify a nested union because it was an array of `PlanarRegionProps`. Regions code consistently assumes that `UnionRegion`s are not nested for efficiency.
-
-## Electron 44 support
-
-In addition to [already supported Electron versions](../learning/SupportedPlatforms.md#electron), iTwin.js now supports [Electron 44](https://www.electronjs.org/blog/electron-44-0).
+The workspace and settings APIs are `@beta`. Existing code still compiles, but in mixed-version deployments update apps that write settings to 5.17+ before saving from 5.17+. Once a 5.17+ app publishes `1.0.0` in a settings container, saves and deletes from 5.9–5.16 apps write to an unpublished prerelease. Readers on 5.9–5.16 see those edits, while 5.17+ readers ignore them until the next 5.17+ save or delete publishes them.

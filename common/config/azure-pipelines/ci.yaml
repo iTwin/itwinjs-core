@@ -27,7 +27,7 @@ jobs:
   - job:
     strategy:
       matrix:
-        "Windows_Node_24":
+        "Windows_Node_26":
           OS: windows-latest
         "Linux_Node_24":
           OS: ubuntu-latest
@@ -46,4 +46,5 @@ jobs:
       - checkout: self
       - template: ./templates/core-build.yaml
         parameters:
-          nodeVersion: 24.x
+          # Pinned: Node 26.14.0 (npm 11.21.3) breaks `npx` bin shims on Windows during rush install.
+          nodeVersion: 26.13.1

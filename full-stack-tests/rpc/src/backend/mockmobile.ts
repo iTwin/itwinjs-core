@@ -4,6 +4,9 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { MobileHost, MobileRpcConfiguration, MobileRpcManager } from "@itwin/core-mobile/lib/cjs/MobileBackend";
+import { MobileRpcServer } from "@itwin/core-mobile/lib/cjs/backend/MobileRpcServer";
+import { registerBackendCallback } from "@itwin/vitest-browser-bridge/callbacks/backend";
+import { BackendTestCallbacks } from "../common/SideChannels";
 import { MobileTestInterface } from "../common/TestRpcInterface";
 import { setupIpcTest } from "./ipc";
 
@@ -18,5 +21,19 @@ export async function initializeMockMobileTest() {
   await MobileHost.startup();
   MobileRpcManager.initializeImpl([MobileTestInterface]);
 
-  await setupIpcTest(async () => MobileRpcManager.ready());
+  registerBackendCallback(BackendTestCallbacks.startMockMobileTest, () => MobileRpcServer.rpcToken);
+  registerBackendCallback(BackendTestCallbacks.restartMockMobileTest, async () => {
+    const reconnect = MobileHost.device.reconnect?.bind(MobileHost.device);
+    try {
+      return await new Promise<string>((resolve) => {
+        MobileHost.device.reconnect = (port) => resolve(JSON.stringify({ port, rpcToken: MobileRpcServer.rpcToken }));
+        MobileHost.onEnterBackground.raiseEvent();
+        MobileHost.onEnterForeground.raiseEvent();
+      });
+    } finally {
+      MobileHost.device.reconnect = reconnect;
+    }
+  });
+
+  await setupIpcTest(async () => MobileRpcManager.ready(), undefined);
 }

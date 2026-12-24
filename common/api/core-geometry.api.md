@@ -118,7 +118,7 @@ export type AngleProps = {
 export class AngleSweep implements BeJSONFunctions {
     angleToPositivePeriodicFraction(theta: Angle, zeroSweepDefault?: number): number;
     angleToSignedFraction(theta: Angle, toNegativeFraction?: boolean, zeroSweepDefault?: number): number;
-    angleToSignedPeriodicFraction(theta: Angle, zeroSweepDefault?: number): number;
+    angleToSignedPeriodicFraction(theta: Angle, zeroSweepDefault?: number, selector?: ExteriorFractionSelector): number;
     angleToUnboundedFraction(theta: Angle): number;
     capLatitudeInPlace(): void;
     clampToFullCircle(result?: AngleSweep): AngleSweep;
@@ -160,8 +160,8 @@ export class AngleSweep implements BeJSONFunctions {
     static radiansToPositivePeriodicFractionStartEnd(radians: number, radians0: number, radians1: number, zeroSweepDefault?: number): number;
     radiansToSignedFraction(radians: number, toNegativeFraction?: boolean, zeroSweepDefault?: number): number;
     static radiansToSignedFractionStartEnd(radians: number, radians0: number, radians1: number, toNegativeFraction?: boolean, zeroSweepDefault?: number): number;
-    radiansToSignedPeriodicFraction(radians: number, zeroSweepDefault?: number): number;
-    static radiansToSignedPeriodicFractionStartEnd(radians: number, radians0: number, radians1: number, zeroSweepDefault?: number): number;
+    radiansToSignedPeriodicFraction(radians: number, zeroSweepDefault?: number, selector?: ExteriorFractionSelector): number;
+    static radiansToSignedPeriodicFractionStartEnd(radians: number, radians0: number, radians1: number, zeroSweepDefault?: number, selector?: ExteriorFractionSelector): number;
     reverseInPlace(): void;
     setFrom(other: AngleSweep): void;
     setFromJSON(json?: any): void;
@@ -2146,6 +2146,14 @@ export enum EllipticalArcSampleMethod {
 }
 
 // @public
+export enum ExteriorFractionSelector {
+    Closer = 2,
+    Negative = 1,
+    Positive = 0,
+    SameSign = -1
+}
+
+// @public
 export class FacetFaceData {
     clone(result?: FacetFaceData): FacetFaceData;
     convertParamToDistance(param: Point2d, result?: Point2d): Point2d;
@@ -3378,6 +3386,7 @@ export class KnotVector {
     grevilleKnot(knotIndex: number): number;
     isAlmostEqual(other: KnotVector): boolean;
     isIndexOfRealSpan(spanIndex: number): boolean;
+    get isValid(): boolean;
     get knotLength01(): number;
     knots: Float64Array;
     knotToLeftKnotIndex(u: number): number;

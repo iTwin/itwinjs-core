@@ -2,28 +2,33 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { expect } from "chai";
-import * as path from "path";
+import { expect } from "vitest";
 import { Guid, Logger, LogLevel, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, TxnEntityChanges, TxnEntityChangeType } from "@itwin/core-frontend";
-import { addAllowedChannel, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
+import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
 import { TestUtility } from "../TestUtility";
 
 describe("BriefcaseTxns", () => {
   if (!ProcessDetector.isMobileAppFrontend) {
     let rwConn: BriefcaseConnection;
+    let filePath: string;
 
-    before(async () => {
+    beforeAll(async () => {
       await TestUtility.startFrontend(undefined, undefined, true);
       await initializeEditTools();
+      filePath = await copyBackendTestAsset("planprojection.bim");
     });
 
-    after(async () => {
-      await TestUtility.shutdownFrontend();
+    afterAll(async () => {
+      try {
+        if (filePath)
+          await coreFullStackTestIpc.deleteTempBimCopy(filePath);
+      } finally {
+        await TestUtility.shutdownFrontend();
+      }
     });
 
-    const filePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/planprojection.bim");
     async function openRW(): Promise<void> {
       rwConn = await BriefcaseConnection.openStandalone(filePath, OpenMode.ReadWrite);
       await addAllowedChannel(rwConn, "shared");
@@ -84,7 +89,7 @@ describe("BriefcaseTxns", () => {
           // Wait for the expected events to be received.
         }
         try {
-          expect(received).to.deep.equal(expected);
+          expect(received).toEqual(expected);
         } catch (e) {
           // expect doesn't give you any way to show the label.
           Logger.logError("TestCategory", `Error in test <${label}>.`);
@@ -99,14 +104,14 @@ describe("BriefcaseTxns", () => {
     describe("writable connection", () => {
       it("uses default EditCommand save args and overrides only the description", async () => {
         const defaultProps = await coreFullStackTestCommandIpc.saveChangesAndReturnProps(rwConn.key, `default-${Guid.createValue()}`);
-        expect(defaultProps).to.deep.equal({
+        expect(defaultProps).toEqual({
           description: "FullStackTestEditCommand",
           source: "full-stack-tests.fullStackTestCommand",
           appData: { suite: "full-stack-tests" },
         });
 
         const overrideProps = await coreFullStackTestCommandIpc.endEditsAndReturnProps(rwConn.key, `override-${Guid.createValue()}`, "override description");
-        expect(overrideProps).to.deep.equal({
+        expect(overrideProps).toEqual({
           description: "override description",
           source: "full-stack-tests.fullStackTestCommand",
           appData: { suite: "full-stack-tests" },
@@ -218,7 +223,7 @@ describe("BriefcaseTxns", () => {
           await func();
           await wait();
 
-          expect(received).to.deep.equal(expectedChanges);
+          expect(received).toEqual(expectedChanges);
         }
 
         const dictModelId = await rwConn.models.getDictionaryModel();

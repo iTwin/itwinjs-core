@@ -18,6 +18,7 @@ preview;class;AuxCoordSystem3d
 public;class;AuxCoordSystemSpatial
 preview;class;AuxCoordSystemSpatial
 beta;interface;AvailableCoordinateReferenceSystemProps
+beta;interface;AvailableVerticalCoordinateReferenceSystemProps
 beta;interface;AzureBlobStorageCredentials
 public;interface;BackendHubAccess
 public;enum;BackendLoggerCategory
@@ -30,8 +31,11 @@ public;interface;BriefcaseIdArg
 internal;enum;BriefcaseLocalValue
 public;class;BriefcaseManager
 beta;interface;BulkDeleteElementsArgs
+deprecated;interface;BulkDeleteElementsArgs
 beta;interface;BulkDeleteElementsResult
 beta;enum;BulkDeleteElementsStatus
+beta;interface;BulkDeleteFailure
+beta;enum;BulkDeleteFailureReason
 public;class;Callout
 beta;interface;CatalogDb
 beta;namespace;CatalogDb
@@ -63,6 +67,8 @@ beta;interface;ChangesetReaderArgs
 beta;interface;ChangeSource
 beta;interface;ChangeSummary
 beta;class;ChangeSummaryManager
+beta;class;ChangeUnifier
+beta;interface;ChangeUnifierArgs
 beta;namespace;ChangeUnifierCache
 beta;interface;ChannelControl
 beta;namespace;ChannelControl
@@ -147,6 +153,7 @@ beta;function;deleteElementTree
 beta;function;deleteElementTree
 deprecated;function;deleteElementTree
 beta;interface;DeleteElementTreeArgs
+beta;interface;DeleteSettingDictionaryArgs
 beta;interface;DeserializeEntityArgs
 public;class;DetailCallout
 public;class;DetailingSymbol
@@ -185,6 +192,7 @@ public;class;DrawingGraphicRepresentsElement
 public;class;DrawingGraphicRepresentsFunctionalElement
 public;class;DrawingModel
 preview;class;DrawingModel
+beta;class;DrawingModelBreaksDownSheetBorderPrototype
 public;class;DrawingViewDefinition
 preview;class;DrawingViewDefinition
 beta;class;DriverBundleElement
@@ -283,6 +291,7 @@ beta;class;ExternalSourceGroup
 beta;class;ExternalSourceGroupGroupsSources
 beta;class;ExternalSourceIsInRepository
 beta;class;ExternalSourceOwnsAttachments
+beta;interface;FieldFormattingArgs
 public;class;FileNameResolver
 deprecated;class;FileNameResolver
 internal;type;FindFontId
@@ -329,6 +338,9 @@ preview;class;GeometryPart
 beta;function;getAvailableCoordinateReferenceSystems
 beta;interface;GetAvailableCoordinateReferenceSystemsArgs
 beta;function;getAvailableCRSUnits
+beta;function;getAvailableVerticalCoordinateReferenceSystems
+beta;interface;GetAvailableVerticalCoordinateReferenceSystemsArgs
+beta;type;GetITwinWorkspaceArgs
 beta;interface;GetResolvedSettingDefOptions
 beta;interface;GetWorkspaceContainerArgs
 beta;interface;GetWorkspaceResourceArgs
@@ -467,6 +479,7 @@ beta;interface;OnSubModelPropsArg
 public;type;OpenBriefcaseArgs
 public;class;OrthographicViewDefinition
 preview;class;OrthographicViewDefinition
+beta;interface;OwnedWorkspace
 internal;function;parseTextAnnotationData
 beta;class;PartialChangeUnifier
 beta;class;PartialECChangeUnifier
@@ -509,8 +522,8 @@ beta;interface;QueryMappedFamiliesArgs
 internal;function;queryStringResourceNames
 beta;interface;QueryWorkspaceResourcesArgs
 beta;type;QueryWorkspaceResourcesCallback
-alpha;interface;RebaseHandler
-alpha;class;RebaseManager
+beta;interface;RebaseHandler
+beta;class;RebaseManager
 beta;class;RecipeDefinitionElement
 public;class;Relationship
 public;class;Relationships
@@ -534,6 +547,7 @@ preview;class;RoleModel
 beta;interface;RowFormatOptions
 public;class;RpcTrace
 beta;class;RunLayout
+beta;interface;SaveSettingDictionaryArgs
 public;class;Schema
 beta;interface;SchemaImportCallbacks
 public;interface;SchemaImportOptions
@@ -571,11 +585,15 @@ beta;type;SettingsPriority
 beta;namespace;SettingsPriority
 internal;const;settingsResourceName
 beta;interface;SettingsSchemas
+beta;interface;SettingsScope
 internal;const;settingsWorkspaceDbName
 public;class;Sheet
 preview;class;Sheet
+beta;class;SheetBorderPrototype
+beta;interface;SheetBorderPrototypeCreateArgs
 public;class;SheetBorderTemplate
-preview;class;SheetBorderTemplate
+deprecated;class;SheetBorderTemplate
+beta;class;SheetHasSheetPrototype
 beta;class;SheetIndex
 beta;class;SheetIndexEntry
 beta;interface;SheetIndexEntryCreateArgs
@@ -590,12 +608,16 @@ beta;class;SheetIndexReferenceRefersToSheetIndex
 beta;class;SheetInformationAspect
 public;class;SheetModel
 preview;class;SheetModel
+beta;class;SheetModelBreaksDownSheetPrototype
 beta;class;SheetOwnsSheetInformationAspect
+beta;class;SheetPrototype
+beta;interface;SheetPrototypeCreateArgs
+beta;class;SheetPrototypeHasSheetBorderPrototype
 beta;class;SheetReference
 beta;interface;SheetReferenceCreateArgs
 beta;class;SheetReferenceRefersToSheet
 public;class;SheetTemplate
-preview;class;SheetTemplate
+deprecated;class;SheetTemplate
 public;class;SheetViewDefinition
 preview;class;SheetViewDefinition
 beta;interface;SimplifyElementGeometryArgs
@@ -626,7 +648,11 @@ beta;interface;SqliteChangesetReaderArgs
 beta;type;SqliteChangesetReaderDb
 public;class;SQLiteDb
 public;namespace;SQLiteDb
+internal;enum;ApplyChangesetFlags
 internal;interface;BlobIO
+internal;type;ChangesetConflictArgs
+internal;type;ChangesetConflictHandler
+internal;enum;ChangesetConflictPolicy
 public;class;SqliteStatement
 public;namespace;SqliteStatement
 public;class;SqliteValue
@@ -687,7 +713,7 @@ public;type;TxnIdString
 preview;type;TxnIdString
 public;class;TxnManager
 preview;class;TxnManager
-alpha;type;TxnMode
+beta;type;TxnMode
 public;class;TypeDefinitionElement
 preview;class;TypeDefinitionElement
 public;interface;UpdateModelOptions

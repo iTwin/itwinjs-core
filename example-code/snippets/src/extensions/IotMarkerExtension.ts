@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 // __PUBLISH_EXTRACT_START__ ExtensionSample-IotMarkerExtension.example-code
-import { ExtensionHost, QueryRowFormat, ScreenViewport } from "@itwin/core-extension";
+import { ExtensionHost, ScreenViewport } from "@itwin/core-extension";
 import { SmartDeviceDecorator } from "./SmartDeviceDecorator";
 
 export class IotMarkerExtension {
@@ -32,18 +32,15 @@ export class IotMarkerExtension {
         "'Roof'",
       ];
 
-      const query = `SELECT ECInstanceId FROM Bis.Category WHERE CodeValue IN (${categoriesToHide.toString()})`;
+      const query = `SELECT ECInstanceId AS id FROM Bis.Category WHERE CodeValue IN (${categoriesToHide.toString()})`;
 
-      const result = vp.iModel.createQueryReader(query, undefined, {
-        // eslint-disable-next-line @typescript-eslint/no-deprecated
-        rowFormat: QueryRowFormat.UseJsPropertyNames,
-      });
+      const result = vp.iModel.createQueryReader(query);
 
       const categoryIds = [];
       for await (const row of result)
         categoryIds.push(row.id);
 
-      vp.changeCategoryDisplay(categoryIds, false);
+      vp.iModelRefs.primary.changeCategoryDisplay({ categories: categoryIds, display: false });
 
       ExtensionHost.viewManager.addDecorator(new SmartDeviceDecorator(vp));
     });

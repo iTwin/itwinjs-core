@@ -390,6 +390,87 @@ describe("GltfReader", () => {
     expect(result.range!.isAlmostEqual(new Range3d(0, 0, -1, 1, 0, 0))).toBe(true);
   });
 
+  describe("non-indexed points", () => {
+    it("are read as a point cloud", async () => {
+      const gltf = {
+        asset: { version: "2.0" },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{
+          primitives: [{
+            attributes: { POSITION: 0, COLOR_0: 1 },
+            mode: GltfMeshMode.Points,
+          }],
+        }],
+        buffers: [
+          { uri: "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA", byteLength: 36 },
+          { uri: "data:application/octet-stream;base64,/wAAAP8AAAD/", byteLength: 9 },
+        ],
+        bufferViews: [
+          { buffer: 0, byteLength: 36 },
+          { buffer: 1, byteLength: 9 },
+        ],
+        accessors: [
+          { bufferView: 0, componentType: GltfDataType.Float, count: 3, type: "VEC3", max: [1, 1, 0], min: [0, 0, 0] },
+          { bufferView: 1, componentType: GltfDataType.UnsignedByte, normalized: true, count: 3, type: "VEC3" },
+        ],
+      } as unknown as GltfDocument;
+
+      const reader = createReader(gltf)!;
+      const result = await reader.read();
+
+      expect(result.graphic).toBeDefined();
+      expect(result.containsPointCloud).toBe(true);
+    });
+
+    it("are read with implicit EXT_mesh_features feature IDs", async () => {
+      const gltf = {
+        asset: { version: "2.0" },
+        extensionsUsed: ["EXT_structural_metadata", "EXT_mesh_features"],
+        extensions: {
+          EXT_structural_metadata: {
+            schema: { id: "schema", classes: { class0: { properties: {} } } },
+            propertyTables: [{ class: "class0", count: 1, properties: {} }],
+          },
+        },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{
+          primitives: [{
+            attributes: { POSITION: 0 },
+            indices: 1,
+            mode: GltfMeshMode.Points,
+            extensions: {
+              EXT_mesh_features: {
+                featureIds: [{ featureCount: 1, propertyTable: 0 }],
+              },
+            },
+          }],
+        }],
+        buffers: [
+          { uri: "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA", byteLength: 36 },
+          { uri: "data:application/octet-stream;base64,AAABAAIA", byteLength: 6 },
+        ],
+        bufferViews: [
+          { buffer: 0, byteLength: 36 },
+          { buffer: 1, byteLength: 6 },
+        ],
+        accessors: [
+          { bufferView: 0, componentType: GltfDataType.Float, count: 3, type: "VEC3", max: [1, 1, 0], min: [0, 0, 0] },
+          { bufferView: 1, componentType: GltfDataType.UnsignedShort, count: 3, type: "SCALAR" },
+        ],
+      } as unknown as GltfDocument;
+
+      const reader = createReader(gltf, new BatchedTileIdMap(iModel))!;
+      const result = await reader.read();
+
+      expect(result.graphic).toBeDefined();
+      expect((reader as any).readPrimitiveFeatures((gltf as any).meshes[0].primitives[0])).toBeUndefined();
+    });
+  });
+
   describe("textures", () => {
     function expectTextureType(expected: RenderTexture.Type, sampler: GltfSampler | undefined, defaultWrap?: GltfWrapMode): void {
       const reader = createReader(makeGlb(minimalJson, minimalBin))!;
@@ -2372,6 +2453,15 @@ const meshFeaturesExt: GltfDocument = JSON.parse(`
       expect(urlToFetch).to.be.equal("http://www.sometestsite.com/textures/testTexture.png?someParams=1");
     });
 
+    it("should not apply the base url's query params to another host when origins are opaque", async () => {
+      // Custom schemes all report the origin "null", so equal origins do not imply the same host.
+      const reader = await createTestReader(gltf, "app://tileset-host/models/tileset.json?someParams=1");
+      expect(reader).to.be.not.undefined;
+
+      const otherHostUrl = "app://other-host/textures/testTexture.png";
+      expect(reader?.resolve(otherHostUrl)).to.equal(otherHostUrl);
+    });
+
     it ("should not resolve a relative texture url when a base url is not provided", async () => {
       const reader = await createTestReader(gltf);
       expect(reader).to.be.not.undefined;
@@ -2390,6 +2480,14 @@ const meshFeaturesExt: GltfDocument = JSON.parse(`
         return;
 
       expect(isValidUrl(urlToFetch)).to.be.false;
+    });
+
+    it("should not forward base url query params to a different origin", async () => {
+      const reader = await createTestReader(gltf, "https://acct.blob.core.windows.net/c/tileset.json?sig=secret");
+      expect(reader).to.be.not.undefined;
+      expect(reader?.resolve("https://evil.example.com/buffer.bin")).to.equal("https://evil.example.com/buffer.bin");
+      expect(reader?.resolve("//evil.example.com/image.png?a=1")).to.equal("https://evil.example.com/image.png?a=1");
+      expect(reader?.resolve("https://acct.blob.core.windows.net/c/buffer.bin")).to.equal("https://acct.blob.core.windows.net/c/buffer.bin?sig=secret");
     });
   });
 });

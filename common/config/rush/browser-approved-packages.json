@@ -87,10 +87,6 @@
       "allowedCategories": [ "backend", "common", "frontend", "internal" ]
     },
     {
-      "name": "@bentley/icons-generic",
-      "allowedCategories": [ "internal" ]
-    },
-    {
       "name": "@bentley/icons-generic-webfont",
       "allowedCategories": [ "internal" ]
     },
@@ -137,6 +133,10 @@
     {
       "name": "@bentley/units-schema",
       "allowedCategories": [ "backend", "common", "frontend", "internal" ]
+    },
+    {
+      "name": "@cesium/core",
+      "allowedCategories": [ "frontend", "internal" ]
     },
     {
       "name": "@cesium/engine",
@@ -355,6 +355,10 @@
       "allowedCategories": [ "frontend", "internal" ]
     },
     {
+      "name": "@itwin/vitest-browser-bridge",
+      "allowedCategories": [ "backend", "internal" ]
+    },
+    {
       "name": "@itwin/webgl-compatibility",
       "allowedCategories": [ "frontend", "internal" ]
     },
@@ -376,7 +380,7 @@
     },
     {
       "name": "@opentelemetry/api",
-      "allowedCategories": [ "backend", "common" ]
+      "allowedCategories": [ "backend", "common", "tools" ]
     },
     {
       "name": "@sinonjs/fake-timers",
@@ -391,8 +395,12 @@
       "allowedCategories": [ "internal" ]
     },
     {
+      "name": "@vitest/browser",
+      "allowedCategories": [ "backend", "internal", "tools" ]
+    },
+    {
       "name": "@vitest/browser-playwright",
-      "allowedCategories": [ "frontend" ]
+      "allowedCategories": [ "frontend", "internal" ]
     },
     {
       "name": "@vitest/coverage-v8",
@@ -445,10 +453,6 @@
     {
       "name": "c8",
       "allowedCategories": [ "backend", "common", "frontend" ]
-    },
-    {
-      "name": "cache-require-paths",
-      "allowedCategories": [ "internal" ]
     },
     {
       "name": "canonical-path",
@@ -537,6 +541,10 @@
     {
       "name": "detect-port",
       "allowedCategories": [ "tools" ]
+    },
+    {
+      "name": "dompurify",
+      "allowedCategories": [ "frontend" ]
     },
     {
       "name": "dotenv",
@@ -767,10 +775,6 @@
       "allowedCategories": [ "backend" ]
     },
     {
-      "name": "openid-client",
-      "allowedCategories": [ "integration-testing" ]
-    },
-    {
       "name": "os-browserify",
       "allowedCategories": [ "internal" ]
     },
@@ -780,15 +784,11 @@
     },
     {
       "name": "playwright",
-      "allowedCategories": [ "frontend", "tools" ]
+      "allowedCategories": [ "frontend", "internal", "tools" ]
     },
     {
       "name": "prettier",
       "allowedCategories": [ "backend", "common", "frontend", "internal" ]
-    },
-    {
-      "name": "raf",
-      "allowedCategories": [ "frontend" ]
     },
     {
       "name": "react",
@@ -805,10 +805,6 @@
     {
       "name": "rimraf",
       "allowedCategories": [ "backend", "common", "edit", "extensions", "frontend", "integration-testing", "internal", "tools" ]
-    },
-    {
-      "name": "rollup-plugin-copy",
-      "allowedCategories": [ "internal" ]
     },
     {
       "name": "rollup-plugin-external-globals",
@@ -857,10 +853,6 @@
     {
       "name": "source-map-support",
       "allowedCategories": [ "backend", "common", "extensions", "frontend", "internal", "tools" ]
-    },
-    {
-      "name": "spdy",
-      "allowedCategories": [ "internal" ]
     },
     {
       "name": "sql-formatter",
@@ -951,12 +943,8 @@
       "allowedCategories": [ "internal" ]
     },
     {
-      "name": "vite-plugin-static-copy",
-      "allowedCategories": [ "frontend" ]
-    },
-    {
       "name": "vitest",
-      "allowedCategories": [ "backend", "common", "frontend" ]
+      "allowedCategories": [ "backend", "common", "frontend", "internal", "tools" ]
     },
     {
       "name": "webpack",

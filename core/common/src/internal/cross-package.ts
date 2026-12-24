@@ -4,6 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 export type { DecorationGeometryProps, SnapRequestProps, SnapResponseProps } from "./Snapping";
+export { _ignoreAnimationOverridesExcept, _matchesFeatureOverrides } from "./FeatureOverrides";
 export {
   type EdgeAppearanceOverrides, EdgeArgs, MeshEdge, MeshEdges, MeshPolyline, type MeshPolylineList, PolylineEdgeArgs, SilhouetteEdgeArgs
 } from "./RenderMesh";
@@ -14,4 +15,4 @@ export {
 export type { BackendReadable, BackendWritable, BackendBuffer } from "./BackendTypes";
 export { RenderMaterialParams } from "./RenderMaterialParams";
 export { RenderTextureParams } from "./RenderTextureParams";
-export { type FieldPrimitiveValue, type FieldValue, formatFieldValue, isKnownFieldPropertyType } from "./annotations/FieldFormatter";
+export { type FieldPrimitiveValue, type FieldValue, type FormatFieldValueArgs, type FormatMagnitude, formatFieldValue, isKnownFieldPropertyType } from "./annotations/FieldFormatter";
