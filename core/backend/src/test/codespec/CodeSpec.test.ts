@@ -36,6 +36,7 @@ describe("CodeSpec", () => {
     expect(specs.hasName("Temporary")).to.be.false;
     expect(specs.hasId(id)).to.be.false;
     const savedId = withEditTxn(imodel, (edit) => specs.insert(edit, "Replacement", CodeScopeSpec.Type.Repository));
+    expect(savedId).to.equal(id);
     expect(specs.getById(savedId).name).to.equal("Replacement");
   });
 
