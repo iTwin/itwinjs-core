@@ -171,7 +171,7 @@ describe("GoogleMapsProvider", () => {
     await provider.addAttributions(table, {} as ScreenViewport);
 
     expect(getViewportInfoStub.called).to.be.true;
-    expect(table.innerHTML).to.includes(`<img src="public/images/GoogleMaps_Logo_Gray.svg" style="padding: 10px 10px 5px 10px;">`);
+    expect(table.innerHTML).to.includes(`<img src="public/images/GoogleMaps_Logo_Gray.svg" style="padding: 10px 10px 5px;">`);
     expect(table.innerHTML).to.includes(`<p class="logo-cards">fake copyright</p>`);
   });
 
