@@ -296,10 +296,11 @@ describe("ViewDefinition", () => {
         categorySelector: { id: cs1Row, relClassName: "BisCore:ViewDefinitionUsesCategorySelector" },
         displayStyle: { id: ds1Row, relClassName: "BisCore:ViewDefinitionUsesDisplayStyle" },
 
-        // Backward-Compatibility until these get deprecated
+        /* eslint-disable @typescript-eslint/no-deprecated -- backward compatibility until removal */
         modelSelectorId: ms1Row,
         categorySelectorId: cs1Row,
         displayStyleId: ds1Row,
+        /* eslint-enable @typescript-eslint/no-deprecated */
       };
 
       viewDefProps.code = { value: "TestViewDefinition", spec: "0x1", scope: "0x1" };
@@ -382,6 +383,7 @@ describe("ViewDefinition", () => {
       assert.throws(() => editTxn.insertElement({ ...basicProps, modelSelectorId, categorySelectorId: modelId, displayStyleId } as ElementProps), "invalid categorySelector");
 
       // Better way to create and insert
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const props: SpatialViewDefinitionProps = { ...basicProps, modelSelectorId, categorySelectorId, displayStyleId };
       const viewDefinition = iModel.elements.createElement<SpatialViewDefinition>(props);
       const viewDefinitionId = editTxn.insertElement(viewDefinition.toJSON());

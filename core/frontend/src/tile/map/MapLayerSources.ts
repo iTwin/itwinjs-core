@@ -124,17 +124,7 @@ export class MapLayerSource {
 
   /** @internal*/
   public static fromBackgroundMapProps(props: DeprecatedBackgroundMapProps) {
-    const provider = BackgroundMapProvider.fromBackgroundMapProps(props);
-    const layerSettings = BaseMapLayerSettings.fromProvider(provider);
-    if (undefined !== layerSettings) {
-      const source = MapLayerSource.fromJSON(layerSettings);
-      if (source) {
-        source.baseMap = true;
-        return source;
-      }
-    }
-
-    return undefined;
+    return mapLayerSourceFromProvider(BackgroundMapProvider.fromBackgroundMapProps(props));
   }
   public toJSON(): Omit<MapLayerSourceProps, "formatId"> & {formatId: string}  {
     return { url: this.url, name: this.name, formatId: this.formatId, transparentBackground: this.transparentBackground, queryParams: this.queryParams };
@@ -181,6 +171,19 @@ export class MapLayerSource {
 
 }
 
+function mapLayerSourceFromProvider(provider: BackgroundMapProvider): MapLayerSource | undefined {
+  const layerSettings = BaseMapLayerSettings.fromProvider(provider);
+  if (undefined !== layerSettings) {
+    const source = MapLayerSource.fromJSON(layerSettings);
+    if (source) {
+      source.baseMap = true;
+      return source;
+    }
+  }
+
+  return undefined;
+}
+
 /** A collection of [[MapLayerSource]] objects.
  * @beta
  */
@@ -222,11 +225,11 @@ export class MapLayerSources {
     const mapLayerSources: MapLayerSource[] = [];
     // We know these hard-coded sources are valid, so ! is okay here.
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    mapLayerSources.push(MapLayerSource.fromBackgroundMapProps({ providerName: "BingProvider", providerData: { mapType: BackgroundMapType.Street } })!);
+    mapLayerSources.push(mapLayerSourceFromProvider(BackgroundMapProvider.fromJSON({ name: "BingProvider", type: BackgroundMapType.Street }))!);
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    mapLayerSources.push(MapLayerSource.fromBackgroundMapProps({ providerName: "BingProvider", providerData: { mapType: BackgroundMapType.Aerial } })!);
+    mapLayerSources.push(mapLayerSourceFromProvider(BackgroundMapProvider.fromJSON({ name: "BingProvider", type: BackgroundMapType.Aerial }))!);
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    mapLayerSources.push(MapLayerSource.fromBackgroundMapProps({ providerName: "BingProvider", providerData: { mapType: BackgroundMapType.Hybrid } })!);
+    mapLayerSources.push(mapLayerSourceFromProvider(BackgroundMapProvider.fromJSON({ name: "BingProvider", type: BackgroundMapType.Hybrid }))!);
     return mapLayerSources;
   }
 
@@ -234,11 +237,11 @@ export class MapLayerSources {
     const mapLayerSources: MapLayerSource[] = [];
     // We know these hard-coded sources are valid, so ! is okay here.
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    mapLayerSources.push(MapLayerSource.fromBackgroundMapProps({ providerName: "MapBoxProvider", providerData: { mapType: BackgroundMapType.Street } })!);
+    mapLayerSources.push(mapLayerSourceFromProvider(BackgroundMapProvider.fromJSON({ name: "MapBoxProvider", type: BackgroundMapType.Street }))!);
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    mapLayerSources.push(MapLayerSource.fromBackgroundMapProps({ providerName: "MapBoxProvider", providerData: { mapType: BackgroundMapType.Aerial } })!);
+    mapLayerSources.push(mapLayerSourceFromProvider(BackgroundMapProvider.fromJSON({ name: "MapBoxProvider", type: BackgroundMapType.Aerial }))!);
     // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
-    mapLayerSources.push(MapLayerSource.fromBackgroundMapProps({ providerName: "MapBoxProvider", providerData: { mapType: BackgroundMapType.Hybrid } })!);
+    mapLayerSources.push(mapLayerSourceFromProvider(BackgroundMapProvider.fromJSON({ name: "MapBoxProvider", type: BackgroundMapType.Hybrid }))!);
     return mapLayerSources;
   }
 

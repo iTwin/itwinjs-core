@@ -411,6 +411,7 @@ export class SelectionSet {
       models: new Set(),
       subcategories: new Set(),
     };
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectRemoveEvent until removal
     this.#sendChangedEvent({ set: this, type: SelectionSetEventType.Clear, removals, removed: removals.elements });
   }
 
@@ -456,6 +457,7 @@ export class SelectionSet {
         type: SelectionSetEventType.Add,
         set: this,
         additions,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectAddEvent until removal
         added: additions.elements ?? [],
       });
     }
@@ -504,6 +506,7 @@ export class SelectionSet {
         type: SelectionSetEventType.Remove,
         set: this,
         removals,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectRemoveEvent until removal
         removed: removals.elements ?? [],
       });
     }
@@ -524,8 +527,10 @@ export class SelectionSet {
         type: SelectionSetEventType.Replace,
         set: this,
         additions,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectReplaceEvent until removal
         added: addedElements,
         removals,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectReplaceEvent until removal
         removed: removedElements,
       });
     } else if (additions) {
@@ -533,6 +538,7 @@ export class SelectionSet {
         type: SelectionSetEventType.Add,
         set: this,
         additions,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectAddEvent until removal
         added: addedElements,
       });
     } else if (removals) {
@@ -540,6 +546,7 @@ export class SelectionSet {
         type: SelectionSetEventType.Remove,
         set: this,
         removals,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectRemoveEvent until removal
         removed: removedElements,
       });
     }
@@ -625,8 +632,10 @@ export class SelectionSet {
       type: SelectionSetEventType.Replace,
       set: this,
       additions,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectReplaceEvent until removal
       added: additions.elements ?? [],
       removals,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SelectReplaceEvent until removal
       removed: removals.elements ?? [],
     });
     return true;
