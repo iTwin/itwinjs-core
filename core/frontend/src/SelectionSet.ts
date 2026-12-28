@@ -232,7 +232,7 @@ export class HiliteSet {
 
   #onChanged() {
     if (!this.#changing) {
-      IModelApp.viewManager.onSelectionSetChanged(this.iModel);
+      IModelApp.viewManager.invalidateSelectionSetAllViews(this.iModel);
     }
   }
 
@@ -367,8 +367,9 @@ export class SelectionSet {
   }
 
   #sendChangedEvent(ev: SelectionSetEvent) {
-    IModelApp.viewManager.onSelectionSetChanged(this.iModel);
+    IModelApp.viewManager.invalidateSelectionSetAllViews(this.iModel);
     this.onChanged.raiseEvent(ev);
+    IModelApp.viewManager.onSelectionSetChanged.emit(ev);
   }
 
   /** Get the number of entries in this selection set. */

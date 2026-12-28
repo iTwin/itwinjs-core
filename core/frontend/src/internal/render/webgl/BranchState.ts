@@ -9,7 +9,7 @@
 import { expectDefined, Id64String } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
 import {
-  BatchType, ContourDisplay, FeatureAppearance, FeatureAppearanceProvider, GeometryClass, HiddenLine, RealityModelDisplaySettings, RenderMode, ViewFlags,
+  BatchType, ClipStyle, ContourDisplay, FeatureAppearance, FeatureAppearanceProvider, GeometryClass, HiddenLine, RealityModelDisplaySettings, RenderMode, ViewFlagOverrides, ViewFlags,
 } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { ClipVolume } from "./ClipVolume";
@@ -55,7 +55,13 @@ export interface BranchStateOptions {
    * No [ClipStyle.insideColor]($common), [ClipStyle.outsideColor]($common), or [ClipStyle.intersectionStyle]($common) will be applied.
    */
   disableClipStyle?: true;
+  /** The clip style of the iModel display reference being drawn. If undefined, the target's [[RenderPlan.clipStyle]] applies. */
+  readonly clipStyle?: ClipStyle;
   contourLine?: ContourDisplay;
+  /** View flags required by an auxiliary render pass (e.g., solar shadows or planar classification), applied on top of any
+   * view flag overrides supplied by iModel display references or branches. Inherited by child branches.
+   */
+  forcedViewFlags?: ViewFlagOverrides;
 }
 
 /**
@@ -85,7 +91,9 @@ export class BranchState {
   public get inSectionDrawingAttachment() { return this._opts.inSectionDrawingAttachment; }
   public get groupNodeId() { return this._opts.groupNodeId; }
   public get disableClipStyle() { return this._opts.disableClipStyle; }
+  public get clipStyle() { return this._opts.clipStyle; }
   public get contourLine() { return this._opts.contourLine; }
+  public get forcedViewFlags() { return this._opts.forcedViewFlags; }
 
   public get symbologyOverrides() {
     return this._opts.symbologyOverrides;
@@ -94,11 +102,12 @@ export class BranchState {
     this._opts.symbologyOverrides = ovrs;
   }
 
-  public changeRenderPlan(viewFlags: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contour?: ContourDisplay): void {
+  public changeRenderPlan(viewFlags: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contour?: ContourDisplay, forcedViewFlags?: ViewFlagOverrides): void {
     this.viewFlags = viewFlags;
     this._opts.is3d = is3d;
     this.edgeSettings.init(hline);
     this._opts.contourLine = contour;
+    this._opts.forcedViewFlags = forcedViewFlags;
   }
 
   /** Create a BranchState from a Branch. Any properties not explicitly specified by the new Branch are inherited from the previous BranchState. */
@@ -116,9 +125,11 @@ export class BranchState {
 
     // At the boundary of an iModel display reference, apply the reference's view flag and hidden-line overrides as
     // defaults beneath the branch's own (e.g., per-model or section-cut) overrides. Like the branch's overrides, the
-    // reference's overrides compose with the previous state, preserving baselines established by auxiliary passes.
+    // reference's overrides compose with the previous state. Flags required by an auxiliary pass are reapplied last.
     const refViewFlags = branchIModelRef?.overrides.viewFlags;
     const baseViewFlags = refViewFlags ? prev.viewFlags.override(refViewFlags) : prev.viewFlags;
+    const forcedViewFlags = prev.forcedViewFlags;
+    const branchViewFlags = branch.branch.getViewFlags(baseViewFlags);
     const refHiddenLine = branchIModelRef?.isSpatial() ? branchIModelRef.overrides.hiddenLineSettings : undefined;
 
     // Overrides supplied by the branch replace the enclosing branch's; otherwise its source reference's overrides are looked up now.
@@ -127,7 +138,8 @@ export class BranchState {
     const sourceOverrides = source ? resolveSymbologyOverrides?.(source) : undefined;
     const replacesOverrides = undefined !== ownOverrides || (undefined !== sourceOverrides && sourceOverrides !== prev.symbologyOverrides);
     return new BranchState({
-      viewFlags: branch.branch.getViewFlags(baseViewFlags),
+      viewFlags: forcedViewFlags ? branchViewFlags.override(forcedViewFlags) : branchViewFlags,
+      forcedViewFlags,
       transform: prev.transform.multiplyTransformTransform(branch.localToWorldTransform),
       symbologyOverrides: ownOverrides ?? sourceOverrides ?? prev.symbologyOverrides,
       iModelRef: branchIModelRef ?? prev.iModelRef,
@@ -146,6 +158,7 @@ export class BranchState {
       inSectionDrawingAttachment: branch.inSectionDrawingAttachment ?? prev.inSectionDrawingAttachment,
       groupNodeId: branch.branch.groupNodeId ?? prev.groupNodeId,
       disableClipStyle: branch.disableClipStyle ?? prev.disableClipStyle,
+      clipStyle: branchIModelRef?.activeClipStyle ?? prev.clipStyle,
       contourLine: branch.contourLine ?? (branchIModelRef?.isSpatial() ? branchIModelRef.activeContours : prev.contourLine),
     });
   }

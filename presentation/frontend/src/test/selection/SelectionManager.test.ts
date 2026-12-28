@@ -447,7 +447,8 @@ describe("SelectionManager", () => {
     describe("setSyncWithIModelToolSelection", () => {
       beforeEach(() => {
         sinon.stub(IModelApp, "viewManager").get(() => ({
-          onSelectionSetChanged: sinon.stub(),
+          invalidateSelectionSetAllViews: sinon.stub(),
+          onSelectionSetChanged: { emit: sinon.stub() },
         }));
       });
 
