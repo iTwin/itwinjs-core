@@ -514,6 +514,7 @@ export class EditTxn {
       failures: nativeResult.failures,
       // `failedIds` is deprecated. `failures` provides a more comprehensive error report.
       // We still need to return the deprecated `failedIds` to maintain backward compatibility.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       failedIds,
     };
 

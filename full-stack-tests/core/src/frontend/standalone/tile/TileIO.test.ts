@@ -614,6 +614,7 @@ describe("mirukuru TileTree", () => {
       await ElectronApp.startup({
         iModelApp: {
           localization: new EmptyLocalization(),
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager
           rpcInterfaces: [IModelReadRpcInterface, IModelTileRpcInterface, TestRpcInterface],
           tileAdmin,
         },
@@ -778,6 +779,7 @@ describe("TileAdmin", () => {
       await super.startup({
         tileAdmin: props,
         localization: new EmptyLocalization(),
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- forwards rpcInterfaces to ElectronApp/IModelApp startup
         rpcInterfaces: [IModelReadRpcInterface, IModelTileRpcInterface, TestRpcInterface],
       });
 
@@ -786,6 +788,7 @@ describe("TileAdmin", () => {
           iModelApp: {
             tileAdmin: props,
             localization: new EmptyLocalization(),
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager
             rpcInterfaces: [IModelReadRpcInterface, IModelTileRpcInterface, TestRpcInterface],
           },
         });

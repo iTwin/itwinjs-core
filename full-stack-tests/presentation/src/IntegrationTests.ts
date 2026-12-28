@@ -82,10 +82,11 @@ export const initialize = async (props?: {
     rulesetDirectories: [path.join(path.resolve("lib"), "assets", "rulesets")],
     workerThreadsCount: 1,
     caching: {
+      /* eslint-disable @typescript-eslint/no-deprecated -- configure in-memory hierarchy cache for tests */
       hierarchies: {
-        // eslint-disable-next-line @typescript-eslint/no-deprecated
         mode: HierarchyCacheMode.Memory,
       },
+      /* eslint-enable @typescript-eslint/no-deprecated */
     },
     ...props?.presentationBackendProps,
   };
