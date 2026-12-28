@@ -15,8 +15,8 @@ import {
 } from "@itwin/core-common";
 import { EditTools } from "@itwin/editor-frontend";
 import {
-  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MapLayerSource, MapLayerSources, MultiIModelSelectionTool, RenderSystem,
-  SnapMode, TileAdmin, Tool, ToolAdmin,
+  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MapLayerSource, MapLayerSources, RenderSystem,
+  SnapMode, TileAdmin, Tool, ToolAdmin, ToolSettings,
   ViewManager,
 } from "@itwin/core-frontend";
 import { MobileApp, MobileAppOpts } from "@itwin/core-mobile/lib/cjs/MobileFrontend";
@@ -278,6 +278,7 @@ export class DisplayTestApp {
         realityDataAccess: new RealityDataAccessClient(realityDataClientOptions),
         renderSys,
         viewManager,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager
         rpcInterfaces: [
           DtaRpcInterface,
           IModelReadRpcInterface,
@@ -289,6 +290,7 @@ export class DisplayTestApp {
           MapboxImagery: configuration.mapBoxKey
             ? { key: "access_token", value: configuration.mapBoxKey }
             : undefined,
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- still supported by test app configuration
           BingMaps: configuration.bingMapsKey
             ? { key: "key", value: configuration.bingMapsKey }
             : undefined,
@@ -423,7 +425,7 @@ export class DisplayTestApp {
       ZoomToSelectedElementsTool,
     ].forEach((tool) => tool.register(svtToolNamespace));
 
-    IModelApp.toolAdmin.defaultToolId = MultiIModelSelectionTool.toolId;
+    ToolSettings.selectionToolAllowExternalIModels = true;
 
     registerDtaFrontendIpcHandler();
 

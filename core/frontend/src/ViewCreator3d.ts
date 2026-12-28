@@ -158,8 +158,10 @@ export class ViewCreator3d {
     const cameraData = new Camera();
     const cameraOn = options?.cameraOn !== false;
     const viewDefinitionProps: ViewDefinition3dProps = {
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition3dProps until removal */
       categorySelectorId: "",
       displayStyleId: "",
+      /* eslint-enable @typescript-eslint/no-deprecated */
       code: Code.createEmpty(),
       model: dictionaryId,
       origin: { x: originX, y: originY, z: originZ },

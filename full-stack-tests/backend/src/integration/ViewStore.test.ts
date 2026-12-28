@@ -289,8 +289,10 @@ describe("ViewStore", function (this: Suite) {
       code: Code.createEmpty(),
       model: IModel.dictionaryId,
       classFullName: "spatial",
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinitionProps until removal */
       categorySelectorId: "@1",
       displayStyleId: "@1",
+      /* eslint-enable @typescript-eslint/no-deprecated */
     };
     viewDef.code.value = "view1";
 
@@ -327,6 +329,7 @@ describe("ViewStore", function (this: Suite) {
       camera: new Camera(),
     };
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by SpatialViewDefinitionProps until removal
     let props: SpatialViewDefinitionProps = { ...basicProps, modelSelectorId: ms1Id, categorySelectorId: cs1Id, displayStyleId: dsId };
     props.code.value = "view2";
     props.jsonProperties = { viewDetails: { aspectSkew: 1, acs: auxCoordSystemId } };

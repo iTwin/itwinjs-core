@@ -4,7 +4,7 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { BeEvent, CompressedId64Set, Id64, Id64String, UnexpectedErrors } from "@itwin/core-bentley";
+import { BeEvent, BeTimePoint, CompressedId64Set, Id64, Id64String, UnexpectedErrors } from "@itwin/core-bentley";
 import { ClipVector, Point2d, Point3d, Range3d, StringifiedClipVector, Transform } from "@itwin/core-geometry";
 import {
   AnalysisStyle, Cartographic, ClipStyle, Code, ColorDef, ContourDisplay, ContourGroup, EmptyLocalization, Feature, FeatureAppearance, FrustumPlanes, GeometryClass, HiddenLine, ImageBuffer, ImageBufferFormat, ImageMapLayerSettings, ModelClipGroup, ModelClipGroups, PlanProjectionSettings, RealityModelDisplaySettings, RenderMode, SubCategoryAppearance, SubCategoryOverride,
@@ -1299,6 +1299,107 @@ describe("Viewport", () => {
         linkedIModel.closeSync();
       }
     });
+
+    it("culls tiles using the clip style and view flags of the reference that owns them", async () => {
+      const linkedIModel = createBlankConnection();
+      try {
+        await testBlankViewportAsync(async (vp) => {
+          const refs = vp.iModelRefs;
+          if (!refs.isSpatial)
+            throw new Error("Expected a spatial viewport");
+
+          const viewClip = ClipVector.createEmpty();
+          viewClip.appendShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0)]);
+          vp.view.setViewClip(viewClip);
+          vp.viewFlags = vp.viewFlags.with("clipVolume", true);
+
+          const linkedRef = refs.link({ iModel: linkedIModel });
+          const makeTreeRef = async (iModel: IModelConnection) => {
+            const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+            builder.addPointString([new Point3d(0, 0, 0)]);
+            const treeRef = TileTreeReference.createFromRenderGraphic({ iModel, graphic: builder.finish(), modelId: iModel.transientIds.getNext() });
+            await treeRef.treeOwner.loadTree();
+            return treeRef;
+          };
+
+          const primaryTree = await makeTreeRef(vp.iModel);
+          const linkedTree = await makeTreeRef(linkedIModel);
+          const getViewClips = () => {
+            const context = new SceneContext(vp);
+            return [primaryTree.createDrawArgs(context)!.viewClip, linkedTree.createDrawArgs(context)!.viewClip];
+          };
+
+          expect(getViewClips()).toEqual([viewClip, viewClip]);
+
+          // Geometry outside the clip is drawn in the outside color, so it must not be culled.
+          linkedRef.overrides.clipStyle = ClipStyle.fromJSON({ outsideColor: { r: 255, g: 0, b: 0 } });
+          expect(getViewClips()).toEqual([viewClip, undefined]);
+
+          linkedRef.overrides.clipStyle = undefined;
+          linkedRef.overrides.viewFlags = { clipVolume: false };
+          expect(getViewClips()).toEqual([viewClip, undefined]);
+
+          refs.unlink(linkedRef);
+        });
+      } finally {
+        linkedIModel.closeSync();
+      }
+    });
+
+    it("applies a tree's clip volume to its graphics but does not cull to it if the owning reference colors geometry outside it", async () => {
+      const linkedIModel = createBlankConnection();
+      try {
+        await testBlankViewportAsync(async (vp) => {
+          const refs = vp.iModelRefs;
+          if (!refs.isSpatial)
+            throw new Error("Expected a spatial viewport");
+
+          const linkedRef = refs.link({ iModel: linkedIModel });
+          const makeGraphic = () => {
+            const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+            builder.addPointString([new Point3d(0, 0, 0)]);
+            return builder.finish();
+          };
+
+          const treeRef = TileTreeReference.createFromRenderGraphic({ iModel: linkedIModel, graphic: makeGraphic(), modelId: linkedIModel.transientIds.getNext() });
+          const tree = (await treeRef.treeOwner.loadTree())!;
+
+          const modelClip = ClipVector.createEmpty();
+          modelClip.appendShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0)]);
+          const clipVolume = IModelApp.renderSystem.createClipVolume(modelClip)!;
+
+          const createArgs = () => {
+            const args = new TileDrawArgs({
+              context: new SceneContext(vp),
+              location: Transform.createIdentity(),
+              tree,
+              now: BeTimePoint.now(),
+              viewFlagOverrides: {},
+              clipVolume,
+              parentsAndChildrenExclusive: false,
+              symbologyOverrides: undefined,
+            });
+
+            args.graphics.add(makeGraphic());
+            const branch = args.produceGraphics();
+            expect(branch).toBeInstanceOf(Branch);
+            expect((branch as Branch).clips).toBe(clipVolume);
+            expect(args.clipVolume).toBe(clipVolume);
+            return args;
+          };
+
+          expect(createArgs().clip).toBe(modelClip);
+
+          // Tiles outside the clip are drawn in the outside color, so they must not be culled - but the clip still applies to them.
+          linkedRef.overrides.clipStyle = ClipStyle.fromJSON({ outsideColor: { r: 255, g: 0, b: 0 } });
+          expect(createArgs().clip).toBeUndefined();
+
+          refs.unlink(linkedRef);
+        });
+      } finally {
+        linkedIModel.closeSync();
+      }
+    });
   });
 
   describe("EmphasizeElements change notifications", () => {
@@ -1462,9 +1563,25 @@ describe("Viewport", () => {
 
         // Both references classify a model with the same Id - model Ids are only unique within a single iModel.
         const modelId = "0x123";
+        const makeGraphic = () => {
+          const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+          builder.addPointString([new Point3d(0, 0, 0)]);
+          return builder.finish();
+        };
+
+        // Adds a classifier's graphics to the scene, recording them as ClassifierTreeReference does.
+        const addClassifier = (ctx: SceneContext, classifier: any, graphic: RenderGraphic) => {
+          ctx.setVolumeClassifier(classifier, modelId);
+          ctx.outputGraphic(graphic);
+          ctx.scene.volumeClassifier!.graphics.push(graphic);
+        };
+
         const linkedClassifier = { name: "linked" } as any;
+        const linkedClassifierGraphic = makeGraphic();
+        const linkedRealityGraphic = makeGraphic();
         const linkedTreeRefs = vi.spyOn(linkedRef, "tileTreeRefs", "get").mockReturnValue([
-          { addToScene: (ctx: SceneContext) => ctx.setVolumeClassifier(linkedClassifier, modelId) } as any,
+          { addToScene: (ctx: SceneContext) => addClassifier(ctx, linkedClassifier, linkedClassifierGraphic) } as any,
+          { addToScene: (ctx: SceneContext) => ctx.outputGraphic(linkedRealityGraphic) } as any,
         ]);
 
         try {
@@ -1474,11 +1591,14 @@ describe("Viewport", () => {
           expect(context.scene.volumeClassifier?.classifier).toBe(linkedClassifier);
           expect(context.scene.volumeClassifier?.modelId).toBe(modelId);
           expect(context.scene.volumeClassifier?.iModelRef).toBe(linkedRef);
+          expect(context.scene.foreground).toContain(linkedClassifierGraphic);
+          expect(context.scene.foreground).toContain(linkedRealityGraphic);
 
           // A primary classifier takes precedence and remains associated with the primary reference.
           const primaryClassifier = { name: "primary" } as any;
+          const primaryClassifierGraphic = makeGraphic();
           const primaryTreeRefs = vi.spyOn(view, "getTileTreeRefs").mockReturnValue([
-            { addToScene: (ctx: SceneContext) => ctx.setVolumeClassifier(primaryClassifier, modelId) } as any,
+            { addToScene: (ctx: SceneContext) => addClassifier(ctx, primaryClassifier, primaryClassifierGraphic) } as any,
           ]);
 
           try {
@@ -1487,6 +1607,11 @@ describe("Viewport", () => {
             expect(context.scene.volumeClassifier?.classifier).toBe(primaryClassifier);
             expect(context.scene.volumeClassifier?.modelId).toBe(modelId);
             expect(context.scene.volumeClassifier?.iModelRef).toBe(refs.primary);
+
+            // The losing linked classifier's graphics are omitted so they cannot classify the primary's reality model.
+            expect(context.scene.foreground).toContain(primaryClassifierGraphic);
+            expect(context.scene.foreground).not.toContain(linkedClassifierGraphic);
+            expect(context.scene.foreground).toContain(linkedRealityGraphic);
           } finally {
             primaryTreeRefs.mockRestore();
           }
@@ -1498,6 +1623,61 @@ describe("Viewport", () => {
       } finally {
         await linkedIModel.close();
       }
+    });
+
+    it("records the graphics a volume classifier adds to the scene", async () => {
+      await testBlankViewportAsync(async (vp) => {
+        const makeTreeRef = async () => {
+          const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+          builder.addShape([new Point3d(0, 0, 0), new Point3d(1, 0, 0), new Point3d(1, 1, 0), new Point3d(0, 0, 0)]);
+          const treeRef = TileTreeReference.createFromRenderGraphic({ iModel: vp.iModel, graphic: builder.finish(), modelId: vp.iModel.transientIds.getNext() });
+          await treeRef.treeOwner.loadTree();
+          return treeRef;
+        };
+
+        const classifierTree = await makeTreeRef();
+        const classifiedTree = await makeTreeRef();
+        const classifiers = {
+          activeClassifier: { tileTreeReference: classifierTree, flags: { isVolumeClassifier: true }, name: "dynamic" },
+        } as unknown as SpatialClassifiersState;
+        const classifierRef = createClassifierTileTreeReference(classifiers, classifiedTree, vp.iModel, vp.iModelRefs.primary);
+
+        const context = new SceneContext(vp);
+        const pointBuilder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+        pointBuilder.addPointString([new Point3d(0, 0, 0)]);
+        const otherGraphic = pointBuilder.finish();
+        context.outputGraphic(otherGraphic);
+
+        classifierRef.addToScene(context);
+        const volumeClassifier = context.scene.volumeClassifier!;
+        expect(volumeClassifier.classifier).toBe(classifiers.activeClassifier);
+        expect(volumeClassifier.graphics.length).toBeGreaterThan(0);
+        expect(context.scene.foreground).toEqual([otherGraphic, ...volumeClassifier.graphics]);
+      });
+    });
+
+    it("omits the graphics of a volume classifier replaced within the same scene", () => {
+      testBlankViewport((vp) => {
+        const makeGraphic = () => {
+          const builder = IModelApp.renderSystem.createGraphic({ type: GraphicType.Scene, computeChordTolerance: () => 0 });
+          builder.addPointString([new Point3d(0, 0, 0)]);
+          return builder.finish();
+        };
+
+        const context = new SceneContext(vp);
+        const firstClassifierGraphic = makeGraphic();
+        context.setVolumeClassifier({ name: "first" } as any, "0x1");
+        context.outputGraphic(firstClassifierGraphic);
+        context.scene.volumeClassifier!.graphics.push(firstClassifierGraphic);
+
+        const otherGraphic = makeGraphic();
+        context.outputGraphic(otherGraphic);
+
+        const second = { name: "second" } as any;
+        context.setVolumeClassifier(second, "0x2");
+        expect(context.scene.volumeClassifier?.classifier).toBe(second);
+        expect(context.scene.foreground).toEqual([otherGraphic]);
+      });
     });
   });
 
@@ -1847,6 +2027,47 @@ describe("Viewport", () => {
       }
     });
 
+    it("notifies ViewManager when the displayed iModels change", async () => {
+      const linkedIModel = createBlankConnection();
+      const changed: Viewport[] = [];
+      const removeListener = IModelApp.viewManager.onViewportIModelsChanged.addListener((vp) => changed.push(vp));
+      try {
+        using viewport = openBlankViewport();
+        const refs = viewport.iModelRefs;
+        if (!refs.isSpatial)
+          throw new Error("Expected a spatial viewport");
+
+        // Unmanaged viewports do not raise the event.
+        refs.unlink(refs.link({ iModel: linkedIModel }));
+        expect(changed).toEqual([]);
+
+        IModelApp.viewManager.addViewport(viewport);
+        const linkedRef = refs.link({ iModel: linkedIModel });
+        expect(changed).toEqual([viewport]);
+        refs.unlink(linkedRef);
+        expect(changed).toEqual([viewport, viewport]);
+
+        // Replacing the view with one displaying the same iModels does not raise the event.
+        viewport.changeView(viewport.view.clone());
+        expect(changed.length).toBe(2);
+
+        // Cloned views do not include linked iModels.
+        const linkedRefs = viewport.iModelRefs;
+        if (!linkedRefs.isSpatial)
+          throw new Error("Expected a spatial viewport");
+        linkedRefs.link({ iModel: linkedIModel });
+        expect(changed.length).toBe(3);
+        viewport.changeView(viewport.view.clone());
+        expect(changed).toEqual([viewport, viewport, viewport, viewport]);
+        expect([...viewport.iModels]).toEqual([viewport.iModel]);
+
+        IModelApp.viewManager.dropViewport(viewport, false);
+      } finally {
+        removeListener();
+        await linkedIModel.close();
+      }
+    });
+
     it("allows feature override providers to replace the default appearance", () => {
       testBlankViewport((viewport) => {
         const ref = viewport.iModelRefs.primary;
@@ -2142,6 +2363,7 @@ describe("Viewport", () => {
     const gate = new Promise<void>((resolve) => { finish = resolve; });
     try {
       model.subcategories.add("0x10", "0x11", new SubCategoryAppearance(), true);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const drawing = new DrawingViewState({ ...viewProps, id: "0x51", classFullName: DrawingViewState.classFullName, baseModelId: "0x44" }, model, categories(), style(), Range3d.createNull(), nested ? { spatialView: "0x53", displaySpatialView: true } : undefined);
       if (nested) {
         const spatial = SpatialViewState.createBlank(model, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
@@ -2149,6 +2371,7 @@ describe("Viewport", () => {
         // eslint-disable-next-line @typescript-eslint/dot-notation -- Hydrate the nested spatial view without a backend.
         await drawing["postload"]({ spatialViewProps: spatial.toProps() });
       }
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const sheet = new SheetViewState({ ...viewProps, id: "0x52", classFullName: SheetViewState.classFullName, baseModelId: "0x45" }, model, categories(), style(), { ...props, classFullName: "BisCore:Sheet", width: 1, height: 1, scale: 1 }, ["0x22"]);
       vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValue(drawing);
       // eslint-disable-next-line @typescript-eslint/dot-notation -- Supply the protected hydration response without a backend.
@@ -2187,6 +2410,7 @@ describe("Viewport", () => {
     async function createSectionDrawing(model: IModelConnection): Promise<DrawingViewState> {
       const spatial = SpatialViewState.createBlank(model, { x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 });
       spatial.turnCameraOff();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const drawing = new DrawingViewState({ ...viewProps, id: "0x51", classFullName: DrawingViewState.classFullName, baseModelId: "0x44" }, model, categories(model), style(model), Range3d.createNull(), { spatialView: "0x53", displaySpatialView: true });
       vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValueOnce(spatial);
       // eslint-disable-next-line @typescript-eslint/dot-notation -- Hydrate the section's spatial view without a backend.
@@ -2195,6 +2419,7 @@ describe("Viewport", () => {
     }
 
     async function createSheet(model: IModelConnection, attached: ViewState): Promise<SheetViewState> {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
       const sheet = new SheetViewState({ ...viewProps, id: "0x52", classFullName: SheetViewState.classFullName, baseModelId: "0x45" }, model, categories(model), style(model), { ...props, classFullName: "BisCore:Sheet", width: 1, height: 1, scale: 1 }, ["0x22"]);
       vi.spyOn(model.views, "convertViewStatePropsToViewState").mockResolvedValue(attached);
       // eslint-disable-next-line @typescript-eslint/dot-notation -- Supply the protected hydration response without a backend.
@@ -2272,6 +2497,7 @@ describe("Viewport", () => {
     const style = new DisplayStyle2dState({ ...props, id: "0x3", classFullName: DisplayStyle2dState.classFullName }, vp.iModel);
     vp.iModel.subcategories.add("0x10", "0x11", new SubCategoryAppearance(), true);
     vp.primaryIModelRef.viewedCategories.add("0x10");
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
     const drawing = new DrawingViewState({ ...props, id: "0x5", classFullName: DrawingViewState.classFullName, baseModelId: "0x4", categorySelectorId: categories.id, displayStyleId: style.id, origin: { x: 0, y: 0 }, delta: { x: 1, y: 1 }, angle: 0 }, vp.iModel, categories, style, Range3d.createNull());
     using raster = createViewAttachmentRenderer({ view: drawing, sheetModelId: "0x124", backgroundColor: ColorDef.black, parent: vp, props: {
       ...props, classFullName: "BisCore:ViewAttachment", category: "0x10", id: "0x22", view: { id: drawing.id },
@@ -2319,8 +2545,10 @@ describe("Viewport", () => {
           ...modelProps,
           id: "0x5",
           classFullName: "BisCore:ViewDefinition3d",
+          /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition3dProps until removal */
           categorySelectorId: categorySelector.id,
           displayStyleId: displayStyle.id,
+          /* eslint-enable @typescript-eslint/no-deprecated */
           cameraOn: false,
           origin: { x: 0, y: 0, z: 0 },
           extents: { x: 1, y: 1, z: 1 },
@@ -2375,9 +2603,11 @@ describe("Viewport", () => {
           ...modelProps,
           id: "0x5",
           classFullName: DrawingViewState.classFullName,
+          /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
           baseModelId: viewedModelId,
           categorySelectorId: categorySelector.id,
           displayStyleId: displayStyle.id,
+          /* eslint-enable @typescript-eslint/no-deprecated */
           origin: { x: 0, y: 0 },
           delta: { x: 1, y: 1 },
           angle: 0,
@@ -2950,6 +3180,7 @@ describe("Viewport", () => {
           const branch = new GraphicBranch(true);
           branch.add(builder.finish());
           const transformFromIModel = Transform.createTranslationXYZ(1, 2, 3);
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated branch options
           const graphic = IModelApp.renderSystem.createGraphicBranch(branch, Transform.identity, { iModel: otherIModel, transformFromIModel });
           const owner = IModelApp.renderSystem.createGraphicOwner(graphic);
 
@@ -3012,10 +3243,12 @@ describe("Viewport", () => {
           const inner = new GraphicBranch(true);
           inner.add(builder.finish());
           const transformFromIModel = Transform.createTranslationXYZ(1, 2, 3);
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated branch options
           const innerGraphic = IModelApp.renderSystem.createGraphicBranch(inner, Transform.identity, { transformFromIModel });
 
           const outer = new GraphicBranch(true);
           outer.add(innerGraphic);
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated branch options
           const outerGraphic = IModelApp.renderSystem.createGraphicBranch(outer, Transform.identity, { iModel: otherIModel });
           const owner = IModelApp.renderSystem.createGraphicOwner(outerGraphic);
 
@@ -3445,13 +3678,23 @@ describe("Viewport", () => {
           vp.renderFrame();
           const target = vp.target as Target;
           expect(target.currentContours).toBe(displayStyleContours);
+          expect(target.uniforms.contours.contourDisplay).toBe(displayStyleContours);
 
+          // The contour definitions supplied to the shaders follow the reference being drawn.
+          const contourUniforms = target.uniforms.contours;
+          let syncKey = contourUniforms.syncKey;
           const graphic = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { iModelRef: linkedRef });
           expect(graphic).toBeInstanceOf(Branch);
           target.pushBranch(graphic as Branch);
           expect(target.currentContours).toBe(linkedContours);
+          expect(contourUniforms.contourDisplay).toBe(linkedContours);
+          expect(contourUniforms.syncKey).not.toBe(syncKey);
+
+          syncKey = contourUniforms.syncKey;
           target.popBranch();
           expect(target.currentContours).toBe(displayStyleContours);
+          expect(contourUniforms.contourDisplay).toBe(displayStyleContours);
+          expect(contourUniforms.syncKey).not.toBe(syncKey);
 
           linkedRef.overrides.contours = undefined;
           expect(linkedRef.activeContours).toBe(displayStyleContours);

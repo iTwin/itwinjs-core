@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-frontend",
+      "comment": "Fix `SheetViewState` instances, including clones, remaining reachable and reloading their view attachments until their briefcase connection is closed.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-frontend"
+}

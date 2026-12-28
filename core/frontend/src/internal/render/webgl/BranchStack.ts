@@ -8,7 +8,7 @@
 
 import { assert } from "@itwin/core-bentley";
 import { Transform } from "@itwin/core-geometry";
-import { ContourDisplay, HiddenLine, ViewFlags } from "@itwin/core-common";
+import { ContourDisplay, HiddenLine, ViewFlagOverrides, ViewFlags } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { BranchState, SymbologyOverridesResolver } from "./BranchState";
 import { Branch } from "./Graphic";
@@ -69,9 +69,9 @@ export class BranchStack {
     }
   }
 
-  public changeRenderPlan(vf: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contour?: ContourDisplay | undefined): void {
+  public changeRenderPlan(vf: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contour?: ContourDisplay | undefined, forcedViewFlags?: ViewFlagOverrides): void {
     assert(1 === this.length);
-    this.top.changeRenderPlan(vf, is3d, hline, contour);
+    this.top.changeRenderPlan(vf, is3d, hline, contour, forcedViewFlags);
   }
 
   public setSymbologyOverrides(ovrs: FeatureSymbology.Overrides) {

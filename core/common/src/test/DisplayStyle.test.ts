@@ -420,6 +420,7 @@ describe("DisplayStyleSettings overrides", () => {
   const mapProps: DisplayStyle3dSettingsProps = {
     backgroundMap: {
       groundBias: 42,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing backgroundMap JSON round-trip
       providerData: {
         mapType: BackgroundMapType.Aerial,
       },
@@ -634,6 +635,7 @@ describe("DisplayStyleSettings overrides", () => {
       viewflags,
       backgroundMap: {
         groundBias: 84,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing backgroundMap override round-trip
         providerData: { mapType: BackgroundMapType.Street },
         applyTerrain: true,
         terrainSettings: { exaggeration: 0.5, heightOriginMode: 1 },

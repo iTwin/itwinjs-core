@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Id64String, Logger, OrderedId64Iterable } from "@itwin/core-bentley";
+import { Logger, OrderedId64Iterable } from "@itwin/core-bentley";
 import { RenderSchedule } from "@itwin/core-common";
 import {
     _backingView,
@@ -181,11 +181,6 @@ class BatchedSpatialTileTreeReferences implements SpatialTileTreeReferences {
     return collectMaskRefs(this._iModelRef, modelIds, undefined, maskTreeRefs, maskRange);
   }
 
-  // Returns a list of the models that are NOT in the planar clip mask.
-  public getModelsNotInMask(_maskModels: OrderedId64Iterable | undefined, _useVisible: boolean): Id64String[] | undefined {
-    return undefined;
-  }
-
   // _view.models
   public setDeactivated(): void {
     // Used for debugging. Unimplemented here.
@@ -291,13 +286,6 @@ class ProxySpatialTileTreeReferences implements SpatialTileTreeReferences {
   public collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void {
     this._impl?.collectMaskRefs(modelIds, maskTreeRefs, maskRange);
   }
-
-  public getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined {
-    if (this._impl)
-      return this._impl.getModelsNotInMask(maskModels, useVisible);
-    else
-      return undefined;
-  }
 }
 
 const iModelToTilesetSpec = new Map<IModelConnection, BatchedTilesetSpec | null | Promise<BatchedTilesetSpec | null>>();
@@ -329,10 +317,6 @@ class EmptySpatialTileTreeReferences implements SpatialTileTreeReferences {
   public detachFromViewport(): void {}
 
   public collectMaskRefs(_modelIds: OrderedId64Iterable, _maskTreeRefs: TileTreeReference[]): void {};
-
-  public getModelsNotInMask(_maskModels: OrderedId64Iterable | undefined, _useVisible: boolean): string[] | undefined {
-    return undefined;
-  }
 
   public *[Symbol.iterator](): Iterator<TileTreeReference> {}
 }
