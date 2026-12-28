@@ -8511,8 +8511,11 @@ export class PlanarClipMaskState {
     getPlanarClipMaskSymbologyOverrides(context: SceneContext, featureSymbologySource: FeatureSymbology.Source): FeatureSymbology.Overrides | undefined;
     // (undocumented)
     getTileTrees(context: SceneContext, classifiedModelId: Id64String, maskRange: Range3d): TileTreeReference[] | undefined;
-    // @internal (undocumented)
-    get overridesModelVisibility(): boolean;
+    // @internal
+    getTileTreesAndContexts(context: SceneContext, classifiedModelId: Id64String, maskRange: Range3d): Array<{
+        treeRef: TileTreeReference;
+        context: SceneContext;
+    }> | undefined;
     // (undocumented)
     readonly settings: PlanarClipMaskSettings;
     // (undocumented)
@@ -10845,7 +10848,6 @@ export interface SpatialTileTreeReferences extends Iterable<TileTreeReference> {
     attachToViewport(args: AttachToViewportArgs): void;
     collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
     detachFromViewport(): void;
-    getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
     setDeactivated(modelIds: Id64String | Id64String[] | undefined, deactivated: boolean | undefined, refs: "all" | "animated" | "primary" | "section" | number[]): void;
     update(): void;
 }
@@ -10887,8 +10889,6 @@ export class SpatialViewState extends ViewState3d {
     equals(other: this): boolean;
     // (undocumented)
     forEachModel(func: (model: GeometricModelState) => void): void;
-    // @internal
-    getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
     // @internal (undocumented)
     getModelTreeRefs(): Iterable<TileTreeReference>;
     // (undocumented)
@@ -11986,7 +11986,7 @@ export class TileDrawArgs {
     boundingRange?: Range3d;
     // @internal
     protected get _branchIModelRef(): IModelDisplayReference;
-    // @internal (undocumented)
+    // @internal
     get clip(): ClipVector | undefined;
     clipVolume: RenderClipVolume | undefined;
     computePixelSizeInMetersAtClosestPoint(center: Point3d, radius: number): number;
@@ -13795,6 +13795,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     invalidateCachedDecorationsAllViews(decorator: ViewportDecorator): void;
     invalidateDecorationsAllViews(): void;
     invalidateScenes(): void;
+    // @internal
+    invalidateSelectionSetAllViews(_iModel: IModelConnection): void;
     invalidateSymbologyOverridesAllViews(): void;
     // @internal (undocumented)
     invalidateViewportScenes(): void;
@@ -13802,6 +13804,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     get lookCursor(): string;
     // @internal (undocumented)
     notifySelectedViewportChanged(previous: ScreenViewport | undefined, current: ScreenViewport | undefined): void;
+    // @internal (undocumented)
+    notifyViewportIModelsChanged(vp: Viewport): void;
     readonly onBeginRender: BeEvent<() => void>;
     // @internal
     onDecorationButtonEvent(hit: HitDetail, ev: BeButtonEvent): Promise<EventHandled>;
@@ -13809,12 +13813,12 @@ export class ViewManager implements Iterable<ScreenViewport> {
     // @internal (undocumented)
     onInitialized(): void;
     readonly onSelectedViewportChanged: BeUiEvent<SelectedViewportChangedArgs>;
-    // @internal (undocumented)
-    onSelectionSetChanged(_iModel: IModelConnection): void;
+    readonly onSelectionSetChanged: BeUiEvent<SelectionSetEvent>;
     // @internal (undocumented)
     onShutDown(): void;
     readonly onViewClose: BeUiEvent<ScreenViewport>;
     readonly onViewOpen: BeUiEvent<ScreenViewport>;
+    readonly onViewportIModelsChanged: BeUiEvent<ScreenViewport>;
     readonly onViewResume: BeUiEvent<ScreenViewport>;
     readonly onViewSuspend: BeUiEvent<ScreenViewport>;
     // @internal
