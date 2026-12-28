@@ -83,9 +83,11 @@ export class CreateSectionDrawingTool extends Tool {
     };
 
     const viewDefinitionProps: ViewDefinition2dProps = {
+      /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
       baseModelId: sectionDrawingId,
       categorySelectorId: "",
       displayStyleId: "",
+      /* eslint-enable @typescript-eslint/no-deprecated */
       origin: { x: extents.low.x, y: extents.low.y },
       delta: { x: extents.xLength(), y: extents.yLength() },
       angle: { radians: 0 },

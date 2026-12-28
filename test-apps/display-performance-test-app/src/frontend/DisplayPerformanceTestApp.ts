@@ -93,6 +93,7 @@ export class DisplayPerfTestApp {
     /* eslint-disable @typescript-eslint/naming-convention */
     iModelApp.mapLayerOptions = {
       MapboxImagery: import.meta.env.IMJS_MAPBOX_KEY ? { key: "access_token", value: import.meta.env.IMJS_MAPBOX_KEY } : undefined,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- still supported by test app configuration
       BingMaps: import.meta.env.IMJS_BING_MAPS_KEY ? { key: "key", value: import.meta.env.IMJS_BING_MAPS_KEY } : undefined,
     };
     /* eslint-enable @typescript-eslint/naming-convention */

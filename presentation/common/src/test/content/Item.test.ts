@@ -34,6 +34,7 @@ describe("Item", () => {
     beforeEach(() => {
       testItemJSON = {
         primaryKeys: [],
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
         labelDefinition: createTestLabelDefinition(),
         classInfo: createTestECClassInfo(),
         values: {

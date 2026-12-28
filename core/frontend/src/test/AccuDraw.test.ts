@@ -3,13 +3,14 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmptyLocalization } from "@itwin/core-common";
 import { FormatProps } from "@itwin/core-quantity";
-import { ItemField } from "../AccuDraw";
+import { CurrentState, ItemField } from "../AccuDraw";
 import { IModelApp } from "../IModelApp";
 import { QuantityType } from "../quantity-formatting/QuantityFormatter";
+import { ScreenViewport } from "../Viewport";
 
 // Regression test for itwinjs-core#9465: bearing formatting must be measured from north
 // exactly once, whether that conversion happens in AccuDraw or in core-quantity.
@@ -61,4 +62,28 @@ describe("AccuDraw bearing formatting (plane-fixed)", () => {
       expect(formatted).toBe(expected);
     });
   }
+});
+
+describe("AccuDraw compass animation", () => {
+  beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
+  afterAll(async () => IModelApp.shutdown());
+
+  const changeModeWithAnimation = (state: CurrentState) => {
+    const accudraw = IModelApp.accuDraw;
+    const vp = { setAnimator: vi.fn(), invalidateDecorations: vi.fn() };
+    accudraw.currentView = vp as unknown as ScreenViewport;
+    accudraw.currentState = state;
+    accudraw.changeCompassMode(true);
+    accudraw.currentView = undefined;
+    accudraw.currentState = CurrentState.Inactive;
+    return vp.setAnimator;
+  };
+
+  it("does not replace the viewport animator when the compass is not displayed", () => {
+    expect(changeModeWithAnimation(CurrentState.Inactive)).not.toHaveBeenCalled();
+  });
+
+  it("sets the viewport animator when the compass is displayed", () => {
+    expect(changeModeWithAnimation(CurrentState.Active)).toHaveBeenCalledOnce();
+  });
 });

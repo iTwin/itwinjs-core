@@ -21,8 +21,9 @@ describe("Vertex buffer objects", () => {
   let imodel: IModelConnection;
 
   beforeAll(async () => {
-    const renderSysOpts: RenderSystem.Options = { useWebGL2: false };
-    renderSysOpts.disabledExtensions = ["OES_vertex_array_object"];
+    const renderSysOpts: RenderSystem.Options = {
+      disabledExtensions: ["OES_vertex_array_object"],
+    };
 
     await TestUtility.startFrontend({ renderSys: renderSysOpts });
     imodel = await TestSnapshotConnection.openFile("mirukuru.ibim");

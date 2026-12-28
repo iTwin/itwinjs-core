@@ -106,9 +106,11 @@ function insertSpatialView(txn: EditTxn, db: BriefcaseDb, args: Pick<CreateSecti
     id: Id64.invalid,
     code: SpatialViewDefinition.createCode(db, dictionary, `${args.baseName}:Spatial`),
     model: dictionary,
+    /* eslint-disable @typescript-eslint/no-deprecated -- required by SpatialViewDefinitionProps until removal */
     displayStyleId,
     modelSelectorId,
     categorySelectorId,
+    /* eslint-enable @typescript-eslint/no-deprecated */
     federationGuid: "",
   };
 

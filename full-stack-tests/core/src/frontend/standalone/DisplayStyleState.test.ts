@@ -181,6 +181,7 @@ describe("DisplayStyle", () => {
     test({
       backgroundMap: {
         groundBias: 84,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing backgroundMap override round-trip
         providerData: { mapType: BackgroundMapType.Street },
         applyTerrain: true,
         terrainSettings: { exaggeration: 0.5, heightOriginMode: 1 },
@@ -264,6 +265,7 @@ describe("DisplayStyle", () => {
     test({
       backgroundMap: {
         groundBias: 42,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing backgroundMap override round-trip
         providerData: { mapType: BackgroundMapType.Aerial },
         terrainSettings: { exaggeration: 0.2, heightOriginMode: 0 },
       },
