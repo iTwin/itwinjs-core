@@ -293,22 +293,40 @@ class FullStackTestIpcHandler extends IpcHandler implements FullStackTestIpc {
 
 
 /** The addon launches the CrashpadHandler program that ships beside it to write minidumps. The published Linux and
- * macOS addon packages ship that file without its execute permission, so add it.
+ * macOS addon packages ship that file without its execute permission, so add it when it is missing.
  * @returns false if the handler cannot be launched.
  */
 function makeCrashpadHandlerExecutable(): boolean {
   if (process.platform === "win32")
     return true;
 
+  let handler: string | undefined;
   try {
     // This package does not depend on the addon directly, so find it the way core-backend does.
     const addonPackage = require.resolve("@bentley/imodeljs-native/package.json", { paths: [path.dirname(require.resolve("@itwin/core-backend"))] });
-    const handler = path.join(path.dirname(addonPackage), `imodeljs-${process.platform}-${process.arch}`, "CrashpadHandler");
-    fs.chmodSync(handler, fs.statSync(handler).mode | 0o111);
+    handler = path.join(path.dirname(addonPackage), `imodeljs-${process.platform}-${process.arch}`, "CrashpadHandler");
+    try {
+      fs.accessSync(handler, fs.constants.X_OK);
+    } catch {
+      fs.chmodSync(handler, fs.statSync(handler).mode | 0o111);
+    }
     return true;
-  } catch {
+  } catch (error) {
+    console.warn(`Native crash dumps are disabled: the addon's CrashpadHandler (${handler ?? "not found"}) could not be made executable.`, error);
     return false;
   }
+}
+
+/** A Node.js diagnostic report lists the environment of the process unless told not to. CI publishes these reports,
+ * and the environment of the test backend holds the variables of the build agent and the callback token of the run.
+ * @returns false if this version of Node.js cannot leave the environment out (before 22.13).
+ */
+function excludeEnvironmentFromNodeReports(): boolean {
+  if (process.report === undefined || !("excludeEnv" in process.report))
+    return false;
+
+  process.report.excludeEnv = true;
+  return true;
 }
 
 async function init() {
@@ -325,13 +343,6 @@ async function init() {
   if (crashDir) {
     // Neither the native addon nor Node creates the folder, and Node only writes its report into one that exists.
     fs.mkdirSync(crashDir, { recursive: true });
-    // The native addon starts its crash handler only when this variable is set, whatever crashReportingConfig says.
-    // Once it is set, a handler that cannot be launched makes IModelHost.startup throw, so only set it when it can.
-    if (makeCrashpadHandlerExecutable())
-      process.env.IMODEL_ADDON_MINIDUMP_ENABLED ??= "1";
-    else
-      console.warn("Native crash dumps are disabled: the addon's CrashpadHandler could not be made executable.");
-    iModelHost.crashReportingConfig = { crashDir, enableCrashDumps: true, enableNodeReport: true };
     if (ProcessDetector.isElectronAppBackend) {
       // IModelHost ignores crashReportingConfig for Electron backends, so use Electron's own reporter to write local
       // minidumps. It keeps its own crash database, so give it a folder of its own.
@@ -340,6 +351,18 @@ async function init() {
       fs.mkdirSync(electronCrashDir, { recursive: true });
       app.setPath("crashDumps", electronCrashDir);
       crashReporter.start({ uploadToServer: false });
+    } else {
+      // The native addon starts its crash handler only when this variable is set, whatever crashReportingConfig says.
+      // Once it is set, a handler that cannot be launched makes IModelHost.startup throw, so only set it when it can.
+      if (makeCrashpadHandlerExecutable())
+        process.env.IMODEL_ADDON_MINIDUMP_ENABLED ??= "1";
+
+      // Only ask for Node.js reports when they can be written without the environment of the process.
+      const enableNodeReport = excludeEnvironmentFromNodeReports();
+      if (!enableNodeReport)
+        console.warn(`Node.js diagnostic reports are disabled: Node.js ${process.versions.node} cannot exclude the environment from them.`);
+
+      iModelHost.crashReportingConfig = { crashDir, enableCrashDumps: true, enableNodeReport };
     }
   }
 
