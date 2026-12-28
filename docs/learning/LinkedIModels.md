@@ -27,13 +27,13 @@ When enabled, a hit may come from an iModel other than the viewport's primary iM
 - [HitDetail.isExternalIModelHit]($frontend) is `true` if that iModel is not the viewport's primary iModel.
 - [HitDetail.feature]($frontend) identifies the specific [IModelDisplayReference]($frontend) that produced the hit, via [IModelDisplayFeature.iModelRef]($frontend).
 
-For selection across linked iModels, applications can make [MultiIModelSelectionTool]($frontend) the default tool:
+For selection across linked iModels, applications can enable [ToolSettings.selectionToolAllowExternalIModels]($frontend):
 
 ```ts
-IModelApp.toolAdmin.defaultToolId = MultiIModelSelectionTool.toolId;
+ToolSettings.selectionToolAllowExternalIModels = true;
 ```
 
-This tool opts in to linked-model hits and updates the selection set belonging to each hit's iModel.
+[SelectionTool]($frontend) then accepts linked-model hits and updates the selection set belonging to each hit's iModel. When enabled, the tool calls [SelectionTool.processMultiSelections]($frontend), which receives the Ids grouped by iModel, instead of [SelectionTool.processSelection]($frontend); subclasses that customize selection should override it.
 
 ## Links are runtime state
 
