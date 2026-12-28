@@ -493,8 +493,6 @@ export class AccuDraw {
     isZLocked(vp: Viewport): boolean;
     protected itemFieldInputIsValid(key: string, item: ItemField): boolean;
     // @internal (undocumented)
-    readonly lastAxes: ThreeAxes;
-    // @internal (undocumented)
     locked: LockedStates;
     newFocus: ItemField;
     // @internal (undocumented)
@@ -3653,8 +3651,6 @@ export class FitViewTool extends ViewTool {
 // @internal (undocumented)
 export class Flags {
     // (undocumented)
-    animateRotation: boolean;
-    // (undocumented)
     auxRotationPlane: RotationMode;
     // (undocumented)
     baseMode: number;
@@ -3662,6 +3658,8 @@ export class Flags {
     baseRotation: RotationMode;
     // (undocumented)
     bearingFixToPlane2D: boolean;
+    // (undocumented)
+    compassAnimationSeconds: number;
     // (undocumented)
     contextRotMode: number;
     // (undocumented)

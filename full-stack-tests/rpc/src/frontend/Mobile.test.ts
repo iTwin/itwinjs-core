@@ -12,6 +12,15 @@ import { currentEnvironment } from "./testSetup";
 
 if (!ProcessDetector.isElectronAppFrontend) {
   describe("Mobile", () => {
+    // The backend can only send to this page once this page's socket has connected, so setup waits for that.
+    it("is connected to the backend before tests run", () => {
+      if (currentEnvironment !== "http")
+        return;
+
+      const protocol = MobileTestInterface.getClient().configuration.protocol as MobileRpcProtocol;
+      assert.equal(protocol.socket.readyState, WebSocket.OPEN);
+    });
+
     it("reject unauthenticated WebSocket upgrades", async () => {
       if (currentEnvironment !== "http")
         return;

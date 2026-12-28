@@ -84,12 +84,15 @@ class ProxyTreeSupplier implements TileTreeSupplier {
 
       const sheetExtents = await sheet.queryModelRange();
       const viewProps: ViewDefinition2dProps = {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal
         baseModelId: attachment.model,
         origin: { x: 0, y: 0 },
         delta: { x: sheetExtents.high.x, y: sheetExtents.high.y },
         angle: 0,
+        /* eslint-disable @typescript-eslint/no-deprecated -- required by ViewDefinition2dProps until removal */
         categorySelectorId: Id64.invalid,
         displayStyleId: Id64.invalid,
+        /* eslint-enable @typescript-eslint/no-deprecated */
         model: Id64.invalid,
         code: {
           spec: Id64.invalid,

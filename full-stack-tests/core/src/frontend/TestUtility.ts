@@ -187,6 +187,7 @@ export class TestUtility {
   public static get iModelAppOptions(): IModelAppOptions {
     return {
       applicationVersion: "1.2.1.1",
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager
       rpcInterfaces,
     };
   }

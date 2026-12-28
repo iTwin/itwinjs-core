@@ -60,6 +60,7 @@ describe("BackgroundMapSettings", () => {
 
     roundTrip({ groundBias: 123 }, "input");
 
+    /* eslint-disable @typescript-eslint/no-deprecated -- testing backward-compatible JSON round-trip */
     roundTrip({ providerName: "BingProvider" }, {});
     roundTrip({ providerName: "MapBoxProvider" }, "input");
     roundTrip({ providerName: "UnknownProvider" }, {});
@@ -72,6 +73,7 @@ describe("BackgroundMapSettings", () => {
     roundTrip({ providerName: "MapBoxProvider", providerData: { mapType: BackgroundMapType.Aerial } }, "input");
 
     roundTrip({ providerData: { mapType: -123 as BackgroundMapType } }, {});
+    /* eslint-enable @typescript-eslint/no-deprecated */
 
     roundTrip({ transparency: false }, {});
     roundTrip({ transparency: 0 }, "input");
@@ -115,8 +117,10 @@ describe("BackgroundMapSettings", () => {
     roundTrip({ terrainSettings: { nonLocatable: true } }, "input");
 
     roundTrip({
+      /* eslint-disable @typescript-eslint/no-deprecated -- testing backward-compatible JSON round-trip */
       providerName: "BingProvider",
       providerData: { mapType: BackgroundMapType.Hybrid },
+      /* eslint-enable @typescript-eslint/no-deprecated */
       transparency: false,
       useDepthBuffer: false,
       applyTerrain: false,

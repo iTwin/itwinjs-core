@@ -318,6 +318,7 @@ describeContentTestSuite("Property value formatting", ({ getDefaultSuiteIModel }
 
     const keys = new KeySet([key]);
     const props: PresentationManagerProps = {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated defaultFormats fallback
       defaultFormats,
       activeLocale: "en-PSEUDO",
     };
