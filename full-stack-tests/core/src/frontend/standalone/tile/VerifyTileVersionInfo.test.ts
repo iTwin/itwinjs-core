@@ -10,6 +10,7 @@ import { ElectronApp } from "@itwin/core-electron/renderer";
 describe("iMdl format version", () => {
   beforeAll(async () => {
     if (ProcessDetector.isElectronAppFrontend)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager
       await ElectronApp.startup({ iModelApp: { localization: new EmptyLocalization(), rpcInterfaces: [IModelTileRpcInterface] }});
   });
 

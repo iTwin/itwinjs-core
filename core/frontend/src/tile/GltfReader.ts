@@ -2440,9 +2440,6 @@ if (meshMode === GltfMeshMode.Points && primitive.indices === undefined) {
     buf = buf.subarray(offset, offset + bv.byteLength);
 
     const mesh = await loader.parse(buf, {
-      draco: {
-        decoderType: "wasm",
-      },
       modules: {
         "draco_wasm_wrapper.js": `${IModelApp.publicPath}scripts/draco_wasm_wrapper.js`,
         "draco_decoder.wasm": `${IModelApp.publicPath}scripts/draco_decoder.wasm`,

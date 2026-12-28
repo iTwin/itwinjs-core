@@ -1653,6 +1653,7 @@ describe("ContentTraverser", () => {
               mergedFieldNames: [],
             } satisfies NestedContentValue,
             {
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated labelDefinition fallback
               labelDefinition: nestedContentLabel2,
               primaryKeys: [createTestECInstanceKey()],
               values: {
@@ -1693,12 +1694,14 @@ describe("ContentTraverser", () => {
         values: {
           [parentNestedContentField.name]: [
             {
+              // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated labelDefinition fallback
               labelDefinition: parentNestedContentLabel,
               primaryKeys: [createTestECInstanceKey()],
               values: {
                 [parentPrimitiveField.name]: "parentPrimitiveValue",
                 [childNestedContentField.name]: [
                   {
+                    // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing deprecated labelDefinition fallback
                     labelDefinition: childNestedContentLabel,
                     primaryKeys: [createTestECInstanceKey()],
                     values: {
