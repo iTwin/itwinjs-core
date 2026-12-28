@@ -56,13 +56,18 @@ export class ContourUniforms {
   }
 
   public update(target: Target): void {
-    if (this.contourDisplay && target.currentContours && this.contourDisplay.equals(target.currentContours)) {
+    const contours = target.currentContours;
+    if (contours === this._contourDisplay)
+      return;
+
+    if (this._contourDisplay && contours && this._contourDisplay.equals(contours)) {
+      this._contourDisplay = contours;
       return;
     }
 
     desync(this);
 
-    this._contourDisplay = target.currentContours;
+    this._contourDisplay = contours;
 
     if (undefined === this.contourDisplay)
       return;

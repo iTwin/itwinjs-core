@@ -7847,22 +7847,6 @@ export abstract class MultiIModelElementSetTool extends ElementSetToolBase {
 }
 
 // @beta
-export class MultiIModelSelectionTool extends SelectionToolBase {
-    // (undocumented)
-    protected get allowExternalIModels(): boolean;
-    // (undocumented)
-    processSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-    // (undocumented)
-    updateSelection(elementIds: ElementIdsByIModelConnection, process: SelectionProcessing): boolean;
-}
-
-// @beta
 export interface MultiIModelTransformedElementSet {
     readonly elementIds: Set<Id64String>;
     readonly transformToParent?: Transform;
@@ -8527,8 +8511,11 @@ export class PlanarClipMaskState {
     getPlanarClipMaskSymbologyOverrides(context: SceneContext, featureSymbologySource: FeatureSymbology.Source): FeatureSymbology.Overrides | undefined;
     // (undocumented)
     getTileTrees(context: SceneContext, classifiedModelId: Id64String, maskRange: Range3d): TileTreeReference[] | undefined;
-    // @internal (undocumented)
-    get overridesModelVisibility(): boolean;
+    // @internal
+    getTileTreesAndContexts(context: SceneContext, classifiedModelId: Id64String, maskRange: Range3d): Array<{
+        treeRef: TileTreeReference;
+        context: SceneContext;
+    }> | undefined;
     // (undocumented)
     readonly settings: PlanarClipMaskSettings;
     // (undocumented)
@@ -10334,21 +10321,7 @@ export enum SelectionSetEventType {
 }
 
 // @public
-export class SelectionTool extends SelectionToolBase {
-    // (undocumented)
-    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
-    // @beta (undocumented)
-    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
-    // (undocumented)
-    static startTool(): Promise<boolean>;
-    // (undocumented)
-    static toolId: string;
-    // (undocumented)
-    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
-}
-
-// @public
-export abstract class SelectionToolBase extends PrimitiveTool {
+export class SelectionTool extends PrimitiveTool {
     // (undocumented)
     protected get allowExternalIModels(): boolean;
     // @beta
@@ -10410,9 +10383,12 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     // (undocumented)
     protected processMiss(_ev: BeButtonEvent): boolean;
     // @beta
+    processMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    processSelection(ids: Id64Arg, process: SelectionProcessing): Promise<boolean>;
+    // @beta
     protected processSelectionForReference(ids: Id64Arg, ref: IModelDisplayReference, process: SelectionProcessing): Promise<boolean>;
     // @beta
-    protected abstract processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
+    protected processSelections(elementIds: ReadonlyMap<IModelDisplayReference, Id64Arg>, process: SelectionProcessing): Promise<boolean>;
     // (undocumented)
     requireWriteableTarget(): boolean;
     // (undocumented)
@@ -10433,10 +10409,17 @@ export abstract class SelectionToolBase extends PrimitiveTool {
     set selectionMode(mode: SelectionMode_2);
     // (undocumented)
     protected showPrompt(mode: SelectionMode_2, method: SelectionMethod): void;
+    // (undocumented)
+    static startTool(): Promise<boolean>;
     // @beta
     supplyToolSettingsProperties(): DialogItem[] | undefined;
     // @internal (undocumented)
     protected syncSelectionMode(): void;
+    // (undocumented)
+    static toolId: string;
+    // @beta
+    updateMultiSelections(elementIds: ReadonlyMap<IModelConnection, Id64Arg>, process: SelectionProcessing): boolean;
+    updateSelection(ids: Id64Arg, process: SelectionProcessing): boolean;
     // (undocumented)
     protected useOverlapSelection(ev: BeButtonEvent): boolean;
     // (undocumented)
@@ -10865,7 +10848,6 @@ export interface SpatialTileTreeReferences extends Iterable<TileTreeReference> {
     attachToViewport(args: AttachToViewportArgs): void;
     collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
     detachFromViewport(): void;
-    getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
     setDeactivated(modelIds: Id64String | Id64String[] | undefined, deactivated: boolean | undefined, refs: "all" | "animated" | "primary" | "section" | number[]): void;
     update(): void;
 }
@@ -10907,8 +10889,6 @@ export class SpatialViewState extends ViewState3d {
     equals(other: this): boolean;
     // (undocumented)
     forEachModel(func: (model: GeometricModelState) => void): void;
-    // @internal
-    getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
     // @internal (undocumented)
     getModelTreeRefs(): Iterable<TileTreeReference>;
     // (undocumented)
@@ -12006,7 +11986,7 @@ export class TileDrawArgs {
     boundingRange?: Range3d;
     // @internal
     protected get _branchIModelRef(): IModelDisplayReference;
-    // @internal (undocumented)
+    // @internal
     get clip(): ClipVector | undefined;
     clipVolume: RenderClipVolume | undefined;
     computePixelSizeInMetersAtClosestPoint(center: Point3d, radius: number): number;
@@ -12813,6 +12793,8 @@ export class ToolSettings {
     static maxOnMotionSnapCallPerSecond: number;
     static preserveWorldUp: boolean;
     static scrollSpeed: number;
+    // @beta
+    static selectionToolAllowExternalIModels: boolean;
     static startDragDelay: BeDuration;
     static startDragDistanceInches: number;
     static touchMoveDelay: BeDuration;
@@ -13813,6 +13795,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     invalidateCachedDecorationsAllViews(decorator: ViewportDecorator): void;
     invalidateDecorationsAllViews(): void;
     invalidateScenes(): void;
+    // @internal
+    invalidateSelectionSetAllViews(_iModel: IModelConnection): void;
     invalidateSymbologyOverridesAllViews(): void;
     // @internal (undocumented)
     invalidateViewportScenes(): void;
@@ -13820,6 +13804,8 @@ export class ViewManager implements Iterable<ScreenViewport> {
     get lookCursor(): string;
     // @internal (undocumented)
     notifySelectedViewportChanged(previous: ScreenViewport | undefined, current: ScreenViewport | undefined): void;
+    // @internal (undocumented)
+    notifyViewportIModelsChanged(vp: Viewport): void;
     readonly onBeginRender: BeEvent<() => void>;
     // @internal
     onDecorationButtonEvent(hit: HitDetail, ev: BeButtonEvent): Promise<EventHandled>;
@@ -13827,12 +13813,12 @@ export class ViewManager implements Iterable<ScreenViewport> {
     // @internal (undocumented)
     onInitialized(): void;
     readonly onSelectedViewportChanged: BeUiEvent<SelectedViewportChangedArgs>;
-    // @internal (undocumented)
-    onSelectionSetChanged(_iModel: IModelConnection): void;
+    readonly onSelectionSetChanged: BeUiEvent<SelectionSetEvent>;
     // @internal (undocumented)
     onShutDown(): void;
     readonly onViewClose: BeUiEvent<ScreenViewport>;
     readonly onViewOpen: BeUiEvent<ScreenViewport>;
+    readonly onViewportIModelsChanged: BeUiEvent<ScreenViewport>;
     readonly onViewResume: BeUiEvent<ScreenViewport>;
     readonly onViewSuspend: BeUiEvent<ScreenViewport>;
     // @internal

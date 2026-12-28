@@ -8,7 +8,7 @@
 
 import { assert, expectDefined } from "@itwin/core-bentley";
 import { ClipVector, Matrix3d, Matrix4d, Point3d, Transform, XYZ } from "@itwin/core-geometry";
-import { ClipStyle, ContourDisplay, HiddenLine, ViewFlags } from "@itwin/core-common";
+import { ClipStyle, ContourDisplay, HiddenLine, ViewFlagOverrides, ViewFlags } from "@itwin/core-common";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { BranchState } from "./BranchState";
 import { BranchStack } from "./BranchStack";
@@ -21,7 +21,6 @@ import { RenderCommands } from "./RenderCommands";
 import { desync, sync, SyncToken } from "./Sync";
 import { Target } from "./Target";
 import { ClipStack } from "./ClipStack";
-import { IModelApp } from "../../../IModelApp";
 
 function equalXYZs(a: XYZ | undefined, b: XYZ | undefined): boolean {
   if (a === b)
@@ -106,7 +105,7 @@ export class BranchUniforms {
     desync(this);
     this._stack.pushBranch(branch);
 
-    this.setClipStyle(this.top.disableClipStyle);
+    this.applyTopState();
     if (this.top.clipVolume)
       this.clipStack.push(this.top.clipVolume);
 
@@ -117,6 +116,7 @@ export class BranchUniforms {
   public pushState(state: BranchState): void {
     desync(this);
     this._stack.pushState(state);
+    this.applyTopState();
     if (this.top.clipVolume)
       this.clipStack.push(this.top.clipVolume);
 
@@ -130,7 +130,7 @@ export class BranchUniforms {
       this.clipStack.pop();
 
     this._stack.pop();
-    this.setClipStyle(this.top.disableClipStyle);
+    this.applyTopState();
   }
 
   public pushViewClip(): void {
@@ -147,8 +147,11 @@ export class BranchUniforms {
     assert((this._target.isReadPixelsInProgress ? 2 : 1) === this._stack.length);
   }
 
-  public changeRenderPlan(vf: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contourLine?: ContourDisplay | undefined): void {
-    this._stack.changeRenderPlan(vf, is3d, hline, contourLine);
+  /** Changes the root branch state.
+   * @param forcedViewFlags Flags required by an auxiliary render pass, which no reference or branch can override.
+   */
+  public changeRenderPlan(vf: ViewFlags, is3d: boolean, hline: HiddenLine.Settings | undefined, contourLine?: ContourDisplay | undefined, forcedViewFlags?: ViewFlagOverrides): void {
+    this._stack.changeRenderPlan(vf, is3d, hline, contourLine, forcedViewFlags);
   }
 
   public updateViewClip(clip: ClipVector | undefined, style: ClipStyle): void {
@@ -257,14 +260,15 @@ export class BranchUniforms {
     return true;
   }
 
-  // set the clip style based on disableClipStyle
-  private setClipStyle(disableClipStyle: true | undefined) {
-    const vp = IModelApp.viewManager.selectedView;
-    if (vp) {
-      const style = vp.view.displayStyle.settings.clipStyle;
-      this.clipStack.insideColor.alpha = disableClipStyle ? 0 : (style.insideColor ? 1 : 0);
-      this.clipStack.outsideColor.alpha = disableClipStyle ? 0 : (style.outsideColor ? 1 : 0);
-      this.clipStack.intersectionStyle.alpha = disableClipStyle ? 0 : (style.intersectionStyle ? style.intersectionStyle.width : 0);
-    }
+  // Applies the clip style of the reference being drawn, or the view's if none, unless the branch disables clip styles.
+  private setClipStyle(): void {
+    const top = this.top;
+    this.clipStack.setStyle(top.clipStyle ?? this._target.plan.clipStyle, true === top.disableClipStyle);
+  }
+
+  // Updates uniforms that depend on state that may differ between iModel display references.
+  private applyTopState(): void {
+    this.setClipStyle();
+    this._target.uniforms.contours.update(this._target);
   }
 }

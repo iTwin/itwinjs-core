@@ -338,7 +338,31 @@ describe("SheetViewState", () => {
         expect(view.viewAttachmentProps[0].placement?.origin).toEqual([100, 100]);
       });
 
-      it("when attached to a viewport", async () => {
+      /** Hold back the notifications that elements changed, so a test controls when the frontend learns of a change. */
+      function holdElementsChangedNotifications(txns: BriefcaseConnection["txns"]) {
+        const held: Array<Parameters<typeof txns.notifyElementsChanged>[0]> = [];
+        let onArrival = () => { };
+        const arrived = new Promise<void>((resolve) => onArrival = resolve);
+        txns.notifyElementsChanged = (changed) => {
+          held.push(changed);
+          onArrival();
+        };
+
+        // Removing the override exposes the original method again.
+        const stopHolding = () => { Reflect.deleteProperty(txns, "notifyElementsChanged"); };
+        return {
+          stopHolding,
+          /** Wait for the first notification to arrive, then deliver everything held. */
+          release: async () => {
+            await arrived;
+            stopHolding();
+            for (const changed of held)
+              txns.notifyElementsChanged(changed);
+          },
+        };
+      }
+
+      async function testReloadWhenAttachedToViewport(holdNotifications: boolean): Promise<void> {
         await testOnScreenViewport(sheetViewId, iModel, 250, 250, async (vp) => {
           const view = vp.view as SheetViewState;
           expect(view.viewAttachmentProps.length).toBe(1);
@@ -348,25 +372,43 @@ describe("SheetViewState", () => {
           await vp.waitForSceneCompletion();
           expect(vp.areAllTilesLoaded).toBe(true);
 
-          // Modify the placement of the attachment
           async function waitForReload() {
             await waitForViewAttachmentsToReload(view, async () => undefined);
             await vp.waitForSceneCompletion();
           }
 
+          /** Apply `change` and expect the viewport to report its tiles as not loaded from the moment the view learns
+           * of the change until it has reloaded its attachments.
+           */
+          async function expectReload(change: () => Promise<void>): Promise<void> {
+            expect(vp.areAllTilesLoaded).toBe(true);
+
+            // The view begins reloading from its own listener, which was registered before this one.
+            let loadedWhenNotified: boolean | undefined;
+            const stopListening = iModel.txns.onElementsChanged.addListener(() => { loadedWhenNotified ??= vp.areAllTilesLoaded; });
+            const reloaded = waitForReload();
+            const held = holdNotifications ? holdElementsChangedNotifications(iModel.txns) : undefined;
+            try {
+              await change();
+              await held?.release();
+              await reloaded;
+            } finally {
+              held?.stopHolding();
+              stopListening();
+            }
+
+            expect(loadedWhenNotified).toBe(false);
+            expect(vp.areAllTilesLoaded).toBe(true);
+          }
+
+          // Modify the placement of the attachment
           const oldAttachmentId = view.viewAttachmentProps[0].id!;
           expect(oldAttachmentId).not.toBeUndefined();
           const props = await iModel.elements.loadProps(oldAttachmentId) as ViewAttachmentProps;
           expect(props.placement).not.toBeUndefined();
           props.placement!.origin = [101, 99];
           await coreFullStackTestCommandIpc.updateElement(iModel.key, props);
-
-          expect(vp.areAllTilesLoaded).toBe(true);
-          const reloadAfterUpdate = waitForReload();
-          await saveBriefcaseChanges(iModel);
-          expect(vp.areAllTilesLoaded).toBe(false);
-          await reloadAfterUpdate;
-          expect(vp.areAllTilesLoaded).toBe(true);
+          await expectReload(async () => saveBriefcaseChanges(iModel));
 
           // Verify the view reloaded the attachment with the updated placement.
           expect(view.viewAttachmentProps[0].placement?.origin).toEqual([101, 99]);
@@ -375,13 +417,7 @@ describe("SheetViewState", () => {
           props.placement!.origin = [102, 98];
           props.federationGuid = props.id = undefined;
           const newAttachmentId = await coreFullStackTestCommandIpc.insertElement(iModel.key, props);
-
-          expect(vp.areAllTilesLoaded).toBe(true);
-          const reloadAfterInsert = waitForReload();
-          await saveBriefcaseChanges(iModel);
-          expect(vp.areAllTilesLoaded).toBe(false);
-          await reloadAfterInsert;
-          expect(vp.areAllTilesLoaded).toBe(true);
+          await expectReload(async () => saveBriefcaseChanges(iModel));
 
           expect(view.viewAttachmentProps.length).toBe(2);
           expect(view.viewAttachmentProps[1].id).toBe(newAttachmentId);
@@ -389,12 +425,7 @@ describe("SheetViewState", () => {
 
           // Delete an attachment
           await deleteElements(iModel, [newAttachmentId]);
-          expect(vp.areAllTilesLoaded).toBe(true);
-          const reloadAfterDelete = waitForReload();
-          await saveBriefcaseChanges(iModel);
-          expect(vp.areAllTilesLoaded).toBe(false);
-          await reloadAfterDelete;
-          expect(vp.areAllTilesLoaded).toBe(true);
+          await expectReload(async () => saveBriefcaseChanges(iModel));
 
           expect(view.viewAttachmentProps.length).toBe(1);
           expect(view.viewAttachmentProps[0].id).toBe(oldAttachmentId);
@@ -402,32 +433,26 @@ describe("SheetViewState", () => {
 
           // Undo everything so we don't affect subsequent tests (and to verify the Viewport reacts).
           // -- undo delete
-          const reloadAfterUndoDelete = waitForReload();
-          await iModel.txns.reverseSingleTxn();
-          expect(vp.areAllTilesLoaded).toBe(false);
-          await reloadAfterUndoDelete;
-          expect(vp.areAllTilesLoaded).toBe(true);
+          await expectReload(async () => { await iModel.txns.reverseSingleTxn(); });
           expect(view.viewAttachmentProps.length).toBe(2);
 
           // -- undo insert
-          const reloadAfterUndoInsert = waitForReload();
-          await iModel.txns.reverseSingleTxn();
-          expect(vp.areAllTilesLoaded).toBe(false);
-          await reloadAfterUndoInsert;
-          expect(vp.areAllTilesLoaded).toBe(true);
+          await expectReload(async () => { await iModel.txns.reverseSingleTxn(); });
           expect(view.viewAttachmentProps.length).toBe(1);
 
           // -- undo update
-          const reloadAfterUndoUpdate = waitForReload();
-          await iModel.txns.reverseSingleTxn();
-          expect(vp.areAllTilesLoaded).toBe(false);
-          await reloadAfterUndoUpdate;
-
-          expect(vp.areAllTilesLoaded).toBe(true);
+          await expectReload(async () => { await iModel.txns.reverseSingleTxn(); });
           expect(view.viewAttachmentProps.length).toBe(1);
           expect(view.viewAttachmentProps[0].placement?.origin).toEqual([100, 100]);
         });
-      });
+      }
+
+      it("when attached to a viewport", async () => testReloadWhenAttachedToViewport(false));
+
+      // A frontend is not guaranteed to learn that elements changed before the call that changed them returns: an
+      // Electron backend sends the notification before it replies, yet the frontend occasionally handles the reply
+      // first. Holding the notification until the call has returned covers that order on every run.
+      it("when attached to a viewport and notified after the change returns", async () => testReloadWhenAttachedToViewport(true));
     });
   });
 });
