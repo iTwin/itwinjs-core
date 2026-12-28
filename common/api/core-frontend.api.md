@@ -11121,6 +11121,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     addBatch(batch: Batch): void;
     get additionalFlashedIds(): Id64.Uint32Set | undefined;
+    get additionalFlashedSyncTarget(): SyncTarget;
     // (undocumented)
     protected allocateFbo(): FrameBuffer | undefined;
     // (undocumented)

@@ -62,7 +62,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private _lut?: Texture2DHandle;
   private _mostRecentSymbologyOverrides?: FeatureSymbology.Overrides;
   private _lastFlashId?: Id64String;
-  private _lastAdditionalFlashed?: Id64.Uint32Set;
+  private _additionalFlashedSyncObserver: SyncObserver = {};
   private _hiliteSyncObserver: SyncObserver = {};
   private _pickExclusionsSyncObserver: SyncObserver = {};
   private _anyOverridden = true;
@@ -126,10 +126,6 @@ export class FeatureOverrides implements WebGLDisposable {
       return undefined;
 
     return { primary: flashedElem.idPair, additional: this.target.additionalFlashedIds };
-  }
-
-  private getAdditionalFlashed(): Id64.Uint32Set | undefined {
-    return this.target.flashedElem?.iModel === this._iModel ? this.target.additionalFlashedIds : undefined;
   }
 
   private _initialize(provider: FeatureAppearanceProvider, map: RenderFeatureTable, ovrs: FeatureSymbology.Overrides, pickExcludes: Id64.Uint32Set, hilite: Hilites, flashed?: FlashedFeatures): Texture2DHandle | undefined {
@@ -438,7 +434,7 @@ export class FeatureOverrides implements WebGLDisposable {
     const pickExclusions = state.iModelRef ? this.target.getPickExclusions(state.iModelRef) : undefined;
     this._lut = this._initialize(state, map, ovrs, pickExclusions ?? emptyPickExclusions, hilite, this.getFlashedFeatures());
     this._lastFlashId = undefined;
-    this._lastAdditionalFlashed = undefined;
+    sync(this.target.additionalFlashedSyncTarget, this._additionalFlashedSyncObserver);
     this._hiliteSyncObserver = {};
     this._pickExclusionsSyncObserver = {};
   }
@@ -453,7 +449,8 @@ export class FeatureOverrides implements WebGLDisposable {
       ovrs = undefined;
 
     const flashedId = this._iModel === this.target.flashedElem?.iModel ? this.target.flashedElem.id : undefined;
-    const additionalFlashed = this.getAdditionalFlashed();
+    // Additional flashed elements only apply when the primary flashed element is in this iModel; if it moves elsewhere, flashedId changes.
+    const additionalFlashedUpdated = !sync(this.target.additionalFlashedSyncTarget, this._additionalFlashedSyncObserver) && undefined !== flashedId;
 
     const hilite = this._iModel.hilited;
     const hiliteUpdated = !sync(this.target.hiliteSyncTarget, this._hiliteSyncObserver);
@@ -461,7 +458,7 @@ export class FeatureOverrides implements WebGLDisposable {
     const iModelRef = state.iModelRef;
     const pickExclusions = iModelRef ? this.target.getPickExclusions(iModelRef) : undefined;
 
-    const flashUpdated = flashedId !== this._lastFlashId || additionalFlashed !== this._lastAdditionalFlashed;
+    const flashUpdated = true !== this._options.noFlash && (flashedId !== this._lastFlashId || additionalFlashedUpdated);
     if (ovrsUpdated || hiliteUpdated || flashUpdated || pickExcludesUpdated) {
       // _lut can be undefined if context was lost, (gl.createTexture returns null)
       if (this._lut) {
@@ -476,7 +473,6 @@ export class FeatureOverrides implements WebGLDisposable {
       }
 
       this._lastFlashId = flashedId;
-      this._lastAdditionalFlashed = additionalFlashed;
     }
   }
 

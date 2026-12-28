@@ -2176,17 +2176,21 @@ export abstract class Viewport implements Disposable, TileUser {
    * restarting; supply the new additional elements synchronously from within [[onFlashedElementChanged]] (e.g., from a cache) to avoid
    * them being briefly omitted.
    * @param forElement The [[flashedElement]] for which the additional elements were computed.
-   * @param ids The Ids of elements in `forElement.iModel` to flash in addition to `forElement`, or `undefined` to clear them. The Ids are copied.
-   * @returns false if `forElement` is not the currently-flashed element.
+   * @param ids The Ids of elements in `forElement.iModel` to flash in addition to `forElement`, or `undefined` to clear them. The Ids are copied;
+   * invalid Ids are ignored.
+   * @returns false if `forElement` is not the currently-flashed element or the viewport has been disposed.
    * @note Volume classifiers only flash the [[flashedElement]].
    * @beta
    */
   public setAdditionalFlashedElements(forElement: IModelAndElementId, ids: Id64String | Iterable<Id64String> | undefined): boolean {
-    if (!areIModelElementsEqual(forElement, this._flashedElem))
+    if (this.isDisposed || !areIModelElementsEqual(forElement, this._flashedElem))
       return false;
 
-    const idSet = ids ? new Set(Id64.iterable(ids)) : undefined;
-    const additional = idSet && idSet.size > 0 ? idSet : undefined;
+    let additional: Id64Set | undefined;
+    for (const id of ids ? Id64.iterable(ids) : [])
+      if (Id64.isValidId64(id))
+        (additional ??= new Set()).add(id);
+
     if (additional || this._additionalFlashed) {
       this._additionalFlashed = additional;
       this._additionalFlashedChanged = true;

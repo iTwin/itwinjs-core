@@ -107,6 +107,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private readonly _sceneSymbologyOverrides = new Map<IModelDisplayReference, FeatureSymbology.Overrides>();
   public readonly pickExclusionsSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private readonly _hiliteSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
+  private readonly _additionalFlashedSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private _flashedElem?: FlashedElem;
   private _additionalFlashedSource?: Id64Set;
   private _additionalFlashedIds?: Id64.Uint32Set;
@@ -212,8 +213,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public get flashedElem(): FlashedElem | undefined { return this._flashedElem; }
-  /** Elements in [[flashedElem]]'s iModel flashed alongside it. A new object is assigned whenever they change. */
+  /** Elements in [[flashedElem]]'s iModel flashed alongside it. */
   public get additionalFlashedIds(): Id64.Uint32Set | undefined { return this._additionalFlashedIds; }
+  /** Desynchronized whenever [[additionalFlashedIds]] changes. */
+  public get additionalFlashedSyncTarget(): SyncTarget { return this._additionalFlashedSyncTarget; }
   public get flashIntensity(): number { return this._flashIntensity; }
 
   public get analysisFraction(): number { return this._analysisFraction; }
@@ -509,8 +512,11 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
       this._flashedElem = flashed ? { id: flashed.id, iModel: flashed.iModel, idPair: Id64.getUint32Pair(flashed.id) } : undefined;
 
     if (flashedChanged || additionalIds !== this._additionalFlashedSource) {
+      const hadAdditional = undefined !== this._additionalFlashedIds;
       this._additionalFlashedSource = additionalIds;
       this._additionalFlashedIds = additionalIds && this._flashedElem ? new Id64.Uint32Set(additionalIds) : undefined;
+      if (hadAdditional || undefined !== this._additionalFlashedIds)
+        desync(this._additionalFlashedSyncTarget);
     }
   }
 

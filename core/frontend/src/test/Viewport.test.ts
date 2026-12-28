@@ -158,6 +158,13 @@ describe("Viewport", () => {
   });
 
   describe("additional flashed elements", () => {
+    it("are ignored after the viewport is disposed", () => {
+      const vp = openBlankViewport();
+      const flashed = { iModel: vp.iModel, id: "0x1" };
+      vp.flashedElement = flashed;
+      vp[Symbol.dispose]();
+      expect(vp.setAdditionalFlashedElements(flashed, ["0x2"])).toBe(false);
+    });
     it("continues the flash when the flashed element changes to an additional flashed element", () => {
       testBlankViewport((vp) => {
         let now = 1000;

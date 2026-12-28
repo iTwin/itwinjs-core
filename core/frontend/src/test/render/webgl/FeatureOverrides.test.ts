@@ -497,7 +497,8 @@ describe("FeatureOverrides", () => {
       }
 
       expectFlashed([e1], () => vp.flashedElement = { iModel, id: e1 });
-      expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e1 }, [e2, e4])).toBe(true));
+      expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e1 }, [e2, e4, "0", "not an id"])).toBe(true));
+      expect([...vp.additionalFlashedElements!]).toEqual([e2, e4]);
 
       // Ignored if computed for an element that is no longer flashed.
       expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e3 }, [e3])).toBe(false));
