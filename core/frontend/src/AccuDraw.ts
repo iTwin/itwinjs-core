@@ -2096,14 +2096,16 @@ export class AccuDraw {
 
   /** Animate the compass from its previous orientation (change of rotation) or shape (change of mode) to the current state. */
   private animateCompassChange(vp: ScreenViewport, start: { startAxes: ThreeAxes } | { startRadius: number }): void {
+    if (!this.isActive)
+      return; // Don't interrupt the viewport's current animator when the compass isn't displayed...
+
     const startTime = BeTimePoint.now();
     const duration = BeDuration.fromSeconds(this.flags.compassAnimationSeconds).milliseconds;
 
     const finish = (): void => {
       if (this._compassAnimation?.animator !== animator)
         return; // Superseded by a newer animation...
-      this._compassAnimation = undefined;
-      this._percentChanged = 0.0;
+      this.clearCompassAnimation();
       vp.invalidateDecorations();
     };
 
@@ -2127,6 +2129,11 @@ export class AccuDraw {
 
     this._compassAnimation = { vp, animator, ...start };
     vp.setAnimator(animator);
+  }
+
+  private clearCompassAnimation(): void {
+    this._compassAnimation = undefined;
+    this._percentChanged = 0.0;
   }
 
   /** The in progress compass animation, ignored if it isn't for the current view (ex. viewport was dropped mid-animation). */
@@ -3468,6 +3475,10 @@ export class AccuDraw {
 
   /** @internal */
   public onSelectedViewportChanged(previous: ScreenViewport | undefined, current: ScreenViewport | undefined): void {
+    // Don't hold onto previous in case it is closing, a dropped viewport won't call the animator to finish...
+    if (undefined !== this._compassAnimation && this._compassAnimation.vp === previous)
+      this.clearCompassAnimation();
+
     // In case previous is closing, always update AccuDraw to current view...
     if (undefined !== this.currentView && this.currentView === previous)
       this.currentView = current;
