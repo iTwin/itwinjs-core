@@ -9899,7 +9899,7 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     abstract get screenSpaceEffects(): Iterable<string>;
     abstract set screenSpaceEffects(_effectNames: Iterable<string>);
     // @internal (undocumented)
-    setFlashed(_element: IModelAndElementId | undefined, _intensity: number): void;
+    setFlashed(_element: IModelAndElementId | undefined, _intensity: number, _additionalIds?: Id64Set): void;
     // @internal (undocumented)
     setRenderToScreen(_toScreen: boolean): HTMLCanvasElement | undefined;
     // @internal (undocumented)
@@ -11118,6 +11118,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     activeVolumeClassifierTexture?: WebGLTexture;
     // (undocumented)
     addBatch(batch: Batch): void;
+    get additionalFlashedIds(): Id64.Uint32Set | undefined;
+    get additionalFlashedSyncTarget(): SyncTarget;
     // (undocumented)
     protected allocateFbo(): FrameBuffer | undefined;
     // (undocumented)
@@ -11350,7 +11352,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     // (undocumented)
-    setFlashed(flashed: IModelAndElementId, intensity: number): void;
+    setFlashed(flashed: IModelAndElementId | undefined, intensity: number, additionalIds?: Id64Set): void;
     // (undocumented)
     get shadowFrustum(): Frustum | undefined;
     // (undocumented)
@@ -13989,6 +13991,8 @@ export abstract class Viewport implements Disposable, TileUser {
     addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @internal (undocumented)
     addFeatureOverrides(ovrs: FeatureSymbology.Overrides): void;
+    // @beta
+    get additionalFlashedElements(): ReadonlySet<Id64String> | undefined;
     addOnAnalysisStyleChangedListener(listener: (newStyle: AnalysisStyle | undefined) => void): () => void;
     addScreenSpaceEffect(effectName: string): void;
     addTiledGraphicsProvider(provider: TiledGraphicsProvider): void;
@@ -14260,6 +14264,8 @@ export abstract class Viewport implements Disposable, TileUser {
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     scroll(screenDist: XAndY, options?: ViewChangeOptions): void;
+    // @beta
+    setAdditionalFlashedElements(forElement: IModelAndElementId, ids: Id64String | Iterable<Id64String> | undefined): boolean;
     // @internal
     setAllValid(): void;
     // @deprecated
