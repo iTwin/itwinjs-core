@@ -18,6 +18,7 @@
 | Commit | Scope | Status |
 | --- | --- | --- |
 | 1 (`Keep IpcWebSocketTransport multipart and sequence state per connection`) | `core/common/src/ipc/IpcWebSocketTransport.ts`, `core/common/src/test/IpcWebSocketTransport.test.ts` | `pending` |
+| 2 (`Receive LocalhostIpcApp WebSocket binary frames as ArrayBuffer`) | `core/frontend/src/LocalhostIpcApp.ts` | `pending` |
 
 ## Limitations
 

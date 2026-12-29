@@ -15,10 +15,13 @@
    - Bypassed the `JSON.parse` reviver when `parts.length === 0` and the JSON contains neither `"ipc"` nor `\u` escapes, preserving reviver handling for escaped marker keys and missing binary parts.
 2. **Negative-path test coverage:**
    - Added unit tests for interleaved multi-connection multipart/JSON frames, Blob-delayed out-of-order delivery and duplicate suppression, synchronous backlog draining, close/reopen sequence reset, close while a Blob `unwrap` is in flight, malformed JSON rejection, and missing binary part rejection (including Unicode-escaped `"ip\u0063"` keys).
-3. **API & compatibility:**
-   - `IpcWebSocketTransport` remains `@internal` with no exported signature change (`common/api/core-common.api.md` unchanged).
+3. **`LocalhostIpcApp` binary frame type (`@itwin/core-frontend`):**
+   - Set `this._client.binaryType = "arraybuffer"` in `LocalTransport`'s constructor so localhost web-editing binary frames arrive directly as `ArrayBuffer` instead of requiring asynchronous `Blob.arrayBuffer()` reads in `IpcWebSocketTransport.unwrap`.
+   - Wire format, shared receiver, Electron IPC, HTTP RPC, and mobile RPC are unchanged. Independently revertible commit.
+4. **API & compatibility:**
+   - `IpcWebSocketTransport` and `LocalhostIpcApp` remain `@internal` with no exported signature changes (`common/api/core-common.api.md` and `common/api/core-frontend.api.md` unchanged).
 
 ## Limitations & Next Steps
 
 - Timed codec/backlog measurements are `pending` under the host benchmark operator.
-- Commit 2 (`LocalhostIpcApp` `binaryType = "arraybuffer"`) will be added as an independently revertible commit in `@itwin/core-frontend`.
+- Queue §4 benchmark request for operator review; Electron DTA wall time is not expected to change because Electron uses `ElectronIpcTransport`.

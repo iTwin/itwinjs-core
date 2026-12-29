@@ -39,6 +39,7 @@ class LocalTransport extends IpcWebSocketTransport {
     }
 
     this._client = new WebSocket(url);
+    this._client.binaryType = "arraybuffer";
     this._next = -1;
 
     this._client.addEventListener("open", () => {
