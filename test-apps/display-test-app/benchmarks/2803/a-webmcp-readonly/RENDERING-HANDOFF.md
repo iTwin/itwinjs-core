@@ -14,5 +14,6 @@
 
 ## Limitations & Status
 
-- Commit 1 adds the adapter, opt-in config flag, `DisplayTestApp.ts` hook, 6 read-only diagnostic tools, and unit tests. Navigation, benchmark, and Electron loopback/CLI commits follow in commits 2–4.
+- Commit 1 adds the adapter, opt-in config flag, `DisplayTestApp.ts` hook, 6 read-only diagnostic tools, and unit tests.
+- Commit 2 adds `WebMcpNavigation.ts` (7 navigation/camera/render-mode/highlight/capture tools with lifecycle cleanup of viewport view sync connections) and unit tests. Benchmark tools and Electron loopback/CLI follow in commits 3–4.
 - Host-wide parity and startup smoke verification: `pending` (queued for benchmark operator).

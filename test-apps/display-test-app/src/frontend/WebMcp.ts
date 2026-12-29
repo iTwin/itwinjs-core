@@ -10,6 +10,7 @@ import {
 } from "@itwin/core-frontend";
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { DisplayTestApp } from "./App";
+import { createWebMcpNavigationTools } from "./WebMcpNavigation";
 
 export type WebMcpErrorCode =
   | "UNSUPPORTED"
@@ -713,6 +714,7 @@ export function createWebMcpToolDefinitions(
         });
       },
     },
+    ...createWebMcpNavigationTools(lifecycleSignal),
   ];
 }
 

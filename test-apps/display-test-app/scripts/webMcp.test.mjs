@@ -94,6 +94,21 @@ const MockPixel = {
   Selector: { None: 0, Feature: 1, GeometryAndDistance: 2, All: 3 },
   GeometryType: { Unknown: 0, None: 1, Surface: 2, Linear: 3, Edge: 4, Silhouette: 5 },
 };
+const MockViewStatus = { Success: 0, InvalidTargetPoint: 1 };
+const MockStandardViewId = { Top: 0, Bottom: 1, Left: 2, Right: 3, Front: 4, Back: 5, Iso: 6, RightIso: 7 };
+const MockDock = { Left: 1, Right: 2, Top: 4, Bottom: 8, Full: 15 };
+
+class MockPoint3d {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  clone() { return new MockPoint3d(this.x, this.y, this.z); }
+}
+class MockVector3d {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+}
+class MockAngle {
+  constructor(degrees) { this.degrees = degrees; this.radians = (degrees * Math.PI) / 180; }
+  static createDegrees(d) { return new MockAngle(d); }
+}
 
 function makeViewFlags(init = {}) {
   const state = {
@@ -209,8 +224,27 @@ function createHarness(opts = {}) {
     },
   };
 
+  const syncedPairs = [];
+  let syncDisconnects = 0;
+  const connectViewportViews = (vps) => {
+    syncedPairs.push(vps.map((v) => v.viewportId));
+    return () => { ++syncDisconnects; };
+  };
+
   const moduleCache = new Map();
-  const docObj = {};
+  const docObj = {
+    createElement(tag) {
+      if (tag === "canvas") {
+        return {
+          width: 0,
+          height: 0,
+          getContext() { return { drawImage() {} }; },
+          toDataURL() { return "data:image/png;base64,iVBORw0KGgo="; },
+        };
+      }
+      throw new Error(`Unexpected createElement(${tag})`);
+    },
+  };
   if (opts.throwOnModelContext) {
     Object.defineProperty(docObj, "modelContext", {
       get() { throw new Error("SecurityError: document.modelContext cannot be used when document.domain is enabled."); },
@@ -243,6 +277,13 @@ function createHarness(opts = {}) {
           return { Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
         if (id === "@itwin/core-common")
           return { RenderMode: MockRenderMode };
+        if (id === "@itwin/core-geometry") {
+          return {
+            Angle: MockAngle,
+            Point3d: MockPoint3d,
+            Vector3d: MockVector3d,
+          };
+        }
         if (id === "@itwin/core-frontend") {
           return {
             IModelApp,
@@ -250,10 +291,15 @@ function createHarness(opts = {}) {
             ViewRect: MockViewRect,
             DisclosedTileTreeSet: Set,
             RenderMemory: { Statistics: { create: makeRenderMemoryStats } },
+            ViewStatus: MockViewStatus,
+            StandardViewId: MockStandardViewId,
+            connectViewportViews,
           };
         }
         if (id === "./App")
           return { DisplayTestApp };
+        if (id === "./Window")
+          return { Dock: MockDock };
         if (id.startsWith("./"))
           return loadModule(`src/frontend/${id.slice(2)}.ts`);
         throw new Error(`Unexpected require: ${id}`);
@@ -270,6 +316,8 @@ function createHarness(opts = {}) {
     warnings,
     IModelApp,
     window: windowObj,
+    syncedPairs,
+    get syncDisconnects() { return syncDisconnects; },
     get resetStatsCalls() { return resetStatsCalls; },
     getTool(name) {
       const entry = registrations.find((r) => r.tool.name === name && !r.signal?.aborted);
@@ -297,6 +345,15 @@ function makeViewport(id, overrides = {}) {
           list.push({ id: "0x11", name: "PrivateView", class: "BisCore:SpatialViewDefinition" });
         return list;
       },
+      async load(viewId) {
+        return {
+          id: viewId,
+          code: { value: viewId === "0x10" ? "Main" : "PrivateView" },
+          classFullName: "BisCore:SpatialViewDefinition",
+          is3d: () => true,
+          clone() { return { ...this }; },
+        };
+      },
     },
     tiles: {
       forEachTreeOwner(cb) {
@@ -304,6 +361,10 @@ function makeViewport(id, overrides = {}) {
       },
     },
   };
+
+  let eye = new MockPoint3d(0, 0, 10);
+  let target = new MockPoint3d(0, 0, 0);
+  let lensAngle = MockAngle.createDegrees(50);
 
   return {
     viewportId: id,
@@ -313,6 +374,26 @@ function makeViewport(id, overrides = {}) {
       classFullName: "BisCore:SpatialViewDefinition",
       is3d: () => overrides.is3d ?? true,
       iModel,
+      camera: { getLensAngle: () => lensAngle },
+      getEyePoint: () => eye,
+      getTargetPoint: () => target,
+      getFocusDistance: () => Math.hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z),
+      lookAt(args) {
+        if (args.eyePoint.x === args.targetPoint.x && args.eyePoint.y === args.targetPoint.y && args.eyePoint.z === args.targetPoint.z)
+          return MockViewStatus.InvalidTargetPoint;
+        eye = args.eyePoint;
+        target = args.targetPoint;
+        if (args.lensAngle)
+          lensAngle = args.lensAngle;
+        return MockViewStatus.Success;
+      },
+      computeFitRange() {
+        return { low: new MockPoint3d(-10, -20, -5), high: new MockPoint3d(10, 20, 5) };
+      },
+      setStandardRotation(stdId) {
+        this.lastStandardRotation = stdId;
+      },
+      clone() { return this; },
     },
     viewFlags: makeViewFlags(),
     viewRect,
@@ -322,6 +403,18 @@ function makeViewport(id, overrides = {}) {
     areAllTileTreesLoaded: true,
     numRequestedTiles: 0,
     isDisposed: false,
+    synchCount: 0,
+    lastZoom: undefined,
+    changeView(v) { this.view = v; },
+    synchWithView() { ++this.synchCount; },
+    zoomToVolume(range, opts) { this.lastZoom = { range, opts }; },
+    readImageToCanvas() {
+      return {
+        width: viewRect.width,
+        height: viewRect.height,
+        toDataURL() { return "data:image/png;base64,iVBORw0KGgo="; },
+      };
+    },
     cssPixelsToDevicePixels(v) { return Math.round(v * dpr); },
     async waitForSceneCompletion() {},
     collectStatistics(s) { s.addSurface(2048); },
@@ -573,4 +666,100 @@ test("dta_pick_element supports CSS/normalized HiDPI sync reads and rejects asyn
   await assert.rejects(() => tool.execute({ x: 50, y: 50, asyncRead: true }), /\[UNSUPPORTED\]/);
   await assert.rejects(() => tool.execute({ x: 200, y: 10 }), /\[INVALID_ARG\]/);
   await assert.rejects(() => tool.execute({ x: 1.5, y: 0.5, coordinateSpace: "normalized" }), /\[INVALID_ARG\]/);
+});
+
+test("dta_open_view switches view by name or id and reports missing view", async () => {
+  const vp = makeViewport(1);
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_open_view");
+
+  const opened = JSON.parse(await tool.execute({ viewName: "main" }));
+  assert.equal(opened.viewId, "0x10");
+  assert.equal(opened.viewName, "Main");
+  assert.equal(opened.sceneWait.status, "completed");
+
+  const byId = JSON.parse(await tool.execute({ viewId: "0x11", waitForScene: false }));
+  assert.equal(byId.viewId, "0x11");
+  assert.equal(byId.sceneWait, null);
+
+  await assert.rejects(() => tool.execute({ viewName: "Missing" }), /\[NOT_FOUND\]/);
+  await assert.rejects(() => tool.execute({}), /\[INVALID_ARG\]/);
+});
+
+test("dta_clone_view clones, docks, syncs, and disconnects on dispose", async () => {
+  const vp1 = makeViewport(1);
+  const viewports = [vp1];
+  let dockedTo;
+  const surface = {
+    findViewerByViewportId(id) {
+      if (id !== 1)
+        return undefined;
+      return {
+        viewport: vp1,
+        clone() {
+          const vp2 = makeViewport(2);
+          return { viewport: vp2, dock(d) { dockedTo = d; } };
+        },
+      };
+    },
+    addViewer(viewer) { viewports.push(viewer.viewport); },
+  };
+  const h = createHarness({ viewports, selectedView: vp1, surface });
+  const reg = await h.mod.registerWebMcpTools({ enableWebMcp: true });
+
+  const res = JSON.parse(await h.getTool("dta_clone_view").execute({ dock: "right", sync: true }));
+  assert.equal(res.sourceViewportId, 1);
+  assert.equal(res.clonedViewportId, 2);
+  assert.equal(res.count, 2);
+  assert.equal(dockedTo, MockDock.Right);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.syncedPairs)), [[1, 2]]);
+
+  reg.dispose();
+  assert.equal(h.syncDisconnects, 1);
+});
+
+test("dta_set_camera and dta_fit_view control 3D camera and reject invalid inputs", async () => {
+  const vp3d = makeViewport(1);
+  const vp2d = makeViewport(2, { is3d: false });
+  const h = createHarness({ viewports: [vp3d, vp2d], selectedView: vp3d });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+
+  const camTool = h.getTool("dta_set_camera");
+  const camRes = JSON.parse(await camTool.execute({ eye: [10, 20, 30], target: [0, 0, 0], lensAngleDegrees: 60 }));
+  assert.deepEqual(camRes.eye, [10, 20, 30]);
+  assert.deepEqual(camRes.target, [0, 0, 0]);
+  assert.equal(camRes.lensAngleDegrees, 60);
+  assert.equal(vp3d.synchCount, 1);
+
+  await assert.rejects(() => camTool.execute({ eye: [0, 0, 0], target: [0, 0, 0] }), /\[INVALID_ARG\]/);
+  await assert.rejects(() => camTool.execute({ viewportId: 2, eye: [1, 2, 3], target: [0, 0, 0] }), /\[UNSUPPORTED_VIEW\]/);
+
+  const fitRes = JSON.parse(await h.getTool("dta_fit_view").execute({ standardView: "iso", marginPercent: 0.1 }));
+  assert.equal(fitRes.standardView, "iso");
+  assert.equal(vp3d.view.lastStandardRotation, MockStandardViewId.Iso);
+  assert.deepEqual(JSON.parse(JSON.stringify(vp3d.lastZoom.opts.marginPercent)), { left: 0.1, right: 0.1, top: 0.1, bottom: 0.1 });
+});
+
+test("dta_set_render_mode, dta_set_highlight, and dta_capture_image work end-to-end", async () => {
+  const vp = makeViewport(1);
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+
+  const rm = JSON.parse(await h.getTool("dta_set_render_mode").execute({ mode: "wireframe", visibleEdges: true, shadows: false }));
+  assert.equal(rm.renderMode, "wireframe");
+  assert.equal(rm.visibleEdges, true);
+
+  const hl = h.getTool("dta_set_highlight");
+  assert.equal(JSON.parse(await hl.execute({ elementIds: ["0x10", "0x20"] })).highlightedCount, 2);
+  assert.equal(JSON.parse(await hl.execute({ mode: "add", elementIds: ["0x30"] })).highlightedCount, 3);
+  assert.equal(JSON.parse(await hl.execute({ mode: "remove", elementIds: ["0x20"] })).highlightedCount, 2);
+  assert.equal(JSON.parse(await hl.execute({ mode: "clear" })).highlightedCount, 0);
+
+  const img = JSON.parse(await h.getTool("dta_capture_image").execute({ width: 320, height: 240 }));
+  assert.equal(img.width, 320);
+  assert.equal(img.height, 240);
+  assert.equal(img.mimeType, "image/png");
+  assert.ok(img.byteLength > 0);
+  assert.ok(img.dataUrl.startsWith("data:image/png;base64,"));
 });
