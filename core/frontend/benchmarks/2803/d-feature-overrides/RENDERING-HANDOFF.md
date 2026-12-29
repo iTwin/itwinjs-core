@@ -27,7 +27,15 @@
    - Once created, `_lut` is reused across subsequent `update` calls (including hilite/flash/pick-exclusion transitions back to unoverridden and overridden states).
    - `isDisposed`, `lutData`, `getUniformOverrides()`, `updateUniformSymbologyFlags()`, and `update()` operate on `_lutData` so CPU state stays coherent when no WebGL texture is allocated yet and clears cleanly on disposal or context loss (`TextureHandle.createForData` returning `undefined`).
 
+## Decisions (Commit 3)
+
+1. **Refresh `_allHidden` on pick-exclusion updates (`FeatureOverrides.ts`):**
+   - `buildLookupTable` counts features with `OvrFlags.InvisibleDuringPick` toward `nHidden` / `_allHidden`, so a batch first created during an excluded pick can initialize with `_allHidden = true`.
+   - Previously `updateFlashedAndHilited` and `updateFlashed` cleared `OvrFlags.InvisibleDuringPick` when exclusions changed without updating `_allHidden`, leaving the batch hidden until a full symbology override rebuild.
+   - Reset `_allHidden = true` before scanning and clear it via `updateVisibility(newFlags)` whenever a non-permanently-hidden feature lacks `OvrFlags.InvisibleDuringPick`.
+   - Grouped dynamic mesh tracking (`_allOverridden`, `hasMixedOverrides`) is intentionally omitted (belongs to Lane G).
+
 ## Limitations and Open Items
 
 - Pending matched measurements by the benchmark operator (`BENCHMARKS.md`).
-- Commit 3 (pick-exclusion `_allHidden` refresh) follows as the final atomic commit on this branch.
+- Ready for PR gates (`rush build --to display-test-app`, package lint, focused test suites, `rush change --verify`, `audit.py`) and independent review.

@@ -156,6 +156,23 @@ describe("FeatureOverrides", () => {
     expectUniformFlags(ovrs2, EmphasisFlags.Flashed);
   });
 
+  it("restores a batch first created during an excluded pick and tracks subsequent exclusions", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const provider = makeBranchState(target, { getFeatureAppearance: () => FeatureAppearance.defaults });
+    using pick = vi.spyOn(target, "getPickExclusions");
+    for (const exclude of [true, false, true, false]) {
+      pick.mockReturnValue(exclude ? new Id64.Uint32Set("0x456") : undefined);
+      desync(target.pickExclusionsSyncTarget);
+      if (exclude)
+        target.invalidateHilites();
+
+      const ovrs = batch.getOverrides(vp.iModel, target, provider);
+      expect(ovrs.allHidden).toBe(exclude);
+    }
+  });
+
   it("detects hilite and pick changes during initial appearance evaluation", () => {
     using vp = openBlankViewport();
     using batch = makeBatch();
