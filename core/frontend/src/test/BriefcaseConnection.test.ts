@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from "vitest";
-import { CompressedId64Set, Guid } from "@itwin/core-bentley";
+import { CompressedId64Set, DbOpcode, Guid } from "@itwin/core-bentley";
 import {
   BatchType, type ChangesetIndexAndId, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type ModelGeometryChanges, type RemoveFunction,
 } from "@itwin/core-common";
@@ -116,6 +116,19 @@ describe("BriefcaseConnection", () => {
       using decode = vi.spyOn(Range3d, "fromJSON");
       scope.notifyGeometryChanged([model]);
       expect(decode).toHaveBeenCalledTimes(2); // One model and one element.
+      await scope.exit();
+    });
+
+    it("iterates the latest change per ID in string order when older elements are edited later", async () => {
+      const scope = await connection.enterEditingScope();
+      const model = { id: "0x20", guid: Guid.createValue(), range };
+      scope.notifyGeometryChanged([{ ...model, inserted: inserted("0x2", "0x10") }]);
+      const changes = scope.getGeometryChangesForModel(model.id)!;
+      expect(Array.from(changes, (change) => change.id)).toEqual(["0x10", "0x2"]);
+      scope.notifyGeometryChanged([{ ...model, updated: inserted("0x1", "0x10"), deleted: CompressedId64Set.compressIds(["0x2"]) }]);
+      expect(Array.from(changes, ({ id, type }) => [id, type])).toEqual([
+        ["0x1", DbOpcode.Update], ["0x10", DbOpcode.Update], ["0x2", DbOpcode.Delete],
+      ]);
       await scope.exit();
     });
 

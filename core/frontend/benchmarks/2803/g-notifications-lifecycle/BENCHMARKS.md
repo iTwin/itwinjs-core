@@ -22,6 +22,7 @@
 ## Commit Scope
 
 - **Commit 1:** Index graphical editing deltas once per notification via `@internal` `GeometryChangeEvent` for `IModelTileTree` listeners and `BriefcaseConnection` view invalidation, updating accumulated model metadata once per nonempty model.
+- **Commit 2:** Replace `SortedArray` shifting in `GraphicalEditingScope` `ModelChanges` with a `Map<Id64String, ElementGeometryChange>` sorted on iteration so repeated edits of older element IDs avoid $O(N)$ array shifts while preserving string-ID iteration order.
 
 ## Limitations
 

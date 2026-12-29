@@ -15,6 +15,10 @@
 - **Preserve master #10144 concurrent close semantics:** `BriefcaseConnection.close()`, `isClosing`, and `GraphicalEditingScope.exit()`/`stopTracking()` retry behavior are preserved unchanged.
 - **No public API changes:** `GeometryChangeEvent` lives in `core/frontend/src/internal/GeometryChangeEvent.ts` and is not re-exported.
 
+## Decisions (Commit 2)
+
+- **Sort accumulated scope geometry changes on read:** `GraphicalEditingScope`'s internal `ModelChanges` class now stores element deltas in a `Map<Id64String, ElementGeometryChange>` instead of `SortedArray`, and sorts values by `compareStrings(a.id, b.id)` inside `[Symbol.iterator]()`. This preserves exact string-ID iteration order and latest-change-per-ID replacement semantics for `getGeometryChanges()` and `getGeometryChangesForModel()`, while eliminating $O(N)$ element shifting on each edit notification.
+
 ## Limitations & Non-Goals
 
 - Does not include `g-scope-exit-continuity`'s `invalidateTileTreesForGeometricModels` / soft invalidation fallback in `BriefcaseConnection.ts` or `IModelTileTree.ts`.
