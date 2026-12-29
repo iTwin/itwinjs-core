@@ -45,6 +45,7 @@ import { PerformanceMetrics } from "./PerformanceMetrics";
 import { PlanarClassifier } from "./PlanarClassifier";
 import { Primitive } from "./Primitive";
 import { RenderCommands } from "./RenderCommands";
+import { FrustumUniformType } from "./FrustumUniforms";
 import { RenderPass } from "./RenderFlags";
 import { RenderState } from "./RenderState";
 import { SceneCompositor } from "./SceneCompositor";
@@ -522,6 +523,14 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public changeFrustum(newFrustum: Frustum, newFraction: number, is3d: boolean): void {
     this.uniforms.frustum.changeFrustum(newFrustum, newFraction, is3d);
+  }
+
+  /** True when this target's current frustum should render using a logarithmic depth buffer. */
+  public get useLogZ(): boolean {
+    // Eye-dome lighting compares logarithmic depths. All passes sharing its depth buffer must agree.
+    const frustum = this.uniforms.frustum;
+    return System.instance.supportsLogZBuffer && (frustum.needsLogZ ||
+      (frustum.type === FrustumUniformType.Perspective && this._renderCommands.hasCommands(RenderPass.PointClouds)));
   }
 
   public changeRenderPlan(plan: RenderPlan): void {
