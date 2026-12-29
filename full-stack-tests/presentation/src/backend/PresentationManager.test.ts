@@ -47,6 +47,7 @@ describe("PresentationManager", () => {
       {
         name: "with TS formatter",
         config: {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- testing custom schemaContextProvider path
           schemaContextProvider: (schemaIModel) => {
             const schemas = new SchemaContext();
             schemas.addLocater({
