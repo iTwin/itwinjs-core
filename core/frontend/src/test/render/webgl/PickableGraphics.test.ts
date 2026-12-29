@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Point3d, Vector3d } from "@itwin/core-geometry";
 import { ColorDef, EmptyLocalization, Feature, GeometryClass, RenderMode } from "@itwin/core-common";
 import { IModelConnection } from "../../../IModelConnection";
@@ -13,7 +13,8 @@ import { SpatialViewState } from "../../../SpatialViewState";
 import { createBlankConnection } from "../../createBlankConnection";
 import { BoxDecorator, TestDecorator } from "../../TestDecorators";
 import { expectColors } from "../../ExpectColors";
-import { GraphicType } from "../../../core-frontend";
+import { GraphicType, Pixel, ViewRect } from "../../../core-frontend";
+import { OnScreenTarget } from "../../../internal/render/webgl/Target";
 
 describe("Pickable graphic", () => {
   let imodel: IModelConnection;
@@ -70,6 +71,28 @@ describe("Pickable graphic", () => {
     expectColors(viewport, [dec.color, viewport.view.displayStyle.backgroundColor]);
     expect(dec.pickable).toBeDefined();
     expectIds([dec.pickable!.id]);
+  });
+
+  it("caches the featureId FBO across feature picks", () => {
+    const target = viewport.target as OnScreenTarget;
+    const dec = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id: "0x789" } });
+    viewport.renderFrame();
+    const gl = target.renderSystem.context;
+    const bottom = viewport.viewRect.height;
+    const subRect = new ViewRect(2, bottom - 8, 8, bottom - 1);
+    const px = viewport.cssPixelsToDevicePixels(5);
+    const py = viewport.cssPixelsToDevicePixels(bottom - 5);
+
+    // Warm the reusable read-pixel color FBO and lazily create the cached featureId FBO.
+    viewport.readPixels(subRect, Pixel.Selector.Feature, (buf) => {
+      expect(buf?.getPixel(px, py).elementId).toBe(dec.pickable?.id);
+    });
+
+    using createFboSpy = vi.spyOn(gl, "createFramebuffer");
+    viewport.readPixels(subRect, Pixel.Selector.Feature, (buf) => {
+      expect(buf?.getPixel(px, py).elementId).toBe(dec.pickable?.id);
+    });
+    expect(createFboSpy).toHaveBeenCalledTimes(0);
   });
 
   it("optionally draws only for pick", () => {

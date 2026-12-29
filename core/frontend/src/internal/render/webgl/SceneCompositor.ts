@@ -247,6 +247,7 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
 class FrameBuffers implements WebGLDisposable {
   public opaqueColor?: FrameBuffer;
   public opaqueAndCompositeColor?: FrameBuffer;
+  public featureId?: FrameBuffer;
   public depthAndOrder?: FrameBuffer;
   public hilite?: FrameBuffer;
   public hiliteUsingStencil?: FrameBuffer;
@@ -469,7 +470,7 @@ class FrameBuffers implements WebGLDisposable {
   }
 
   public get isDisposed(): boolean {
-    return undefined === this.opaqueColor && undefined === this.opaqueAndCompositeColor && undefined === this.depthAndOrder
+    return undefined === this.opaqueColor && undefined === this.opaqueAndCompositeColor && undefined === this.featureId && undefined === this.depthAndOrder
       && undefined === this.hilite && undefined === this.hiliteUsingStencil && undefined === this.occlusion
       && undefined === this.occlusionBlur && undefined === this.stencilSet && undefined === this.altZOnly
       && undefined === this.volClassCreateBlend && undefined === this.volClassCreateBlendAltZ && undefined === this.opaqueAll
@@ -482,6 +483,7 @@ class FrameBuffers implements WebGLDisposable {
   public [Symbol.dispose]() {
     this.opaqueColor = dispose(this.opaqueColor);
     this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
+    this.featureId = dispose(this.featureId);
     this.depthAndOrder = dispose(this.depthAndOrder);
     this.hilite = dispose(this.hilite);
     this.hiliteUsingStencil = dispose(this.hiliteUsingStencil);
@@ -1600,12 +1602,9 @@ class Compositor extends SceneCompositor {
     if (undefined === tex)
       return undefined;
 
-    const fbo = FrameBuffer.create([tex]);
-    const result = this.readFrameBuffer(rect, fbo);
-
-    dispose(fbo);
-
-    return result;
+    // Cache the featureId FBO on FrameBuffers so picks avoid gl.createFramebuffer / checkFramebufferStatus / deleteFramebuffer churn.
+    const fbo = this._fbos.featureId ??= FrameBuffer.create([tex]);
+    return this.readFrameBuffer(rect, fbo);
   }
 
   public updateSolarShadows(context: SceneContext | undefined): void {
