@@ -1,0 +1,18 @@
+# `a-webmcp-readonly` Rendering Handoff & Decisions
+
+- **Epoch:** `2803-b53b798571eb-20261229-143037`
+- **Slice:** `a-webmcp-readonly`
+- **Base (`BASE` = `M`):** `b53b798571eb82e20d72abd622f94a4ebd733224`
+- **Affected published packages:** None (`display-test-app` has `"shouldPublish": false`).
+
+## Decisions & Scope Boundaries
+
+- **Default-off opt-in:** WebMCP registration runs only when `IMJS_ENABLE_WEBMCP` (truthy) or `?webmcp=1|true` is set; absent or `SecurityError`-throwing `document.modelContext` degrades cleanly with a warning.
+- **Bootstrap & SDK untouched:** `DisplayTestApp.ts` retains master's two-phase startup (no `NullRenderSystem` bootstrap hunk, owned by Lane H). Zero changes to `core/*` or any published package.
+- **Track A & Lane D opt-ins omitted:** `configureRenderExperiments`, `dta_render_experiments`, and `readPixelsAsync` are not imported or registered. `dta_pick_element` preserves `asyncRead: false` synchronous timing parity (`submitMs`, `elapsedMs`) and throws `WebMcpError("UNSUPPORTED", ...)` when `asyncRead: true`.
+- **Editing excluded:** `WebMcpEditing.ts`, `enableWebMcpEditing`, and `webMcpEditingAllowModel` belong to dependent slice `a-webmcp-editing`.
+
+## Limitations & Status
+
+- Commit 1 adds the adapter, opt-in config flag, `DisplayTestApp.ts` hook, 6 read-only diagnostic tools, and unit tests. Navigation, benchmark, and Electron loopback/CLI commits follow in commits 2–4.
+- Host-wide parity and startup smoke verification: `pending` (queued for benchmark operator).
