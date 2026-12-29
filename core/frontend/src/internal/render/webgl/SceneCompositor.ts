@@ -59,8 +59,11 @@ function collectMsBufferStatistics(msBuff: RenderBufferMultiSample | undefined, 
 const textureSlots = [
   "accumulation", "revealage", "color", "featureId", "depthAndOrder", "depthAndOrderHidden", "hilite", "occlusion", "occlusionBlur",
 ] as const;
+const coreMsBufferSlots = [
+  "colorMsBuff", "featureIdMsBuff", "depthAndOrderMsBuff",
+] as const;
 const msBufferSlots = [
-  "colorMsBuff", "featureIdMsBuff", "featureIdMsBuffHidden", "depthAndOrderMsBuff", "depthAndOrderMsBuffHidden", "hiliteMsBuff",
+  ...coreMsBufferSlots, "featureIdMsBuffHidden", "depthAndOrderMsBuffHidden", "hiliteMsBuff",
 ] as const;
 // Classifier attachments are counted with their peers but disposed together after the other buffers.
 const allTextureSlots = [...textureSlots, "volClassBlend"] as const;
@@ -107,7 +110,26 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
   }
 
   public init(width: number, height: number, numSamples: number): boolean {
-    assert(undefined === this.accumulation);
+    assert(undefined === this.color);
+
+    this.color = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
+    this.featureId = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
+    this.depthAndOrder = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
+
+    let rVal = undefined !== this.color
+      && undefined !== this.featureId
+      && undefined !== this.depthAndOrder;
+
+    if (rVal && numSamples > 1) {
+      rVal = this.enableMultiSampling(width, height, numSamples);
+    }
+
+    return rVal;
+  }
+
+  public ensureOit(width: number, height: number): boolean {
+    if (undefined !== this.accumulation && undefined !== this.revealage)
+      return true;
 
     let pixelDataType: GL.Texture.DataType = GL.Texture.DataType.UnsignedByte;
     switch (System.instance.maxRenderType) {
@@ -128,27 +150,25 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
     // NB: Both of these must be of the same type, because they are borrowed by pingpong and bound to the same frame buffer.
     this.accumulation = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, pixelDataType);
     this.revealage = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, pixelDataType);
+    return undefined !== this.accumulation && undefined !== this.revealage;
+  }
+
+  public ensureHilite(width: number, height: number): boolean {
+    if (undefined !== this.hilite)
+      return true;
 
     // Hilite texture is a simple on-off, but the smallest texture format WebGL allows us to use as output is RGBA with a byte per component.
     this.hilite = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
+    return undefined !== this.hilite;
+  }
 
-    this.color = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
-
-    this.featureId = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
-    this.depthAndOrder = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
-
-    let rVal = undefined !== this.accumulation
-      && undefined !== this.revealage
-      && undefined !== this.color
-      && undefined !== this.featureId
-      && undefined !== this.depthAndOrder
-      && undefined !== this.hilite;
-
-    if (rVal && numSamples > 1) {
-      rVal = this.enableMultiSampling(width, height, numSamples);
-    }
-
-    return rVal;
+  public ensureHiliteMs(width: number, height: number, numSamples: number): boolean {
+    if (numSamples <= 1)
+      return true;
+    if (undefined !== this.hiliteMsBuff)
+      return true;
+    this.hiliteMsBuff = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+    return undefined !== this.hiliteMsBuff;
   }
 
   public enableOcclusion(width: number, height: number, numSamples: number): boolean {
@@ -157,9 +177,11 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
     this.occlusionBlur = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
     let rVal = undefined !== this.occlusion && undefined !== this.occlusionBlur;
     if (numSamples > 1) {
-      // If multisampling then we need a texture for storing depth and order for hidden edges.
+      // If multisampling then we need hidden-edge textures and MS buffers only while AO is enabled.
       this.depthAndOrderHidden = TextureHandle.createForAttachment(width, height, GL.Texture.Format.Rgba, GL.Texture.DataType.UnsignedByte);
-      rVal = rVal && undefined !== this.depthAndOrderHidden;
+      this.featureIdMsBuffHidden = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+      this.depthAndOrderMsBuffHidden = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+      rVal = rVal && undefined !== this.depthAndOrderHidden && undefined !== this.featureIdMsBuffHidden && undefined !== this.depthAndOrderMsBuffHidden;
     }
     return rVal;
   }
@@ -169,6 +191,8 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
     this.occlusion = dispose(this.occlusion);
     this.occlusionBlur = dispose(this.occlusionBlur);
     this.depthAndOrderHidden = dispose(this.depthAndOrderHidden);
+    this.featureIdMsBuffHidden = dispose(this.featureIdMsBuffHidden);
+    this.depthAndOrderMsBuffHidden = dispose(this.depthAndOrderMsBuffHidden);
   }
 
   public enableVolumeClassifier(width: number, height: number, numSamples: number): boolean {
@@ -188,10 +212,10 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
   }
 
   public enableMultiSampling(width: number, height: number, numSamples: number): boolean {
-    for (const slot of msBufferSlots)
+    for (const slot of coreMsBufferSlots)
       this[slot] = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
 
-    return msBufferSlots.every((slot) => undefined !== this[slot]);
+    return coreMsBufferSlots.every((slot) => undefined !== this[slot]);
   }
 
   public disableMultiSampling(): boolean {
@@ -205,7 +229,7 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
 const frameBufferSlots = [
   "opaqueColor", "opaqueAndCompositeColor", "depthAndOrder", "hilite", "hiliteUsingStencil", "occlusion", "occlusionBlur",
   "stencilSet", "altZOnly", "volClassCreateBlend", "volClassCreateBlendAltZ", "opaqueAll", "opaqueAndCompositeAll",
-  "opaqueAndCompositeAllHidden", "pingPong", "pingPongMS", "translucent", "clearTranslucent", "idsAndZ", "idsAndAltZ",
+  "opaqueAndCompositeAllHidden", "pingPong", "pingPongMS", "translucent", "idsAndZ", "idsAndAltZ",
   "idsAndZComposite", "idsAndAltZComposite", "edlDrawCol",
 ] as const;
 
@@ -228,7 +252,6 @@ class FrameBuffers implements WebGLDisposable {
   public pingPong?: FrameBuffer;
   public pingPongMS?: FrameBuffer;
   public translucent?: FrameBuffer;
-  public clearTranslucent?: FrameBuffer;
   public idsAndZ?: FrameBuffer;
   public idsAndAltZ?: FrameBuffer;
   public idsAndZComposite?: FrameBuffer;
@@ -240,33 +263,30 @@ class FrameBuffers implements WebGLDisposable {
       return false;
 
     this.depthAndOrder = FrameBuffer.create([expectDefined(textures.depthAndOrder)], depth);
-    this.hilite = FrameBuffer.create([expectDefined(textures.hilite)], depth);
-    this.hiliteUsingStencil = FrameBuffer.create([expectDefined(textures.hilite)], depth);
-
-    if (!this.depthAndOrder || !this.hilite || !this.hiliteUsingStencil)
+    if (!this.depthAndOrder)
       return false;
 
     assert(undefined === this.opaqueAll);
+    return this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
+  }
 
-    if (!this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor))
-      return false;
-
+  public ensureOit(textures: Textures, depth: DepthBuffer): boolean {
     assert(undefined !== textures.accumulation && undefined !== textures.revealage);
     const colors = [textures.accumulation, textures.revealage];
-    this.translucent = FrameBuffer.create(colors, depth);
-    this.clearTranslucent = FrameBuffer.create(colors);
+    this.translucent ??= FrameBuffer.create(colors, depth);
+    // Both the pick copy and the transparency clear use these attachments without depth.
+    this.pingPong ??= FrameBuffer.create(colors);
+    return undefined !== this.translucent && undefined !== this.pingPong;
+  }
 
-    // We borrow the SceneCompositor's accum and revealage textures for the surface pass.
-    // First we render edges, writing to our textures.
-    // Then we copy our textures to borrowed textures.
-    // Finally we render surfaces, writing to our textures and reading from borrowed textures.
-    assert(undefined !== textures.accumulation && undefined !== textures.revealage);
-    const pingPong = [textures.accumulation, textures.revealage];
-    this.pingPong = FrameBuffer.create(pingPong);
+  public ensureHilite(textures: Textures, depth: DepthBuffer): boolean {
+    if (undefined !== this.hilite && undefined !== this.hiliteUsingStencil)
+      return true;
 
-    return undefined !== this.translucent
-      && undefined !== this.clearTranslucent
-      && undefined !== this.pingPong;
+    assert(undefined !== textures.hilite);
+    this.hilite = FrameBuffer.create([textures.hilite], depth);
+    this.hiliteUsingStencil = FrameBuffer.create([textures.hilite], depth);
+    return undefined !== this.hilite && undefined !== this.hiliteUsingStencil;
   }
 
   private initPotentialMSFbos(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer | undefined, boundColor: TextureHandle): boolean {
@@ -287,9 +307,7 @@ class FrameBuffers implements WebGLDisposable {
     assert(
       undefined !== textures.color &&
       undefined !== textures.featureId &&
-      undefined !== textures.depthAndOrder &&
-      undefined !== textures.accumulation &&
-      undefined !== textures.revealage
+      undefined !== textures.depthAndOrder
     );
     const colorAndPick = [boundColor, textures.featureId, textures.depthAndOrder];
 
@@ -301,9 +319,7 @@ class FrameBuffers implements WebGLDisposable {
       assert(
         undefined !== textures.colorMsBuff &&
         undefined !== textures.featureIdMsBuff &&
-        undefined !== textures.featureIdMsBuffHidden &&
-        undefined !== textures.depthAndOrderMsBuff &&
-        undefined !== textures.depthAndOrderMsBuffHidden
+        undefined !== textures.depthAndOrderMsBuff
       );
       const colorAndPickMsBuffs = [textures.colorMsBuff, textures.featureIdMsBuff, textures.depthAndOrderMsBuff];
       const colorAndPickFilters = [GL.MultiSampling.Filter.Linear, GL.MultiSampling.Filter.Nearest, GL.MultiSampling.Filter.Nearest];
@@ -412,26 +428,13 @@ class FrameBuffers implements WebGLDisposable {
     }
   }
 
-  public enableMultiSampling(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer, boundColor: TextureHandle): boolean {
+  public changeMultiSampling(textures: Textures, depth: DepthBuffer, depthMS: DepthBuffer | undefined, boundColor: TextureHandle): boolean {
     this.opaqueColor = dispose(this.opaqueColor);
     this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    let rVal = this.initPotentialMSFbos(textures, depth, depthMS, boundColor);
-
+    this.edlDrawCol = dispose(this.edlDrawCol);
     this.opaqueAll = dispose(this.opaqueAll);
     this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    rVal = this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
-    return rVal;
-  }
-
-  public disableMultiSampling(textures: Textures, depth: DepthBuffer, boundColor: TextureHandle): boolean {
-    this.opaqueAll = dispose(this.opaqueAll);
-    this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    if (!this.initPotentialMSMRTFbos(textures, depth, undefined, boundColor))
-      return false;
-
-    this.opaqueColor = dispose(this.opaqueColor);
-    this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    return this.initPotentialMSFbos(textures, depth, undefined, boundColor);
+    return this.initPotentialMSFbos(textures, depth, depthMS, boundColor) && this.initPotentialMSMRTFbos(textures, depth, depthMS, boundColor);
   }
 
   public get isDisposed(): boolean {
@@ -476,10 +479,12 @@ class Geometry implements WebGLDisposable, RenderMemory.Consumer {
 
   public init(textures: Textures): boolean {
     assert(undefined === this.composite);
+    const color = expectDefined(textures.color?.getHandle());
     this.composite = CompositeGeometry.createGeometry(
-      expectDefined(textures.color?.getHandle()),
-      expectDefined(textures.accumulation?.getHandle()),
-      expectDefined(textures.revealage?.getHandle()), expectDefined(textures.hilite?.getHandle()));
+      color,
+      textures.accumulation?.getHandle() ?? color,
+      textures.revealage?.getHandle() ?? color,
+      textures.hilite?.getHandle() ?? color);
 
     if (undefined === this.composite)
       return false;
@@ -816,8 +821,39 @@ class Compositor extends SceneCompositor {
   public forceBufferChange(): void { this._width = this._height = -1; }
   public get featureIds(): TextureHandle { return this.getSamplerTexture(this._readPickDataFromPingPong ? 0 : 1); }
   public get depthAndOrder(): TextureHandle { return this.getSamplerTexture(this._readPickDataFromPingPong ? 1 : 2); }
-  private get _samplerFbo(): FrameBuffer { return this._readPickDataFromPingPong ? expectDefined(this._fbos.pingPong) : expectDefined(this._fbos.opaqueAll); }
+  private get _samplerFbo(): FrameBuffer {
+    if (this._readPickDataFromPingPong) {
+      this.ensureOit();
+      return expectDefined(this._fbos.pingPong);
+    }
+    return expectDefined(this._fbos.opaqueAll);
+  }
   private getSamplerTexture(index: number) { return this._samplerFbo.getColor(index); }
+
+  protected ensureOit(): boolean {
+    if (undefined !== this._fbos.translucent && undefined !== this._fbos.pingPong)
+      return true;
+    if (!this._textures.ensureOit(this._width, this._height))
+      return false;
+    if (!this._fbos.ensureOit(this._textures, expectDefined(this._depth)))
+      return false;
+    this._geom.composite?.setOitTextures(
+      expectDefined(this._textures.accumulation?.getHandle()),
+      expectDefined(this._textures.revealage?.getHandle()),
+    );
+    return true;
+  }
+
+  protected ensureHilite(): boolean {
+    if (undefined !== this._fbos.hilite)
+      return true;
+    if (!this._textures.ensureHilite(this._width, this._height))
+      return false;
+    if (!this._fbos.ensureHilite(this._textures, expectDefined(this._depth)))
+      return false;
+    this._geom.composite?.setHiliteTexture(expectDefined(this._textures.hilite?.getHandle()));
+    return true;
+  }
 
   public drawPrimitive(primitive: Primitive, exec: ShaderProgramExecutor, outputsToPick: boolean) {
     if ((outputsToPick && this._primitiveDrawState !== PrimitiveDrawState.NonPickable) ||
@@ -997,26 +1033,13 @@ class Compositor extends SceneCompositor {
       pcs = pc.pcs;
       let edlOn = pcs?.edlMode !== "off" && is3d;
       if (edlOn) {
-        if (undefined === this._textures.hilite)
+        if (!this.ensureHilite() || undefined === this._textures.hilite ||
+          (useMsBuffers && !this._textures.ensureHiliteMs(this._width, this._height, this._antialiasSamples)))
           edlOn = false;
         else {
-          // create fbo on fly if not present, or has changed (from MS)
-          // ###TODO consider not drawing point clouds to MS buffers, at least if EDL, it isn't worth the overhead.
-          //         would have to blit depth before draw, use depth for draw, then run shader to copy depth back to MSAA
-          //         at end, wherever color buf changed (test alpha, else discard)
-          //         this would also simplify this code considerably
-          let drawColBufs;
-          if (undefined !== this._fbos.edlDrawCol)
-            drawColBufs = this._fbos.edlDrawCol.getColorTargets(useMsBuffers, 0);
-          if (undefined === this._fbos.edlDrawCol || this._textures.hilite !== drawColBufs?.tex || this._textures.hiliteMsBuff !== drawColBufs.msBuf) {
-            this._fbos.edlDrawCol = dispose(this._fbos.edlDrawCol);
-            const filters = [GL.MultiSampling.Filter.Linear];
-            if (useMsBuffers)
-              this._fbos.edlDrawCol = FrameBuffer.create([this._textures.hilite], this._depth,
-                useMsBuffers && this._textures.hiliteMsBuff ? [this._textures.hiliteMsBuff] : undefined, filters, this._depthMS);
-            else
-              this._fbos.edlDrawCol = FrameBuffer.create([this._textures.hilite], this._depth);
-          }
+          this._fbos.edlDrawCol ??= useMsBuffers
+            ? FrameBuffer.create([this._textures.hilite], this._depth, [expectDefined(this._textures.hiliteMsBuff)], [GL.MultiSampling.Filter.Linear], this._depthMS)
+            : FrameBuffer.create([this._textures.hilite], this._depth);
           if (undefined === this._fbos.edlDrawCol)
             edlOn = false;
           else { // can draw EDL
@@ -1086,14 +1109,18 @@ class Compositor extends SceneCompositor {
   }
 
   protected clearTranslucent() {
+    if (!this.ensureOit())
+      return;
     System.instance.applyRenderState(this._noDepthMaskRenderState);
-    System.instance.frameBufferStack.execute(expectDefined(this._fbos.clearTranslucent), true, false, () => {
+    System.instance.frameBufferStack.execute(expectDefined(this._fbos.pingPong), true, false, () => {
       const params = getDrawParams(this.target, expectDefined(this._geom.clearTranslucent));
       this.target.techniques.draw(params);
     });
   }
 
   protected renderTranslucent(commands: RenderCommands) {
+    if (!this.ensureOit())
+      return;
     System.instance.frameBufferStack.execute(expectDefined(this._fbos.translucent), true, false, () => {
       this.drawPass(commands, RenderPass.Translucent);
     });
@@ -1109,6 +1136,8 @@ class Compositor extends SceneCompositor {
       this._fbos.opaqueAll?.blitMsBuffersToTextures(false, 1);
       this._fbos.opaqueAll?.blitMsBuffersToTextures(false, 2);
     } else {
+      if (!this.ensureOit())
+        return;
       System.instance.applyRenderState(this._noDepthMaskRenderState);
       System.instance.frameBufferStack.execute(expectDefined(this._fbos.pingPong), true, this.useMsBuffers, () => {
         const params = getDrawParams(this.target, expectDefined(this._geom.copyPickBuffers));
@@ -1217,7 +1246,7 @@ class Compositor extends SceneCompositor {
     const changeAntialiasSamples = (this._antialiasSamples > 1 && wantAntialiasSamples > 1 && this._antialiasSamples !== wantAntialiasSamples);
 
     // If not yet initialized, or dimensions changed, or antialiasing changed the number of samples, initialize.
-    if (undefined === this._textures.accumulation || width !== this._width || height !== this._height || changeAntialiasSamples) {
+    if (undefined === this._textures.color || width !== this._width || height !== this._height || changeAntialiasSamples) {
       this._width = width;
       this._height = height;
       this._antialiasSamples = wantAntialiasSamples;
@@ -1268,6 +1297,10 @@ class Compositor extends SceneCompositor {
     if (includeOcclusion !== this._includeOcclusion) {
       this._includeOcclusion = includeOcclusion;
       if (includeOcclusion) {
+        if (!this.ensureOit()) {
+          assert(false, "Failed to initialize OIT textures for occlusion");
+          return false;
+        }
         if (!this._textures.enableOcclusion(width, height, this._antialiasSamples)) {
           assert(false, "Failed to initialize occlusion textures");
           return false;
@@ -1547,6 +1580,7 @@ class Compositor extends SceneCompositor {
   }
 
   public get screenSpaceEffectFbo(): FrameBuffer {
+    this.ensureHilite();
     assert(undefined !== this._fbos.hilite);
     return this._fbos.hilite;
   }
@@ -1630,12 +1664,12 @@ class Compositor extends SceneCompositor {
       return false;
 
     assert(undefined !== this._depth && undefined !== this._depthMS);
-    return this._fbos.enableMultiSampling(this._textures, this._depth, this._depthMS, expectDefined(this.target.outputColorTexture));
+    return this._fbos.changeMultiSampling(this._textures, this._depth, this._depthMS, expectDefined(this.target.outputColorTexture));
   }
 
   protected disableMultiSampling(): boolean {
     assert(undefined !== this._depth);
-    if (!this._fbos.disableMultiSampling(this._textures, this._depth, expectDefined(this.target.outputColorTexture)))
+    if (!this._fbos.changeMultiSampling(this._textures, this._depth, undefined, expectDefined(this.target.outputColorTexture)))
       return false;
 
     // Want to disable multisampling without deleting & reallocating other stuff.
@@ -2177,6 +2211,8 @@ class Compositor extends SceneCompositor {
   }
 
   private renderHilite(commands: RenderCommands) {
+    if (!this.ensureHilite())
+      return;
     const system = System.instance;
     system.frameBufferStack.execute(expectDefined(this._fbos.hilite), true, false, () => {
       // Clear the hilite buffer.

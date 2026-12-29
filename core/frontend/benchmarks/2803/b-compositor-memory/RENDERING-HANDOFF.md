@@ -20,3 +20,6 @@
 2. **Skip unused translucent and hilite composite passes**
    - Decision: Guard `Render Translucent` and `Render Hilite` behind `CompositeFlags.Translucent` and `CompositeFlags.Hilite` so opaque/non-hilited frames avoid clearing and binding unused composite attachments. Apply `_noDepthMaskRenderState` before hilite when the translucent pass is skipped so the hilite clear cannot inherit disabled color writes.
    - Timing status: `pending`.
+3. **Lazily allocate OIT, hilite, and optional MSAA/EDL compositor attachments**
+   - Decision: Defer allocation of OIT (`accumulation`/`revealage` textures and FBOs), hilite (`hilite` texture/FBOs and `hiliteMsBuff`), and AO hidden-edge MSAA renderbuffers (`featureIdMsBuffHidden`/`depthAndOrderMsBuffHidden`) until a pass actually requires them. Fold in the MSAA toggle fixes (`changeMultiSampling` disposing `edlDrawCol` and checking both init return values, `ensureHiliteMs` checked before enabling EDL) and reuse `pingPong` for translucent clear (removing the duplicate `clearTranslucent` FBO) so no intermediate commit is broken.
+   - Timing status: `pending`.

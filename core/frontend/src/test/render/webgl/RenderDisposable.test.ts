@@ -306,7 +306,7 @@ describe("Disposal of WebGL Resources", () => {
         const compositor = (vp.target as Target).compositor;
         const stats = new RenderMemory.Statistics();
         compositor.collectStatistics(stats);
-        expect(stats.textureAttachments.count).to.equal(7); // depth and six single-sample textures
+        expect(stats.textureAttachments.count).to.equal(4); // depth + color + featureId + depthAndOrder (OIT & hilite allocated lazily)
 
         fbo = target._fbo as FrameBuffer;
         expect(fbo).not.to.be.undefined;

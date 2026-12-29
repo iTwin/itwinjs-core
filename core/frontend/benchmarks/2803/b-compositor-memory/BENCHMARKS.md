@@ -22,6 +22,7 @@
 | --- | --- | --- |
 | 1 | Group compositor resource slots and fix hidden-edge FBO disposal | `pending` (structural slot grouping & hidden-edge FBO leak fix; unit-tested via `RenderDisposable.test.ts`) |
 | 2 | Skip unused translucent and hilite composite passes | `pending` (composite input pass guards; unit-tested via `PickableGraphics.test.ts`) |
+| 3 | Lazily allocate OIT, hilite, and optional MSAA/EDL compositor attachments | `pending` (deferred OIT/hilite/EDL-MSAA/AO-hidden-edge allocation; unit-tested via `RenderDisposable.test.ts` and `PickableGraphics.test.ts`) |
 
 ## Limitations
 
