@@ -6,7 +6,7 @@
  * @module WebGL
  */
 
-import { assert, dispose, expectDefined, expectNotNull, Id64, Id64String } from "@itwin/core-bentley";
+import { assert, dispose, expectDefined, expectNotNull, Id64, Id64Set, Id64String } from "@itwin/core-bentley";
 import { Point2d, Point3d, Range3d, Transform, XAndY, XYZ } from "@itwin/core-geometry";
 import {
   AmbientOcclusion, AnalysisStyle, ContourDisplay, Frustum, ImageBuffer, ImageBufferFormat, Npc, RenderMode, RenderTexture, ThematicDisplayMode, ViewFlags,
@@ -107,7 +107,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private readonly _sceneSymbologyOverrides = new Map<IModelDisplayReference, FeatureSymbology.Overrides>();
   public readonly pickExclusionsSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private readonly _hiliteSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
+  private readonly _additionalFlashedSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private _flashedElem?: FlashedElem;
+  private _additionalFlashedSource?: Id64Set;
+  private _additionalFlashedIds?: Id64.Uint32Set;
   private _flashIntensity: number = 0;
   private _renderCommands: RenderCommands;
   private _overlayRenderState: RenderState;
@@ -210,6 +213,10 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public get flashedElem(): FlashedElem | undefined { return this._flashedElem; }
+  /** Elements in [[flashedElem]]'s iModel flashed alongside it. */
+  public get additionalFlashedIds(): Id64.Uint32Set | undefined { return this._additionalFlashedIds; }
+  /** Desynchronized whenever [[additionalFlashedIds]] changes. */
+  public get additionalFlashedSyncTarget(): SyncTarget { return this._additionalFlashedSyncTarget; }
   public get flashIntensity(): number { return this._flashIntensity; }
 
   public get analysisFraction(): number { return this._analysisFraction; }
@@ -498,19 +505,18 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public override invalidateHilites(): void {
     desync(this._hiliteSyncTarget);
   }
-  public override setFlashed(flashed: IModelAndElementId, intensity: number) {
+  public override setFlashed(flashed: IModelAndElementId | undefined, intensity: number, additionalIds?: Id64Set) {
     this._flashIntensity = intensity;
-    if (flashed?.id === this._flashedElem?.id && flashed?.iModel === this._flashedElem?.iModel)
-      return;
+    const flashedChanged = flashed?.id !== this._flashedElem?.id || flashed?.iModel !== this._flashedElem?.iModel;
+    if (flashedChanged)
+      this._flashedElem = flashed ? { id: flashed.id, iModel: flashed.iModel, idPair: Id64.getUint32Pair(flashed.id) } : undefined;
 
-    if (flashed) {
-      this._flashedElem = {
-        id: flashed.id,
-        iModel: flashed.iModel,
-        idPair: Id64.getUint32Pair(flashed.id),
-      };
-    } else {
-      this._flashedElem = undefined;
+    if (flashedChanged || additionalIds !== this._additionalFlashedSource) {
+      const hadAdditional = undefined !== this._additionalFlashedIds;
+      this._additionalFlashedSource = additionalIds;
+      this._additionalFlashedIds = additionalIds && this._flashedElem ? new Id64.Uint32Set(additionalIds) : undefined;
+      if (hadAdditional || undefined !== this._additionalFlashedIds)
+        desync(this._additionalFlashedSyncTarget);
     }
   }
 

@@ -257,7 +257,7 @@ export class TestConfig {
     this.extViewName = props.extViewName;
     this.testType = props.testType ?? prevConfig?.testType ?? "timing";
     this.savedViewType = (props.savedViewType?.toLowerCase() as SavedViewType) ?? prevConfig?.savedViewType ?? "both";
-    this.renderOptions = prevConfig?.renderOptions ? { ...prevConfig.renderOptions } : { useWebGL2: true, dpiAwareLOD: true };
+    this.renderOptions = prevConfig?.renderOptions ? { ...prevConfig.renderOptions } : { dpiAwareLOD: true };
     this.filenameOptsToIgnore = props.filenameOptsToIgnore ?? prevConfig?.filenameOptsToIgnore;
     this.displayStyle = props.displayStyle ?? prevConfig?.displayStyle;
     this.hyperModeling = props.hyperModeling ?? prevConfig?.hyperModeling;
