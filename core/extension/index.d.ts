@@ -255,6 +255,7 @@ export type {
 	GraphicPolyface,
 	GraphicPrimitive,
 	GraphicPrimitive2d,
+	GraphicRegion,
 	GraphicShape,
 	GraphicShape2d,
 	GraphicSolidPrimitive,

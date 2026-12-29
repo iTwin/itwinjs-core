@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-frontend",
+      "comment": "Fix `IModelConnection.Models` keeping every closed `IModelConnection` reachable, and `queryExtents` returning outdated extents for a briefcase after another iModel was closed.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-frontend"
+}
