@@ -10,6 +10,7 @@ import { MeshArgsEdges } from "../../../common/internal/render/MeshPrimitives";
 import { MeshGraphic } from "../../../internal/webgl";
 import { createMeshParams } from "../../../common/internal/render/VertexTableBuilder";
 import { IModelApp } from "../../../IModelApp";
+import { RenderMemory } from "../../../render/RenderMemory";
 import { RenderGraphic, RenderGraphicOwner } from "../../../render/RenderGraphic";
 import { TestDecorator } from "../../TestDecorators";
 import { DecorateContext } from "../../../ViewContext";
@@ -50,7 +51,7 @@ class EdgeDecorator extends TestDecorator {
     context.addDecoration(GraphicType.ViewOverlay, this._graphic);
   }
 
-  public static register(edges: MeshArgsEdges, hline?: EdgeAppearanceOverrides): EdgeDecorator {
+  public static register(edges: MeshArgsEdges, hline?: EdgeAppearanceOverrides, repeatEdge?: number): EdgeDecorator {
     const colors = new ColorIndex();
     colors.initUniform(ColorDef.red);
 
@@ -71,6 +72,12 @@ class EdgeDecorator extends TestDecorator {
     };
 
     const params = createMeshParams(args, IModelApp.renderSystem.maxTextureSize, true);
+    if (undefined !== repeatEdge) {
+      const indices = params.edges!.indexed!.indices;
+      for (let i = 0; i < indices.length; i++)
+        indices.setNthIndex(i, repeatEdge);
+    }
+
     const graphic = IModelApp.renderSystem.createMesh(params);
     expect(graphic).instanceof(MeshGraphic);
 
@@ -134,6 +141,72 @@ describe("EdgeAppearanceOverrides", () => {
 
     return count!;
   }
+
+  it("honors repeated edge IDs when switching between implicit and explicit indices", () => {
+    const render = (edges: MeshArgsEdges, repeatEdge?: number) => {
+      const decorator = EdgeDecorator.register(edges, { color: ColorDef.green }, repeatEdge);
+      let image: string | undefined;
+      testBlankViewport((vp) => {
+        vp.renderFrame();
+        image = vp.readImageToCanvas({})?.toDataURL();
+      });
+      IModelApp.viewManager.dropDecorator(decorator);
+      expect(image).toBeDefined();
+      return image;
+    };
+
+    const all = render(makeHardEdges());
+    const repeated = render(makeHardEdges(), 1);
+    const sameEdge = makeHardEdges();
+    sameEdge.edges.edges = Array.from({ length: 3 }, () => new MeshEdge(1, 2));
+    expect(repeated).not.toBe(all);
+    expect(render(sameEdge)).toBe(repeated);
+    expect(render(makeHardEdges())).toBe(all);
+  });
+
+  it("uploads an indexed edge buffer only for non-sequential edge IDs", () => {
+    const makeStats = (repeatEdge?: number) => {
+      const colors = new ColorIndex();
+      colors.initUniform(ColorDef.red);
+      const points = [new Point3d(0, 0, 0), new Point3d(10, 0, 0), new Point3d(10, 10, 0)];
+      const qpoints = new QPoint3dList(QParams3d.fromRange(Range3d.createArray(points)));
+      for (const point of points)
+        qpoints.add(point);
+
+      const params = createMeshParams({
+        points: qpoints,
+        vertIndices: [0, 1, 2],
+        isPlanar: true,
+        colors,
+        features: new FeatureIndex(),
+        fillFlags: FillFlags.None,
+        edges: makeHardEdges(),
+      }, IModelApp.renderSystem.maxTextureSize, true);
+      if (undefined !== repeatEdge) {
+        const indices = params.edges!.indexed!.indices;
+        for (let i = 0; i < indices.length; i++)
+          indices.setNthIndex(i, repeatEdge);
+      }
+
+      const graphic = IModelApp.renderSystem.createMesh(params) as MeshGraphic;
+      expect(graphic).instanceof(MeshGraphic);
+      const stats = new RenderMemory.Statistics();
+      graphic.collectStatistics(stats);
+      graphic[Symbol.dispose]();
+      expect(graphic.isDisposed).toBe(true);
+      return { stats, expectedIndexBytes: params.edges!.indexed!.indices.data.byteLength };
+    };
+
+    const sequential = makeStats();
+    expect(sequential.stats.buffers.indexedEdges.totalBytes).toBe(0);
+    expect(sequential.stats.buffers.indexedEdges.count).toBe(0);
+    expect(sequential.stats.edgeTables.totalBytes).toBeGreaterThan(0);
+
+    const explicit = makeStats(1);
+    expect(explicit.stats.buffers.indexedEdges.totalBytes).toBe(explicit.expectedIndexBytes);
+    expect(explicit.stats.buffers.indexedEdges.count).toBe(1);
+    expect(explicit.stats.edgeTables.totalBytes).toBeGreaterThan(0);
+  });
 
   it("overrides nothing by default", () => {
     expectColors([ColorDef.red], makeHardEdges());
