@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Speed up JSON-only RPC decoding and isolate binary chunks across nested serializations.",
+      "type": "none",
+      "packageName": "@itwin/core-common"
+    }
+  ],
+  "packageName": "@itwin/core-common",
+  "email": "aruniverse@users.noreply.github.com"
+}
