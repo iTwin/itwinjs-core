@@ -178,6 +178,7 @@ function createHarness(opts = {}) {
       },
     },
     renderSystem: {
+      debugControl: opts.debugControl,
       collectStatistics(stats) {
         stats.addTexture(opts.systemTextureBytes ?? 1024);
       },
@@ -275,11 +276,19 @@ function createHarness(opts = {}) {
       require(id) {
         if (id === "@itwin/core-bentley")
           return { Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
-        if (id === "@itwin/core-common")
-          return { RenderMode: MockRenderMode };
+        if (id === "@itwin/core-common") {
+          return {
+            RenderMode: MockRenderMode,
+            RpcMarshaling: {
+              serialize: (_, rows) => ({ objects: JSON.stringify(rows), data: [] }),
+              deserialize: (_, value) => JSON.parse(value.objects),
+            },
+          };
+        }
         if (id === "@itwin/core-geometry") {
           return {
             Angle: MockAngle,
+            Geometry: { hypotenuseXY: (x, y) => Math.sqrt(x * x + y * y) },
             Point3d: MockPoint3d,
             Vector3d: MockVector3d,
           };
@@ -338,6 +347,11 @@ function makeViewport(id, overrides = {}) {
     isReadonly: true,
     name: "JoesHouse.bim",
     hilited,
+    async *createQueryReader() {
+      yield ["0x101"];
+      yield ["0x102"];
+      yield ["0x103"];
+    },
     views: {
       async getViewList({ wantPrivate }) {
         const list = [{ id: "0x10", name: "Main", class: "BisCore:SpatialViewDefinition" }];
@@ -365,6 +379,10 @@ function makeViewport(id, overrides = {}) {
   let eye = new MockPoint3d(0, 0, 10);
   let target = new MockPoint3d(0, 0, 0);
   let lensAngle = MockAngle.createDegrees(50);
+  const frameStatsListeners = new Set();
+  let frameTimer;
+  let continuousRendering = false;
+  let frameSeq = 0;
 
   return {
     viewportId: id,
@@ -398,7 +416,47 @@ function makeViewport(id, overrides = {}) {
     viewFlags: makeViewFlags(),
     viewRect,
     isCameraOn: true,
-    continuousRendering: false,
+    get continuousRendering() { return continuousRendering; },
+    set continuousRendering(val) {
+      continuousRendering = val;
+      if (val && !frameTimer && overrides.autoEmitFrames) {
+        frameTimer = setInterval(() => {
+          ++frameSeq;
+          const stats = {
+            frameId: frameSeq,
+            totalSceneTime: 1.5,
+            animationTime: 0,
+            setupViewTime: 0.3,
+            createChangeSceneTime: 0.4,
+            validateRenderPlanTime: 0.2,
+            decorationsTime: 0.1,
+            onBeforeRenderTime: 0.1,
+            totalFrameTime: overrides.frameTime?.(frameSeq) ?? 4.5,
+            opaqueTime: 3.0,
+            onRenderOpaqueTime: 0,
+            translucentTime: 0.5,
+            overlaysTime: 0.2,
+            shadowsTime: 0.3,
+            classifiersTime: 0,
+            screenspaceEffectsTime: 0.2,
+            backgroundTime: 0.3,
+          };
+          for (const fn of Array.from(frameStatsListeners))
+            fn(stats);
+          overrides.onFrameEmitted?.(frameSeq);
+        }, 2);
+      } else if (!val && frameTimer) {
+        clearInterval(frameTimer);
+        frameTimer = undefined;
+      }
+    },
+    onFrameStats: {
+      addListener(fn) {
+        frameStatsListeners.add(fn);
+        return () => frameStatsListeners.delete(fn);
+      },
+      get numberOfListeners() { return frameStatsListeners.size; },
+    },
     iModel,
     areAllTileTreesLoaded: true,
     numRequestedTiles: 0,
@@ -477,6 +535,7 @@ test("WebMCP read-only build omits Track A and editing tools and unavailable SDK
   const h = createHarness();
   const reg = await h.mod.registerWebMcpTools({ enableWebMcp: true });
   assert.ok(reg);
+  assert.equal(reg.toolNames.length, 16);
   assert.equal(h.hasTool("dta_render_experiments"), false);
   assert.equal(h.hasTool("dta_edit_scope"), false);
   assert.equal(h.hasTool("dta_edit_seed_elements"), false);
@@ -762,4 +821,103 @@ test("dta_set_render_mode, dta_set_highlight, and dta_capture_image work end-to-
   assert.equal(img.mimeType, "image/png");
   assert.ok(img.byteLength > 0);
   assert.ok(img.dataUrl.startsWith("data:image/png;base64,"));
+});
+
+test("dta_measure_frames collects FrameStats, supports GPU timers, and restores continuousRendering", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true });
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_measure_frames");
+
+  const res = JSON.parse(await tool.execute({ frames: 5, warmupFrames: 2, timeoutMs: 2000 }));
+  assert.equal(res.status, "completed");
+  assert.equal(res.framesMeasured, 5);
+  assert.equal(res.totalCpuMs.mean, 6);
+  assert.equal(res.totalFrameTimeMs.p50, 4.5);
+  assert.equal(res.totalSceneTimeMs.p95, 1.5);
+  assert.ok(res.fps > 0);
+  assert.equal(vp.continuousRendering, false);
+  assert.equal(vp.onFrameStats.numberOfListeners, 0);
+
+  const unsupportedGpu = JSON.parse(await tool.execute({ frames: 2, warmupFrames: 0, gpu: true }));
+  assert.equal(unsupportedGpu.gpu, null);
+
+  const debugControl = { isGLTimerSupported: true, resultsCallback: undefined };
+  const vpGpu = makeViewport(1, {
+    autoEmitFrames: true,
+    onFrameEmitted(seq) {
+      debugControl.resultsCallback?.({
+        label: "Total",
+        nanoseconds: seq * 1_000_000,
+        children: [{ label: "Render Opaque", nanoseconds: 500_000 }],
+      });
+    },
+  });
+  const hGpu = createHarness({ viewports: [vpGpu], debugControl });
+  await hGpu.mod.registerWebMcpTools({ enableWebMcp: true });
+  const gpuRes = JSON.parse(await hGpu.getTool("dta_measure_frames").execute({ frames: 3, warmupFrames: 1, gpu: true, timeoutMs: 2000 }));
+  assert.equal(gpuRes.gpu.Total.count, 3);
+  assert.equal(gpuRes.gpu.Total.min, 2);
+  assert.equal(gpuRes.gpu["Render Opaque"].mean, 0.5);
+  assert.equal(debugControl.resultsCallback, undefined);
+
+  debugControl.resultsCallback = () => {};
+  await assert.rejects(
+    () => hGpu.getTool("dta_measure_frames").execute({ frames: 2, warmupFrames: 0, gpu: true }),
+    /\[EXECUTION_FAILED\]/,
+  );
+  debugControl.resultsCallback = undefined;
+
+  const hMulti = createHarness({ viewports: [makeViewport(1), makeViewport(2)], debugControl });
+  await hMulti.mod.registerWebMcpTools({ enableWebMcp: true });
+  await assert.rejects(
+    () => hMulti.getTool("dta_measure_frames").execute({ frames: 2, warmupFrames: 0, gpu: true }),
+    /\[EXECUTION_FAILED\]/,
+  );
+});
+
+test("zero-warmup samples include the first frame and orbit p95 includes slow transitions", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true, frameTime: (i) => i % 3 === 1 ? 34.5 : 4.5 });
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const run = h.getTool("dta_run_benchmark");
+  const steady = JSON.parse(await run.execute({ workload: "steady_frames", frames: 3, warmupFrames: 0 }));
+  assert.equal(steady.details.measurement.wallFrameMs.count, 3);
+  const orbit = JSON.parse(await run.execute({ workload: "camera_orbit", frames: 3, steps: 3, warmupFrames: 0 }));
+  assert.equal(orbit.metrics.cpuMeanMs, 16);
+  assert.equal(orbit.metrics.cpuP95Ms, 36);
+});
+
+test("dta_run_benchmark runs all four workloads and restores view state", async () => {
+  const vp = makeViewport(1, { autoEmitFrames: true });
+  vp.iModel.hilited.elements.addIds(["0x999"]);
+  const origRenderMode = vp.viewFlags.renderMode;
+  const h = createHarness({ viewports: [vp] });
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_run_benchmark");
+
+  for (const workload of ["steady_frames", "camera_orbit", "render_modes", "highlight_sweep"]) {
+    const res = JSON.parse(await tool.execute({ workload, frames: 3, warmupFrames: 1, steps: 3, timeoutMs: 3000 }));
+    assert.equal(res.schemaVersion, 1);
+    assert.equal(res.workload, workload);
+    assert.equal(res.status, "completed");
+    assert.equal(res.metrics.cpuMeanMs, 6);
+    assert.ok(res.metrics.gpuMemoryBytes > 0);
+    assert.equal(vp.viewFlags.renderMode, origRenderMode);
+    assert.deepEqual(vp.iModel.hilited.elements.toId64Array(), ["0x999"]);
+    assert.equal(vp.continuousRendering, false);
+  }
+});
+
+test("dta_benchmark_rpc checks bounded round trips without a viewport and excludes warmup", async () => {
+  const h = createHarness();
+  await h.mod.registerWebMcpTools({ enableWebMcp: true });
+  const tool = h.getTool("dta_benchmark_rpc");
+  const result = JSON.parse(await tool.execute({ count: 16, iterations: 3 }));
+  assert.equal(result.count, 16);
+  assert.equal(result.encodeMs.count, 3);
+  assert.equal(result.decodeMs.count, 3);
+  assert.ok(result.jsonBytes > 16);
+  for (const args of [{ count: 10001 }, { iterations: 0 }, { payload: "custom" }])
+    await assert.rejects(() => tool.execute(args), /\[INVALID_ARG\]/);
 });
