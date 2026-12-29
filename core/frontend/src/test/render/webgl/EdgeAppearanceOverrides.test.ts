@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { ColorDef, ColorIndex, EdgeAppearanceOverrides, EmptyLocalization, FeatureIndex, FillFlags, HiddenLine, LinePixels, MeshEdge, MeshPolyline, QParams3d, QPoint3dList } from "@itwin/core-common";
+import { ColorDef, ColorIndex, EdgeAppearanceOverrides, EmptyLocalization, FeatureIndex, FillFlags, HiddenLine, ImageBuffer, ImageBufferFormat, LinePixels, MeshEdge, MeshPolyline, QParams3d, QPoint3dList } from "@itwin/core-common";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MeshArgs } from "../../../render/MeshArgs";
@@ -145,23 +145,26 @@ describe("EdgeAppearanceOverrides", () => {
   it("honors repeated edge IDs when switching between implicit and explicit indices", () => {
     const render = (edges: MeshArgsEdges, repeatEdge?: number) => {
       const decorator = EdgeDecorator.register(edges, { color: ColorDef.green }, repeatEdge);
-      let image: string | undefined;
+      let image: ImageBuffer | undefined;
       testBlankViewport((vp) => {
         vp.renderFrame();
-        image = vp.readImageToCanvas({})?.toDataURL();
+        image = vp.readImageBuffer();
       });
       IModelApp.viewManager.dropDecorator(decorator);
       expect(image).toBeDefined();
-      return image;
+      return image!;
     };
 
     const all = render(makeHardEdges());
     const repeated = render(makeHardEdges(), 1);
     const sameEdge = makeHardEdges();
     sameEdge.edges.edges = Array.from({ length: 3 }, () => new MeshEdge(1, 2));
-    expect(repeated).not.toBe(all);
-    expect(render(sameEdge)).toBe(repeated);
-    expect(render(makeHardEdges())).toBe(all);
+    expect(repeated.format).toBe(ImageBufferFormat.Rgba);
+    expect(repeated.width).toBe(all.width);
+    expect(repeated.height).toBe(all.height);
+    expect(repeated.data).not.toEqual(all.data);
+    expect(render(sameEdge)).toEqual(repeated);
+    expect(render(makeHardEdges())).toEqual(all);
   });
 
   it("uploads an indexed edge buffer only for non-sequential edge IDs", () => {
