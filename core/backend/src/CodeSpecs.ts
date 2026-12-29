@@ -11,7 +11,7 @@ import { CodeScopeSpec, CodeSpec, CodeSpecProperties, EditTxnError, IModelError 
 import { EditTxn } from "./EditTxn";
 import { IModelDb } from "./IModelDb";
 import { CodeService } from "./CodeService";
-import { _implicitTxn } from "./internal/Symbols";
+import { _implicitTxn, _invalidateCodeSpecCache } from "./internal/Symbols";
 
 /** Manages [CodeSpecs]($docs/BIS/guide/fundamentals/element-fundamentals.md#codespec) within an [[IModelDb]]
  * @public @preview
@@ -24,8 +24,13 @@ export class CodeSpecs {
   constructor(imodel: IModelDb) {
     this._imodel = imodel;
     if (imodel.isBriefcaseDb()) {
-      imodel.onChangesetApplied.addListener(() => this._loadedCodeSpecs.length = 0);
+      imodel.onChangesetApplied.addListener(() => this[_invalidateCodeSpecCache]());
     }
+  }
+
+  /** @internal */
+  public [_invalidateCodeSpecCache](): void {
+    this._loadedCodeSpecs.length = 0;
   }
 
   private findByName(name: string): Id64String | undefined {
