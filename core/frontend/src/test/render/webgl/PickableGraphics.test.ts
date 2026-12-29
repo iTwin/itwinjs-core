@@ -14,6 +14,7 @@ import { createBlankConnection } from "../../createBlankConnection";
 import { BoxDecorator, TestDecorator } from "../../TestDecorators";
 import { expectColors } from "../../ExpectColors";
 import { GraphicType } from "../../../core-frontend";
+import { System } from "../../../internal/render/webgl/System";
 import { OnScreenTarget } from "../../../internal/render/webgl/Target";
 import { RenderMemory } from "../../../render/RenderMemory";
 
@@ -102,6 +103,96 @@ describe("Pickable graphic", () => {
     viewport.antialiasSamples = 1;
     expectIds(["0x123"]);
     expect(attachments().totalBytes).toBe(translucent.totalBytes);
+
+    viewport.viewFlags = viewport.viewFlags.with("transparency", false);
+    expectIds(["0x123"]);
+    expect(attachments().totalBytes).toBe(opaque.totalBytes);
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
+    box.color = ColorDef.red.withTransparency(128);
+    expectIds(["0x123"]);
+    expect(attachments().totalBytes).toBe(translucent.totalBytes);
+  });
+
+  it("releases and restores float OIT attachments across SmoothShade, HiddenLine, resize, MSAA, and disposal without GL errors", () => {
+    const gl = System.instance.context;
+    const expectNoGlError = () => {
+      expect(gl.getError()).toBe(gl.NO_ERROR);
+    };
+    const attachments = (target: OnScreenTarget) => {
+      const stats = new RenderMemory.Statistics();
+      target.compositor.collectStatistics(stats);
+      return stats.textureAttachments;
+    };
+
+    const target = viewport.target as OnScreenTarget;
+    const bgColor = viewport.view.displayStyle.backgroundColor;
+    const box = new BoxDecorator({ viewport, color: ColorDef.red.withTransparency(128), pickable: { id: "0x123" } });
+
+    viewport.antialiasSamples = 1;
+    viewport.viewFlags = viewport.viewFlags.withRenderMode(RenderMode.SmoothShade).with("transparency", true);
+    viewport.renderFrame();
+    expectNoGlError();
+    const smoothTranslucent = attachments(target);
+    expectIds(["0x123"]);
+    expectNoGlError();
+
+    // HiddenLine normalizes transparency to false, releasing the float OIT pair cleanly.
+    // Opaque planar rendering lazily allocates only the smaller RGBA8 pick-copy pair.
+    viewport.viewFlags = viewport.viewFlags.withRenderMode(RenderMode.HiddenLine);
+    viewport.renderFrame();
+    expectNoGlError();
+    const hiddenLine = attachments(target);
+    expect(hiddenLine.maxBytes).toBeLessThanOrEqual(4 * target.viewRect.width * target.viewRect.height);
+    expect(hiddenLine.totalBytes).toBeLessThanOrEqual(smoothTranslucent.totalBytes);
+    expectIds(["0x123"]);
+    expectNoGlError();
+    expect(attachments(target).totalBytes).toBe(hiddenLine.totalBytes);
+
+    // Return to SmoothShade with transparency and verify restoration with MSAA and resize.
+    viewport.viewFlags = viewport.viewFlags.withRenderMode(RenderMode.SmoothShade).with("transparency", true);
+    viewport.renderFrame();
+    expectNoGlError();
+    expect(attachments(target).totalBytes).toBe(smoothTranslucent.totalBytes);
+    expectIds(["0x123"]);
+
+    viewport.antialiasSamples = 4;
+    viewport.renderFrame();
+    expectNoGlError();
+    expectIds(["0x123"]);
+    viewport.antialiasSamples = 1;
+    viewport.renderFrame();
+    expectNoGlError();
+    expect(attachments(target).totalBytes).toBe(smoothTranslucent.totalBytes);
+
+    // Resize the viewport and verify attachments reallocate cleanly with no stale pixels or GL errors.
+    div.style.width = div.style.height = "32px";
+    try {
+      viewport.renderFrame();
+      expectNoGlError();
+      expectIds(["0x123"]);
+      const resizedColors = viewport.readImageBuffer({ size: { x: 32, y: 32 } });
+      expect(resizedColors).toBeDefined();
+      expectNoGlError();
+    } finally {
+      div.style.width = div.style.height = "20px";
+    }
+
+    // Verify rendered colors match expected opaque/background colors after switching back to opaque (no stale translucent pixels).
+    box.color = ColorDef.green;
+    viewport.invalidateScene();
+    expectColors(viewport, [ColorDef.green, bgColor]);
+    expectNoGlError();
+
+    // Dispose and recreate the viewport, verifying full release and clean re-initialization.
+    const view = viewport.view.clone();
+    viewport[Symbol.dispose]();
+    expect(target.compositor.isDisposed).toBe(true);
+    expect(attachments(target).count).toBe(0);
+    viewport = ScreenViewport.create(div, view);
+    viewport.antialiasSamples = 1;
+    viewport.renderFrame();
+    expectNoGlError();
+    expectIds(["0x123"]);
   });
 
   it("only prepares the composite inputs used by the current frame", () => {

@@ -26,3 +26,6 @@
 4. **Use RGBA8 pick-copy attachments until transparency requires float precision**
    - Decision: Allocate `accumulation`/`revealage` as `RGBA8` (`UnsignedByte`) when borrowed solely for opaque `pingPong` pick copies, and upgrade the same slots to float/half-float (`ensureOit`) only when a translucent pass or ambient occlusion requires higher precision. Inline the translucent clear into `renderTranslucent` and ensure OIT allocation up front in `draw()` whenever `CompositeFlags.Translucent` is set.
    - Timing status: `pending`.
+5. **Release float OIT attachments when transparency is disabled**
+   - Decision: Free `_fbos.translucent` and the float `accumulation`/`revealage` pick pair (resetting composite OIT texture bindings to `composite.opaque`) when `CompositeFlags.Translucent` is unset, AO is inactive, and `currentViewFlags.transparency` is false (including `RenderMode.HiddenLine`). Keep the pair allocated across transient empty translucent frames while transparency or AO stays enabled. Added regressions covering `SmoothShade → HiddenLine → SmoothShade`, MSAA toggles, viewport resize, disposal/recreation, and WebGL error cleanliness.
+   - Timing status: `pending`.

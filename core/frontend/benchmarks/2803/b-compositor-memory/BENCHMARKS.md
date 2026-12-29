@@ -24,6 +24,7 @@
 | 2 | Skip unused translucent and hilite composite passes | `pending` (composite input pass guards; unit-tested via `PickableGraphics.test.ts`) |
 | 3 | Lazily allocate OIT, hilite, and optional MSAA/EDL compositor attachments | `pending` (deferred OIT/hilite/EDL-MSAA/AO-hidden-edge allocation; unit-tested via `RenderDisposable.test.ts` and `PickableGraphics.test.ts`) |
 | 4 | Use RGBA8 pick-copy attachments until transparency requires float precision | `pending` (RGBA8 pick-copy pair upgraded on transparency; unit-tested via `PickableGraphics.test.ts`) |
+| 5 | Release float OIT attachments when transparency is disabled | `pending` (float OIT release on transparency disable + `SmoothShade → HiddenLine → SmoothShade`, resize, MSAA, disposal & GL-error regressions; unit-tested via `PickableGraphics.test.ts`, `RenderDisposable.test.ts`, `FrameBuffer.test.ts`) |
 
 ## Limitations
 
