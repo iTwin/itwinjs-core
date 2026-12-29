@@ -82,6 +82,13 @@ export class ToolSettings {
    * @beta
    */
   public static enableVolumeSelection = false;
+  /** If true, [[SelectionTool]] selects elements from iModels linked to the view in addition to the view's primary iModel.
+   * @note When enabled, [[SelectionTool]] calls [[SelectionTool.processMultiSelections]] instead of [[SelectionTool.processSelection]].
+   * Subclasses that customize selection should override [[SelectionTool.processMultiSelections]] to handle all iModels.
+   * @see [[LocateOptions.allowExternalIModels]]
+   * @beta
+   */
+  public static selectionToolAllowExternalIModels = false;
   /** If true, pressing Escape key sets focus to Home to allow shortcuts to be used.
    * @beta
   */

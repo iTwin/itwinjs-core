@@ -6,7 +6,7 @@
  * @module Views
  */
 
-import { BeEvent, Id64, Id64Arg, Id64String } from "@itwin/core-bentley";
+import { BeEvent, Id64, Id64String } from "@itwin/core-bentley";
 import { IModelConnection } from "./IModelConnection";
 import { FeatureSymbology } from "./render/FeatureSymbology";
 import { Viewport } from "./Viewport";
@@ -49,7 +49,7 @@ export namespace PerModelCategoryVisibility {
     /** Returns the override state of the specified category within the specified model. */
     getOverride(modelId: Id64String, categoryId: Id64String): Override;
     /** Changes the override state of one or more categories for one or more models. */
-    setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: Override): void;
+    setOverride(modelIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, override: Override): void;
     /**
      * Changes multiple overrides, given an array of overrides
      * @beta
@@ -62,7 +62,7 @@ export namespace PerModelCategoryVisibility {
      */
     setOverrides(perModelCategoryVisibility: Props[], iModel: IModelConnection | undefined): Promise<void>;
     /** Removes all overrides for the specified models, or for all models if `modelIds` is undefined. */
-    clearOverrides(modelIds?: Id64Arg): void;
+    clearOverrides(modelIds?: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void;
     /** An iterator over all of the visibility overrides. */
     [Symbol.iterator]: () => Iterator<OverrideEntry>;
     /** Populate the symbology overrides based on the per-model category visibility. */
@@ -231,7 +231,7 @@ class PerModelCategoryVisibilityOverrides implements PerModelCategoryVisibility.
     }
   }
 
-  public setOverride(modelIds: Id64Arg, categoryIds: Id64Arg, override: PerModelCategoryVisibility.Override): void {
+  public setOverride(modelIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String, override: PerModelCategoryVisibility.Override): void {
     const categoryIdIterable = Id64.iterable(categoryIds);
     let changed = false;
     for (const modelId of Id64.iterable(modelIds)) {
@@ -243,14 +243,14 @@ class PerModelCategoryVisibilityOverrides implements PerModelCategoryVisibility.
       this.notifyChanged(this._iModel, override !== PerModelCategoryVisibility.Override.None ? categoryIds : []);
   }
 
-  private notifyChanged(iModel: IModelConnection, categoryIds: Id64Arg): void {
+  private notifyChanged(iModel: IModelConnection, categoryIds: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void {
     // Queue before notifying: a listener may unlink this reference and cancel its outstanding work.
     if (Id64.sizeOf(categoryIds) > 0)
       this._queue.push(iModel.subcategories, categoryIds, (loaded) => { if (loaded) this.onChanged.raiseEvent(); }, { owner: this._owner });
     this.onChanged.raiseEvent();
   }
 
-  public clearOverrides(modelIds?: Id64Arg): void {
+  public clearOverrides(modelIds?: ReadonlyArray<Id64String> | ReadonlySet<Id64String> | Id64String): void {
     if (undefined === modelIds) {
       if (this._map.size > 0) {
         this._map.clear();

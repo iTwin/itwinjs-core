@@ -6,7 +6,7 @@
  * @module WebGL
  */
 
-import { assert, dispose, expectDefined, expectNotNull, Id64, Id64String } from "@itwin/core-bentley";
+import { assert, dispose, expectDefined, expectNotNull, Id64, Id64Set, Id64String } from "@itwin/core-bentley";
 import { Point2d, Point3d, Range3d, Transform, XAndY, XYZ } from "@itwin/core-geometry";
 import {
   AmbientOcclusion, AnalysisStyle, ContourDisplay, Frustum, ImageBuffer, ImageBufferFormat, Npc, RenderMode, RenderTexture, ThematicDisplayMode, ViewFlags,
@@ -102,9 +102,15 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   private _textureDrapes?: TextureDrapeMap;
   private _worldDecorations?: WorldDecorations;
   private _currPickExclusions?: Map<IModelDisplayReference, Id64.Uint32Set>;
+  // Each reference's overrides are snapshotted when first drawn after a scene change or the reference's invalidation, so that every branch and
+  // pick in a frame agrees.
+  private readonly _sceneSymbologyOverrides = new Map<IModelDisplayReference, FeatureSymbology.Overrides>();
   public readonly pickExclusionsSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private readonly _hiliteSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
+  private readonly _additionalFlashedSyncTarget: SyncTarget = { syncKey: Number.MIN_SAFE_INTEGER };
   private _flashedElem?: FlashedElem;
+  private _additionalFlashedSource?: Id64Set;
+  private _additionalFlashedIds?: Id64.Uint32Set;
   private _flashIntensity: number = 0;
   private _renderCommands: RenderCommands;
   private _overlayRenderState: RenderState;
@@ -191,7 +197,26 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public getPickExclusions(iModelRef: IModelDisplayReference): Id64.Uint32Set | undefined { return this._currPickExclusions?.get(iModelRef); }
 
+  /** The symbology overrides to apply to graphics whose [GraphicBranch.symbologyOverridesSource]($frontend) is `source`. The primary
+   * reference's overrides are those supplied by [[overrideFeatureSymbology]].
+   */
+  public getSymbologyOverrides(source: IModelDisplayReference): FeatureSymbology.Overrides {
+    const root = this.uniforms.branch.stack.bottom;
+    if (source === root.iModelRef)
+      return root.symbologyOverrides;
+
+    let overrides = this._sceneSymbologyOverrides.get(source);
+    if (!overrides)
+      this._sceneSymbologyOverrides.set(source, overrides = source.getSymbologyOverrides());
+
+    return overrides;
+  }
+
   public get flashedElem(): FlashedElem | undefined { return this._flashedElem; }
+  /** Elements in [[flashedElem]]'s iModel flashed alongside it. */
+  public get additionalFlashedIds(): Id64.Uint32Set | undefined { return this._additionalFlashedIds; }
+  /** Desynchronized whenever [[additionalFlashedIds]] changes. */
+  public get additionalFlashedSyncTarget(): SyncTarget { return this._additionalFlashedSyncTarget; }
   public get flashIntensity(): number { return this._flashIntensity; }
 
   public get analysisFraction(): number { return this._analysisFraction; }
@@ -420,6 +445,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   }
 
   public changeScene(scene: Scene) {
+    this._sceneSymbologyOverrides.clear();
     this.graphics.changeScene(scene);
 
     this.changeTextureDrapes(scene.textureDrapes);
@@ -473,22 +499,24 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
   public override overrideFeatureSymbology(ovr: FeatureSymbology.Overrides): void {
     this.uniforms.branch.overrideFeatureSymbology(ovr);
   }
+  public override invalidateSymbologyOverrides(source: IModelDisplayReference): void {
+    this._sceneSymbologyOverrides.delete(source);
+  }
   public override invalidateHilites(): void {
     desync(this._hiliteSyncTarget);
   }
-  public override setFlashed(flashed: IModelAndElementId, intensity: number) {
+  public override setFlashed(flashed: IModelAndElementId | undefined, intensity: number, additionalIds?: Id64Set) {
     this._flashIntensity = intensity;
-    if (flashed?.id === this._flashedElem?.id && flashed?.iModel === this._flashedElem?.iModel)
-      return;
+    const flashedChanged = flashed?.id !== this._flashedElem?.id || flashed?.iModel !== this._flashedElem?.iModel;
+    if (flashedChanged)
+      this._flashedElem = flashed ? { id: flashed.id, iModel: flashed.iModel, idPair: Id64.getUint32Pair(flashed.id) } : undefined;
 
-    if (flashed) {
-      this._flashedElem = {
-        id: flashed.id,
-        iModel: flashed.iModel,
-        idPair: Id64.getUint32Pair(flashed.id),
-      };
-    } else {
-      this._flashedElem = undefined;
+    if (flashedChanged || additionalIds !== this._additionalFlashedSource) {
+      const hadAdditional = undefined !== this._additionalFlashedIds;
+      this._additionalFlashedSource = additionalIds;
+      this._additionalFlashedIds = additionalIds && this._flashedElem ? new Id64.Uint32Set(additionalIds) : undefined;
+      if (hadAdditional || undefined !== this._additionalFlashedIds)
+        desync(this._additionalFlashedSyncTarget);
     }
   }
 
@@ -575,6 +603,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
 
   public override reset(realityMapLayerChanged?: boolean, primaryIModelRef?: IModelDisplayReference): void {
     this.currentBranch.iModelRef = this.decorationsState.iModelRef = primaryIModelRef;
+    this._sceneSymbologyOverrides.clear();
     this.graphics[Symbol.dispose]();
     this._worldDecorations = dispose(this._worldDecorations);
     dispose(this.uniforms.thematic);

@@ -38,6 +38,11 @@ export function createProviderWindowOptions(preload: string | undefined, headles
       // Match production ElectronHost: preloads may only require Electron, so a test fails if a preload
       // starts depending on Node.
       sandbox: true,
+      // A hidden (never shown) window never presents compositor frames. Once the page shows any canvas,
+      // Chromium then drops requestAnimationFrame to about 1 Hz, which stalls iTwin.js's render loop and
+      // tile loading. Offscreen rendering paints into a bitmap instead of the hidden window and keeps
+      // frames at the normal rate. A visible (debug) window renders normally.
+      offscreen: headless,
     },
   };
 }
@@ -74,8 +79,14 @@ function exitProviderProcess(exitCode: number): void {
  */
 export async function runProviderSession(environment: ProviderSessionConfiguration): Promise<number> {
   // Linux/Xvfb agents need explicit software WebGL opt-in, as in the former Certa harness.
-  if (process.platform === "linux")
+  if (process.platform === "linux") {
     app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+    // Under Xvfb, the first GPU process fails to initialize and Chromium relaunches it on SwiftShader. A WebGL
+    // context created before that relaunch is lost, which closes the tester page. Starting on SwiftShader
+    // avoids the race, as Certa did. A visible (debug) window keeps the real GPU.
+    if (environment.headless)
+      app.commandLine.appendSwitch("use-angle", "swiftshader");
+  }
 
   // Isolate Electron profile state in the provider-created per-session temporary directory.
   app.setPath("userData", path.join(environment.cacheDir, "electron-user-data"));

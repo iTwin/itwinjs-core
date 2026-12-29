@@ -15,6 +15,10 @@ export class ArcGisUrl {
   }
 
   public static async getRestUrlFromGenerateTokenUrl(url: URL): Promise<URL | undefined> {
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      return undefined;
+    }
+
     const restUrl = ArcGisUrl.extractRestBaseUrl(url);
     if (restUrl === undefined) {
       return undefined;
@@ -32,10 +36,30 @@ export class ArcGisUrl {
     }
 
     const tokenServicesUrl = json?.authInfo?.tokenServicesUrl;
-    if (tokenServicesUrl === undefined) {
+    if (typeof tokenServicesUrl !== "string" || tokenServicesUrl.length === 0) {
       return undefined;
     }
-    return ArcGisUrl.extractRestBaseUrl(new URL(tokenServicesUrl));
+
+    let parsedTokenUrl: URL;
+    try {
+      parsedTokenUrl = new URL(tokenServicesUrl);
+    } catch {
+      return undefined;
+    }
+
+    if (parsedTokenUrl.protocol !== "https:" && parsedTokenUrl.protocol !== "http:") {
+      return undefined;
+    }
+
+    if (parsedTokenUrl.username !== "" || parsedTokenUrl.password !== "") {
+      return undefined;
+    }
+
+    if (url.protocol === "https:" && parsedTokenUrl.protocol !== "https:") {
+      return undefined;
+    }
+
+    return ArcGisUrl.extractRestBaseUrl(parsedTokenUrl);
   }
 
   private static async fetchJson(url: URL): Promise<any> {

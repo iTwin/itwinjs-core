@@ -14,15 +14,23 @@ RpcConfiguration.developmentMode = true;
 RpcConfiguration.disableRoutingValidation = true;
 
 if (!ProcessDetector.isElectronAppFrontend) {
+  // Without isolation, Vitest reruns this setup file in the same page for every test file. Initialize the RPC client
+  // and verify the backend only once per page; the per-test hooks below are still registered for every file.
+  const pageState = globalThis as { coreChromeRpcInitialized?: boolean, coreChromePreflight?: Promise<void> };
   const backendUrl = backendOriginFor(window.location);
-  const params: BentleyCloudRpcParams = {
-    info: { title: "full-stack-test", version: "v1.0" },
-    pathPrefix: backendUrl,
-  };
-  BentleyCloudRpcManager.initializeClient(params, rpcInterfaces);
+  if (!pageState.coreChromeRpcInitialized) {
+    const params: BentleyCloudRpcParams = {
+      info: { title: "full-stack-test", version: "v1.0" },
+      pathPrefix: backendUrl,
+    };
+    BentleyCloudRpcManager.initializeClient(params, rpcInterfaces);
+    pageState.coreChromeRpcInitialized = true;
+  }
   beforeAll(async () => {
+    // A failed preflight stays failed, so every later file reports the same backend error.
+    pageState.coreChromePreflight ??= verifyChromeBackend(backendUrl, inject("coreChromeBackendId"));
     try {
-      await verifyChromeBackend(backendUrl, inject("coreChromeBackendId"));
+      await pageState.coreChromePreflight;
     } catch (error) {
       try {
         const { commands } = await import("vitest/browser");

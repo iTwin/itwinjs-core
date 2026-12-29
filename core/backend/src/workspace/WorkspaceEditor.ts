@@ -12,11 +12,12 @@ import { SQLiteDb } from "../SQLiteDb";
 import { SettingsContainer } from "./Settings";
 import { BlobContainer } from "../BlobContainerService";
 import {
-  GetWorkspaceContainerArgs, Workspace, WorkspaceContainer, WorkspaceContainerProps, WorkspaceDb, WorkspaceDbCloudProps, WorkspaceDbManifest, WorkspaceDbName, WorkspaceDbNameAndVersion,
+  GetWorkspaceContainerArgs, SettingsScope, Workspace, WorkspaceContainer, WorkspaceContainerProps, WorkspaceDb, WorkspaceDbCloudProps, WorkspaceDbManifest, WorkspaceDbName, WorkspaceDbNameAndVersion,
   WorkspaceDbProps, WorkspaceDbVersion, WorkspaceResourceName,
 } from "./Workspace";
 import { WorkspaceSqliteDb } from "../internal/workspace/WorkspaceSqliteDb";
 import { constructWorkspaceEditor } from "../internal/workspace/WorkspaceImpl";
+import { changeSettingDictionary } from "../internal/workspace/SettingsEditorImpl";
 import { _implementationProhibited } from "../internal/Symbols";
 import { CloudSqlite } from "../CloudSqlite";
 import { IModelHost } from "../IModelHost";
@@ -67,6 +68,49 @@ export namespace WorkspaceEditor {
     const userToken = await IModelHost.getAccessToken();
     return BlobContainer.service.queryContainersMetadata(userToken, { ...args, containerType: args.containerType ?? "workspace" });
   }
+
+  /**
+   * Save a named [[SettingsDictionary]] to the settings container of an iTwin (or of an iModel when you supply `args.iModelId`) and publish it.
+   * The first save creates the container and publishes version `1.0.0`. Each later change increments the version by `args.versionType` (default `"patch"`).
+   * Readers see the new version when they next call [[IModelHost.getITwinWorkspace]].
+   * When the dictionary does not change, this method writes and publishes nothing unless an unpublished prerelease draft already exists in the container (in which case it publishes that draft).
+   * @note Requires SCS `settings_write` permission on the iTwin. Uses [[IModelHost.userMoniker]] as the user name for the container's write lock.
+   */
+  export async function saveSettingDictionary(args: SaveSettingDictionaryArgs): Promise<void> {
+    return changeSettingDictionary({ iTwinId: args.iTwinId, iModelId: args.iModelId, name: args.name, settings: args.settings, versionType: args.versionType, delete: false });
+  }
+
+  /**
+   * Delete a named [[SettingsDictionary]] from the settings container of an iTwin (or of an iModel when you supply `args.iModelId`).
+   * This method publishes the result, as [[saveSettingDictionary]] does.
+   * If the container does not exist, this method does nothing. If the dictionary does not exist, this method writes and publishes nothing unless an unpublished prerelease draft already exists in the container (in which case it publishes that draft).
+   * @note Requires SCS `settings_write` permission on the iTwin.
+   */
+  export async function deleteSettingDictionary(args: DeleteSettingDictionaryArgs): Promise<void> {
+    return changeSettingDictionary({ iTwinId: args.iTwinId, iModelId: args.iModelId, name: args.name, versionType: args.versionType, delete: true });
+  }
+}
+
+/** Arguments for [[WorkspaceEditor.deleteSettingDictionary]].
+ * @beta
+ */
+export interface DeleteSettingDictionaryArgs extends SettingsScope {
+  /** The name of the dictionary. */
+  readonly name: string;
+  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. */
+  readonly versionType?: "patch" | "minor" | "major";
+}
+
+/** Arguments for [[WorkspaceEditor.saveSettingDictionary]].
+ * @beta
+ */
+export interface SaveSettingDictionaryArgs extends SettingsScope {
+  /** The name of the dictionary. */
+  readonly name: string;
+  /** The settings to store in the dictionary. */
+  readonly settings: SettingsContainer;
+  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. */
+  readonly versionType?: "patch" | "minor" | "major";
 }
 
 /** Arguments supplied to [[WorkspaceEditor.createNewCloudContainer]] to create a new [[EditableWorkspaceContainer]].

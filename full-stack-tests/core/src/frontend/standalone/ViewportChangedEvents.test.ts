@@ -335,6 +335,7 @@ describe("Viewport changed events", async () => {
     // eslint-disable-next-line @typescript-eslint/no-deprecated
     mon.expect(ChangeFlag.None, undefined, () => vp.clearNeverDrawn());
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     mon.expect(ChangeFlag.FeatureOverrideProvider, ViewportState.Scene, () => vp.setFeatureOverrideProviderChanged());
 
     // eslint-disable-next-line @typescript-eslint/no-deprecated
@@ -574,24 +575,29 @@ describe("Viewport changed events", async () => {
 
     using mon = new ViewportChangedHandler(vp);
     // Changing the provider => event
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     mon.expect(ChangeFlag.FeatureOverrideProvider, undefined, () => vp.addFeatureOverrideProvider(provider));
     expect(overridesAdded).toBe(true);
     overridesAdded = false;
 
     // Explicitly notifying provider's state has changed => event
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     mon.expect(ChangeFlag.FeatureOverrideProvider, undefined, () => vp.setFeatureOverrideProviderChanged());
     expect(overridesAdded).toBe(true);
     overridesAdded = false;
 
     // Setting provider to same value => no event
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     mon.expect(ChangeFlag.None, undefined, () => vp.addFeatureOverrideProvider(provider));
     expect(overridesAdded).toBe(false);
 
     // Actually changing the provider => event
     mon.expect(ChangeFlag.FeatureOverrideProvider, undefined, () => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const prov = vp.findFeatureOverrideProvider((_) => true);
       expect(prov).not.toBeUndefined();
       if (prov)
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         vp.dropFeatureOverrideProvider(prov);
     });
     expect(overridesAdded).toBe(false);

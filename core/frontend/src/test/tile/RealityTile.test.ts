@@ -607,6 +607,24 @@ describe("RealityTileLoader", () => {
     expect(bufferUrl).to.equal("https://evil.example.com/buffer.bin");
   });
 
+  it("should not forward the tileset's query to another host when origins are opaque", async () => {
+    let readerBaseUrl: string | undefined;
+    const mockPolyface = PolyfaceBuilder.create(StrokeOptions.createForFacets()).claimPolyface();
+    vi.spyOn(GltfGraphicsReader.prototype, "readGltfAndCreateGeometry")
+      .mockImplementation(async function (this: GltfGraphicsReader) {
+        readerBaseUrl = (this as any)._baseUrl?.toString();
+        return { polyfaces: [mockPolyface] };
+      });
+
+    const tree = new TestRealityTree(0, imodel, reader, false, undefined, undefined, "app://tileset-host/tileset-root/tileset.json?sig=abc", "app://other-host/8/130/85.gltf");
+    const tile = tree.rootTile;
+
+    const jsonGltfStreamBuffer = ByteStream.fromUint8Array(createJsonGltf());
+    await reader.loadGeometryFromStream(tile, jsonGltfStreamBuffer, IModelApp.renderSystem);
+
+    expect(readerBaseUrl).to.equal("app://other-host/8/130/85.gltf");
+  });
+
   it("should route JSON glTF content through the render path with the correct base URL via the real content-loading entrypoint", async () => {
     let readerBaseUrl: string | undefined;
     vi.spyOn(GltfGraphicsReader.prototype, "read")

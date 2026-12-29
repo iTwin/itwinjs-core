@@ -90,20 +90,23 @@ describe("SubCategoriesCache", () => {
       // Note: it doesn't use IModelConnection's cache, so it always starts out empty.
       public readonly cache: SubCategoriesCache;
 
+      /** The categories passed to each load the queue requested through the cache. */
+      public readonly loads: Id64Set[] = [];
+      /** The request returned by the most recent load, or undefined if the categories were already loaded. */
+      public request: ReturnType<SubCategoriesCache["load"]>;
+
       public constructor(iModel: IModelConnection) {
         super();
         this.cache = new SubCategoriesCache(iModel);
+        const load = this.cache.load.bind(this.cache);
+        this.cache.load = (catIds) => {
+          this.loads.push(Id64.toIdSet(catIds, true));
+          return this.request = load(catIds);
+        };
       }
 
       public q(catIds: Id64Arg, func: SubCategoriesCache.QueueFunc = () => undefined): void {
         this.push(this.cache, catIds, func);
-      }
-
-      public expectMembers(current: boolean, next: boolean, request: boolean, disposed = false): void {
-        expect(this.current !== undefined).toBe(current);
-        expect(this.next !== undefined).toBe(next);
-        expect(this.request !== undefined).toBe(request);
-        expect(this.disposed).toBe(disposed);
       }
 
       public expectNotLoaded(catIds: Id64Arg): void {
@@ -117,33 +120,29 @@ describe("SubCategoriesCache", () => {
         expectEqualIdSets(subcats!, subcatIds);
       }
 
-      public get current() { return this._current; }
-      public get next() { return this._next[0]; }
-      public get request() { return this._request; }
-      public get disposed() { return this._disposed; }
-
       public async waitUntilEmpty(): Promise<void> {
         while (!this.isEmpty)
           await BeDuration.wait(1);
       }
 
-      public expectEmpty(disposed = false): void {
-        this.expectMembers(false, false, false, disposed);
+      public expectEmpty(): void {
         expect(this.isEmpty).toBe(true);
+        expect(this.hasPending(this.cache)).toBe(false);
       }
 
-      public expectFull(): void {
-        this.expectMembers(true, true, true);
+      public expectPending(): void {
         expect(this.isEmpty).toBe(false);
+        expect(this.hasPending(this.cache)).toBe(true);
       }
     }
 
-    it("should have expected members", () => {
+    it("should start and remain empty after disposal", () => {
       const q = new Queue(imodel);
       q.expectEmpty();
 
       q[Symbol.dispose]();
-      q.expectEmpty(true);
+      q.expectEmpty();
+      expect(q.loads).toHaveLength(0);
     });
 
     it("should execute empty request immediately", () => {
@@ -175,11 +174,10 @@ describe("SubCategoriesCache", () => {
       q.q("0x17", () => ++processedFirst); // becomes current
       q.q("0x17", () => ++processedSecond); // becomes next
 
-      q.expectFull();
-
-      expectEqualIdSets(q.current!.categoryIds, q.request!.missingCategoryIds);
-      expectEqualIdSets(q.current!.categoryIds, "0x17");
-      expectEqualIdSets(q.current!.categoryIds, q.next.categoryIds);
+      q.expectPending();
+      expect(q.loads).toHaveLength(1);
+      expectEqualIdSets(q.loads[0], "0x17");
+      expectEqualIdSets(q.request!.missingCategoryIds, "0x17");
 
       // First request will load 0x17 asynchronously. As soon as that occurs, it will process second request immediately and the queue will become empty again.
       q.expectNotLoaded("0x17");
@@ -220,15 +218,16 @@ describe("SubCategoriesCache", () => {
         expect(lastProcessed++).toBe(2);
       });
 
-      q.expectFull();
-
-      expectEqualIdSets(q.current!.categoryIds, q.request!.missingCategoryIds);
-      expectEqualIdSets(q.current!.categoryIds, "0x17");
-      expectEqualIdSets(q.next.categoryIds, ["0x2f", "0x2d"]);
+      q.expectPending();
+      expect(q.loads).toHaveLength(1);
+      expectEqualIdSets(q.loads[0], "0x17");
+      expectEqualIdSets(q.request!.missingCategoryIds, "0x17");
 
       // First request will load 0x17 asynchronously. Second will load 0x2f and 0x2d asynchronously.
       q.expectNotLoaded(["0x17", "0x2f", "0x2d"]);
       await q.waitUntilEmpty();
+      expect(q.loads).toHaveLength(2);
+      expectEqualIdSets(q.loads[1], ["0x2f", "0x2d"]);
 
       // Requesting already-loaded categories should be processed immediately
       q.q(["0x17", "0x2f", "0x2d"], () => {
@@ -275,7 +274,8 @@ describe("SubCategoriesCache", () => {
         q.expectLoaded("0x2d", "0x2e");
       });
 
-      q.expectMembers(true, false, true);
+      q.expectPending();
+      expect(q.request).not.toBeUndefined();
       expect(lastProcessed).toBe(1);
       q.expectNotLoaded("0x2d");
 
@@ -298,9 +298,9 @@ describe("SubCategoriesCache", () => {
       // I'm going to handle it further down the function, geez...
       promise.then(() => promiseFulfilled = true); // eslint-disable-line @typescript-eslint/no-floating-promises
 
-      q.expectMembers(true, false, true);
+      q.expectPending();
       q[Symbol.dispose]();
-      q.expectEmpty(true);
+      q.expectEmpty();
 
       // The promise will fulfill. The results will be added to the cache, but our processing function will not execute.
       await promise;
@@ -321,7 +321,8 @@ describe("SubCategoriesCache", () => {
       let processed = false;
       q[Symbol.dispose]();
       q.q("0x17", () => processed = true);
-      q.expectEmpty(true);
+      q.expectEmpty();
+      expect(q.loads).toHaveLength(1);
       expect(processed).toBe(false);
     });
 
@@ -359,7 +360,8 @@ describe("SubCategoriesCache", () => {
       const q = new Queue(imodel);
       q[Symbol.dispose]();
       q.q("0x17");
-      q.expectEmpty(true);
+      q.expectEmpty();
+      expect(q.loads).toHaveLength(0);
     });
   });
 

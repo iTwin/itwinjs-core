@@ -93,12 +93,14 @@ describe("White-on-white reversal", async () => {
 
     await test([white, blue], (vp, _vf) => {
       vp.displayStyle.backgroundColor = ColorDef.white;
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider(new ColorOverride());
       return undefined;
     });
 
     await test([white, blue], (vp, _vf) => {
       vp.displayStyle.backgroundColor = ColorDef.white;
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider(new ColorOverride());
       ignoreBackground(vp);
       return undefined;

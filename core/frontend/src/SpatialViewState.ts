@@ -45,14 +45,13 @@ export class SpatialViewState extends ViewState3d {
   private _modelSelector: ModelSelectorState;
   private readonly _unregisterModelSelectorListeners: VoidFunction[] = [];
 
-  #iModelRefs?: SpatialIModelDisplayReferences;
+  readonly #iModelRefs: SpatialIModelDisplayReferences;
 
   /** The set of iModels displayed by this view.
    * @beta
    */
   public override get iModelRefs(): SpatialIModelDisplayReferences {
-    // Let ViewState.load hydrate a saved view before its primary reference requests selector data.
-    return this.#iModelRefs ??= createSpatialIModelDisplayReferences(this);
+    return this.#iModelRefs;
   }
 
   /** An event raised when the set of models viewed by this view changes, *only* if the view is attached to a [[Viewport]].
@@ -123,6 +122,9 @@ export class SpatialViewState extends ViewState3d {
     this._modelSelector = modelSelector;
     if (arg3 instanceof SpatialViewState) // from clone
       this._modelSelector = arg3.modelSelector.clone();
+
+    // Construction requests no selector data; attaching to a viewport starts any loads ViewState.load did not perform.
+    this.#iModelRefs = createSpatialIModelDisplayReferences(this);
   }
 
   public override isSpatialView(): this is SpatialViewState { return true; }
@@ -276,12 +278,16 @@ export class SpatialViewState extends ViewState3d {
         context.textureDrapes.set(key, drape);
 
       // Preserve a linked reality model's active volume classifier. Only one volume classifier can be active in the scene -
-      // the primary iModel's (or an earlier linked reference's) takes precedence.
-      context.scene.volumeClassifier ??= linkedContext.scene.volumeClassifier;
+      // the primary iModel's (or an earlier linked reference's) takes precedence. Omit a losing classifier's graphics so
+      // that they cannot classify the winner's reality model.
+      const linkedVolumeClassifier = linkedContext.scene.volumeClassifier;
+      context.scene.volumeClassifier ??= linkedVolumeClassifier;
+      const omit = linkedVolumeClassifier && linkedVolumeClassifier !== context.scene.volumeClassifier ? new Set(linkedVolumeClassifier.graphics) : undefined;
 
       for (const listName of ["foreground", "background", "overlay"] as const) {
         for (const entry of linkedContext.scene[listName])
-          context.scene[listName].push(entry);
+          if (!omit?.has(entry))
+            context.scene[listName].push(entry);
       }
     }
 
@@ -293,6 +299,8 @@ export class SpatialViewState extends ViewState3d {
   public override attachToViewport(args: AttachToViewportArgs): void {
     super.attachToViewport(args);
     this.registerModelSelectorListeners();
+    // The model selector's listeners are registered only while attached - catch up on changes made while detached.
+    this.markModelSelectorChanged();
   }
 
   /** See [[ViewState.detachFromViewport]]. */
@@ -320,15 +328,6 @@ export class SpatialViewState extends ViewState3d {
    */
   public collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void {
     this._treeRefs.collectMaskRefs(modelIds, maskTreeRefs, maskRange);
-  }
-
-  /** For getting a list of modelIds which do not participate in masking for planar classification.
-   * @param maskModels models which DO participate in planar clip masking
-   * @param useVisible when true, use visible models to set flag
-   * @internal
-   */
-  public getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined {
-    return this._treeRefs.getModelsNotInMask(maskModels, useVisible);
   }
 
   private registerModelSelectorListeners(): void {

@@ -15,8 +15,8 @@ import {
 } from "@itwin/core-common";
 import { EditTools } from "@itwin/editor-frontend";
 import {
-  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MultiIModelSelectionTool, RenderSystem,
-  SnapMode, TileAdmin, Tool, ToolAdmin,
+  AccuDrawHintBuilder, AccuDrawViewportUI, AccuSnap, IModelApp, IModelConnection, IpcApp, LocalhostIpcApp, LocalHostIpcAppOpts, MapLayerSource, MapLayerSources, RenderSystem,
+  SnapMode, TileAdmin, Tool, ToolAdmin, ToolSettings,
   ViewManager,
 } from "@itwin/core-frontend";
 import { MobileApp, MobileAppOpts } from "@itwin/core-mobile/lib/cjs/MobileFrontend";
@@ -34,6 +34,7 @@ import { DisplayTestAppShortcutsUI, DrawingAidTestTool } from "./DrawingAidTestT
 import { EditingScopeTool, MoveElementTool, PlaceLineStringTool, ReproJaggedCurvesTool, SetEditorToolSettingsTool } from "./EditingTools";
 import { DynamicClassifierTool, DynamicClipMaskTool } from "./DynamicClassifierTool";
 import { FenceClassifySelectedTool } from "./Fence";
+import { FlashAssembliesTool } from "./FlashAssemblies";
 import { RecordFpsTool } from "./FpsMonitor";
 import { FrameStatsTool } from "./FrameStatsTool";
 import { ChangeGridSettingsTool } from "./Grid";
@@ -278,6 +279,7 @@ export class DisplayTestApp {
         realityDataAccess: new RealityDataAccessClient(realityDataClientOptions),
         renderSys,
         viewManager,
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- ElectronApp.startup forwards rpcInterfaces to ElectronRpcManager
         rpcInterfaces: [
           DtaRpcInterface,
           IModelReadRpcInterface,
@@ -289,6 +291,7 @@ export class DisplayTestApp {
           MapboxImagery: configuration.mapBoxKey
             ? { key: "access_token", value: configuration.mapBoxKey }
             : undefined,
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- still supported by test app configuration
           BingMaps: configuration.bingMapsKey
             ? { key: "key", value: configuration.bingMapsKey }
             : undefined,
@@ -374,6 +377,7 @@ export class DisplayTestApp {
       EditingScopeTool,
       ExitTool,
       FenceClassifySelectedTool,
+      FlashAssembliesTool,
       FocusWindowTool,
       FrameStatsTool,
       GenerateElementGraphicsTool,
@@ -423,7 +427,7 @@ export class DisplayTestApp {
       ZoomToSelectedElementsTool,
     ].forEach((tool) => tool.register(svtToolNamespace));
 
-    IModelApp.toolAdmin.defaultToolId = MultiIModelSelectionTool.toolId;
+    ToolSettings.selectionToolAllowExternalIModels = true;
 
     registerDtaFrontendIpcHandler();
 
@@ -444,6 +448,20 @@ export class DisplayTestApp {
 
     // After MapLayersFormats.initialize so access clients can target the extension formats too.
     configureMapLayerAuth(configuration);
+
+    // Keep this opt-in test asset in display-test-app instead of the shared map source catalog.
+    if (configuration.cesiumIonKey) {
+      const cesiumIonTestSource = MapLayerSource.fromJSON({
+        name: "Cesium ion imagery test (asset 3954)",
+        url: "$CesiumIonAsset=3954:",
+        formatId: "CesiumIonImagery",
+        baseMap: true,
+      });
+      if (cesiumIonTestSource) {
+        await MapLayerSources.create();
+        await MapLayerSources.addSourceToMapLayerSources(cesiumIonTestSource);
+      }
+    }
 
     EditTools.registerProjectLocationTools();
   }

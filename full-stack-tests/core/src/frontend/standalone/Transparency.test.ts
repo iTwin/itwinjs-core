@@ -123,6 +123,7 @@ describe("Transparency", async () => {
       viewport.isFadeOutActive = true;
 
       setup(viewport);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       viewport.addFeatureOverrideProvider(decorator);
 
       viewport.renderFrame();

@@ -35,6 +35,7 @@ describe("EmphasizeElements tests", () => {
 
   it("EmphasizeIModelElements operates on IModelDisplayReference", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
     const ref = vp.primaryIModelRef;
     const emph = EmphasizeIModelElements.getOrCreate(ref);
@@ -42,12 +43,15 @@ describe("EmphasizeElements tests", () => {
     expect(emph.hideElements(new Set<string>(["0x1", "0x2"]), true)).toBe(true);
     expect(ref.neverDrawnElements.size === 2).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Emphasize add/replace/clear", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const ids = new Set<string>();
 
@@ -77,12 +81,15 @@ describe("EmphasizeElements tests", () => {
     currIds = emph.getEmphasizedElements(vp);
     expect(undefined === currIds).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Isolate add/replace/clear", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const ids = new Set<string>();
 
@@ -112,19 +119,23 @@ describe("EmphasizeElements tests", () => {
     currIds = emph.getIsolatedElements(vp);
     expect(undefined === currIds).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Static clear resets always-drawn exclusivity after isolate", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
     const ref = vp.primaryIModelRef;
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     expect(emph.isolateElements(new Set<string>(["0x1"]), vp, true)).toBe(true);
     expect(ref.isAlwaysDrawnExclusive).toBe(true);
     expect(1 === ref.alwaysDrawnElements.size).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
     expect(ref.isAlwaysDrawnExclusive, "EmphasizeElements.clear should reset exclusivity so ordinary visibility is restored").toBe(false);
     expect(0 === ref.alwaysDrawnElements.size).toBe(true);
@@ -141,7 +152,9 @@ describe("EmphasizeElements tests", () => {
 
   it("Hide add/replace/clear", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const ids = new Set<string>();
 
@@ -171,12 +184,15 @@ describe("EmphasizeElements tests", () => {
     currIds = emph.getHiddenElements(vp);
     expect(undefined === currIds).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Override add/replace/clear", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const redIds = new Set<string>();
     const blueIds = new Set<string>();
@@ -247,12 +263,15 @@ describe("EmphasizeElements tests", () => {
     currMap = emph.getOverriddenElements();
     expect(undefined === currMap).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Clear color overrides test", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const redIds = new Set<string>();
     const blueIds = new Set<string>();
@@ -306,16 +325,19 @@ describe("EmphasizeElements tests", () => {
     currMap = emph.getOverriddenElements();
     expect(undefined === currMap).toBe(true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Applies correct overrides", () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
 
     vp.viewFlags = vp.viewFlags.with("weights", true);
 
     const expectAppearance = (color: ColorDef, type: FeatureOverrideType, expectedAppearance: FeatureAppearanceProps) => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const emph = EmphasizeElements.getOrCreate(vp);
       const elemId = "0x123";
       const elemIds = new Set<string>([elemId]);
@@ -333,6 +355,7 @@ describe("EmphasizeElements tests", () => {
         expect(JSON.stringify(actualAppearance)).toBe(JSON.stringify(expectedAppearance));
       }
 
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeElements.clear(vp);
     };
 
@@ -354,6 +377,7 @@ describe("EmphasizeElements tests", () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
     vp.viewFlags = vp.viewFlags.with("weights", true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const deemphasized = FeatureAppearance.fromTransparency(0.5);
     emph.wantEmphasis = true;
@@ -380,14 +404,17 @@ describe("EmphasizeElements tests", () => {
     expectAppearance("0x2", 2, deemphasized);
     expectAppearance("0x2", 1, deemphasized);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("applies default appearance with no elements emphasized", () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
     vp.viewFlags = vp.viewFlags.with("weights", true);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
     const deemphasized = FeatureAppearance.fromTransparency(0.5);
     emph.defaultAppearance = deemphasized;
@@ -400,12 +427,15 @@ describe("EmphasizeElements tests", () => {
     expect(actual).not.to.be.undefined;
     expect(actual.equals(deemphasized)).to.be.true;
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("Override to/from key", async () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
 
     interface ColorEntry { color: ColorDef, overrideType: FeatureOverrideType }
@@ -432,19 +462,24 @@ describe("EmphasizeElements tests", () => {
       }
     }
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 
   it("to/from JSON", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     function roundTrip(populate: (emph: EmphasizeElements, vp: ScreenViewport) => void): void {
       using vp1 = ScreenViewport.create(viewDiv, spatialView.clone());
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeElements.clear(vp1);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const before = EmphasizeElements.getOrCreate(vp1);
       populate(before, vp1);
 
       const inputJson = JSON.stringify(before.toJSON(vp1));
 
       using vp2 = ScreenViewport.create(viewDiv, spatialView.clone());
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       const after = EmphasizeElements.getOrCreate(vp2);
       after.fromJSON(JSON.parse(inputJson), vp2);
       const outputJson = JSON.stringify(after.toJSON(vp2));
@@ -492,7 +527,9 @@ describe("EmphasizeElements tests", () => {
         }
       }
 
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeElements.clear(vp1);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeElements.clear(vp2);
     }
 
@@ -612,7 +649,9 @@ describe("EmphasizeElements tests", () => {
 
   it("fromJSON reports a change when only defaultAppearance differs", () => {
     const vp = ScreenViewport.create(viewDiv, spatialView.clone());
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = EmphasizeElements.getOrCreate(vp);
 
     const appearance = FeatureAppearance.fromTransparency(0.5);
@@ -627,6 +666,7 @@ describe("EmphasizeElements tests", () => {
     expect(emph.fromJSON({ defaultAppearance: other.toJSON() }, vp)).to.be.true;
     expect(emph.defaultAppearance!.equals(other)).to.be.true;
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
   });
 });

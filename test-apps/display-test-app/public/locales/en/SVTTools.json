@@ -130,6 +130,9 @@
     "ToggleAspectRatioSkewDecorator": {
       "keyin": "dta aspect skew decorator"
     },
+    "FlashAssemblies": {
+      "keyin": "dta flash assemblies"
+    },
     "ApplyModelTransform": {
       "keyin": "dta model transform"
     },

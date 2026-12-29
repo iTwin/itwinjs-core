@@ -123,7 +123,24 @@ export class OgcApiFeaturesMapLayerFormat extends ImageryMapLayerFormat {
         // Landing-page links are allowed to be relative, so resolve them against the URL the landing document
         // was actually served from (which may differ from the requested one if the request was redirected)
         // before appending query parameters or evaluating trust.
-        const collectionsUrl = appendQueryParams(new URL(collectionsLink.href, response.url || url).toString(), source.collectQueryParams());
+        const resolvedCollectionsUrl = new URL(collectionsLink.href, response.url || url).toString();
+        const tryGetHttpOrigin = (candidate: string): string | undefined => {
+          try {
+            const parsed = new URL(candidate);
+            return (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.origin : undefined;
+          } catch {
+            return undefined;
+          }
+        };
+        const collectionsOrigin = tryGetHttpOrigin(resolvedCollectionsUrl);
+        const sourceOrigin = tryGetHttpOrigin(source.url);
+        const allowCustomParams = collectionsOrigin !== undefined && sourceOrigin !== undefined && (
+          collectionsOrigin === sourceOrigin
+          || (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(collectionsOrigin)
+        );
+        const collectionsUrl = allowCustomParams
+          ? appendQueryParams(resolvedCollectionsUrl, source.collectQueryParams())
+          : resolvedCollectionsUrl;
 
         // The collections link is advertised by the server-controlled landing document, so the trust
         // decision is applied to it independently of the source URL.

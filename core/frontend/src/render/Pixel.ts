@@ -168,10 +168,12 @@ export namespace Pixel {
 
       return {
         feature,
+        /* eslint-disable @typescript-eslint/no-deprecated -- populated for backward compatibility until removal */
         sourceId: this.elementId ?? Id64.invalid,
         subCategoryId: this.subCategoryId,
         geometryClass: this.geometryClass,
         modelId: this.modelId,
+        /* eslint-enable @typescript-eslint/no-deprecated */
         priority: this.computeHitPriority(),
         distFraction: this.distanceFraction,
         tileId: this.tileId,

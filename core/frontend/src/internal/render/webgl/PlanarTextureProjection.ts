@@ -220,7 +220,7 @@ export class PlanarTextureProjection {
     state.flags.blend = false;
     state.flags.depthTest = false;
 
-    const viewFlags = target.currentViewFlags.copy({
+    const forcedViewFlags = {
       renderMode: RenderMode.SmoothShade,
       wiremesh: false,
       transparency: false,
@@ -232,8 +232,9 @@ export class PlanarTextureProjection {
       ambientOcclusion: false,
       visibleEdges: false,
       hiddenEdges: false,
-    });
+    };
+    const viewFlags = target.currentViewFlags.copy(forcedViewFlags);
 
-    return { state, viewFlags };
+    return { state, viewFlags, forcedViewFlags };
   }
 }

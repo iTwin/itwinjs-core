@@ -51,7 +51,7 @@ describe("Schema Import Callbacks", () => {
 
   beforeEach(() => {
     const testFileName = IModelTestUtils.prepareOutputFile("SchemaImportCallbacks", `SchemaCallbackTest_${Guid.createValue()}.bim`);
-    imodel = StandaloneDb.createEmpty(testFileName, { rootSubject: { name: "TestSubject" }, allowEdit: JSON.stringify({ txns: true }) });
+    imodel = StandaloneDb.createEmpty(testFileName, { rootSubject: { name: "TestSubject" }, enableTransactions: true });
     assert.exists(imodel);
   });
 
@@ -471,7 +471,7 @@ describe("Schema Import Callbacks", () => {
         // Clean iModel for next test
         imodel.close();
         const testFileName2 = IModelTestUtils.prepareOutputFile("SchemaImportCallbacks", `SchemaCallbackTest_${Guid.createValue()}.bim`);
-        imodel = StandaloneDb.createEmpty(testFileName2, { rootSubject: { name: "TestSubject" }, allowEdit: JSON.stringify({ txns: true }) });
+        imodel = StandaloneDb.createEmpty(testFileName2, { rootSubject: { name: "TestSubject" }, enableTransactions: true });
 
         // Test with string-based import
         await imodel.importSchemaStrings([testSchemaV100()], {

@@ -4,10 +4,19 @@
 *--------------------------------------------------------------------------------------------*/
 import { assert, CompressedId64Set, Id64Set, Id64String } from "@itwin/core-bentley";
 import { PlanProjectionSettings, RenderSchedule, ViewFlagOverrides } from "@itwin/core-common";
-import { _backingView, _getModelClip, RenderClipVolume, SpatialIModelDisplayReference } from "@itwin/core-frontend";
+import { _backingView, _getModelClip, DisplayStyleState, RenderClipVolume, SpatialIModelDisplayReference } from "@itwin/core-frontend";
 import { ModelMetadata } from "./BatchedTilesetReader.js";
 import { groupModels, ModelGroup, ModelGroupingContext } from "./ModelGroup.js";
 import { ModelGroupDisplayTransforms } from "./ModelGroupDisplayTransforms.js";
+
+/** Returns true if `ref` is its view's primary iModel reference.
+ * Unlike comparing against `ref.parent.primary`, this also holds while the primary reference is being constructed - and
+ * its tile tree references with it - before the parent has assigned its `primary` property. A view cannot link its own iModel.
+ * @internal
+ */
+export function isPrimaryIModelRef(ref: SpatialIModelDisplayReference): boolean {
+  return ref.iModel === ref.parent[_backingView].iModel;
+}
 
 /** Groups the set of spatial models included in a [[BatchedSpatialTileTreeReferences]] based on their display settings.
  * This ensures that models are displayed correctly, while using batching to reduce the number of draw calls to a minimum.
@@ -25,6 +34,7 @@ export class BatchedModelGroups implements ModelGroupingContext {
   private _transformsValid = false;
   private _groupsValid = false;
   private _scriptValid = false;
+  private _bindDisplayStyle?: (style: DisplayStyleState) => void;
   /** A stringified representation of the current groupings, of the format:
    * group1_group2_group3_..._groupN
    * where each group is a [CompressedId64Set]($bentley).
@@ -55,6 +65,11 @@ export class BatchedModelGroups implements ModelGroupingContext {
 
   public invalidateTransforms(): void { this._transformsValid = false; }
 
+  /** Rebinds the primary reference's plan projection listener to the specified style, if not already bound to it. */
+  public bindDisplayStyle(style: DisplayStyleState): void {
+    this._bindDisplayStyle?.(style);
+  }
+
   private listenForDisplayStyleEvents(): void {
     let removeListener = this._iModelRef.planProjectionSettings.onChanged.addListener(() => this._groupsValid = false);
 
@@ -62,20 +77,27 @@ export class BatchedModelGroups implements ModelGroupingContext {
     // replaced wholesale - rebind to the replacement style's map when that happens. A linked reference owns its map,
     // which is never replaced.
     const refs = this._iModelRef.parent;
-    if (this._iModelRef !== refs.primary)
+    if (!isPrimaryIModelRef(this._iModelRef))
       return;
 
-    refs[_backingView].onDisplayStyleChanged.addListener((newStyle) => {
+    let boundStyle: DisplayStyleState = refs[_backingView].displayStyle;
+    this._bindDisplayStyle = (newStyle) => {
+      if (newStyle === boundStyle)
+        return;
+
+      boundStyle = newStyle;
       this._groupsValid = false;
       removeListener();
       removeListener = () => undefined;
 
-      // The event is raised just before the view's displayStyle property is reassigned - bind to the replacement's
-      // map supplied by the event. A spatial view's display style is always 3d; the guard satisfies the type system.
+      // A spatial view's display style is always 3d; the guard satisfies the type system.
       const settings = newStyle.settings;
       if (settings.is3d())
         removeListener = settings.planProjectionSettings.onChanged.addListener(() => this._groupsValid = false);
-    });
+    };
+
+    // The event is raised just before the view's displayStyle property is reassigned - bind to the replacement supplied by the event.
+    refs[_backingView].onDisplayStyleChanged.addListener((newStyle) => this.bindDisplayStyle(newStyle));
   }
 
   public getModelClip(modelId: Id64String): RenderClipVolume | undefined {

@@ -36,8 +36,7 @@ import { SpatialClassifiersState } from "../../SpatialClassifiersState";
 import { RealityDataSourceTilesetUrlImpl } from "../../RealityDataSourceTilesetUrlImpl";
 import { ScreenViewport } from "../../Viewport";
 import { IModelDisplayReference } from "../../IModelDisplayReference";
-import { FeatureSymbology } from "../../render/FeatureSymbology";
-import { getTileSymbologyOverrides } from "../IModelDisplayReferenceImpl";
+import { getTileSymbologyOverridesSource } from "../TileSymbologyOverridesSource";
 
 function getUrl(content: any) {
   return content ? (content.url ? content.url : content.uri) : undefined;
@@ -688,9 +687,9 @@ export namespace RealityModelTileTree {
       return composeSourcePlacement(this._source, super.computeTransform(tree));
     }
 
-    /** Primary and context reality models inherit the viewport's overrides; linked models supply their own. */
-    protected override getSymbologyOverrides(_tree: TileTree, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-      return this._source instanceof DisplayStyleState ? undefined : getTileSymbologyOverrides(this._source, context);
+    /** Primary and context reality models inherit the viewport's overrides; linked models use their reference's. */
+    protected override getSymbologyOverridesSource(_tree: TileTree, context: SceneContext): IModelDisplayReference | undefined {
+      return this._source instanceof DisplayStyleState ? undefined : getTileSymbologyOverridesSource(this._source, context);
     }
 
     public override unionFitRange(union: Range3d): void {

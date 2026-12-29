@@ -32,8 +32,7 @@ import {
 import { composeSourcePlacement } from "./RealityModelTileTree";
 import { _backingView, _getModelClip, _scheduleScriptReference } from "../../common/internal/Symbols";
 import { IModelDisplayReference, SpatialIModelDisplayReference } from "../../IModelDisplayReference";
-import { FeatureSymbology } from "../../render/FeatureSymbology";
-import { getTileSymbologyOverrides } from "../IModelDisplayReferenceImpl";
+import { getTileSymbologyOverridesSource } from "../TileSymbologyOverridesSource";
 
 interface PrimaryTreeId {
   treeId: PrimaryTileTreeId;
@@ -210,9 +209,8 @@ class PrimaryTreeReference extends TileTreeReference {
     return this._viewFlagOverrides;
   }
 
-  protected override getSymbologyOverrides(_tree: TileTree, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-    // Only the drawing viewport's own primary can inherit its target snapshot without a scene rebuild.
-    return getTileSymbologyOverrides(this.iModelRef, context);
+  protected override getSymbologyOverridesSource(_tree: TileTree, context: SceneContext): IModelDisplayReference | undefined {
+    return getTileSymbologyOverridesSource(this.iModelRef, context);
   }
 
   protected override getAppearanceProvider(_tree: TileTree): FeatureAppearanceProvider | undefined {
@@ -577,6 +575,7 @@ export class ModelMapLayerTileTreeReference extends MapLayerTileTreeReference {
   public get viewFlags(): Partial<ViewFlagsProperties> {
     return {
       renderMode: RenderMode.SmoothShade,
+      wiremesh: false,
       transparency: true,      // Igored for point clouds as they don't support transparency.
       textures: true,
       lighting: false,
@@ -611,8 +610,6 @@ export interface SpatialTileTreeReferences extends Iterable<TileTreeReference> {
   detachFromViewport(): void;
   /** See SpatialViewState.collectMaskRefs */
   collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void;
-  /** See SpatialViewState.getModelsNotInMask */
-  getModelsNotInMask(maskModels: OrderedId64Iterable | undefined, useVisible: boolean): Id64String[] | undefined;
 }
 
 /** @internal */
@@ -821,11 +818,6 @@ class SpatialRefs implements SpatialTileTreeReferences {
   public collectMaskRefs(modelIds: OrderedId64Iterable, maskTreeRefs: TileTreeReference[], maskRange: Range3d): void {
     collectMaskRefs(this._iModelRef, modelIds, this._excludedModels, maskTreeRefs, maskRange);
   }
-
-  /** For getting a list of modelIds which do not participate in masking, for planar classification.
-   * For non-batched tile trees this is not needed, so just return undefined.
-   */
-  public getModelsNotInMask(_maskModels: OrderedId64Iterable | undefined, _useVisible: boolean): Id64String[] | undefined { return undefined; }
 
   private load(): void {
     if (!this._allLoaded) {

@@ -5,7 +5,7 @@
 import { expect, vi } from "vitest";
 import { Angle, DeepCompare, Geometry, Matrix3d, Point3d, Range3d, Vector3d, YawPitchRollAngles } from "@itwin/core-geometry";
 import {
-  AmbientOcclusion, BackgroundMapType, BaseMapLayerSettings, ColorDef, HiddenLine, RenderMode, SpatialViewDefinitionProps, ViewDefinitionProps,
+  AmbientOcclusion, BackgroundMapType, BaseMapLayerSettings, ColorDef, HiddenLine, IModelReadRpcInterface, RenderMode, SpatialViewDefinitionProps, ViewDefinitionProps,
 } from "@itwin/core-common";
 import {
   AuxCoordSystemSpatialState, CategorySelectorState, DrawingModelState, DrawingViewState, IModelConnection, LookAtOrthoArgs, MarginPercent,
@@ -62,6 +62,26 @@ describe("ViewState", () => {
     const modelProps = vi.spyOn(db.models, "getProps");
     try {
       const view = await db.views.load("0x24");
+      expect(view.isSubCategoryVisible("0x18")).toBe(true);
+      expect(db.models.getLoaded("0x1c")).toBeDefined();
+      expect([categories.mock.calls.length, modelProps.mock.calls.length]).toEqual([1, 0]);
+    } finally {
+      categories.mockRestore();
+      modelProps.mockRestore();
+      await db.close();
+    }
+  });
+
+  it("does not duplicate hydration requests when iModelRefs is accessed before a cold saved view loads", async () => {
+    const db = await TestSnapshotConnection.openFile("mirukuru.ibim");
+    const props = await IModelReadRpcInterface.getClientForRouting(db.routingContext.token).getViewStateData(db.getRpcProps(), "0x24");
+    const categories = vi.spyOn(db, "querySubCategories");
+    const modelProps = vi.spyOn(db.models, "getProps");
+    try {
+      const view = SpatialViewState.createFromProps(props, db);
+      expect([...view.iModelRefs.primary.viewedModels]).toContain("0x1c");
+      await view.load();
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(view.isSubCategoryVisible("0x18")).toBe(true);
       expect(db.models.getLoaded("0x1c")).toBeDefined();
       expect([categories.mock.calls.length, modelProps.mock.calls.length]).toEqual([1, 0]);

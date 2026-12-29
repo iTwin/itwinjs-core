@@ -3,7 +3,6 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "vitest";
-import * as path from "path";
 import { BeDuration, compareStrings, DbOpcode, Guid, Id64String, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { BatchType, ChangedEntities, ElementGeometryChange, IModelError, RenderSchedule } from "@itwin/core-common";
@@ -13,7 +12,7 @@ import {
 } from "@itwin/core-frontend";
 import { DynamicIModelTile } from "@itwin/core-frontend/lib/cjs/internal/tile/DynamicIModelTile";
 import { IModelTileTree, IModelTileTreeParams } from "@itwin/core-frontend/lib/cjs/internal/tile/IModelTileTree";
-import { addAllowedChannel, coreFullStackTestCommandIpc, deleteElements, initializeEditTools, insertLineElement, makeLineSegment, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
+import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineElement, makeLineSegment, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
 import { TestUtility } from "../TestUtility";
 import { readUniqueElements, testOnScreenViewport } from "../TestViewport";
 
@@ -32,9 +31,9 @@ describe("GraphicalEditingScope", () => {
   if (!ProcessDetector.isMobileAppFrontend) {
     let imodel: BriefcaseConnection | undefined;
     // Editable; BisCore version < 1.0.11
-    const oldFilePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/test.bim");
+    let oldFilePath: string;
     // Editable; BisCore version == 1.0.11
-    const newFilePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/planprojection.bim");
+    let newFilePath: string;
 
     async function closeIModel(): Promise<void> {
       if (imodel) {
@@ -46,11 +45,20 @@ describe("GraphicalEditingScope", () => {
     beforeAll(async () => {
       await TestUtility.startFrontend(undefined, undefined, true);
       await initializeEditTools();
+      oldFilePath = await copyBackendTestAsset("test.bim");
+      newFilePath = await copyBackendTestAsset("planprojection.bim");
     });
 
     afterAll(async () => {
-      await closeIModel();
-      await TestUtility.shutdownFrontend();
+      try {
+        await closeIModel();
+        for (const filePath of [oldFilePath, newFilePath]) {
+          if (filePath)
+            await coreFullStackTestIpc.deleteTempBimCopy(filePath);
+        }
+      } finally {
+        await TestUtility.shutdownFrontend();
+      }
     });
 
     afterEach(async () => {

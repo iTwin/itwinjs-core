@@ -124,8 +124,8 @@ export abstract class RealityTileLoader {
       try {
         const resolved = new URL(tile.contentUrl, treeBaseUrl);
         const base = new URL(treeBaseUrl);
-        // Only inherit the tileset's query (which may contain credentials) on the tileset's own origin.
-        if ("" === resolved.search && resolved.origin === base.origin)
+        // Only inherit the tileset's query (which may contain credentials) on the tileset's own non-opaque origin.
+        if ("" === resolved.search && base.origin !== "null" && resolved.origin === base.origin)
           resolved.search = base.search;
         return resolved.toString();
       } catch {

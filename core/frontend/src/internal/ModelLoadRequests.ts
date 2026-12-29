@@ -5,7 +5,10 @@
 import { Id64String } from "@itwin/core-bentley";
 import type { IModelConnection } from "../IModelConnection";
 
-interface ModelLoadRequest { promise: Promise<void>, owner?: string }
+export interface ModelLoadRequest { readonly promise: Promise<void>, readonly owner?: string }
+
+/** Returned by `Models[_loadModels]`. `batch` is the request this call started, if it needed to start one. */
+export interface ModelLoadHandle { readonly promise: Promise<void>, readonly batch?: Promise<void> }
 
 // Models.load owns the requests; display references subscribe to the batches containing their IDs.
 export const modelLoadRequests = new WeakMap<IModelConnection.Models, Map<Id64String, ModelLoadRequest>>();

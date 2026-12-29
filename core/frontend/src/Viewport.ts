@@ -71,7 +71,7 @@ import { GraphicType } from "./common/render/GraphicType";
 import { compareMapLayer } from "./internal/render/webgl/MapLayerParams";
 import { IModelDisplayReferences } from "./IModelDisplayReferences";
 import { IModelDisplayReference } from "./IModelDisplayReference";
-import { _attachToViewport, _detachFromViewport } from "./common/internal/Symbols";
+import { _attachToViewport, _detachFromViewport, _invalidateRenderedSymbologyOverrides } from "./common/internal/Symbols";
 
 // cSpell:Ignore rect's ovrs subcat subcats unmounting UI's
 
@@ -305,6 +305,7 @@ export interface ReadImageToCanvasOptions {
  */
 class ProxyOverrideProvider implements IModelDisplayReferenceFeatureOverrideProvider {
   constructor(
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     public readonly proxiedProvider: FeatureOverrideProvider,
     private readonly _vp: Viewport,
   ) { }
@@ -395,7 +396,9 @@ export abstract class Viewport implements Disposable, TileUser {
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   public readonly onFlashedIdChanged = new BeEvent<(vp: Viewport, args: OnFlashedIdChangedEventArgs) => void>();
 
-  /** Event dispatched immediately after [[flashedElement]] changes, supplying the previously-flashed element (if any) as the event payload. */
+  /** Event dispatched immediately after [[flashedElement]] changes, supplying the previously-flashed element (if any) as the event payload.
+   * The callback may call [[setAdditionalFlashedElements]] to flash related elements alongside the new [[flashedElement]].
+   */
   public readonly onFlashedElementChanged = new BeEvent<(previousFlashedElement: IModelAndElementId | undefined) => void>();
 
   /** Event indicating when a map-layer scale range visibility change for the current viewport scale.
@@ -526,6 +529,19 @@ export abstract class Viewport implements Disposable, TileUser {
     IModelApp.requestNextAnimation();
   }
 
+  /** Discard the renderer's symbology overrides for a non-primary iModel reference and redraw. The renderer looks up a reference's
+   * overrides when drawing, so the scene need not be recreated.
+   * @internal
+   */
+  public [_invalidateRenderedSymbologyOverrides](source: IModelDisplayReference): void {
+    if (this.isDisposed)
+      return;
+
+    this.target.invalidateSymbologyOverrides(source);
+    this.onSceneVisibilityChanged();
+    this.requestRedraw();
+  }
+
   private _animator?: Animator;
   private static readonly _noFrameChanges = new ChangeFlags(ChangeFlag.None);
   private _movingProviderProxy = false;
@@ -545,6 +561,12 @@ export abstract class Viewport implements Disposable, TileUser {
   private _flashedElem?: IModelAndElementId;
   /** Id of last flashed element. */
   private _lastFlashedElem?: IModelAndElementId;
+  /** Elements flashed alongside [[_flashedElem]]. */
+  private _additionalFlashed?: Id64Set;
+  /** True if [[_additionalFlashed]] changed since it was last sent to the render target. */
+  private _additionalFlashedChanged = false;
+  /** The additional flashed elements most recently sent to the render target, and the iModel containing them. */
+  private _renderedAdditionalFlashed?: { readonly iModel: IModelConnection, readonly ids: Id64Set };
   /** The Id of the most recently flashed element, if any.
    * @deprecated in 5.16.0 - will not be removed until after 2027-12-03. Use [[lastFlashedElement]].
    */
@@ -600,6 +622,7 @@ export abstract class Viewport implements Disposable, TileUser {
   private _viewingSpace!: ViewingSpace;
   private _target?: RenderTarget;
   private _fadeOutActive = false;
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   private readonly _featureOverrideProviderRegistrations = new Map<FeatureOverrideProvider, FeatureOverrideProviderRegistration>();
   private readonly _tiledGraphicsProviders = new Set<TiledGraphicsProvider>();
   private _mapTiledGraphicsProvider?: MapTiledGraphicsProvider;
@@ -1220,7 +1243,9 @@ export abstract class Viewport implements Disposable, TileUser {
     if (view === this._view)
       return;
 
-    const prevPrimaryRef = (this._view as ViewState | undefined)?.iModelRefs.primary;
+    const prevView = this._view as ViewState | undefined;
+    const prevPrimaryRef = prevView?.iModelRefs.primary;
+    const prevIModels = prevView ? new Set(prevView.iModelRefs.iModels) : undefined;
 
     if (this._mapTiledGraphicsProvider)
       this._mapTiledGraphicsProvider.setView(view);
@@ -1238,6 +1263,9 @@ export abstract class Viewport implements Disposable, TileUser {
     // to the new view's reference when both views display the same iModel, mirroring the provider migration above.
     if (undefined !== prevPrimaryRef && prevPrimaryRef !== primaryRef && prevPrimaryRef.iModel === primaryRef.iModel)
       this.migratePrimaryRefDisplayState(prevPrimaryRef, primaryRef);
+
+    if (prevIModels && !sameEntries(view.iModelRefs.iModels, prevIModels.size, (iModel) => prevIModels.has(iModel)))
+      IModelApp.viewManager.notifyViewportIModelsChanged(this);
   }
 
   /** Replaces the display state of `next` with that of `prev`, emulating the behavior of past versions in which this
@@ -1279,6 +1307,7 @@ export abstract class Viewport implements Disposable, TileUser {
   private updateFeatureOverrideProviderRegistrations(iModelRef: IModelDisplayReference): void {
     for (const [provider, registration] of this._featureOverrideProviderRegistrations) {
       if (registration.iModelRef.iModel !== iModelRef.iModel) {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         this.dropFeatureOverrideProvider(provider);
         continue;
       }
@@ -1332,6 +1361,7 @@ export abstract class Viewport implements Disposable, TileUser {
     // object, bind the new object, and refresh derived state. The primary IModelDisplayReference performs its own rebinding.
     removals.push(view.onDisplayStyleChanged.addListener((newStyle) => {
       this._changeFlags.setDisplayStyle();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
       this.invalidateRenderPlan();
 
@@ -1366,6 +1396,7 @@ export abstract class Viewport implements Disposable, TileUser {
         this.addIModelRefListeners(ref);
         ref[_attachToViewport](this);
         this.invalidateScene();
+        IModelApp.viewManager.notifyViewportIModelsChanged(this);
       }));
 
       removals.push(this.iModelRefs.onUnlinked.addListener((ref) => {
@@ -1375,6 +1406,7 @@ export abstract class Viewport implements Disposable, TileUser {
         ref[_detachFromViewport]();
         this.removeIModelRefListeners(ref);
         this.invalidateScene();
+        IModelApp.viewManager.notifyViewportIModelsChanged(this);
       }));
     }
 
@@ -1392,14 +1424,12 @@ export abstract class Viewport implements Disposable, TileUser {
     // are rebound on replacement. Linked references own those objects directly, so bind them here.
     const isPrimary = ref === this.iModelRefs.primary;
 
-    // Metadata completion can change appearance without changing the selector.
+    // Metadata completion can change appearance without changing the selector. Linked references also invalidate their symbology overrides.
     const categoriesChanged = () => {
-      if (isPrimary) {
+      if (isPrimary)
         this._changeFlags.setViewedCategories();
-        this.maybeInvalidateScene();
-      } else {
-        this.invalidateScene();
-      }
+
+      this.maybeInvalidateScene();
     };
 
     removals.push(ref.onViewedCategoriesLoaded.addListener(categoriesChanged));
@@ -1416,10 +1446,11 @@ export abstract class Viewport implements Disposable, TileUser {
         if (this._movingProviderProxy)
           return; // The pending attachment snapshot will include this unchanged viewport provider.
         this._primaryOverridesUpdate = "change";
-        this.maybeInvalidateScene();
       } else {
-        this.invalidateScene();
+        this[_invalidateRenderedSymbologyOverrides](ref);
       }
+
+      this.maybeInvalidateScene();
     }));
     removals.push(ref.onModelDisplayTransformProviderChanged.addListener(invalidateScene));
     removals.push(ref.perModelCategoryVisibility.onChanged.addListener(() => this.setViewedCategoriesPerModelChanged()));
@@ -1427,19 +1458,11 @@ export abstract class Viewport implements Disposable, TileUser {
     removals.push(ref.alwaysDrawnElements.onChanged.addListener(() => this._changeFlags.setAlwaysDrawn()));
     removals.push(ref.onIsAlwaysDrawnExclusiveChanged.addListener(() => this._changeFlags.setAlwaysDrawn()));
 
-    const styleAndOverridesChanged = () => {
-      this.invalidateRenderPlan();
-      this._changeFlags.setDisplayStyle();
-      this._changeFlags.setFeatureOverrideProvider();
-      // Invalidate the owning reference's cached overrides - setFeatureOverrideProviderChanged would invalidate only the primary's,
-      // even when the changed map belongs to a linked reference.
-      ref.invalidateSymbologyOverrides();
-      this.invalidateScene();
-    };
-
     if (!isPrimary) {
-      removals.push(ref.subCategoryOverrides.onChanged.addListener(styleAndOverridesChanged));
-      removals.push(ref.modelAppearanceOverrides.onChanged.addListener(styleAndOverridesChanged));
+      // The reference invalidates its own symbology overrides when these change. Only notify viewport listeners.
+      const appearanceChanged = () => this._changeFlags.setDisplayStyle();
+      removals.push(ref.subCategoryOverrides.onChanged.addListener(appearanceChanged));
+      removals.push(ref.modelAppearanceOverrides.onChanged.addListener(appearanceChanged));
     }
 
     if (ref.isSpatial()) {
@@ -1487,6 +1510,7 @@ export abstract class Viewport implements Disposable, TileUser {
 
     const styleAndOverridesChanged = () => {
       this._changeFlags.setDisplayStyle();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
     };
 
@@ -1501,6 +1525,7 @@ export abstract class Viewport implements Disposable, TileUser {
     removals.push(settings.onMonochromeModeChanged.addListener(displayStyleChanged));
     removals.push(settings.onClipStyleChanged.addListener(() => {
       displayStyleChanged();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
     }));
     removals.push(settings.onPlanarClipMaskChanged.addListener(() => {
@@ -1545,6 +1570,7 @@ export abstract class Viewport implements Disposable, TileUser {
     const scheduleChanged = () => {
       this._timePointValid = false;
       this._changeFlags.setDisplayStyle();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       this.setFeatureOverrideProviderChanged();
       IModelApp.requestNextAnimation();
     };
@@ -1818,7 +1844,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @see [[dropFeatureOverrideProvider]] to remove the provider.
    * @see [[findFeatureOverrideProvider]] to find an existing provider.
    * @see [[FeatureSymbology.Overrides]].
+   * @deprecated Add an [[IModelDisplayReferenceFeatureOverrideProvider]] to [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean {
     if (this._featureOverrideProviderRegistrations.has(provider))
       return false;
@@ -1827,6 +1855,7 @@ export abstract class Viewport implements Disposable, TileUser {
     const proxy = new ProxyOverrideProvider(provider, this);
     this._featureOverrideProviderRegistrations.set(provider, { iModelRef, proxy });
     iModelRef.featureOverrideProviders.add(proxy);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.setFeatureOverrideProviderChanged();
     return true;
   }
@@ -1835,7 +1864,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @param provider The provider to drop.
    * @returns true if the provider was dropped, or false if it was not registered.
    * @see [[addFeatureOverrideProvider]].
+   * @deprecated Remove the provider from [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public dropFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean {
     const registration = this._featureOverrideProviderRegistrations.get(provider);
     if (!registration)
@@ -1844,6 +1875,7 @@ export abstract class Viewport implements Disposable, TileUser {
     this._featureOverrideProviderRegistrations.delete(provider);
     registration.iModelRef.featureOverrideProviders.delete(registration.proxy);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.setFeatureOverrideProviderChanged();
     return true;
   }
@@ -1853,7 +1885,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @returns The first registered provider that matches the predicate, or undefined if no providers match the predicate.
    * @see [[findFeatureOverrideProviderOfType]] to locate a provider of a specific class.
    * @see [[addFeatureOverrideProvider]] to register a provider.
+   * @deprecated Inspect [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public findFeatureOverrideProvider(predicate: (provider: FeatureOverrideProvider) => boolean): FeatureOverrideProvider | undefined {
     for (const provider of this._featureOverrideProviderRegistrations.keys())
       if (predicate(provider))
@@ -1866,7 +1900,9 @@ export abstract class Viewport implements Disposable, TileUser {
    * @see [[addFeatureOverrideProvider]] to register a new provider.
    * @see [[dropFeatureOverrideProvider]] to unregister a provider.
    * @see [[findFeatureOverrideProvider]] or [[findFeatureOverrideProviderOfType]] to find a registered provider.
+   * @deprecated Use [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public get featureOverrideProviders(): Iterable<FeatureOverrideProvider> {
     return this._featureOverrideProviderRegistrations.keys();
   }
@@ -1876,8 +1912,10 @@ export abstract class Viewport implements Disposable, TileUser {
    * const provider: EmphasizeElements = viewport.findFeatureOverrideProviderOfType<EmphasizeElements>(EmphasizeElements);
    * ```
    * @see [[findFeatureOverrideProvider]] to locate a registered provider matching any arbitrary criterion.
+   * @deprecated Inspect [[IModelDisplayReference.featureOverrideProviders]] instead.
    */
   public findFeatureOverrideProviderOfType<T>(type: Constructor<T>): T | undefined {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const provider = this.findFeatureOverrideProvider((x) => isInstanceOf<T>(x, type));
     return asInstanceOf<T>(provider, type);
   }
@@ -1892,6 +1930,7 @@ export abstract class Viewport implements Disposable, TileUser {
    * [[FeatureSymbology.Overrides]] should be recomputed.
    * @note This invalidates the overrides of the viewport's primary [[IModelDisplayReference]] only. For a provider registered
    * with a linked reference via [[IModelDisplayReference.featureOverrideProviders]], use [[IModelDisplayReference.invalidateSymbologyOverrides]].
+   * @deprecated Use [[IModelDisplayReference.invalidateSymbologyOverrides]] instead.
    */
   public setFeatureOverrideProviderChanged(): void {
     this._changeFlags.setFeatureOverrideProvider();
@@ -1905,6 +1944,7 @@ export abstract class Viewport implements Disposable, TileUser {
    * a linked reference, use [[IModelDisplayReference.invalidateSymbologyOverrides]].
    */
   public invalidateSymbologyOverrides(): void {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     this.setFeatureOverrideProviderChanged();
   }
 
@@ -2101,6 +2141,10 @@ export abstract class Viewport implements Disposable, TileUser {
 
     this._lastFlashedElem = this._flashedElem;
     this._flashedElem = flashed ? { id: flashed.id, iModel: flashed.iModel } : undefined;
+    if (this._additionalFlashed) {
+      this._additionalFlashed = undefined;
+      this._additionalFlashedChanged = true;
+    }
 
     this._assigningFlashedElement = true;
     try {
@@ -2114,6 +2158,46 @@ export abstract class Viewport implements Disposable, TileUser {
     } finally {
       this._assigningFlashedElement = false;
     }
+  }
+
+  /** The Ids of elements flashed alongside [[flashedElement]], if any. They belong to the same iModel as `flashedElement`.
+   * @see [[setAdditionalFlashedElements]] to change them.
+   * @beta
+   */
+  public get additionalFlashedElements(): ReadonlySet<Id64String> | undefined {
+    return this._additionalFlashed;
+  }
+
+  /** Flash additional elements alongside [[flashedElement]], for example the other members of the assembly containing it.
+   * The additional elements are typically determined asynchronously in response to [[onFlashedElementChanged]], so they are
+   * associated with the flashed element for which they were computed: if `flashedElement` is no longer equal to `forElement`, the
+   * request is ignored. They are cleared whenever `flashedElement` changes. Newly-added elements are drawn at the current flash intensity.
+   * If `flashedElement` changes to an element that was being flashed as an additional element, the current flash continues instead of
+   * restarting; supply the new additional elements synchronously from within [[onFlashedElementChanged]] (e.g., from a cache) to avoid
+   * them being briefly omitted.
+   * @param forElement The [[flashedElement]] for which the additional elements were computed.
+   * @param ids The Ids of elements in `forElement.iModel` to flash in addition to `forElement`, or `undefined` to clear them. The Ids are copied;
+   * invalid Ids are ignored.
+   * @returns false if `forElement` is not the currently-flashed element or the viewport has been disposed.
+   * @note Volume classifiers only flash the [[flashedElement]].
+   * @beta
+   */
+  public setAdditionalFlashedElements(forElement: IModelAndElementId, ids: Id64String | Iterable<Id64String> | undefined): boolean {
+    if (this.isDisposed || !areIModelElementsEqual(forElement, this._flashedElem))
+      return false;
+
+    let additional: Id64Set | undefined;
+    for (const id of ids ? Id64.iterable(ids) : [])
+      if (Id64.isValidId64(id))
+        (additional ??= new Set()).add(id);
+
+    if (additional || this._additionalFlashed) {
+      this._additionalFlashed = additional;
+      this._additionalFlashedChanged = true;
+      IModelApp.requestNextAnimation();
+    }
+
+    return true;
   }
 
   public get auxCoordSystem(): AuxCoordSystemState { return this.view.auxiliaryCoordinateSystem; }
@@ -2815,10 +2899,17 @@ export abstract class Viewport implements Disposable, TileUser {
     let needsFlashUpdate = false;
 
     if (!areIModelElementsEqual(this._flashedElem, this._lastFlashedElem)) {
-      this._flashIntensity = 0.0;
-      this._flashUpdateTime = BeTimePoint.now();
-      this._lastFlashedElem = this._flashedElem; // flashing has begun; this is now the previous flash
-      needsFlashUpdate = this.flashedElement === undefined; // notify render thread that flash has been turned off (signified by undefined elem)
+      // If the newly-flashed element was already being flashed as an additional element, continue the current flash instead of restarting it.
+      const flashed = this._flashedElem;
+      const rendered = this._renderedAdditionalFlashed;
+      const wasFlashed = undefined !== flashed && flashed.iModel === rendered?.iModel && rendered.ids.has(flashed.id);
+      if (!wasFlashed) {
+        this._flashIntensity = 0.0;
+        this._flashUpdateTime = BeTimePoint.now();
+      }
+
+      this._lastFlashedElem = flashed; // flashing has begun; this is now the previous flash
+      needsFlashUpdate = true; // notify render thread of the new flashed element, or that flash has been turned off (signified by undefined elem)
     }
 
     if (this.flashedElement !== undefined && this._flashIntensity < this.flashSettings.maxIntensity) {
@@ -2830,6 +2921,16 @@ export abstract class Viewport implements Disposable, TileUser {
       this._flashIntensity = Math.min(this._flashIntensity, this.flashSettings.maxIntensity);
 
       needsFlashUpdate = true;
+    }
+
+    if (this._additionalFlashedChanged) {
+      this._additionalFlashedChanged = false;
+      needsFlashUpdate = true;
+    }
+
+    if (needsFlashUpdate) {
+      const flashed = this._flashedElem;
+      this._renderedAdditionalFlashed = flashed && this._additionalFlashed ? { iModel: flashed.iModel, ids: this._additionalFlashed } : undefined;
     }
 
     return needsFlashUpdate;
@@ -2982,7 +3083,7 @@ export abstract class Viewport implements Disposable, TileUser {
 
     let requestNextAnimation = false;
     if (this.processFlash()) {
-      target.setFlashed(this._flashedElem, this._flashIntensity);
+      target.setFlashed(this._flashedElem, this._flashIntensity, this._additionalFlashed);
       isRedrawNeeded = true;
       requestNextAnimation = undefined !== this.flashedElement;
     }

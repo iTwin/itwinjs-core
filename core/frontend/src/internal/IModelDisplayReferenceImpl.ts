@@ -6,14 +6,12 @@
  * @module Views
  */
 
-import { Id64, Id64String } from "@itwin/core-bentley";
+import { Id64, Id64Set, Id64String } from "@itwin/core-bentley";
 import { ChangeCategoryDisplayArgs, IModelDisplayReference, SpatialIModelDisplayReference } from "../IModelDisplayReference";
 import { SubCategoryAppearance, SubCategoryOverride } from "@itwin/core-common";
 import { Transform } from "@itwin/core-geometry";
 import type { ViewState } from "../ViewState";
-import type { SceneContext } from "../ViewContext";
-import type { FeatureSymbology } from "../render/FeatureSymbology";
-import { _backingView } from "../common/internal/Symbols";
+import { _backingView, _loadModels } from "../common/internal/Symbols";
 import { modelLoadRequests, retireModelRequests } from "./ModelLoadRequests";
 
 // This file contains glue code common to the primary and linked implementations of IModelDisplayReference.
@@ -51,12 +49,27 @@ export function computeIModelRefDisplayTransform(ref: IModelDisplayReference, mo
 }
 
 // The explicit operation, selector refresh and stale-cache listener can all observe the same publication.
-const notifiedCategoryVersions = new WeakMap<IModelDisplayReference, number>();
+// Each load publishes a new subcategory set per category, so record which sets each reference has been notified of.
+const notifiedPublications = new WeakMap<Id64Set, WeakSet<IModelDisplayReference>>();
 function notifyCategoriesLoaded(ref: IModelDisplayReference, ids: Iterable<Id64String>): void {
-  const cache = ref.iModel.subcategories;
-  if (unlinked.has(ref) || !cache.loadedSince(ids, notifiedCategoryVersions.get(ref) ?? 0))
+  if (unlinked.has(ref))
     return;
-  notifiedCategoryVersions.set(ref, cache.loadVersion);
+  const cache = ref.iModel.subcategories;
+  let published = false;
+  for (const id of ids) {
+    const subCategoryIds = cache.getSubCategories(id);
+    if (!subCategoryIds)
+      continue;
+    let notified = notifiedPublications.get(subCategoryIds);
+    if (!notified)
+      notifiedPublications.set(subCategoryIds, notified = new WeakSet());
+    if (!notified.has(ref)) {
+      notified.add(ref);
+      published = true;
+    }
+  }
+  if (!published)
+    return;
   ref.invalidateSymbologyOverrides();
   ref.onViewedCategoriesLoaded.raiseEvent();
 }
@@ -87,7 +100,7 @@ export function changeCategoryDisplay(ref: IModelDisplayReference, args: ChangeC
 
   const cache = ref.iModel.subcategories;
   let toEnable = args.enableAllSubCategories ? categories : undefined;
-  ref.parent.subcategories.push(cache, categories, (anySubCategoriesLoaded) => {
+  ref.parent.subcategories.push(cache, categories, (anySubCategoriesLoaded, loaded) => {
     if (toEnable) {
       const missing = cache.getMissing(toEnable);
       for (const catId of toEnable) {
@@ -101,9 +114,9 @@ export function changeCategoryDisplay(ref: IModelDisplayReference, args: ChangeC
       toEnable = missing; // Replaying a completed category could undo a newer visibility edit.
     }
 
-    if (anySubCategoriesLoaded) {
+    if (anySubCategoriesLoaded && loaded) {
       ref.viewedCategories.onChanged.raiseEvent();
-      notifyCategoriesLoaded(ref, categories);
+      notifyCategoriesLoaded(ref, loaded);
     }
   }, { owner: ref.guid, retainOnRetry: args.enableAllSubCategories });
 }
@@ -181,65 +194,59 @@ export function getSubCategoryAppearance(ref: IModelDisplayReference, id: Id64St
   return ovr?.override(app) ?? app;
 }
 
-// Scene selection fixes one snapshot per external primary, not one snapshot per tile tree or across frames.
-const externalPrimarySnapshots = new WeakMap<SceneContext, Map<IModelDisplayReference, FeatureSymbology.Overrides>>();
-
-/** Overrides to install on a tile branch, or undefined to inherit the drawing viewport's primary snapshot.
- * @internal
- */
-export function getTileSymbologyOverrides(ref: IModelDisplayReference, context?: SceneContext): FeatureSymbology.Overrides | undefined {
-  if (ref === context?.viewport.primaryIModelRef)
-    return undefined;
-  if (!context || ref !== ref.parent.primary)
-    return ref.getSymbologyOverrides(); // Linked references already maintain their own snapshots.
-
-  let snapshots = externalPrimarySnapshots.get(context);
-  if (!snapshots)
-    externalPrimarySnapshots.set(context, snapshots = new Map());
-
-  let overrides = snapshots.get(ref);
-  if (!overrides)
-    snapshots.set(ref, overrides = ref.getSymbologyOverrides());
-
-  return overrides;
-}
-
 const unlinked = new WeakSet<IModelDisplayReference>();
-const scheduledCategoryLoads = new WeakMap<IModelDisplayReference, number>();
+/** Categories published to the reference's cache while a viewed-category load is scheduled, so a load that completes before the microtask runs is still
+ * published - including for categories added by edits coalesced into the scheduled load.
+ */
+interface ScheduledCategoryLoad { readonly published: Set<Id64String>, readonly stopListening: () => void }
+const scheduledCategoryLoads = new WeakMap<IModelDisplayReference, ScheduledCategoryLoad>();
 interface ModelBatch { ids: Set<Id64String>, dispatched: Promise<Map<Id64String, Promise<void>>> }
 interface ModelLoads { active: Map<Promise<void>, Promise<void>>, next?: ModelBatch, refreshViewed: boolean }
 const modelLoads = new WeakMap<SpatialIModelDisplayReference, ModelLoads>();
+
+function endScheduledCategoryLoad(ref: IModelDisplayReference): void {
+  scheduledCategoryLoads.get(ref)?.stopListening();
+  scheduledCategoryLoads.delete(ref);
+}
 
 export function scheduleViewedCategoriesLoad(ref: IModelDisplayReference): void {
   if (unlinked.has(ref) || scheduledCategoryLoads.has(ref))
     return;
 
   const cache = ref.iModel.subcategories;
-  const version = cache.loadVersion;
-  scheduledCategoryLoads.set(ref, version);
+  const published = new Set<Id64String>();
+  const scheduled: ScheduledCategoryLoad = {
+    published,
+    stopListening: cache.addLoadedListener((ids) => {
+      for (const id of ids)
+        published.add(id);
+    }),
+  };
+  scheduledCategoryLoads.set(ref, scheduled);
   // Coalesce selector notifications and wait behind changeCategoryDisplay's own queued request.
   queueMicrotask(() => {
-    if (scheduledCategoryLoads.get(ref) !== version)
+    if (scheduledCategoryLoads.get(ref) !== scheduled)
       return; // Canceled or superseded before the microtask ran.
-    scheduledCategoryLoads.delete(ref);
+    endScheduledCategoryLoad(ref);
 
     const missing = cache.getMissing(ref.viewedCategories);
     if (missing) {
-      ref.parent.subcategories.pushSelector(cache, missing, (anyLoaded) => {
-        if (anyLoaded)
-          notifyCategoriesLoaded(ref, missing);
+      ref.parent.subcategories.pushSelector(cache, missing, (anyLoaded, loadedIds) => {
+        if (anyLoaded && loadedIds)
+          notifyCategoriesLoaded(ref, loadedIds);
         else
           ref.invalidateSymbologyOverrides();
       }, ref.guid);
     }
-    // Publish independently loaded categories even if the remaining request fails. Register it before notifying listeners.
-    if (cache.loadedSince(ref.viewedCategories, version))
-      notifyCategoriesLoaded(ref, ref.viewedCategories);
+    // Publish viewed categories loaded since scheduling. Register the remaining request before notifying listeners.
+    const loaded = [...published].filter((id) => !missing?.has(id) && ref.viewedCategories.has(id));
+    if (loaded.length)
+      notifyCategoriesLoaded(ref, loaded);
   });
 }
 
 export function cancelSelectorRefresh(ref: IModelDisplayReference): void {
-  scheduledCategoryLoads.delete(ref);
+  endScheduledCategoryLoad(ref);
   const loads = ref.isSpatial() ? modelLoads.get(ref) : undefined;
   if (loads)
     loads.refreshViewed = false; // Do not cancel IDs promised to explicit addAndLoad callers.
@@ -309,15 +316,11 @@ function nextModelBatch(ref: SpatialIModelDisplayReference, loads: ModelLoads): 
           }
         }
         if (ids.size) {
-          const load = models.load(ids);
-          const first = ids.values().next().value;
-          const started = first ? modelLoadRequests.get(models)?.get(first) : undefined;
-          if (started)
-            started.owner = ref.guid;
-          const ready = watchModelLoad(ref, loads, started?.promise ?? load, load);
+          const { promise, batch } = models[_loadModels](ids, ref.guid);
+          const ready = watchModelLoad(ref, loads, batch ?? promise, promise);
           for (const id of ids)
             requests.set(id, ready);
-          if (started && unlinked.has(ref))
+          if (batch && unlinked.has(ref))
             retireModelRequests(models, ref.guid);
         }
       }
@@ -351,9 +354,9 @@ export function scheduleViewedModelsLoad(ref: SpatialIModelDisplayReference, add
 }
 
 export function isLoadingComplete(iModelRef: IModelDisplayReference): boolean {
-  const cache = iModelRef.iModel.subcategories;
-  const scheduledAt = scheduledCategoryLoads.get(iModelRef);
-  if ((scheduledAt !== undefined && (cache.loadedSince(iModelRef.viewedCategories, scheduledAt) || cache.getMissing(iModelRef.viewedCategories))) || iModelRef.parent.subcategories.hasPending(iModelRef.guid)
+  const scheduled = scheduledCategoryLoads.get(iModelRef);
+  const viewed = iModelRef.viewedCategories;
+  if ((scheduled && ([...scheduled.published].some((id) => viewed.has(id)) || iModelRef.iModel.subcategories.getMissing(viewed))) || iModelRef.parent.subcategories.hasPending(iModelRef.guid)
     || (iModelRef.isSpatial() && modelLoads.has(iModelRef)))
     return false;
 
@@ -370,10 +373,10 @@ export function listenForSubCategoryChanges(ref: IModelDisplayReference): () => 
     for (const { categoryId } of ref.perModelCategoryVisibility)
       categoryIds.add(categoryId);
 
-    ref.parent.subcategories.push(ref.iModel.subcategories, categoryIds, (anySubCategoriesLoaded) => {
-      if (anySubCategoriesLoaded) {
+    ref.parent.subcategories.push(ref.iModel.subcategories, categoryIds, (_anySubCategoriesLoaded, loaded) => {
+      if (loaded) {
         // Cached symbology overrides bake in subcategory visibility and priority - rebuild them from the reloaded cache.
-        notifyCategoriesLoaded(ref, categoryIds);
+        notifyCategoriesLoaded(ref, loaded);
       }
     }, { owner: ref.guid });
   });

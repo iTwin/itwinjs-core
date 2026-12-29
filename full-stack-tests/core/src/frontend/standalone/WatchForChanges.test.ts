@@ -3,7 +3,6 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { expect } from "vitest";
-import * as path from "path";
 import { Guid, Id64, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { ColorDef, ElementAlignedBox3d, PackedFeature, RenderFeatureTable } from "@itwin/core-common";
 import { Point3d, Transform } from "@itwin/core-geometry";
@@ -11,7 +10,7 @@ import {
   BriefcaseConnection, GeometricModelState, IModelApp, RenderGraphic, TileTree, ViewCreator3d,
 } from "@itwin/core-frontend";
 import { MockRender } from "@itwin/core-frontend/lib/cjs/internal/test-support";
-import { addAllowedChannel, coreFullStackTestCommandIpc, deleteElements, initializeEditTools, insertLineStringElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
+import { addAllowedChannel, copyBackendTestAsset, coreFullStackTestCommandIpc, coreFullStackTestIpc, deleteElements, initializeEditTools, insertLineStringElement, makeModelCode, saveBriefcaseChanges, transformElements } from "../Editing";
 import { TestUtility } from "../TestUtility";
 
 class System extends MockRender.System {
@@ -44,6 +43,7 @@ for (const watchForChanges of [false, true]) {
     let categoryId: string;
     let elemId: string;
     let projCenter: Point3d;
+    let filePath: string;
 
     beforeAll(async () => {
       const mockRender = true;
@@ -51,13 +51,19 @@ for (const watchForChanges of [false, true]) {
       TestUtility.systemFactory = () => new System();
       await TestUtility.startFrontend(undefined, mockRender, enableWebEdit);
       await initializeEditTools();
+      filePath = await copyBackendTestAsset("planprojection.bim");
     });
 
-    afterAll(async () => TestUtility.shutdownFrontend());
+    afterAll(async () => {
+      try {
+        if (filePath)
+          await coreFullStackTestIpc.deleteTempBimCopy(filePath);
+      } finally {
+        await TestUtility.shutdownFrontend();
+      }
+    });
 
     beforeEach(async () => {
-      const filePath = path.join(process.env.IMODELJS_CORE_DIRNAME!, "core/backend/lib/cjs/test/assets/planprojection.bim");
-
       // Populate the iModel with some initial geometry.
       rwConn = await BriefcaseConnection.openStandalone(filePath, OpenMode.ReadWrite);
       await addAllowedChannel(rwConn, "shared");

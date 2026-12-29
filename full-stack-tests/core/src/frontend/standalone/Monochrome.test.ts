@@ -86,6 +86,7 @@ describe("Monochrome", async () => {
 
       // Draw surface as black. 0% intensity = 0% monochrome color.
       const provider = new ColorOverride(ColorDef.black);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider(provider);
       await vp.waitForAllTilesToRender();
       colors = vp.readUniqueColors();
@@ -95,6 +96,7 @@ describe("Monochrome", async () => {
 
       // Draw surface as grey. 50% intensity = 50% monochrome color.
       provider.color = ColorDef.from(0x7f, 0x7f, 0x7f);
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.setFeatureOverrideProviderChanged();
       await vp.waitForAllTilesToRender();
       colors = vp.readUniqueColors();
