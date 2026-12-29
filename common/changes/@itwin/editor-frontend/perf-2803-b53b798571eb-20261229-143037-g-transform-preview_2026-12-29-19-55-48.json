@@ -1,7 +1,7 @@
 {
   "changes": [
     {
-      "comment": "Group property requests for transform previews.",
+      "comment": "Group property requests for transform previews and avoid repeated plan projection overlay checks per dynamics frame.",
       "type": "none",
       "packageName": "@itwin/editor-frontend"
     }

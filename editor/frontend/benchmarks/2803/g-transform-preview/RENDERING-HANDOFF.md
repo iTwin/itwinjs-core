@@ -12,6 +12,11 @@
   - Multi-ID `getProps` responses may omit missing elements or reorder results; `loadGroup` matches returned elements by `element.id` rather than positional index.
   - Added monotonic `_generation` fencing on `TransformGraphicsProvider` so cleanup increments the generation, disposes existing owners before awaiting IPC cancellation, and discards/disposes late property, graphics, or decoded `RenderGraphic` replies from superseded generations.
   - Public `@beta` API signatures on `TransformGraphicsProvider` remain unchanged.
+- **Commit 2 (`Group transform preview graphics by overlay state`):**
+  - `TransformGraphicsProvider.addGraphics` skips per-element plan projection lookups for 2D views or 3D display styles with no `planProjectionSettings`, and reuses the last model's overlay classification across consecutive elements of the same model within one frame while still refreshing settings on every frame.
+  - `isOverlayModel` checks overlay presence before `Id64.isValidId64` so non-overlay models avoid ID validation overhead while invalid IDs remain non-overlay.
+  - `cancelPendingRequests` returns early when `pending.size === 0` and sends pending request IDs once via `Array.from(this.pending.values())`.
+  - Enabled `@itwin/editor-frontend` Node test script (`editor/frontend/scripts/transformGraphics.test.cjs`).
 
 ## Non-Goals and Limitations
 

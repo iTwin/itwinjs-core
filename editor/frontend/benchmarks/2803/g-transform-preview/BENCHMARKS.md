@@ -17,6 +17,9 @@
 1. `Fetch transform preview placements progressively in small groups`:
    - Measurement status: `pending`
    - Correctness checks: progressive first preview while grouped `getProps` is gated, missing-element omission handling by ID, stale placement/decode fencing after `cleanupGraphics`.
+2. `Group transform preview graphics by overlay state`:
+   - Measurement status: `pending`
+   - Correctness checks: branch order preservation (overlay submitted before normal), per-frame plan projection setting refresh, 2D view bypass, invalid model ID handling, single-IPC cleanup cancellation.
 
 ## Limitations
 
