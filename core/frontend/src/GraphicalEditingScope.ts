@@ -134,6 +134,7 @@ export class GraphicalEditingScope extends BriefcaseNotificationHandler implemen
 
   /** Exits this editing scope. The associated [[BriefcaseConnection]]'s `editingScope` will be reset to `undefined`.
    * If the backend fails to stop tracking changes, the scope stays attached and exit can be retried.
+   * Retrying completes the exit rather than resuming editing. It raises [[onExiting]] again without undoing earlier listener effects.
    * @throws Error if the scope could not be exited, e.g., if it has already been exited.
    * @see [[BriefcaseConnection.enterEditingScope]] to enter an editing scope.
    */

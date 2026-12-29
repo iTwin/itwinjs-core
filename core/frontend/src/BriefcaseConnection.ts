@@ -130,8 +130,10 @@ class ModelChangeMonitor {
   }
 
   public async close(): Promise<void> {
-    if (this._editingScope)
+    if (this._editingScope) {
       await this._editingScope.exit();
+      this._editingScope = undefined;
+    }
 
     for (const removal of this._removals)
       removal();

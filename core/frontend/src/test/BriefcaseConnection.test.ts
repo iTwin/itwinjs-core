@@ -93,14 +93,15 @@ describe("BriefcaseConnection", () => {
   });
 
   describe("close", () => {
-    it("shares cleanup with concurrent calls and calls from editing scope listeners", async () => {
+    it("shares cleanup with concurrent calls and calls from onExiting and onClose", async () => {
       const closeIModel = vi.fn().mockResolvedValue(undefined);
       const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
       const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
       const scope = await connection.enterEditingScope();
       let reentrant: Promise<void> | undefined;
       scope.onExiting.addListener(() => { reentrant = connection.close(); });
-      const onClose = vi.fn();
+      let closeFromListener: Promise<void> | undefined;
+      const onClose = vi.fn(() => { closeFromListener = connection.close(); });
       connection.onClose.addListener(onClose);
 
       expect(connection.isClosing).toBe(false);
@@ -111,11 +112,25 @@ describe("BriefcaseConnection", () => {
       await closing;
 
       expect(reentrant).toBe(closing);
+      expect(closeFromListener).toBe(closing);
       expect(connection.isClosing).toBe(false);
       expect(connection.isClosed).toBe(true);
       await connection.close();
       expect(onClose).toHaveBeenCalledOnce();
       expect(closeIModel).toHaveBeenCalledExactlyOnceWith(testKey);
+    });
+
+    it("clears the editing scope when it is disposed during exit", async () => {
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel: vi.fn(), toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+
+      const closing = connection.close();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Legacy disposal clears the onExited listener before exit completes.
+      scope.dispose();
+      await closing;
+
+      expect(connection.editingScope).toBeUndefined();
     });
 
     it("starts exiting the editing scope before another caller can exit it", async () => {
