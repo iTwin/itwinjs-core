@@ -3,7 +3,7 @@
 - **Epoch:** `2803-b53b798571eb-20261229-143037`
 - **Slice:** `g-notifications-lifecycle`
 - **Base (`M` = `BASE`):** `b53b798571eb82e20d72abd622f94a4ebd733224`
-- **Measurement status:** `pending`
+- **Measurement status:** [Matched edit checks](BENCHMARKS.md#results) at `114ff74e9d42` passed for picks and origins. No single-model speedup claimed.
 
 ## Decisions (Commit 1)
 
@@ -22,4 +22,4 @@
 ## Limitations & Non-Goals
 
 - Does not include `g-scope-exit-continuity`'s `invalidateTileTreesForGeometricModels` / soft invalidation fallback in `BriefcaseConnection.ts` or `IModelTileTree.ts`.
-- Timings are `pending` coordinator measurement; no historical oracle numbers are claimed.
+- Watch the higher ordinary-frame p95 on test_ec_4003. It did not repeat in the reversed block. A many-model workload is still needed to quantify the notification indexing benefit.
