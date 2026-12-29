@@ -7,6 +7,8 @@ import { ByteStream } from "@itwin/core-bentley";
 import { Point3d } from "@itwin/core-geometry";
 import { ColorIndex, EmptyLocalization, FeatureIndex, FillFlags, MeshEdge, MeshPolyline, OctEncodedNormal, OctEncodedNormalPair, QPoint3dList } from "@itwin/core-common";
 import { IModelApp } from "../../../IModelApp";
+import { indexedEdgeParamsFromCompactEdges } from "../../../common/imdl/CompactEdges";
+import { ImdlEdgeVisibility } from "../../../common/imdl/ImdlSchema";
 import { MeshArgsEdges } from "../../../common/internal/render/MeshPrimitives";
 import { VertexIndices } from "../../../common/internal/render/VertexIndices";
 import { createEdgeParams, EdgeParams, EdgeTable } from "../../../common/internal/render/EdgeParams";
@@ -93,6 +95,19 @@ function expectEdgeTable(edges: EdgeTable, expectedSegments: number[], expectedS
 }
 
 describe("IndexedEdgeParams", () => {
+  it("packs compact silhouettes after segments, including zero normals and 24-bit endpoints", () => {
+    const { Silhouette: silhouette, Visible: visible } = ImdlEdgeVisibility;
+    const params = indexedEdgeParamsFromCompactEdges({
+      numVisibleEdges: 1,
+      visibility: new Uint8Array([silhouette | (visible << 2) | (silhouette << 4)]),
+      vertexIndices: VertexIndices.fromArray([0x123456, 0xabcdef, 0x987654]),
+      normalPairs: new Uint32Array([0, 0xfedc1234]),
+      maxEdgeTableDimension: 64,
+    })!;
+    expectIndices(new VertexIndices(params.indices), [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
+    expectEdgeTable(params.edges, [0xabcdef, 0x987654], [0x123456, 0xabcdef, 0, 0, 0x987654, 0x123456, 0x1234, 0xfedc]);
+  });
+
   describe("when disabled", () => {
     afterEach(async () => {
       await IModelApp.shutdown();

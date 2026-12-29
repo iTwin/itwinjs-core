@@ -234,6 +234,40 @@ function convertSilhouettes(edges: MeshEdge[], normalPairs: OctEncodedNormalPair
   };
 }
 
+/** Allocate the table and six identical 24-bit vertex indices for each edge quad. @internal */
+export function allocateIndexedEdges(numSegments: number, numSilhouettes: number, maxSize: number): IndexedEdgeParams {
+  const count = numSegments + numSilhouettes;
+  const bytes = new Uint8Array(count * 6 * 3);
+  let offset = 0;
+  for (let i = 0; i < count; i++) {
+    const middle = i >>> 8;
+    const high = i >>> 16;
+    for (let j = 0; j < 6; j++) {
+      bytes[offset++] = i;
+      bytes[offset++] = middle;
+      bytes[offset++] = high;
+    }
+  }
+
+  const { width, height, silhouettePadding } = calculateEdgeTableParams(numSegments, numSilhouettes, maxSize);
+  const data = new Uint8Array(width * height * 4);
+  return { indices: new VertexIndices(bytes), edges: { data, width, height, numSegments, silhouettePadding } };
+}
+
+/** Write an edge at an index relative to its segment or silhouette partition. @internal */
+export function setIndexedEdge(table: EdgeTable, index: number, start: number, end: number, normals?: number): void {
+  const { data } = table;
+  const offset = undefined === normals ? index * 6 : table.numSegments * 6 + table.silhouettePadding + index * 10;
+  VertexIndices.encodeIndex(start, data, offset);
+  VertexIndices.encodeIndex(end, data, offset + 3);
+  if (undefined !== normals) {
+    data[offset + 6] = normals;
+    data[offset + 7] = normals >>> 8;
+    data[offset + 8] = normals >>> 16;
+    data[offset + 9] = normals >>> 24;
+  }
+}
+
 function buildIndexedEdges(args: MeshArgsEdges, polylines: PolylineIndices[] | undefined, maxSize: number): IndexedEdgeParams | undefined {
   const hardEdges = args.edges?.edges;
   const silhouettes = args.silhouettes;
@@ -246,31 +280,11 @@ function buildIndexedEdges(args: MeshArgsEdges, polylines: PolylineIndices[] | u
   if (numTotalEdges === 0)
     return undefined;
 
-  // Each edge is a quad consisting of six vertices. Each vertex is an identical 24-bit index into the lookup table.
-  const indices = new VertexIndices(new Uint8Array(numTotalEdges * 6 * 3));
-  for (let i = 0; i < numTotalEdges; i++)
-    for (let j = 0; j < 6; j++)
-      indices.setNthIndex(i * 6 + j, i);
-
-  const {width, height, silhouettePadding, silhouetteStartByteIndex } = calculateEdgeTableParams (numSegmentEdges, numSilhouettes, maxSize);
-
-  const data = new Uint8Array(width * height * 4);
-  function setUint24(byteIndex: number, value: number): void {
-    data[byteIndex + 0] = value & 0x0000ff;
-    data[byteIndex + 1] = (value & 0x00ff00) >>> 8;
-    data[byteIndex + 2] = (value & 0xff0000) >>> 16;
-  }
-
-  function setEdge(index: number, startPointIndex: number, endPointIndex: number): void {
-    const byteIndex = index * 6;
-    setUint24(byteIndex, startPointIndex);
-    setUint24(byteIndex + 3, endPointIndex);
-  }
-
+  const { indices, edges } = allocateIndexedEdges(numSegmentEdges, numSilhouettes, maxSize);
   let curIndex = 0;
   if (hardEdges)
     for (const edge of hardEdges)
-      setEdge(curIndex++, edge.indices[0], edge.indices[1]);
+      setIndexedEdge(edges, curIndex++, edge.indices[0], edge.indices[1]);
 
   if (polylines) {
     for (const pd of polylines) {
@@ -279,10 +293,7 @@ function buildIndexedEdges(args: MeshArgsEdges, polylines: PolylineIndices[] | u
         const p0 = pd[i];
         const p1 = pd[i + 1];
         // Ensure lower index is first.
-        if (p0 < p1)
-          setEdge(curIndex++, p0, p1);
-        else
-          setEdge(curIndex++, p1, p0);
+        setIndexedEdge(edges, curIndex++, Math.min(p0, p1), Math.max(p0, p1));
       }
     }
   }
@@ -290,30 +301,16 @@ function buildIndexedEdges(args: MeshArgsEdges, polylines: PolylineIndices[] | u
   if (silhouettes?.edges) {
     assert(undefined !== silhouettes.normals);
     assert(silhouettes.normals.length === silhouettes.edges.length);
-    function setSilhouette(index: number, start: number, end: number, normals: OctEncodedNormalPair): void {
-      const byteIndex = silhouetteStartByteIndex + silhouettePadding + index * 10;
-      setUint24(byteIndex, start);
-      setUint24(byteIndex + 3, end);
-      data[byteIndex + 6] = normals.first.value & 0xff;
-      data[byteIndex + 7] = (normals.first.value & 0xff00) >>> 8;
-      data[byteIndex + 8] = normals.second.value & 0xff;
-      data[byteIndex + 9] = (normals.second.value & 0xff00) >>> 8;
+    for (let i = 0; i < silhouettes.edges.length; i++) {
+      const { first, second } = silhouettes.normals[i];
+      const [start, end] = silhouettes.edges[i].indices;
+      setIndexedEdge(edges, i, start, end, first.value | (second.value << 16));
     }
-
-    curIndex = 0;
-    for (let i = 0; i < silhouettes.edges.length; i++)
-      setSilhouette(curIndex++, silhouettes.edges[i].indices[0], silhouettes.edges[i].indices[1], silhouettes.normals[i]);
   }
 
   return {
     indices,
-    edges: {
-      data,
-      width,
-      height,
-      numSegments: numSegmentEdges,
-      silhouettePadding,
-    },
+    edges,
     appearance: {
       width: args.width,
       linePixels: args.linePixels,
