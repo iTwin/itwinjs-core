@@ -8,12 +8,12 @@ import {
   MAX_IDLE_TIME_MS, type QueryCacheKey,
   QueryCacheStorage, RESULT_INFO_STORE_NAME, ROWS_STORE_NAME,
 } from "../internal/QueryCacheStorage";
-import { isolateQueryCache, requestResult } from "./QueryCacheTestUtils";
+import { createQueryColumns, isolateQueryCache, requestResult } from "./QueryCacheTestUtils";
 
 describe("QueryCacheStorage", () => {
   let storage: ReturnType<typeof isolateQueryCache>;
   const key: QueryCacheKey = ["imodel", "changeset", "hash"];
-  const columns = [{ className: "", accessString: "Value", jsonName: "value", name: "Value", typeName: "string", index: 0, generated: true, extendType: "" }];
+  const columns = createQueryColumns();
   const result = { rows: JSON.stringify([["one"], ["two"]]), rowCount: 2, columns };
 
   beforeEach(() => {

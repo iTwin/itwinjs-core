@@ -21,7 +21,7 @@ import {
 } from "../IModelConnection";
 import { MAX_IDLE_TIME_MS, QueryCacheStorage, RESULT_INFO_STORE_NAME, ROWS_STORE_NAME, warmLookupWaitMs } from "../internal/QueryCacheStorage";
 import { exclusiveRowLimit, minBackendResponseTimeMs, QueryReaderCache } from "../internal/QueryReaderCache";
-import { isolateQueryCache, requestResult } from "./QueryCacheTestUtils";
+import { createQueryColumns, isolateQueryCache, requestResult } from "./QueryCacheTestUtils";
 
 describe("QueryReaderCache", () => {
   let imodel: IModelConnection;
@@ -92,7 +92,7 @@ describe("QueryReaderCache", () => {
   function response({ data, status = DbResponseStatus.Done }: { data: unknown[][]; status?: DbResponseStatus }): DbQueryResponse {
     return {
       data, status, rowCount: data.length, kind: DbResponseKind.ECSql,
-      meta: [{ className: "", accessString: "Value", jsonName: "value", name: "Value", typeName: "string", index: 0, generated: true, extendType: "" }],
+      meta: createQueryColumns(),
       stats: { cpuTime: 1, totalTime: 1, memUsed: 1, prepareTime: 1, timeLimit: 0, memLimit: 0 },
     };
   }

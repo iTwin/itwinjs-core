@@ -6,6 +6,10 @@ import { vi } from "vitest";
 import { Guid } from "@itwin/core-bentley";
 import { DATABASE_NAME } from "../internal/QueryCacheStorage";
 
+export function createQueryColumns() {
+  return [{ className: "", accessString: "Value", jsonName: "value", name: "Value", typeName: "string", index: 0, generated: true, extendType: "" }];
+}
+
 export async function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
