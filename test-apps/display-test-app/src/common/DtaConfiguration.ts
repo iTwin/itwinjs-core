@@ -67,7 +67,7 @@ export interface DtaStringConfiguration {
   mapLayerAuthQueryParams?: string; // default is undefined; comma-separated "name=value" pairs injected for mapLayerAuthFormats at the layer's own origin or an additional mapLayerAuthOrigins destination. See README.md.
   mapLayerAuthFormats?: string; // default is undefined; comma-separated list of map-layer format ids the IMJS_MAP_LAYER_AUTH_HEADER/IMJS_MAP_LAYER_AUTH_QUERY_PARAMS fetch handler applies to. Required for the handler to be registered.
   mapLayerAuthOrigins?: string; // optional comma-separated exact HTTP(S) origins allowed in addition to the layer's own origin; independent of SSO trust.
-  webMcpEditingAllowModel?: string; // optional exact basename allowlist for controlled WebMCP editing outside OS temp directories
+  webMcpEditingAllowModel?: string; // optional exact basename or absolute path allowlist for controlled WebMCP editing outside recognized OS temp directories
 }
 
 export interface DtaNumberConfiguration {
@@ -162,12 +162,14 @@ export const getConfig = (): DtaConfiguration => {
   if (undefined !== enableWebMcpVar && "" !== enableWebMcpVar && "0" !== enableWebMcpVar && "false" !== enableWebMcpVar.toLowerCase())
     configuration.enableWebMcp = true;
 
-  const enableWebMcpEditingVar = process.env.IMJS_ENABLE_WEBMCP_EDITING;
-  if (undefined !== enableWebMcpEditingVar && "" !== enableWebMcpEditingVar && "0" !== enableWebMcpEditingVar && "false" !== enableWebMcpEditingVar.toLowerCase())
+  // Fail closed for mutation opt-in: accept only explicit affirmative values.
+  const enableWebMcpEditingVar = process.env.IMJS_ENABLE_WEBMCP_EDITING?.trim().toLowerCase();
+  if ("1" === enableWebMcpEditingVar || "true" === enableWebMcpEditingVar || "yes" === enableWebMcpEditingVar)
     configuration.enableWebMcpEditing = true;
 
-  if (undefined !== process.env.IMJS_WEBMCP_EDITING_ALLOW_MODEL)
-    configuration.webMcpEditingAllowModel = process.env.IMJS_WEBMCP_EDITING_ALLOW_MODEL;
+  const allowModelVar = process.env.IMJS_WEBMCP_EDITING_ALLOW_MODEL?.trim();
+  if (allowModelVar)
+    configuration.webMcpEditingAllowModel = allowModelVar;
 
   if (undefined !== process.env.IMJS_DISABLE_UNIFORM_ERRORS)
     configuration.errorOnMissingUniform = false;

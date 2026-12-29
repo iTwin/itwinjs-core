@@ -608,13 +608,33 @@ test("DtaConfiguration.getConfig enables WebMCP only for truthy IMJS_ENABLE_WEBM
     assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP: falsy }).enableWebMcp, undefined);
     assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP_EDITING: falsy }).enableWebMcpEditing, undefined);
   }
+  // Mutation opt-in fails closed on negative words, whitespace, and unrecognized/misspelled values.
+  for (const rejected of [" ", "\t\n", "off", "OFF", "no", "NO", "n", "f", "tru", "treu", "ye", "on", "enabled", "2", "true1"]) {
+    assert.equal(
+      loadConfig({ IMJS_ENABLE_WEBMCP_EDITING: rejected }).enableWebMcpEditing,
+      undefined,
+      `IMJS_ENABLE_WEBMCP_EDITING=${JSON.stringify(rejected)} must not enable editing`,
+    );
+  }
   for (const truthy of ["1", "true", "yes"]) {
     assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP: truthy }).enableWebMcp, true);
-    assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP_EDITING: truthy }).enableWebMcpEditing, true);
   }
+  for (const affirmative of ["1", " 1 ", "true", "TRUE", "True", "yes", "YES", " Yes "]) {
+    assert.equal(
+      loadConfig({ IMJS_ENABLE_WEBMCP_EDITING: affirmative }).enableWebMcpEditing,
+      true,
+      `IMJS_ENABLE_WEBMCP_EDITING=${JSON.stringify(affirmative)} should enable editing`,
+    );
+  }
+  assert.equal(loadConfig({ IMJS_WEBMCP_EDITING_ALLOW_MODEL: "" }).webMcpEditingAllowModel, undefined);
+  assert.equal(loadConfig({ IMJS_WEBMCP_EDITING_ALLOW_MODEL: "   " }).webMcpEditingAllowModel, undefined);
   assert.equal(
     loadConfig({ IMJS_WEBMCP_EDITING_ALLOW_MODEL: "custom.bim" }).webMcpEditingAllowModel,
     "custom.bim",
+  );
+  assert.equal(
+    loadConfig({ IMJS_WEBMCP_EDITING_ALLOW_MODEL: " /Users/dev/work/custom.bim " }).webMcpEditingAllowModel,
+    "/Users/dev/work/custom.bim",
   );
 });
 
