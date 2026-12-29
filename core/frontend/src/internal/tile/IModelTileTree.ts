@@ -15,6 +15,7 @@ import {
 import { IModelApp } from "../../IModelApp";
 import { IModelConnection } from "../../IModelConnection";
 import { GraphicalEditingScope } from "../../GraphicalEditingScope";
+import { GeometryChangeEvent } from "../GeometryChangeEvent";
 import { RenderSystem } from "../../render/RenderSystem";
 import { GraphicBranch } from "../../render/GraphicBranch";
 import {
@@ -82,11 +83,7 @@ export function iModelTileTreeParamsFromJSON(props: IModelTileTreeProps, iModel:
 }
 
 function findElementChangesForModel(changes: Iterable<ModelGeometryChanges>, modelId: Id64String): Iterable<ElementGeometryChange> | undefined {
-  for (const change of changes)
-    if (change.id === modelId)
-      return change.elements;
-
-  return undefined;
+  return changes instanceof GeometryChangeEvent ? changes.findElementChanges(modelId) : ModelGeometryChanges.findByModelId(changes, modelId)?.elements;
 }
 
 /** No graphical editing scope is currently active. */
