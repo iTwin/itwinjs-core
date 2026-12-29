@@ -21,14 +21,14 @@ import {
   Primitive,
   PrimitiveCollection,
 } from "@cesium/engine";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { PrimitiveConverter, RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import type { DecorationPrimitiveEntry, PolyfaceEntry } from "./DecorationTypes.js";
 
 export class PolyfacePrimitiveConverter extends PrimitiveConverter {
   protected readonly primitiveType = 'polyface' as const;
 
-  protected override getCollection(scene: CesiumScene): PrimitiveCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PrimitiveCollection {
     return scene.primitivesCollection;
   }
 

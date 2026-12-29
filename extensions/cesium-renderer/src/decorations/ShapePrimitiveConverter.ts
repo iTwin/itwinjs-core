@@ -7,7 +7,7 @@ import { PerInstanceColorAppearance, Primitive, PrimitiveCollection } from "@ces
 import { IModelConnection, RenderGeometry } from "@itwin/core-frontend";
 import { Point3d } from "@itwin/core-geometry";
 import type { DecorationPrimitiveEntry, Shape2dEntry, ShapeEntry } from "./DecorationTypes.js";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { type DepthOptions, PrimitiveConverter, type RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 
 interface ShapeCoordinate {
@@ -25,7 +25,7 @@ export class ShapePrimitiveConverter extends PrimitiveConverter<ShapeCoordinates
     this.primitiveType = primitiveType;
   }
 
-  protected override getCollection(scene: CesiumScene): PrimitiveCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PrimitiveCollection {
     return scene.primitivesCollection;
   }
 
