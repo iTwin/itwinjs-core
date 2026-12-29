@@ -110,6 +110,32 @@ class MockAngle {
   constructor(degrees) { this.degrees = degrees; this.radians = (degrees * Math.PI) / 180; }
   static createDegrees(d) { return new MockAngle(d); }
 }
+class MockYawPitchRollAngles {}
+class MockLineString3d {
+  constructor(points) { this.points = points; }
+  static create(points) { return new MockLineString3d(points); }
+}
+class MockRange3d {
+  constructor(low, high) { this.low = low; this.high = high; }
+  static createXYZXYZ(x0, y0, z0, x1, y1, z1) {
+    return new MockRange3d(new MockPoint3d(x0, y0, z0), new MockPoint3d(x1, y1, z1));
+  }
+  get center() {
+    return new MockPoint3d(
+      (this.low.x + this.high.x) / 2,
+      (this.low.y + this.high.y) / 2,
+      (this.low.z + this.high.z) / 2,
+    );
+  }
+  containsRange() { return true; }
+  clone() { return new MockRange3d(this.low.clone(), this.high.clone()); }
+  extendRange() {}
+  toJSON() { return { low: [this.low.x, this.low.y, this.low.z], high: [this.high.x, this.high.y, this.high.z] }; }
+}
+class MockTransform {
+  constructor(dx, dy, dz) { this.dx = dx; this.dy = dy; this.dz = dz; }
+  static createTranslationXYZ(dx, dy, dz) { return new MockTransform(dx, dy, dz); }
+}
 
 function makeViewFlags(init = {}) {
   const state = {
@@ -169,6 +195,8 @@ function createHarness(opts = {}) {
     viewManager,
     tileAdmin: {
       get statistics() { return tileAdminStats; },
+      channels: { elementGraphicsRpc: "dynamic" },
+      getRequestsForUser(vp) { return vp._requests; },
       resetStatistics() { ++resetStatsCalls; },
       getTilesForUser(vp) {
         return vp._tilesForUser ?? {
@@ -266,6 +294,25 @@ function createHarness(opts = {}) {
     console: { warn: (msg) => warnings.push(String(msg)), error: () => {} },
   };
 
+  const insertedElements = new Map();
+  let nextElemId = 0x500;
+  let insertElementCalls = 0;
+  let saveCalls = 0;
+  let transformCalls = 0;
+  const basicManipulationIpc = {
+    async insertGeometricElement(props) {
+      ++insertElementCalls;
+      const id = `0x${(nextElemId++).toString(16)}`;
+      insertedElements.set(id, { ...props, origin: props.placement.origin.clone() });
+      return id;
+    },
+    async saveChanges() { ++saveCalls; },
+    async updateProjectExtents() {},
+  };
+  const EditTools = {
+    async startCommand() { return "cmd"; },
+  };
+
   function loadModule(relPath) {
     if (moduleCache.has(relPath))
       return moduleCache.get(relPath);
@@ -276,10 +323,11 @@ function createHarness(opts = {}) {
       exports: modExports,
       require(id) {
         if (id === "@itwin/core-bentley")
-          return { Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
+          return { DbOpcode: { Insert: 18, Update: 23, Delete: 9 }, Id64: { isValid: (v) => typeof v === "string" && v !== "0" && v !== "0x0" && v.length > 0 } };
         if (id === "@itwin/core-common") {
           return {
             RenderMode: MockRenderMode,
+            Code: { createEmpty: () => ({}) },
             RpcMarshaling: {
               serialize: (_, rows) => ({ objects: JSON.stringify(rows), data: [] }),
               deserialize: (_, value) => JSON.parse(value.objects),
@@ -292,6 +340,11 @@ function createHarness(opts = {}) {
             Geometry: { hypotenuseXY: (x, y) => Math.sqrt(x * x + y * y) },
             Point3d: MockPoint3d,
             Vector3d: MockVector3d,
+            YawPitchRollAngles: MockYawPitchRollAngles,
+            LineString3d: MockLineString3d,
+            Range3d: MockRange3d,
+            Transform: MockTransform,
+            IModelJson: { Writer: { toIModelJson: (g) => ({ lineString: g.points }) } },
           };
         }
         if (id === "@itwin/core-frontend") {
@@ -306,10 +359,31 @@ function createHarness(opts = {}) {
             connectViewportViews,
           };
         }
+        if (id === "@itwin/editor-common")
+          return { editorBuiltInCmdIds: { cmdBasicManipulation: "basic" } };
+        if (id === "@itwin/editor-frontend")
+          return { basicManipulationIpc, EditTools };
         if (id === "./App")
           return { DisplayTestApp };
         if (id === "./Window")
           return { Dock: MockDock };
+        if (id === "./Title")
+          return { setTitle: () => {} };
+        if (id === "./EditingTools") {
+          return {
+            async transformElements(_imodel, ids, transform) {
+              ++transformCalls;
+              for (const id of ids) {
+                const elem = insertedElements.get(id);
+                if (elem) {
+                  elem.origin.x += transform.dx;
+                  elem.origin.y += transform.dy;
+                  elem.origin.z += transform.dz;
+                }
+              }
+            },
+          };
+        }
         if (id.startsWith("./"))
           return loadModule(`src/frontend/${id.slice(2)}.ts`);
         throw new Error(`Unexpected require: ${id}`);
@@ -319,14 +393,21 @@ function createHarness(opts = {}) {
   }
 
   const exports = loadModule("src/frontend/WebMcp.ts");
+  const editingMod = loadModule("src/frontend/WebMcpEditing.ts");
 
   return {
     mod: exports,
+    editingMod,
     registrations,
     warnings,
     IModelApp,
     window: windowObj,
     syncedPairs,
+    insertedElements,
+    basicManipulationIpc,
+    get insertElementCalls() { return insertElementCalls; },
+    get saveCalls() { return saveCalls; },
+    get transformCalls() { return transformCalls; },
     get syncDisconnects() { return syncDisconnects; },
     get resetStatsCalls() { return resetStatsCalls; },
     getTool(name) {
@@ -521,19 +602,31 @@ test("DtaConfiguration.getConfig enables WebMCP only for truthy IMJS_ENABLE_WEBM
   };
 
   assert.equal(loadConfig({}).enableWebMcp, undefined);
-  for (const falsy of ["", "0", "false", "FALSE"])
+  assert.equal(loadConfig({}).enableWebMcpEditing, undefined);
+  assert.equal(loadConfig({}).webMcpEditingAllowModel, undefined);
+  for (const falsy of ["", "0", "false", "FALSE"]) {
     assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP: falsy }).enableWebMcp, undefined);
-  for (const truthy of ["1", "true", "yes"])
+    assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP_EDITING: falsy }).enableWebMcpEditing, undefined);
+  }
+  for (const truthy of ["1", "true", "yes"]) {
     assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP: truthy }).enableWebMcp, true);
+    assert.equal(loadConfig({ IMJS_ENABLE_WEBMCP_EDITING: truthy }).enableWebMcpEditing, true);
+  }
+  assert.equal(
+    loadConfig({ IMJS_WEBMCP_EDITING_ALLOW_MODEL: "custom.bim" }).webMcpEditingAllowModel,
+    "custom.bim",
+  );
 });
 
-test("WebMCP read-only build omits Track A and editing tools and unavailable SDK APIs", async () => {
+test("WebMCP omits unavailable SDK APIs and keeps editing tools disabled unless explicitly opted in", async () => {
   const source = readFileSync(new URL("src/frontend/WebMcp.ts", appRoot), "utf8");
   assert.doesNotMatch(source, /\bconfigureRenderExperiments\b/);
   assert.doesNotMatch(source, /\breadPixelsAsync\b/);
-  assert.doesNotMatch(source, /\bWebMcpEditing\b/);
+  const editingSource = readFileSync(new URL("src/frontend/WebMcpEditing.ts", appRoot), "utf8");
+  assert.doesNotMatch(editingSource, /\binsertGeometricElements\b/);
+  assert.match(editingSource, /\binsertGeometricElement\b/);
 
-  const h = createHarness();
+  const h = createHarness({ search: "?webmcp=1&webmcpEditing=1&enableWebMcpEditing=1&editing=1" });
   const reg = await h.mod.registerWebMcpTools({ enableWebMcp: true });
   assert.ok(reg);
   assert.equal(reg.toolNames.length, 16);
@@ -921,6 +1014,112 @@ test("dta_benchmark_rpc checks bounded round trips without a viewport and exclud
   assert.ok(result.jsonBytes > 16);
   for (const args of [{ count: 10001 }, { iterations: 0 }, { payload: "custom" }])
     await assert.rejects(() => tool.execute(args), /\[INVALID_ARG\]/);
+});
+
+test("WebMCP editing tools are gated, reject fixtures/read-only, and work on disposable BIMs", async () => {
+  // 1. Not registered without enableWebMcpEditing (including via URL query parameters)
+  const hOff = createHarness({ search: "?webmcp=1&enableWebMcpEditing=1" });
+  await hOff.mod.registerWebMcpTools({ enableWebMcp: true });
+  assert.equal(hOff.hasTool("dta_edit_scope"), false);
+  assert.equal(hOff.hasTool("dta_edit_seed_elements"), false);
+  assert.equal(hOff.hasTool("dta_edit_check_changes"), false);
+  assert.equal(hOff.hasTool("dta_edit_verify_elements"), false);
+
+  // 2. Path disposability rules
+  const { isDisposableIModelPath } = hOff.editingMod;
+  assert.equal(isDisposableIModelPath(""), false);
+  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim"), false);
+  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim", "JoesHouse.bim"), false);
+  assert.equal(isDisposableIModelPath("test-models/JoesHouse-disposable.bim"), false);
+  assert.equal(isDisposableIModelPath("/Users/dev/project/house.bim"), false);
+  assert.equal(isDisposableIModelPath("/tmp/dta-edit/JoesHouse.bim"), true);
+  assert.equal(isDisposableIModelPath("/var/folders/xx/yy/T/JoesHouse.bim"), true);
+  assert.equal(isDisposableIModelPath("/Users/dev/house-disposable.bim"), true);
+  assert.equal(isDisposableIModelPath("/Users/dev/house_scratch.bim"), true);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "custom.bim"), true);
+
+  // 3. Rejects read-only and non-disposable models at runtime
+  const roVp = makeViewport(1);
+  roVp.iModel.isBriefcaseConnection = () => false;
+  const nonDispIModel = {
+    isReadonly: false,
+    isBriefcaseConnection: () => true,
+    key: "/repo/test-models/JoesHouse.bim",
+    name: "JoesHouse.bim",
+    hilited: { elements: makeHiliteIdSet() },
+  };
+  const nonDispVp = makeViewport(2, { iModel: nonDispIModel });
+
+  // 4. Writable disposable iModel
+  let editingScope;
+  const dispIModel = {
+    isReadonly: false,
+    isBriefcaseConnection: () => true,
+    key: "/tmp/dta-test/JoesHouse-copy.bim",
+    name: "JoesHouse-copy.bim",
+    hilited: { elements: makeHiliteIdSet() },
+    editorToolSettings: { model: "0x20", category: "0x30" },
+    projectExtents: MockRange3d.createXYZXYZ(-50, -50, -50, 50, 50, 50),
+    get editingScope() { return editingScope; },
+    async enterEditingScope() {
+      editingScope = { async exit() { editingScope = undefined; } };
+      return editingScope;
+    },
+    tiles: { forEachTreeOwner() {} },
+  };
+  const dispVp = makeViewport(3, {
+    iModel: dispIModel,
+    worldToView: () => new MockPoint3d(50, 50, 0),
+    pixelLookup: () => ({ elementId: "0x500", type: MockPixel.GeometryType.Surface }),
+  });
+
+  const hEdit = createHarness({ viewports: [roVp, nonDispVp, dispVp], selectedView: dispVp });
+  dispIModel.createQueryReader = async function* (sql) {
+    if (sql.includes("WHERE ECInstanceId IN")) {
+      for (const [id, elem] of hEdit.insertedElements.entries())
+        yield [id, elem.origin.x, elem.origin.y, elem.origin.z];
+    }
+  };
+
+  const reg = await hEdit.mod.registerWebMcpTools({ enableWebMcp: true, enableWebMcpEditing: true });
+  assert.ok(reg);
+  assert.equal(hEdit.hasTool("dta_edit_scope"), true);
+  assert.equal(hEdit.hasTool("dta_edit_seed_elements"), true);
+  assert.equal(hEdit.hasTool("dta_edit_check_changes"), true);
+  assert.equal(hEdit.hasTool("dta_edit_verify_elements"), true);
+
+  await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 1, action: "enter" }), /\[READ_ONLY\]/);
+  await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 2, action: "enter" }), /\[NOT_DISPOSABLE\]/);
+
+  const check = hEdit.getTool("dta_edit_check_changes");
+  await assert.rejects(() => check.execute({ elementIds: ["0x1"] }), /\[NOT_FOUND\]/);
+  const entered = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "enter" }));
+  assert.equal(entered.inEditingScope, true);
+  editingScope.getGeometryChanges = () => [
+    { elements: [{ id: "0x1", type: 18 }, { id: "0x2", type: 23 }] },
+    { elements: [{ id: "0x3", type: 9 }, { id: "0x4", type: 18 }] },
+  ];
+  const changes = JSON.parse(await check.execute({ elementIds: ["0x1", "0x2", "0x3", "0x5", "0x5"] }));
+  assert.deepEqual(changes, { viewportId: 3, requested: 4, inserted: 1, updated: 1, deleted: 1, missingCount: 1, missingSample: ["0x5"] });
+
+  const seeded = JSON.parse(await hEdit.getTool("dta_edit_seed_elements").execute({ count: 4, spacing: 2 }));
+  assert.equal(seeded.count, 4);
+  assert.equal(seeded.elementIds.length, 4);
+  assert.equal(hEdit.insertElementCalls, 4);
+  assert.equal(hEdit.saveCalls, 1);
+
+  const verified = JSON.parse(await hEdit.getTool("dta_edit_verify_elements").execute({
+    elementIds: seeded.elementIds,
+    checkSelectable: true,
+  }));
+  assert.equal(verified.foundCount, 4);
+  assert.equal(verified.missingIds.length, 0);
+  assert.deepEqual(verified.elements[0].origin, [0, 0, 0]);
+  assert.equal(verified.pickChecks[0].matched, true);
+
+  const exited = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "exit" }));
+  assert.equal(exited.inEditingScope, false);
+  reg.dispose();
 });
 
 test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {
