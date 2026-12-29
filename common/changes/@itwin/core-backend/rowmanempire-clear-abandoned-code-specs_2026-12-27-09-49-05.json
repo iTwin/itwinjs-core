@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Clear cached CodeSpecs when edits are abandoned so retries use the current database values.",
+      "type": "none",
+      "packageName": "@itwin/core-backend"
+    }
+  ],
+  "packageName": "@itwin/core-backend",
+  "email": "54706661+romradchenko@users.noreply.github.com"
+}
