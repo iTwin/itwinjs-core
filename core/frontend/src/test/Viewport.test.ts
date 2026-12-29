@@ -157,6 +157,45 @@ describe("Viewport", () => {
     });
   });
 
+  describe("additional flashed elements", () => {
+    it("are ignored after the viewport is disposed", () => {
+      const vp = openBlankViewport();
+      const flashed = { iModel: vp.iModel, id: "0x1" };
+      vp.flashedElement = flashed;
+      vp[Symbol.dispose]();
+      expect(vp.setAdditionalFlashedElements(flashed, ["0x2"])).toBe(false);
+    });
+    it("continues the flash when the flashed element changes to an additional flashed element", () => {
+      testBlankViewport((vp) => {
+        let now = 1000;
+        const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+        try {
+          const target = vp.target as Target;
+          const iModel = vp.iModel;
+          vp.flashedElement = { iModel, id: "0x1" };
+          vp.setAdditionalFlashedElements({ iModel, id: "0x1" }, ["0x2"]);
+          vp.renderFrame();
+          now += vp.flashSettings.duration.milliseconds / 2;
+          vp.renderFrame();
+          expect(target.flashIntensity).toBeCloseTo(0.5);
+
+          // AccuSnap un-flashes the previous element before flashing the new one.
+          vp.flashedElement = undefined;
+          vp.flashedElement = { iModel, id: "0x2" };
+          vp.renderFrame();
+          expect(target.flashedElem?.id).toEqual("0x2");
+          expect(target.flashIntensity).toBeCloseTo(0.5);
+
+          vp.flashedElement = { iModel, id: "0x3" };
+          vp.renderFrame();
+          expect(target.flashIntensity).toEqual(0);
+        } finally {
+          spy.mockRestore();
+        }
+      });
+    });
+  });
+
   describe("analysis style changed events", () => {
     it("registers and unregisters for multiple events", () => {
       testBlankViewport((viewport) => {

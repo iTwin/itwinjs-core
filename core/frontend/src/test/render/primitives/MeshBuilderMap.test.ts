@@ -106,7 +106,7 @@ describe("MeshBuilderMap Tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange).not.toBeNull();
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     const range = Range3d.createArray([new Point3d(), new Point3d(1000, 1000, 1000)]);
     const is2d = false;
@@ -156,7 +156,7 @@ describe("MeshBuilderMap Tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange).not.toBeNull();
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     const range = Range3d.createArray([new Point3d(), new Point3d(1000, 1000, 1000)]);
     const is2d = false;
@@ -229,7 +229,7 @@ describe("MeshBuilderMap Tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange).not.toBeNull();
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
     // query polyface list from loopGeom
     const pfPrimList = loopGeom.getPolyfaces(0)!;
     expect(pfPrimList).toBeDefined();
@@ -274,8 +274,8 @@ describe("MeshBuilderMap Tests", () => {
 
     const loopRange2: Range3d = new Range3d();
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
-    const emptyloopGeom = Geometry.createFromLoop(emptyLoop, Transform.createIdentity(), loopRange2, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const emptyloopGeom = Geometry.createFromRegion(emptyLoop, Transform.createIdentity(), loopRange2, displayParams, false, undefined);
     // query polyface list from loopGeom
     const pfPrimList = loopGeom.getPolyfaces(0)!;
     expect(pfPrimList).toBeDefined();

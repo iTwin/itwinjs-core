@@ -15,6 +15,8 @@ publish: false
     - [Linked iModel display fixes](#linked-imodel-display-fixes)
     - [View flags required by shadows, masks, and map draping](#view-flags-required-by-shadows-masks-and-map-draping)
     - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
+    - [Flashing additional elements](#flashing-additional-elements)
+    - [Planar regions with holes in graphic builders](#planar-regions-with-holes-in-graphic-builders)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -117,6 +119,22 @@ The display of these models in the view itself is unchanged.
 ### Model clips with an outside clip color
 
 When the [ClipStyle.outsideColor]($common) is defined, geometry outside a [ModelClipGroup]($common)'s clip is now drawn in that color. Previously, the model's clip was not applied at all, so the geometry was drawn as if unclipped.
+
+### Flashing additional elements
+
+[Viewport.setAdditionalFlashedElements]($frontend) flashes a set of elements from the same iModel alongside [Viewport.flashedElement]($frontend), for example all members of the assembly containing the element under the cursor. Because these elements are usually determined asynchronously, call it from an [Viewport.onFlashedElementChanged]($frontend) listener and pass the flashed element you computed them for; the request is ignored if a different element is flashed by then. The additional elements are cleared whenever `flashedElement` changes, and new elements are drawn at the current flash intensity. If `flashedElement` changes to one of the additional elements, the flash continues instead of restarting.
+
+```ts
+viewport.onFlashedElementChanged.addListener(async () => {
+  const flashed = viewport.flashedElement;
+  if (flashed)
+    viewport.setAdditionalFlashedElements(flashed, await getAssemblyMembers(flashed));
+});
+```
+
+### Planar regions with holes in graphic builders
+
+[GraphicAssembler.addRegion]($frontend) adds any planar region to a [GraphicBuilder]($frontend) or [GraphicDescriptionBuilder]($frontend), including a [ParityRegion]($core-geometry), which can have holes, and a [UnionRegion]($core-geometry), made of multiple separate areas. Previously only a single [Loop]($core-geometry) could be added, via [GraphicAssembler.addLoop]($frontend). The new [GraphicRegion]($frontend) primitive (`{ type: "region", region }`) lets you pass a parity or union region to [GraphicAssembler.addPrimitive]($frontend) too.
 
 ## Backend
 
