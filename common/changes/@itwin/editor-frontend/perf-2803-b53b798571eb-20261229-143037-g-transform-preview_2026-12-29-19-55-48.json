@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Group property requests for transform previews.",
+      "type": "none",
+      "packageName": "@itwin/editor-frontend"
+    }
+  ],
+  "packageName": "@itwin/editor-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}
