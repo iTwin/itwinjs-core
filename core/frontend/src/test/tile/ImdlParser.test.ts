@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { RenderSchedule as RS, TileReadStatus } from "@itwin/core-common";
 import { ImdlTimeline } from "../../common/imdl/ParseImdlDocument";
 import { acquireImdlParser, ImdlParser } from "../../tile/internal";
@@ -487,5 +487,99 @@ describe("ImdlParser", () => {
         expect(firstVertexBuffer[i]).toEqual(expectedVertices[i]);
       }
     }
+  });
+});
+
+describe("ImdlParser worker URL", () => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    if (IModelApp.initialized)
+      await IModelApp.shutdown();
+  });
+
+  function spyOnWorker() {
+    return vi.spyOn(globalThis, "Worker").mockImplementation(function () {
+      return {
+        postMessage: vi.fn(),
+        terminate: vi.fn(),
+        onmessage: null,
+      } as unknown as Worker;
+    });
+  }
+
+  it("uses TileAdmin.Props.imdlWorkerUrl for default and timeline parsers", async () => {
+    const customUrl = "/assets/parse-imdl-worker.abc123.js";
+    await IModelApp.startup({ publicPath: "/custom-public/", tileAdmin: { imdlWorkerUrl: customUrl } });
+    const workerSpy = spyOnWorker();
+
+    const defaultParser = acquireImdlParser({});
+    expect(workerSpy).toHaveBeenCalledWith(customUrl);
+    defaultParser.release();
+
+    workerSpy.mockClear();
+    const timelineParser = acquireImdlParser({ timeline: RS.ModelTimeline.fromJSON({ modelId: "0x1", elementTimelines: [] }) });
+    expect(workerSpy).toHaveBeenCalledWith(customUrl);
+    timelineParser.release();
+  });
+
+  it("falls back to publicPath when imdlWorkerUrl is omitted or empty", async () => {
+    for (const tileAdmin of [undefined, {}, { imdlWorkerUrl: "" }]) {
+      const publicPath = tileAdmin === undefined ? "/fallback-1/" : tileAdmin.imdlWorkerUrl === "" ? "/fallback-3/" : "/fallback-2/";
+      const expectedUrl = `${publicPath}scripts/parse-imdl-worker.js`;
+
+      await IModelApp.startup({ publicPath, tileAdmin });
+      const workerSpy = spyOnWorker();
+
+      const defaultParser = acquireImdlParser({});
+      expect(workerSpy).toHaveBeenCalledWith(expectedUrl);
+      defaultParser.release();
+
+      workerSpy.mockClear();
+      const timelineParser = acquireImdlParser({ timeline: RS.ModelTimeline.fromJSON({ modelId: "0x1", elementTimelines: [] }) });
+      expect(workerSpy).toHaveBeenCalledWith(expectedUrl);
+      timelineParser.release();
+
+      workerSpy.mockRestore();
+      await IModelApp.shutdown();
+    }
+  });
+
+  it("keeps the existing cached worker if constructing a replacement worker throws", async () => {
+    const firstUrl = "/assets/parse-imdl-worker.v1.js";
+    const badUrl = "/assets/parse-imdl-worker.invalid.js";
+    const secondUrl = "/assets/parse-imdl-worker.v2.js";
+
+    const firstTerminate = vi.fn();
+    const firstWorker = { postMessage: vi.fn(), terminate: firstTerminate, onmessage: null } as unknown as Worker;
+    const secondWorker = { postMessage: vi.fn(), terminate: vi.fn(), onmessage: null } as unknown as Worker;
+
+    const workerSpy = vi.spyOn(globalThis, "Worker").mockImplementation(function (url: string | URL) {
+      if (url === firstUrl)
+        return firstWorker;
+      if (url === badUrl)
+        throw new Error("Invalid worker URL");
+      return secondWorker;
+    });
+
+    await IModelApp.startup({ tileAdmin: { imdlWorkerUrl: firstUrl } });
+    const firstParser = acquireImdlParser({});
+    expect(workerSpy).toHaveBeenCalledTimes(1);
+    await IModelApp.shutdown();
+
+    await IModelApp.startup({ tileAdmin: { imdlWorkerUrl: badUrl } });
+    expect(() => acquireImdlParser({})).toThrow("Invalid worker URL");
+    expect(firstTerminate).not.toHaveBeenCalled();
+    await IModelApp.shutdown();
+
+    await IModelApp.startup({ tileAdmin: { imdlWorkerUrl: firstUrl } });
+    const reusedParser = acquireImdlParser({});
+    expect(reusedParser).toBe(firstParser);
+    expect(workerSpy).toHaveBeenCalledTimes(2);
+    await IModelApp.shutdown();
+
+    await IModelApp.startup({ tileAdmin: { imdlWorkerUrl: secondUrl } });
+    const secondParser = acquireImdlParser({});
+    expect(secondParser).not.toBe(firstParser);
+    expect(firstTerminate).toHaveBeenCalledTimes(1);
   });
 });

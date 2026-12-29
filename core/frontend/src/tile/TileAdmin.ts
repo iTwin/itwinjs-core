@@ -125,6 +125,8 @@ export class TileAdmin {
   /** @internal */
   public readonly decodeImdlInWorker: boolean;
   /** @internal */
+  public readonly imdlWorkerUrl: string | undefined;
+  /** @internal */
   public readonly ignoreAreaPatterns: boolean;
   /** @internal */
   public readonly enableExternalTextures: boolean;
@@ -255,6 +257,7 @@ export class TileAdmin {
     this.enableImprovedElision = options.enableImprovedElision ?? defaultTileOptions.enableImprovedElision;
     this.enableFrontendScheduleScripts = options.enableFrontendScheduleScripts ?? false;
     this.decodeImdlInWorker = options.decodeImdlInWorker ?? true;
+    this.imdlWorkerUrl = options.imdlWorkerUrl || undefined;
     this.ignoreAreaPatterns = options.ignoreAreaPatterns ?? defaultTileOptions.ignoreAreaPatterns;
     this.enableExternalTextures = options.enableExternalTextures ?? defaultTileOptions.enableExternalTextures;
     this.disableMagnification = options.disableMagnification ?? defaultTileOptions.disableMagnification;
@@ -1404,6 +1407,13 @@ export namespace TileAdmin {
      * @alpha This was primarily introduced because the electron version of certa does not serve local assets, so the tests can't locate the worker script.
      */
     decodeImdlInWorker?: boolean;
+
+    /** Optional URL from which to load the iMdl tile parser web worker script (`parse-imdl-worker.js`).
+     * When omitted or empty, defaults to `${IModelApp.publicPath}scripts/parse-imdl-worker.js`.
+     * Specifying an explicit URL allows applications to serve the worker script from a content-hashed, immutable URL for long-term caching.
+     * @beta
+     */
+    imdlWorkerUrl?: string;
 
     /** If true, disable polyface decimation during tile generation.
      * When the tiler encounters a [Polyface]($geometry) in an element's geometry stream, it may attempt to reduce the number of vertices
