@@ -17,11 +17,12 @@
 | Order | Subject | Status | Measurements |
 | --- | --- | --- | --- |
 | 1 | Skip redundant initial feature-table scan and version hilite changes | unit/build passed | `pending` |
-| 2 | Defer WebGL feature override texture upload until first appearance override | planned | `pending` |
+| 2 | Defer WebGL feature override texture upload until first appearance override | unit/build passed | `pending` |
 | 3 | Update allHidden when pick exclusions change during flash or hilite updates | planned | `pending` |
 
 ## Limitations
 
 - Single-scan initialization reduces CPU-side table scanning and avoids an initial `texSubImage2D` update on newly created `PerTargetBatchData` overrides; GPU draw cost on already-initialized batches is unchanged.
 - Direct callers of `FeatureOverrides.initFromMap` (default `forImmediateUpdate = false`) intentionally retain their first-update rescan so standalone callers that mutate hilites without target invalidation stay fresh.
+- Deferring WebGL texture allocation removes GPU texture creation/deletion for unmodified batches (`byteLength === 0`), while shifting texture allocation to the first appearance/hilite/flash override on a batch; subsequent overrides reuse the allocated texture.
 - Cross-browser and Windows/Linux verification remain outstanding until CI/operator runs.

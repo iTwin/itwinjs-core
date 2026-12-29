@@ -20,7 +20,14 @@
 4. **Explicit exclusions (owned by Lane G):**
    - `_allOverridden` / `hasMixedOverrides` (grouped dynamic meshes) and `_branchProvider` (`g-scope-exit-continuity`) are intentionally omitted from this slice.
 
+## Decisions (Commit 2)
+
+1. **Lazy WebGL override texture allocation (`FeatureOverrides.ts`):**
+   - `BatchUniforms` only binds `FeatureOverrides` when `anyOverridden` is true. Keep CPU lookup bytes in `_lutData` and defer `TextureHandle.createForData` in `updateTexture()` until `_anyOverridden` first becomes true.
+   - Once created, `_lut` is reused across subsequent `update` calls (including hilite/flash/pick-exclusion transitions back to unoverridden and overridden states).
+   - `isDisposed`, `lutData`, `getUniformOverrides()`, `updateUniformSymbologyFlags()`, and `update()` operate on `_lutData` so CPU state stays coherent when no WebGL texture is allocated yet and clears cleanly on disposal or context loss (`TextureHandle.createForData` returning `undefined`).
+
 ## Limitations and Open Items
 
 - Pending matched measurements by the benchmark operator (`BENCHMARKS.md`).
-- Commits 2 (lazy LUT WebGL texture upload) and 3 (pick-exclusion `_allHidden` refresh) follow in separate atomic commits on this branch.
+- Commit 3 (pick-exclusion `_allHidden` refresh) follows as the final atomic commit on this branch.
