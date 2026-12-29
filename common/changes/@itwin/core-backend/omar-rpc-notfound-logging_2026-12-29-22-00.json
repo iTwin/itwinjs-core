@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "Return an empty tooltip for a missing element and reject element graphics requests for a missing element with IModelStatus.NotFound.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}

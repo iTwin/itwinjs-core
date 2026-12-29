@@ -173,14 +173,42 @@ export class RpcInvocation {
         .catch(async (error) => {
           // this catch block is intentionally placed inside `runActivity` to attach the right logging metadata and use the correct openTelemetry span.
           if (!(error instanceof RpcPendingResponse)) {
-            Logger.logError(CommonLoggerCategory.RpcInterfaceBackend, "Error in RPC operation", { error: BentleyError.getErrorProps(error) });
-            Tracing.recordException(error);
+            const metaData = { error: BentleyError.getErrorProps(error), ...RpcInvocation.getErrorStatus(error) };
+            if (RpcInvocation.isExpectedRejection(error)) {
+              Logger.logWarning(CommonLoggerCategory.RpcInterfaceBackend, "Error in RPC operation", metaData);
+            } else {
+              Logger.logError(CommonLoggerCategory.RpcInterfaceBackend, "Error in RPC operation", metaData);
+              Tracing.recordException(error);
+            }
           }
           throw error;
         }));
     } catch (error: unknown) {
       return this.reject(error);
     }
+  }
+
+  private static getErrorNumber(error: unknown): number | undefined {
+    const errorNumber = (error as BentleyError | undefined)?.errorNumber as unknown;
+    return typeof errorNumber === "number" ? errorNumber : undefined;
+  }
+
+  /** Rejections that callers routinely handle, such as a lookup of an element deleted while the request was in flight. */
+  private static isExpectedRejection(error: unknown): boolean {
+    if (error instanceof RpcNotFoundResponse)
+      return true;
+
+    const errorNumber = RpcInvocation.getErrorNumber(error);
+    return errorNumber === IModelStatus.NotFound || errorNumber === IModelStatus.NoContent;
+  }
+
+  private static getErrorStatus(error: unknown): { errorNumber?: number, statusCategory?: string } {
+    const errorNumber = RpcInvocation.getErrorNumber(error);
+    const statusCategory = error instanceof Error ? StatusCategory.for(error).name : undefined;
+    return {
+      ...(undefined !== errorNumber ? { errorNumber } : {}),
+      ...(undefined !== statusCategory ? { statusCategory } : {}),
+    };
   }
 
   private applyPolicies(parameters: any) {

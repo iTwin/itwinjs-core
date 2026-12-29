@@ -25,8 +25,10 @@ publish: false
     - [Sheet prototypes](#sheet-prototypes)
     - [Notification when local changes are discarded](#notification-when-local-changes-are-discarded)
     - [Versioned settings for organizations, iTwins, and iModels](#versioned-settings-for-organizations-itwins-and-imodels)
+    - [Missing elements in tooltip and element graphics requests](#missing-elements-in-tooltip-and-element-graphics-requests)
   - [Common](#common)
     - [Multiple iModel settings container error](#multiple-imodel-settings-container-error)
+    - [RPC rejection logging](#rpc-rejection-logging)
   - [API deprecations](#api-deprecations)
     - [Viewport-scoped feature overrides](#viewport-scoped-feature-overrides)
     - [Connection-aware element tools](#connection-aware-element-tools)
@@ -239,11 +241,23 @@ Each save or delete that changes a dictionary publishes a new immutable version 
 
 See [Workspaces and settings]($docs/learning/backend/Workspace.md#itwin-and-imodel-settings) for full details.
 
+### Missing elements in tooltip and element graphics requests
+
+Requesting a tooltip for an element that no longer exists, for example one deleted while a hover was pending, now returns an empty tooltip instead of rejecting with `IModelStatus.NotFound`.
+
+[IModelDb.generateElementGraphics]($backend) now rejects a request for a missing element with `IModelStatus.NotFound` instead of `IModelStatus.BadRequest`, matching other missing-element lookups. Code that checks for `IModelStatus.BadRequest` to detect a missing element should check for `IModelStatus.NotFound`.
+
 ## Common
 
 ### Multiple iModel settings container error
 
 Added `"multiple-imodel-settings-containers"` and optional `iModelId` to the `@beta` [ITwinSettingsError]($common). Settings discovery throws this error when an iModel has multiple settings containers in the same iTwin.
+
+### RPC rejection logging
+
+The backend logs an RPC operation rejected with `IModelStatus.NotFound`, `IModelStatus.NoContent` or `RpcNotFoundResponse` at warning level instead of error level, and no longer records it as a tracing exception. These rejections are routine, for example when the frontend asks for an element deleted while the request was in flight. Other rejections are still logged as errors.
+
+The `"Error in RPC operation"` log metadata now includes the rejection's `errorNumber` and `statusCategory`, when available, so logging hosts can filter or route rejections without matching error messages.
 
 ## API deprecations
 

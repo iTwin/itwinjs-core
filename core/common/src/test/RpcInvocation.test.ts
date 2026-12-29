@@ -3,9 +3,9 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { Logger } from "@itwin/core-bentley";
+import { BentleyStatus, IModelStatus, Logger, Tracing } from "@itwin/core-bentley";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BentleyCloudRpcProtocol, IModelRpcProps, RpcConfiguration, RpcInvocation } from "../core-common";
+import { BentleyCloudRpcProtocol, IModelError, IModelRpcProps, RpcConfiguration, RpcInvocation, RpcNotFoundResponse, RpcRegistry } from "../core-common";
 
 describe("RpcInvocation token policy", () => {
   const iTwinId = "1a1a1a1a-1a1a-1a1a-1a1a-1a1a1a1a1a1a";
@@ -111,5 +111,68 @@ describe("RpcInvocation token policy", () => {
     const original = { key: `${otherIModelId}:${otherChangesetId}`, iModelId: otherIModelId };
     const [token] = applyPolicies([{ ...original }], { allowTokenMismatch: true });
     expect(token).to.deep.equal(original);
+  });
+});
+
+describe("RpcInvocation error logging", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  let warningSpy: ReturnType<typeof vi.spyOn>;
+  let recordSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errorSpy = vi.spyOn(Logger, "logError").mockImplementation(() => { });
+    warningSpy = vi.spyOn(Logger, "logWarning").mockImplementation(() => { });
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    recordSpy = vi.spyOn(Tracing, "recordException").mockImplementation(() => { });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Run the invocation's operation, as if received by a protocol, with an implementation that rejects with `error`. */
+  async function rejectWith(error: unknown): Promise<void> {
+    vi.spyOn(RpcRegistry.instance, "getImplForInterface").mockReturnValue({ op: async () => { throw error; } } as any);
+    const invocation = Object.create(RpcInvocation.prototype);
+    invocation.protocol = { checkToken: false, events: { raiseEvent: () => { } } };
+    invocation.operation = { operationName: "op", interfaceDefinition: {} };
+    invocation.request = { id: "1", operation: { operationName: "op" }, parametersOverride: [] };
+    expect(await invocation.resolve()).to.equal(error);
+  }
+
+  it.each([
+    ["NotFound", new IModelError(IModelStatus.NotFound, "Element=0x1"), IModelStatus.NotFound, "NotFound"],
+    ["NoContent", new IModelError(IModelStatus.NoContent, "no content"), IModelStatus.NoContent, "NoContent"],
+  ])("logs a %s rejection as a warning with its status", async (_name, error, errorNumber, statusCategory) => {
+    await rejectWith(error);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(recordSpy).not.toHaveBeenCalled();
+    expect(warningSpy).toHaveBeenCalledOnce();
+    expect(warningSpy.mock.calls[0][2]).toMatchObject({ errorNumber, statusCategory });
+  });
+
+  it("logs an RpcNotFoundResponse rejection as a warning", async () => {
+    await rejectWith(new RpcNotFoundResponse());
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warningSpy).toHaveBeenCalledOnce();
+  });
+
+  it("logs other rejections as errors with their status", async () => {
+    const error = new IModelError(IModelStatus.BadRequest, "bad");
+    await rejectWith(error);
+    expect(warningSpy).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledOnce();
+    expect(errorSpy.mock.calls[0][2]).toMatchObject({ errorNumber: IModelStatus.BadRequest, statusCategory: "BadRequest" });
+    expect(recordSpy).toHaveBeenCalledWith(error);
+  });
+
+  it("logs a rejection without a status as an error", async () => {
+    await rejectWith("oops");
+    expect(errorSpy).toHaveBeenCalledOnce();
+    expect(errorSpy.mock.calls[0][2]).to.deep.equal({ error: { message: "oops" } });
+
+    errorSpy.mockClear();
+    await rejectWith(new IModelError(BentleyStatus.ERROR, "generic"));
+    expect(errorSpy).toHaveBeenCalledOnce();
   });
 });
