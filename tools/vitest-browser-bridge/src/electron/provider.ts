@@ -108,11 +108,18 @@ export function resolveElectronBinary(override?: string): string {
   return electronBinary;
 }
 
+/** Windows reports native crashes as NTSTATUS exit codes such as 0xC0000005, which are only recognizable in hex. */
+function describeExit(code: number | null, signal: NodeJS.Signals | null): string {
+  const exitCode = code === null ? "none" : code > 255 ? `${code} (0x${code.toString(16).toUpperCase()})` : `${code}`;
+  return `code=${exitCode}, signal=${signal ?? "none"}`;
+}
+
 class ElectronSession {
   private readonly _child: ChildProcess;
   private readonly _termination: Promise<ProcessTermination>;
   private _closePromise: Promise<void> | undefined;
   private _terminated = false;
+  private readonly _sentSignals = new Set<NodeJS.Signals>();
 
   public constructor(
     projectRoot: string,
@@ -139,6 +146,11 @@ class ElectronSession {
       this._child.once("error", (error) => processError = error);
       this._child.once("close", (code, signal) => {
         this._terminated = true;
+        // A crash in the Electron main process only shows up as a closed tester page, so record how the process ended.
+        // Vitest may already be closing the session by then, so go by the exit status: a signal this session
+        // did not send, or a non-zero exit code.
+        if ((signal !== null && !this._sentSignals.has(signal)) || (code !== null && code !== 0))
+          console.error(`[vitest-browser-bridge:${_configuration.sessionId}] Electron process exited unexpectedly: ${describeExit(code, signal)}`);
         cleanupCacheDir(_configuration.cacheDir);
         resolve([code, signal, processError]);
       });
@@ -214,6 +226,11 @@ class ElectronSession {
     }
   }
 
+  private _signal(signal: NodeJS.Signals): void {
+    this._sentSignals.add(signal);
+    signalChildProcess(this._child, signal);
+  }
+
   private async _close(): Promise<void> {
     if (this._terminated)
       return;
@@ -222,22 +239,22 @@ class ElectronSession {
       if (this._child.connected) {
         this._child.send({ type: "shutdown" }, (error) => {
           if (error !== null && !this._terminated)
-            signalChildProcess(this._child, "SIGTERM");
+            this._signal("SIGTERM");
         });
       } else
-        signalChildProcess(this._child, "SIGTERM");
+        this._signal("SIGTERM");
     } catch {
-      signalChildProcess(this._child, "SIGTERM");
+      this._signal("SIGTERM");
     }
 
     if (await this._waitForTermination(this._processOptions.closeTimeout ?? DEFAULT_CLOSE_TIMEOUT))
       return;
 
-    signalChildProcess(this._child, "SIGTERM");
+    this._signal("SIGTERM");
     if (await this._waitForTermination(FORCE_KILL_TIMEOUT))
       return;
 
-    signalChildProcess(this._child, "SIGKILL");
+    this._signal("SIGKILL");
     if (!await this._waitForTermination(FORCE_KILL_TIMEOUT))
       throw new Error(`Electron provider process ${this._child.pid ?? "unknown"} did not exit after SIGKILL.`);
   }

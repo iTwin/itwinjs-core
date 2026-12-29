@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
 import * as path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { createElectronBrowserProviderOption, ElectronBrowserProvider, resolveElectronBinary } from "../electron/provider.js";
 import { createProviderWindowOptions } from "../electron/provider-session.js";
 
@@ -16,6 +17,7 @@ vi.mock("node:child_process", { spy: true });
 const packageRoot = process.cwd();
 const failureFixture = path.join(packageRoot, "src/test/fixtures/failure-and-wait.cjs");
 const readyFixture = path.join(packageRoot, "src/test/fixtures/ready-and-wait.cjs");
+const readyThenExitFixture = path.join(packageRoot, "src/test/fixtures/ready-then-exit.cjs");
 const fakeProject = {
   config: {
     root: packageRoot,
@@ -136,5 +138,123 @@ describe("Electron provider foundation", () => {
     await expect(provider.openPage("parallel", "http://127.0.0.1:1", { parallel: true }))
       .rejects.toThrow("does not support parallel sessions");
     await provider.close();
+  });
+});
+
+/** Stands in for the Electron process, so that a test decides exactly how the process ends. */
+class FakeElectronProcess extends EventEmitter {
+  /** No process id: the provider then signals only this object, and never a real process group. */
+  public readonly pid = undefined;
+  public connected = true;
+  public readonly messages: unknown[] = [];
+  public readonly signals: NodeJS.Signals[] = [];
+  /** How the process reacts to a shutdown message or to a signal from the provider. */
+  public onShutdown: (() => void) | undefined;
+  public onSignal: ((signal: NodeJS.Signals) => void) | undefined;
+
+  public send(message: unknown, callback?: (error: Error | null) => void): boolean {
+    this.messages.push(message);
+    callback?.(null);
+    queueMicrotask(() => this.onShutdown?.());
+    return true;
+  }
+
+  public kill(signal: NodeJS.Signals): boolean {
+    this.signals.push(signal);
+    queueMicrotask(() => this.onSignal?.(signal));
+    return true;
+  }
+
+  public end(code: number | null, signal: NodeJS.Signals | null): void {
+    this.connected = false;
+    this.emit("close", code, signal);
+  }
+}
+
+describe("Electron provider exit reporting", () => {
+  let consoleError: MockInstance<typeof console.error>;
+  let spawn: MockInstance<typeof childProcess.spawn> | undefined;
+
+  beforeEach(() => {
+    consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    consoleError.mockRestore();
+    spawn?.mockRestore();
+    spawn = undefined;
+  });
+
+  function unexpectedExitReports(): unknown[][] {
+    return consoleError.mock.calls.filter((args) => typeof args[0] === "string" && args[0].includes("exited unexpectedly"));
+  }
+
+  /** Open a session whose Electron process is the fake, and wait until the session is ready. */
+  async function openWithFakeProcess(sessionId: string): Promise<{ provider: ElectronBrowserProvider, electron: FakeElectronProcess }> {
+    const electron = new FakeElectronProcess();
+    spawn = vi.spyOn(childProcess, "spawn").mockImplementation(() => electron as unknown as childProcess.ChildProcess);
+    const provider = createProvider([]);
+    const opening = provider.openPage(sessionId, "http://127.0.0.1:1", { parallel: false });
+    await vi.waitFor(() => expect(electron.listenerCount("message")).toBe(1));
+    electron.emit("message", { type: "ready", sessionId });
+    await opening;
+    return { provider, electron };
+  }
+
+  it.each([
+    { name: "a signal the provider did not send", code: null, signal: "SIGSEGV" as const, expected: "code=none, signal=SIGSEGV" },
+    { name: "a termination signal the provider did not send", code: null, signal: "SIGTERM" as const, expected: "code=none, signal=SIGTERM" },
+    { name: "a non-zero exit code", code: 1, signal: null, expected: "code=1, signal=none" },
+    // Windows reports a native crash as an NTSTATUS exit code, which is only recognizable in hex.
+    { name: "a Windows access violation", code: 0xC0000005, signal: null, expected: "code=3221225477 (0xC0000005), signal=none" },
+  ])("reports an Electron process that ends with $name", async ({ code, signal, expected }) => {
+    const { provider, electron } = await openWithFakeProcess("crashed-session");
+
+    electron.end(code, signal);
+
+    expect(unexpectedExitReports()).toEqual([[`[vitest-browser-bridge:crashed-session] Electron process exited unexpectedly: ${expected}`]]);
+    await provider.close();
+    expect(unexpectedExitReports()).toHaveLength(1);
+    expect(electron.messages).toEqual([]);
+    expect(electron.signals).toEqual([]);
+  });
+
+  it("does not report a process that exits cleanly when asked to shut down", async () => {
+    const { provider, electron } = await openWithFakeProcess("shutdown-session");
+    electron.onShutdown = () => electron.end(0, null);
+
+    await provider.close();
+
+    expect(electron.messages).toEqual([{ type: "shutdown" }]);
+    expect(unexpectedExitReports()).toEqual([]);
+  });
+
+  it("does not report a process ended by a signal the provider sent", async () => {
+    const { provider, electron } = await openWithFakeProcess("terminated-session");
+    // Without an IPC channel the provider cannot ask for a shutdown, so it terminates the process itself.
+    electron.connected = false;
+    electron.onSignal = (signal) => electron.end(null, signal);
+
+    await provider.close();
+
+    expect(electron.signals).toEqual(["SIGTERM"]);
+    expect(unexpectedExitReports()).toEqual([]);
+  });
+
+  it("reports a real process that exits with an error after the session is ready", async () => {
+    const provider = createProvider([readyThenExitFixture]);
+    try {
+      await provider.openPage("real-crash", "http://127.0.0.1:1", { parallel: false });
+      await vi.waitFor(() => expect(unexpectedExitReports()).toEqual([["[vitest-browser-bridge:real-crash] Electron process exited unexpectedly: code=3, signal=none"]]));
+    } finally {
+      await provider.close();
+    }
+  });
+
+  it("does not report a real process that the provider shuts down", async () => {
+    const provider = createProvider([readyFixture]);
+    await provider.openPage("real-teardown", "http://127.0.0.1:1", { parallel: false });
+    await provider.close();
+    expect(unexpectedExitReports()).toEqual([]);
   });
 });
