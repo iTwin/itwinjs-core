@@ -5539,6 +5539,8 @@ export namespace IModelConnection {
     }
     export class Models implements Iterable<ModelState> {
         // @internal
+        [_attachToBriefcase](briefcase: BriefcaseConnection): void;
+        // @internal
         [_loadModels](modelIds: Id64Arg, owner?: string): ModelLoadHandle;
         [Symbol.iterator](): Iterator<ModelState>;
         // @internal

@@ -12,6 +12,7 @@ import {
   PullChangesOptions as IpcAppPullChangesOptions, PushChangesOptions as IpcAppPushChangesOptions, LockState, OpenBriefcaseProps, StandaloneOpenOptions,
 } from "@itwin/core-common";
 import { BriefcaseTxns } from "./BriefcaseTxns";
+import { _attachToBriefcase } from "./common/internal/Symbols";
 import { GraphicalEditingScope } from "./GraphicalEditingScope";
 import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
@@ -319,6 +320,8 @@ export class BriefcaseConnection extends IModelConnection {
     this._openMode = openMode;
     this.briefcaseId = props.briefcaseId;
     this.txns = new BriefcaseTxns(this);
+    // Before anything else listens to txns: a listener that asks for a model's extents must not get stale ones.
+    this.models[_attachToBriefcase](this);
     this._modelsMonitor = new ModelChangeMonitor(this);
     if (OpenMode.ReadWrite === this._openMode)
       this.txns.onAfterUndoRedo.addListener(async () => { await IModelApp.toolAdmin.restartPrimitiveTool(); });
