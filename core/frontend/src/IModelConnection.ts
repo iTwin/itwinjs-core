@@ -11,11 +11,15 @@ import {
   PickAsyncMethods, TransientIdSequence,
 } from "@itwin/core-bentley";
 import {
-  Cartographic, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
+  Cartographic, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties,
+  type DbQueryRequest, type DbQueryResponse,
+  DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
   ElementProps, EntityQueryParams, FontMap, GeoCoordStatus, GeographicCRSProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, GeometrySummaryRequestProps, IModel, IModelConnectionProps, IModelError,
   IModelReadRpcInterface, mapToGeoServiceStatus, MassPropertiesPerCandidateRequestProps, MassPropertiesPerCandidateResponseProps,
   MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelIdAndGeometryGuid, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
-  Placement3d, QueryBinder, QueryOptions, QueryRowFormat, RpcManager, SnapRequestProps, SnapResponseProps,
+  Placement3d, QueryBinder,
+  type QueryOptions,
+  QueryRowFormat, RpcManager, SnapRequestProps, SnapResponseProps,
   SnapshotIModelRpcInterface, SubCategoryAppearance, SubCategoryResultRow, TextureData, TextureLoadProps, ViewDefinitionProps,
   ViewIdString, ViewQueryParams, ViewStateLoadProps, ViewStateProps, ViewStoreRpc,
 } from "@itwin/core-common";
@@ -37,6 +41,7 @@ import { _loadModels, _requestSnap } from "./common/internal/Symbols";
 import { IpcApp } from "./IpcApp";
 import { type GetSchemaViewArgs, SchemaContext, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, schemaViewFormatVersion, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcLocater, RpcIncrementalSchemaLocater } from '@itwin/ecschema-rpcinterface-common';
+import { QueryReaderCache } from "./internal/QueryReaderCache";
 
 
 const loggerCategory: string = FrontendLoggerCategory.IModelConnection;
@@ -164,6 +169,8 @@ export abstract class IModelConnection extends IModel {
   // Created lazily on the first getSchemaView call. Owns the SchemaView's lifetime and does all its
   // data access through the SchemaViewDataProvider implemented below.
   private _schemaViewManager?: SchemaViewManager;
+  private _queryReaderCacheInstance?: QueryReaderCache;
+  private _pendingQueryTokens?: Map<string, number>;
 
   /** Load the FontMap for this IModelConnection.
    * @returns Returns a Promise<FontMap> that is fulfilled when the FontMap member of this IModelConnection is valid.
@@ -244,6 +251,7 @@ export abstract class IModelConnection extends IModel {
     IModelConnection.onClose.raiseEvent(this); // event for all connections
     this.tiles[Symbol.dispose]();
     this.subcategories.onIModelConnectionClose();
+    this._queryReaderCacheInstance?.onIModelConnectionClose();
   }
 
   /** Close this IModelConnection. */
@@ -257,21 +265,56 @@ export abstract class IModelConnection extends IModel {
    * - [ECSQL Row Format]($docs/learning/ECSQLRowFormat)
    *
    * @param params The values to bind to the parameters (if the ECSQL has any).
-   * @param config Allow to specify certain flags which control how query is executed.
+   * @param config Options controlling query execution. Results are not cached unless `cacheResults` is `true`.
    * @returns Returns an [ECSqlReader]($common) which helps iterate over the result set and also give access to metadata.
    * @public
    * */
-  public createQueryReader(ecsql: string, params?: QueryBinder, config?: QueryOptions): ECSqlReader {
-    const executor = {
-      execute: async (request: DbQueryRequest) => {
-        // Best-effort guard for the common case where the connection closes before iteration starts.
-        if (!this.isOpen) {
-          return { status: DbResponseStatus.NotOpen, data: [], meta: [], rowCount: 0, stats: { cpuTime: 0, totalTime: 0, memUsed: 0, prepareTime: 0, timeLimit: 0, memLimit: 0 }, kind: DbResponseKind.ECSql };
-        }
-        return IModelReadRpcInterface.getClientForRouting(this.routingContext.token).queryRows(this.getRpcProps(), request);
-      },
-    };
-    return new ECSqlReader(executor, ecsql, params, config);
+  public createQueryReader(ecsql: string, params?: QueryBinder, config?: IModelConnection.QueryReaderOptions): ECSqlReader {
+    const backend = { execute: this.executeQueryRequest.bind(this) };
+    const { cacheResults, ...options } = config ?? {};
+    const cache = cacheResults === true ? this._queryReaderCache : undefined;
+    const executor = cache?.createExecutor(backend) ?? backend;
+    return new ECSqlReader(executor, ecsql, params, options);
+  }
+
+  private get _queryReaderCache(): QueryReaderCache | undefined {
+    this._queryReaderCacheInstance ??= QueryReaderCache.create({
+      imodel: this,
+      hasPendingQueryForToken: (token) => this._pendingQueryTokens?.has(token) ?? false,
+    });
+    return this._queryReaderCacheInstance;
+  }
+
+  private async executeQueryRequest(request: DbQueryRequest): Promise<DbQueryResponse> {
+    // Best-effort guard for the common case where the connection closes before iteration starts.
+    if (!this.isOpen) {
+      return { status: DbResponseStatus.NotOpen, data: [], meta: [], rowCount: 0, stats: { cpuTime: 0, totalTime: 0, memUsed: 0, prepareTime: 0, timeLimit: 0, memLimit: 0 }, kind: DbResponseKind.ECSql };
+    }
+
+    const { restartToken } = request;
+    if (restartToken !== undefined) {
+      this._queryReaderCacheInstance?.cancelPendingQuery(restartToken);
+    }
+    const result = IModelReadRpcInterface.getClientForRouting(this.routingContext.token).queryRows(this.getRpcProps(), request);
+    if (restartToken === undefined) {
+      return result;
+    }
+
+    // Track pending queries per restart token, including those still running after a cache hit.
+    this._pendingQueryTokens ??= new Map<string, number>();
+    const pendingCount = this._pendingQueryTokens.get(restartToken) ?? 0;
+    this._pendingQueryTokens.set(restartToken, pendingCount + 1);
+
+    try {
+      return await result;
+    } finally {
+      const remaining = expectDefined(this._pendingQueryTokens.get(restartToken)) - 1;
+      if (remaining === 0) {
+        this._pendingQueryTokens.delete(restartToken);
+      } else {
+        this._pendingQueryTokens.set(restartToken, remaining);
+      }
+    }
   }
 
   /**
@@ -913,6 +956,21 @@ export class SnapshotConnection extends IModelConnection {
 
 /** @public */
 export namespace IModelConnection {
+
+  /**
+   * Options for [[IModelConnection.createQueryReader]].
+   * @public
+   */
+  export interface QueryReaderOptions extends QueryOptions {
+    /**
+     * Allow query results to be cached locally. Defaults to `false`.
+     * Enabling this option does not guarantee that results will be cached.
+     * Only enable for deterministic queries whose results may be stored unencrypted on the device.
+     * Do not modify the binder or its bound values while the query is running.
+     * @beta
+     */
+    cacheResults?: boolean;
+  }
 
   /** The id/name/class of a ViewDefinition. Returned by [[IModelConnection.Views.getViewList]] */
   export interface ViewSpec {

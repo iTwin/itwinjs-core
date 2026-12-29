@@ -15,6 +15,7 @@ import { Geometry } from "../common/internal/render/GeometryPrimitives";
 import { SurfaceType } from "../common/internal/render/SurfaceParams";
 import { parseImdlDocument } from "../common/imdl/ParseImdlDocument";
 import type { ImdlModel } from "../common/imdl/ImdlModel";
+import { minBackendResponseTimeMs } from "./QueryReaderCache";
 import { MockRender } from "./render/MockRender";
 import { PrimitiveBuilder } from "./render/PrimitiveBuilder";
 // webgl.ts is the existing test-only export barrel; importing it preserves its deliberate export order.
@@ -27,7 +28,7 @@ import {
 
 export {
   _accumulator, Batch, Branch, DisplayParams, ExternalTextureLoader, FeatureOverrides, FrameBuffer, GL, Geometry, Graphic,
-  GraphicOwner, GraphicsArray, MeshGraphic, MockRender, OffScreenTarget, OnScreenTarget, parseImdlDocument, PerformanceMetrics,
+  GraphicOwner, GraphicsArray, MeshGraphic, minBackendResponseTimeMs, MockRender, OffScreenTarget, OnScreenTarget, parseImdlDocument, PerformanceMetrics,
   PolylineGeometry, Primitive, PrimitiveBuilder, SurfaceType, Target, Texture2DHandle, TextureHandle, WorldDecorations,
 };
 export type { ExternalTextureRequest, ImdlModel };

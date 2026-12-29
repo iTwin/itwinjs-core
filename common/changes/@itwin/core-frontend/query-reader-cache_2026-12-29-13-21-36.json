@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Added opt-in IndexedDB result caching to IModelConnection.createQueryReader for checkpoints and snapshots.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "100586436+JonasDov@users.noreply.github.com"
+}
