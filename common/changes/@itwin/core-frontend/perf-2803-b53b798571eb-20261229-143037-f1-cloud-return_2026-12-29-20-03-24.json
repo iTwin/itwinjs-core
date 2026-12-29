@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Reuse active cloud-cache tile downloads when a viewport returns and discard obsolete cache responses before decoding or installing them.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}
