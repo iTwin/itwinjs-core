@@ -17,3 +17,4 @@
 - Commit 1: Add opt-in WebMCP page adapter and 6 read-only diagnostic tools (`dta_view_status`, `dta_list_views`, `dta_wait_for_scene`, `dta_tile_stats`, `dta_gpu_memory`, sync `dta_pick_element`). Measurements: `pending`.
 - Commit 2: Add 7 WebMCP navigation, camera, render-mode, highlight, and image-capture tools (`dta_open_view`, `dta_clone_view`, `dta_set_camera`, `dta_fit_view`, `dta_set_render_mode`, `dta_set_highlight`, `dta_capture_image`). Measurements: `pending`.
 - Commit 3: Add 3 WebMCP benchmark tools (`dta_benchmark_rpc`, `dta_measure_frames` with optional `gpu: true` GLTimer support, `dta_run_benchmark` with pooled per-frame percentiles). Total registered tools: 16. Measurements: `pending`.
+- Commit 4: Add Electron WebMCP loopback host (`Origin-Agent-Cluster: ?1` + `WebMCP,WebMCPTesting` switches) and zero-dependency CDP driver CLI (`scripts/webmcp-driver.mjs`). Measurements: `pending`.

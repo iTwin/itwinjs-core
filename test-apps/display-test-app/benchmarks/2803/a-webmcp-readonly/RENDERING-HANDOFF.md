@@ -16,5 +16,6 @@
 
 - Commit 1 adds the adapter, opt-in config flag, `DisplayTestApp.ts` hook, 6 read-only diagnostic tools, and unit tests.
 - Commit 2 adds `WebMcpNavigation.ts` (7 navigation/camera/render-mode/highlight/capture tools with lifecycle cleanup of viewport view sync connections) and unit tests.
-- Commit 3 adds `WebMcpBenchmarks.ts` (`dta_benchmark_rpc`, `dta_measure_frames` using master's `debugControl.isGLTimerSupported`/`resultsCallback` with type-only `GLTimerResult` import, and `dta_run_benchmark` with pooled per-frame percentiles) and unit tests. Electron loopback/CLI follows in commit 4.
-- Host-wide parity and startup smoke verification: `pending` (queued for benchmark operator).
+- Commit 3 adds `WebMcpBenchmarks.ts` (`dta_benchmark_rpc`, `dta_measure_frames` using master's `debugControl.isGLTimerSupported`/`resultsCallback` with type-only `GLTimerResult` import, and `dta_run_benchmark` with pooled per-frame percentiles) and unit tests.
+- Commit 4 adds the opt-in Electron loopback static host (`DtaElectronMain.ts`) and CDP driver CLI + benchmark comparator (`scripts/webmcp-driver.mjs`).
+- Host-wide parity and startup smoke verification: `pending` (queued for benchmark operator). Cross-platform Windows/Linux and browser coverage: outstanding (verified via unit tests and macOS build/lint only).

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { compareBenchmarkReports, formatComparisonMarkdown } from "./webmcp-driver.mjs";
 
 const appRoot = new URL("../", import.meta.url);
 
@@ -920,4 +921,50 @@ test("dta_benchmark_rpc checks bounded round trips without a viewport and exclud
   assert.ok(result.jsonBytes > 16);
   for (const args of [{ count: 10001 }, { iterations: 0 }, { payload: "custom" }])
     await assert.rejects(() => tool.execute(args), /\[INVALID_ARG\]/);
+});
+
+test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {
+  const baseline = {
+    schemaVersion: 1,
+    workload: "steady_frames",
+    iModelName: "JoesHouse.bim",
+    metrics: {
+      fps: 60,
+      wallFrameP50Ms: 16.6,
+      wallFrameP95Ms: 18.0,
+      cpuMeanMs: 5.0,
+      cpuP95Ms: 6.0,
+      sceneMeanMs: 1.0,
+      frameMeanMs: 4.0,
+      gpuMemoryBytes: 1_000_000,
+      tileCompletedDelta: 0,
+    },
+  };
+
+  const withinThreshold = {
+    ...baseline,
+    metrics: { ...baseline.metrics, fps: 58.5, cpuMeanMs: 5.2, gpuMemoryBytes: 1_040_000 },
+  };
+  const passRes = compareBenchmarkReports(baseline, withinThreshold, { thresholdPct: 5 });
+  assert.equal(passRes.passed, true);
+  assert.equal(passRes.regressions.length, 0);
+
+  const regressed = {
+    ...baseline,
+    metrics: { ...baseline.metrics, fps: 50, cpuMeanMs: 6.5, gpuMemoryBytes: 850_000 },
+  };
+  const failRes = compareBenchmarkReports(baseline, regressed, { thresholdPct: 5 });
+  assert.equal(failRes.passed, false);
+  assert.deepEqual(failRes.regressions.map((r) => r.key), ["fps", "cpuMeanMs"]);
+  const gpuRow = failRes.rows.find((r) => r.key === "gpuMemoryBytes");
+  assert.equal(gpuRow.status, "improved");
+
+  const md = formatComparisonMarkdown(failRes);
+  assert.match(md, /FAIL \(2 regression\(s\) > 5%\)/);
+  assert.match(md, /\| FPS \(fps\)/);
+
+  assert.throws(
+    () => compareBenchmarkReports(baseline, { ...baseline, workload: "camera_orbit" }),
+    /Workload mismatch/,
+  );
 });
