@@ -47,6 +47,8 @@ The graphics for all tiles selected for display are added to the scene graph. Th
 
 A tile typically comes into existence with no graphics - its graphics are only loaded when (if) the tile is selected for display during scene creation. The [TileAdmin]($frontend) maintains a queue of tile content requests. At any given time, a maximum of N content requests may be "in flight"; the rest reside on a priority queue. For tile content requests, the precise maximum depends on the transport mechanism and application configuration. HTTP-based requests use per-channel concurrency limits consistent with HTTP/1.1 connection constraints. IPC-based requests use concurrency determined by the backend worker configuration. Separately, requests for tile tree metadata are throttled by `maxActiveTileTreePropsRequests`, which defaults to 10. Pending requests are removed from the queue upon cancellation - e.g., if the viewing frustum changes such that the tile's graphics are no longer required for display in any viewport.
 
+By default, binary iModel tile content is decoded off the main thread by a web worker (`parse-imdl-worker.js`), controlled by [TileAdmin.Props.decodeImdlInWorker]($frontend). The worker script is loaded from `${IModelApp.publicPath}scripts/parse-imdl-worker.js` unless overridden with [TileAdmin.Props.imdlWorkerUrl]($frontend) (for example, to serve the worker from a content-hashed, immutable URL for long-term caching).
+
 ## Resource management
 
 Tile graphics consume graphics memory, and the tiles themselves consume JavaScript heap memory. Tiles are routinely discarded after a configurable period of disuse, along with their WebGL resources and all of their descendants. Entire tile trees are likewise discarded after a (usually longer) period of disuse.

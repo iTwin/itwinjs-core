@@ -53,8 +53,8 @@ export function acquireImdlParser(args: AcquireImdlParserArgs): ImdlParser {
   if (!args.timeline) {
     const workerUrl = getImdlWorkerUrl();
     if (!defaultParser || defaultParser.url !== workerUrl) {
-      defaultParser?.worker.terminate();
       const worker = createWorkerProxy<ParseImdlWorker>(workerUrl);
+      defaultParser?.worker.terminate();
       defaultParser = {
         url: workerUrl,
         worker,

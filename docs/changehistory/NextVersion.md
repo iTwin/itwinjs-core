@@ -17,6 +17,7 @@ publish: false
     - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
     - [Flashing additional elements](#flashing-additional-elements)
     - [Planar regions with holes in graphic builders](#planar-regions-with-holes-in-graphic-builders)
+    - [Custom iMdl worker URL](#custom-imdl-worker-url)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -135,6 +136,10 @@ viewport.onFlashedElementChanged.addListener(async () => {
 ### Planar regions with holes in graphic builders
 
 [GraphicAssembler.addRegion]($frontend) adds any planar region to a [GraphicBuilder]($frontend) or [GraphicDescriptionBuilder]($frontend), including a [ParityRegion]($core-geometry), which can have holes, and a [UnionRegion]($core-geometry), made of multiple separate areas. Previously only a single [Loop]($core-geometry) could be added, via [GraphicAssembler.addLoop]($frontend). The new [GraphicRegion]($frontend) primitive (`{ type: "region", region }`) lets you pass a parity or union region to [GraphicAssembler.addPrimitive]($frontend) too.
+
+### Custom iMdl worker URL
+
+[TileAdmin.Props.imdlWorkerUrl]($frontend) (`@beta`) lets applications specify an explicit URL for the iMdl tile parser web worker script (`parse-imdl-worker.js`) instead of loading it from `${IModelApp.publicPath}scripts/parse-imdl-worker.js`. This allows bundlers and hosts to serve the worker script from a content-hashed, immutable URL for long-term caching.
 
 ## Backend
 
