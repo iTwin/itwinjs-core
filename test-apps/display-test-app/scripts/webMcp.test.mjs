@@ -1083,8 +1083,10 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
 
   const reg = await hEdit.mod.registerWebMcpTools({ enableWebMcp: true, enableWebMcpEditing: true });
   assert.ok(reg);
+  assert.equal(reg.toolNames.length, 21);
   assert.equal(hEdit.hasTool("dta_edit_scope"), true);
   assert.equal(hEdit.hasTool("dta_edit_seed_elements"), true);
+  assert.equal(hEdit.hasTool("dta_edit_move_elements"), true);
   assert.equal(hEdit.hasTool("dta_edit_check_changes"), true);
   assert.equal(hEdit.hasTool("dta_edit_verify_elements"), true);
 
@@ -1108,18 +1110,182 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
   assert.equal(hEdit.insertElementCalls, 4);
   assert.equal(hEdit.saveCalls, 1);
 
+  const moved = JSON.parse(await hEdit.getTool("dta_edit_move_elements").execute({
+    elementIds: seeded.elementIds,
+    delta: [1, 2, 0],
+    iterations: 3,
+  }));
+  assert.equal(moved.iterations, 3);
+  assert.equal(hEdit.transformCalls, 3);
+  assert.equal(hEdit.saveCalls, 4);
+  assert.equal(moved.saveToFrameMs.count, 3);
+
   const verified = JSON.parse(await hEdit.getTool("dta_edit_verify_elements").execute({
     elementIds: seeded.elementIds,
     checkSelectable: true,
   }));
   assert.equal(verified.foundCount, 4);
   assert.equal(verified.missingIds.length, 0);
-  assert.deepEqual(verified.elements[0].origin, [0, 0, 0]);
+  assert.deepEqual(verified.elements[0].origin, [3, 6, 0]);
   assert.equal(verified.pickChecks[0].matched, true);
 
   const exited = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ action: "exit" }));
   assert.equal(exited.inEditingScope, false);
   reg.dispose();
+});
+
+test("dta_edit_move_elements waits for onGeometryChanges before scene completion and verifies moved frames", async () => {
+  const geomListeners = new Set();
+  const renderListeners = new Set();
+  let editingScope;
+  let renderedX = 20;
+  let staleAtOld = true;
+  const order = [];
+
+  const dispIModel = {
+    name: "verify-disposable.bim",
+    key: "/tmp/verify-disposable.bim",
+    isReadonly: false,
+    isBriefcaseConnection: () => true,
+    projectExtents: MockRange3d.createXYZXYZ(0, 0, 0, 100, 100, 100),
+    editorToolSettings: { model: "0x20", category: "0x30" },
+    get editingScope() { return editingScope; },
+    async enterEditingScope() {
+      editingScope = {
+        onGeometryChanges: {
+          addListener(fn) {
+            geomListeners.add(fn);
+            return () => geomListeners.delete(fn);
+          },
+        },
+        async exit() { editingScope = undefined; },
+      };
+      return editingScope;
+    },
+    async *createQueryReader() {
+      yield ["0x500", 20, 30, 0];
+    },
+  };
+
+  const vp = makeViewport(1, {
+    iModel: dispIModel,
+    worldToView: (pt) => new MockPoint3d(pt.x, pt.y, pt.z),
+    onRender: {
+      addListener(fn) {
+        renderListeners.add(fn);
+        return () => renderListeners.delete(fn);
+      },
+    },
+    invalidateScene() {
+      // Simulate the next rendered frame catching up to the moved position and clearing stale geometry.
+      setTimeout(() => {
+        renderedX = 40;
+        staleAtOld = false;
+        for (const fn of [...renderListeners])
+          fn();
+      }, 5);
+    },
+    async waitForSceneCompletion() {
+      order.push("waitForSceneCompletion");
+    },
+    pixelLookup: (px, py) => {
+      if (staleAtOld && Math.abs(px - 20) <= 2 && Math.abs(py - 30) <= 2)
+        return { elementId: "0x500", type: MockPixel.GeometryType.Surface };
+      if (Math.abs(px - renderedX) <= 2 && Math.abs(py - 30) <= 2)
+        return { elementId: "0x500", type: MockPixel.GeometryType.Surface };
+      return { elementId: undefined, type: MockPixel.GeometryType.None };
+    },
+  });
+
+  const h = createHarness({ viewports: [vp], selectedView: vp });
+  const origSave = h.basicManipulationIpc.saveChanges;
+  h.basicManipulationIpc.saveChanges = async () => {
+    await origSave();
+    order.push("saveResolved");
+    // Deliver geometry changes asynchronously AFTER saveChanges resolves (Electron IPC race).
+    setTimeout(() => {
+      order.push("geomDelivered");
+      for (const fn of [...geomListeners])
+        fn([{ id: "0x20", elements: [{ id: "0x500" }] }]);
+    }, 10);
+  };
+
+  await h.mod.registerWebMcpTools({ enableWebMcp: true, enableWebMcpEditing: true });
+  const moved = JSON.parse(await h.getTool("dta_edit_move_elements").execute({
+    elementIds: ["0x500"],
+    delta: [20, 0, 0],
+    iterations: 1,
+    verifyFrame: true,
+    timeoutMs: 2000,
+  }));
+
+  assert.deepEqual(order, ["saveResolved", "geomDelivered", "waitForSceneCompletion"]);
+  assert.equal(moved.frameVerification.verifiedIterations, 1);
+  assert.equal(moved.frameVerification.failedIterations, 0);
+  assert.equal(moved.frameVerification.totalStaleHits, 0);
+  assert.equal(moved.frameVerification.totalExtraFrames, 1);
+  assert.equal(moved.perIteration[0].frameVerified, true);
+  assert.equal(moved.perIteration[0].extraFrames, 1);
+  assert.ok(moved.perIteration[0].geometryChangeWaitMs >= 5);
+  assert.ok(moved.perIteration[0].firstCorrectFrameMs >= moved.perIteration[0].sceneWaitMs);
+
+  const offscreen = JSON.parse(await h.getTool("dta_edit_move_elements").execute({
+    elementIds: ["0x500"], delta: [vp.viewRect.width, 0, 0], iterations: 1, verifyFrame: true, timeoutMs: 2000,
+  }));
+  assert.equal(offscreen.frameVerification.verifiedIterations, 0);
+  assert.equal(offscreen.frameVerification.failedIterations, 1);
+  assert.equal(offscreen.frameVerification.totalExtraFrames, 0);
+  assert.equal(offscreen.firstCorrectFrameMs.count, 0);
+  assert.equal(offscreen.perIteration[0].firstCorrectFrameMs, undefined);
+
+  vp.waitForSceneCompletion = vp.invalidateScene = () => assert.fail("must not schedule a frame");
+  const observe = async () => JSON.parse(await h.getTool("dta_edit_move_elements").execute({
+    elementIds: ["0x500"], delta: [20, 0, 0], waitForScene: false, verifyFrame: true, timeoutMs: 100,
+  }));
+  const draw = () => { for (const fn of [...renderListeners]) fn(); };
+  const notify = () => { for (const fn of [...geomListeners]) fn([{ id: "0x20", elements: [{ id: "0x500" }] }]); };
+  h.basicManipulationIpc.saveChanges = async () => { notify(); draw(); };
+  const early = await observe();
+  assert.equal(early.perIteration[0].sceneStatus, "observed");
+  assert.equal(early.perIteration[0].firstCorrectFrameMs, 0);
+  h.basicManipulationIpc.saveChanges = async () => {
+    renderedX = 20;
+    setTimeout(() => { notify(); draw(); }, 5);
+    setTimeout(() => { renderedX = 40; draw(); }, 15);
+  };
+  const late = await observe();
+  assert.equal(late.frameVerification.verifiedIterations, 1);
+  assert.equal(late.frameVerification.totalExtraFrames, 1);
+  vp._requests = new Set([{ channel: "dynamic" }]);
+  h.basicManipulationIpc.saveChanges = async () => {
+    notify();
+    draw();
+    setTimeout(() => { vp._requests = new Set([{ channel: "other" }]); draw(); }, 5);
+  };
+  const pending = await observe();
+  assert.equal(pending.frameVerification.verifiedIterations, 1);
+  assert.equal(pending.frameVerification.totalExtraFrames, 1);
+  h.basicManipulationIpc.saveChanges = async () => { draw(); notify(); };
+  const noFrame = await observe();
+  assert.equal(noFrame.frameVerification.failedIterations, 1);
+  assert.equal(noFrame.saveToFrameMs.count, 0);
+  assert.equal(noFrame.perIteration[0].firstCorrectFrameMs, undefined);
+  assert.equal(noFrame.frameVerification.totalExtraFrames, 0);
+  h.basicManipulationIpc.saveChanges = async () => { throw new Error("save rejected"); };
+  await assert.rejects(observe, /save rejected/);
+  assert.equal(geomListeners.size, 0);
+  assert.equal(renderListeners.size, 0);
+  h.basicManipulationIpc.saveChanges = async () => {
+    renderedX = 20;
+    notify();
+    draw();
+    setTimeout(() => h.IModelApp.onBeforeShutdown.raise(), 5);
+  };
+  const cancelled = await observe();
+  assert.equal(cancelled.frameVerification.failedIterations, 1);
+  assert.equal(cancelled.frameVerification.totalExtraFrames, 0);
+  assert.equal(geomListeners.size, 0);
+  assert.equal(renderListeners.size, 0);
 });
 
 test("compareBenchmarkReports detects regressions, improvements, and formats Markdown", () => {

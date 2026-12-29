@@ -5,21 +5,24 @@
 
 import { DbOpcode, Id64 } from "@itwin/core-bentley";
 import { Code, GeometricElementProps, ModelGeometryChanges, PlacementProps } from "@itwin/core-common";
-import { IModelJson, LineString3d, Point3d, Range3d, YawPitchRollAngles } from "@itwin/core-geometry";
-import { BriefcaseConnection, Pixel, ScreenViewport, ViewRect } from "@itwin/core-frontend";
+import { IModelJson, LineString3d, Point3d, Range3d, Transform, YawPitchRollAngles } from "@itwin/core-geometry";
+import { BriefcaseConnection, IModelApp, Pixel, ScreenViewport, ViewRect } from "@itwin/core-frontend";
 import { editorBuiltInCmdIds } from "@itwin/editor-common";
 import { basicManipulationIpc, EditTools } from "@itwin/editor-frontend";
 import { DtaConfiguration } from "../common/DtaConfiguration";
+import { transformElements } from "./EditingTools";
 import { setTitle } from "./Title";
 import {
   asArgsObject, expectAllowedKeys, optionalBoolean, optionalEnum, optionalInteger, optionalNumber,
-  optionalString, optionalVector3, requireString, resolveViewport, SceneWaitResult,
+  optionalString, optionalVector3, requireString, requireVector3, resolveViewport, SceneWaitResult,
   waitForSceneBounded, WebMcpError, WebMcpToolDefinition,
 } from "./WebMcp";
+import { summarizeSamples } from "./WebMcpBenchmarks";
 
 const MAX_SEED_COUNT = 5000;
 const MAX_MOVE_ELEMENTS = 50_000;
 const MAX_VERIFY_ELEMENTS = 5000;
+const MAX_ITERATIONS = 100;
 const MAX_TIMEOUT_MS = 300_000;
 const EDIT_SCOPE_ACTIONS = ["status", "enter", "exit"] as const;
 
@@ -177,6 +180,73 @@ function rectContainsElement(vp: ScreenViewport, queryRect: ViewRect, expectedId
     }
   });
   return { pickedId, matched };
+}
+
+function verifyMovedSamplesOnFrame(
+  vp: ScreenViewport,
+  samples: ReadonlyArray<{ id: string; oldOrigin: [number, number, number]; newOrigin: [number, number, number] }>,
+): { inView: number; matched: number; staleHits: number; ok: boolean } {
+  const rect = vp.viewRect;
+  let inView = 0;
+  let matched = 0;
+  let staleHits = 0;
+
+  for (const sample of samples) {
+    const newViewPt = vp.worldToView(new Point3d(sample.newOrigin[0], sample.newOrigin[1], sample.newOrigin[2]));
+    const newX = Math.floor(newViewPt.x);
+    const newY = Math.floor(newViewPt.y);
+    const newRect = new ViewRect(newX - 4, newY - 4, newX + 5, newY + 5).computeOverlap(rect);
+    if (!newRect || newRect.isNull)
+      continue;
+
+    ++inView;
+    if (rectContainsElement(vp, newRect, sample.id).matched)
+      ++matched;
+
+    const oldViewPt = vp.worldToView(new Point3d(sample.oldOrigin[0], sample.oldOrigin[1], sample.oldOrigin[2]));
+    const oldX = Math.floor(oldViewPt.x);
+    const oldY = Math.floor(oldViewPt.y);
+    const oldRect = new ViewRect(oldX - 3, oldY - 3, oldX + 4, oldY + 4).computeOverlap(rect);
+    if (oldRect && !oldRect.isNull && !oldRect.computeOverlap(newRect)) {
+      if (rectContainsElement(vp, oldRect, sample.id).matched)
+        ++staleHits;
+    }
+  }
+
+  return { inView, matched, staleHits, ok: inView > 0 && matched === inView && 0 === staleHits };
+}
+
+// A retained graphic can still hit a nearby new position while its replacement is loading.
+function hasPendingEditGraphics(vp: ScreenViewport): boolean {
+  const admin = IModelApp.tileAdmin;
+  for (const tile of admin.getRequestsForUser(vp) ?? [])
+    if (tile.channel === admin.channels.elementGraphicsRpc)
+      return true;
+  return false;
+}
+
+async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, invalidate: boolean, signal?: AbortSignal): Promise<boolean> {
+  if (vp.isDisposed || signal?.aborted || timeoutMs <= 0)
+    return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  let removeOnRender: (() => void) | undefined;
+  return new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), Math.max(1, timeoutMs));
+    if (signal) {
+      onAbort = () => resolve(false);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    removeOnRender = vp.onRender.addListener(() => resolve(true));
+    if (invalidate)
+      vp.invalidateScene();
+  }).finally(() => {
+    if (undefined !== timer)
+      clearTimeout(timer);
+    if (signal && onAbort)
+      signal.removeEventListener("abort", onAbort);
+    removeOnRender?.();
+  });
 }
 
 function getBasename(filePath: string): string {
@@ -481,6 +551,220 @@ export function createWebMcpEditingTools(
           sceneWaitMs,
           totalMs: round3(performance.now() - totalStart),
           sceneWait,
+        });
+      },
+    },
+    {
+      name: "dta_edit_move_elements",
+      description: "Translate editable elements on a disposable read-write iModel across one or more iterations, measuring save-to-frame latency and tile request deltas.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          elementIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: MAX_MOVE_ELEMENTS, description: "Element Id64 strings to translate." },
+          delta: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Translation offset [dx, dy, dz] per iteration." },
+          iterations: { type: "integer", minimum: 1, maximum: MAX_ITERATIONS, description: "Number of repeated translate+save cycles (default 1)." },
+          viewportId: { type: "integer", minimum: 1, description: "Optional viewport ID." },
+          waitForScene: { type: "boolean", description: "Wait for scene completion after each save (default true)." },
+          verifyFrame: { type: "boolean", description: "Check moved feature IDs and disjoint old positions (default false). With waitForScene:false, observe natural renders without requesting a redraw." },
+          timeoutMs: { type: "integer", minimum: 1, maximum: MAX_TIMEOUT_MS, description: "Per-iteration scene wait timeout in ms (default 30000)." },
+        },
+        required: ["elementIds", "delta"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+      execute: async (rawArgs) => {
+        const args = asArgsObject(rawArgs);
+        expectAllowedKeys(args, ["elementIds", "delta", "iterations", "viewportId", "waitForScene", "verifyFrame", "timeoutMs"]);
+        const { vp, iModel } = requireEditableDisposableViewport(
+          configuration,
+          optionalInteger(args, "viewportId", 1, Number.MAX_SAFE_INTEGER),
+        );
+
+        const elementIds = requireIdArray(args, "elementIds", MAX_MOVE_ELEMENTS);
+        const delta = requireVector3(args, "delta");
+        const iterations = optionalInteger(args, "iterations", 1, MAX_ITERATIONS) ?? 1;
+        const waitForScene = optionalBoolean(args, "waitForScene") ?? true;
+        const verifyFrame = optionalBoolean(args, "verifyFrame") ?? false;
+        const timeoutMs = optionalInteger(args, "timeoutMs", 1, MAX_TIMEOUT_MS);
+
+        if (!iModel.editingScope) {
+          await iModel.enterEditingScope();
+          setTitle(iModel);
+        }
+
+        const hasNonZeroDelta = 0 !== delta[0] || 0 !== delta[1] || 0 !== delta[2];
+        const sampleOrigins = verifyFrame
+          ? await queryElementOrigins(iModel, sampleElementIds(elementIds, 16))
+          : undefined;
+        const trackedSamples: Array<{ id: string; origin: [number, number, number] }> = [];
+        if (sampleOrigins) {
+          for (const [id, origin] of sampleOrigins.entries()) {
+            if (origin)
+              trackedSamples.push({ id, origin: [...origin] });
+          }
+        }
+
+        const tileBefore = { ...IModelApp.tileAdmin.statistics };
+        const transform = Transform.createTranslationXYZ(delta[0], delta[1], delta[2]);
+        const perIteration: Array<{
+          iteration: number;
+          transformMs: number;
+          saveMs: number;
+          geometryChangeWaitMs: number;
+          sceneWaitMs: number;
+          firstCorrectFrameMs?: number;
+          extraFrames?: number;
+          frameVerified?: boolean;
+          staleHits?: number;
+          totalMs: number;
+          sceneStatus: string | null;
+        }> = [];
+        const saveSamples: number[] = [];
+        const saveToFrameSamples: number[] = [];
+        const firstCorrectFrameSamples: number[] = [];
+        const geometryChangeWaitSamples: number[] = [];
+        const totalSamples: number[] = [];
+        let verifiedIterations = 0;
+        let failedVerifyIterations = 0;
+        let totalStaleHits = 0;
+        let totalExtraFrames = 0;
+
+        for (let i = 0; i < iterations; ++i) {
+          lifecycleSignal?.throwIfAborted();
+          const iterStart = performance.now();
+          await transformElements(iModel, elementIds, transform);
+          const afterTransform = performance.now();
+          const observe = verifyFrame && !waitForScene;
+          const budget = timeoutMs ?? 30_000;
+          let geometryChangeWaitMs = 0;
+          let sceneWait: SceneWaitResult | null = null;
+          let sceneWaitMs = 0;
+          let afterSave: number;
+          let renderedAt: number | undefined;
+          let geometryReady = !hasNonZeroDelta;
+          const geomWait = (waitForScene || observe) && hasNonZeroDelta
+            ? prepareGeometryChangeWait(iModel, elementIds, lifecycleSignal, () => { geometryReady = true; })
+            : undefined;
+          // Geometry and a natural draw can both precede the save acknowledgement.
+          const removeRender = observe ? vp.onRender.addListener(() => {
+            if (geometryReady)
+              renderedAt = performance.now();
+          }) : undefined;
+          try {
+            await basicManipulationIpc.saveChanges(`WebMCP move ${i + 1}`);
+            afterSave = performance.now();
+            if (geomWait)
+              geometryChangeWaitMs = (await geomWait.wait(budget)).elapsedMs;
+          } finally {
+            removeRender?.();
+            geomWait?.dispose();
+          }
+          if (waitForScene) {
+            const remainingBudget = Math.max(1, budget - (performance.now() - afterSave));
+            sceneWait = await waitForSceneBounded(vp, remainingBudget, lifecycleSignal);
+            sceneWaitMs = round3(performance.now() - afterSave);
+          }
+
+          let firstCorrectFrameMs: number | undefined;
+          let extraFrames: number | undefined;
+          let frameVerified: boolean | undefined;
+          let staleHits: number | undefined;
+          let verifiedAt: number | undefined;
+          if (verifyFrame) {
+            const iterSamples = trackedSamples.map((s) => {
+              const oldOrigin: [number, number, number] = [s.origin[0], s.origin[1], s.origin[2]];
+              const newOrigin: [number, number, number] = [s.origin[0] + delta[0], s.origin[1] + delta[1], s.origin[2] + delta[2]];
+              s.origin = newOrigin;
+              return { id: s.id, oldOrigin, newOrigin };
+            });
+            let frames = 0;
+            frameVerified = false;
+            staleHits = 0;
+            if (waitForScene)
+              renderedAt = performance.now();
+            while ((waitForScene || geometryReady) && !vp.isDisposed && !lifecycleSignal?.aborted) {
+              if (renderedAt === undefined) {
+                if (!await waitForNextRender(vp, budget - (performance.now() - afterSave), waitForScene, lifecycleSignal))
+                  break;
+                renderedAt = performance.now();
+              }
+              ++frames;
+              if (waitForScene || !hasPendingEditGraphics(vp)) {
+                const check = verifyMovedSamplesOnFrame(vp, iterSamples);
+                staleHits = check.staleHits;
+                if (check.ok) {
+                  verifiedAt = Math.max(afterSave, renderedAt);
+                  frameVerified = true;
+                  break;
+                }
+                if (0 === check.inView)
+                  break;
+              }
+              renderedAt = undefined;
+            }
+            extraFrames = Math.max(0, frames - 1);
+            totalStaleHits += staleHits;
+            totalExtraFrames += extraFrames;
+            if (frameVerified && verifiedAt !== undefined) {
+              firstCorrectFrameMs = round3(verifiedAt - afterSave);
+              if (observe)
+                sceneWaitMs = firstCorrectFrameMs;
+              firstCorrectFrameSamples.push(firstCorrectFrameMs);
+              ++verifiedIterations;
+            } else {
+              ++failedVerifyIterations;
+            }
+          }
+
+          const transformMs = round3(afterTransform - iterStart);
+          const saveMs = round3(afterSave - afterTransform);
+          const totalMs = round3((verifiedAt ?? performance.now()) - iterStart);
+          saveSamples.push(saveMs);
+          geometryChangeWaitSamples.push(geometryChangeWaitMs);
+          if (!observe || frameVerified)
+            saveToFrameSamples.push(round3(saveMs + sceneWaitMs));
+          totalSamples.push(totalMs);
+
+          perIteration.push({
+            iteration: i + 1,
+            transformMs,
+            saveMs,
+            geometryChangeWaitMs,
+            sceneWaitMs,
+            ...(verifyFrame ? { firstCorrectFrameMs, extraFrames, frameVerified, staleHits } : {}),
+            totalMs,
+            sceneStatus: observe ? (frameVerified ? "observed" : "unverified") : sceneWait?.status ?? null,
+          });
+        }
+
+        const tileAfter = { ...IModelApp.tileAdmin.statistics };
+        const tileDelta = {
+          completedRequestsDelta: (tileAfter.totalCompletedRequests ?? 0) - (tileBefore.totalCompletedRequests ?? 0),
+          canceledRequestsDelta: (tileAfter.numCanceled ?? 0) - (tileBefore.numCanceled ?? 0),
+          failedRequestsDelta: (tileAfter.totalFailedRequests ?? 0) - (tileBefore.totalFailedRequests ?? 0),
+        };
+
+        return JSON.stringify({
+          viewportId: vp.viewportId,
+          elementCount: elementIds.length,
+          delta,
+          iterations,
+          saveMs: summarizeSamples(saveSamples),
+          geometryChangeWaitMs: summarizeSamples(geometryChangeWaitSamples),
+          saveToFrameMs: summarizeSamples(saveToFrameSamples),
+          ...(verifyFrame ? {
+            firstCorrectFrameMs: summarizeSamples(firstCorrectFrameSamples),
+            frameVerification: {
+              sampleCount: trackedSamples.length,
+              verifiedIterations,
+              failedIterations: failedVerifyIterations,
+              totalStaleHits,
+              totalExtraFrames,
+            },
+          } : {}),
+          totalMs: summarizeSamples(totalSamples),
+          tileDelta,
+          perIteration,
         });
       },
     },
