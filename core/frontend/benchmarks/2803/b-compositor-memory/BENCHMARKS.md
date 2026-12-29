@@ -1,0 +1,28 @@
+# Benchmarks — `b-compositor-memory`
+
+- **Slice:** `b-compositor-memory`
+- **Base (`M` = `BASE`):** `b53b798571eb82e20d72abd622f94a4ebd733224`
+- **Status:** `pending` (awaiting single-host coordinator benchmark queue `P01`; no timed runs executed in slice worktree)
+- **Track A experiments:** excluded (off)
+
+## Workload & Success Criteria
+
+1. **`Extents_Modelsoutside` (opaque default view):**
+   - Metric: tracked `RenderMemory.Statistics` `textureAttachments` bytes and total tracked GPU bytes (control vs candidate; same-session oracle reference pair).
+   - Correctness: zero WebGL errors, default pick grid ID parity, clean visual output.
+2. **`layers-64` (`SmoothShade → HiddenLine → SmoothShade`):**
+   - Metric: tracked `textureAttachments` bytes before, during `HiddenLine` (transparency disabled), and after returning to `SmoothShade`.
+   - Correctness: MSAA on/off, resize, dispose/recreate, transparency rendering, zero WebGL errors, no stale pixels.
+3. **Startup smoke comparison:**
+   - Metric: startup phase delta vs matched control per §4.
+
+## Measurement Status
+
+| Commit | Subject | Measured Results |
+| --- | --- | --- |
+| 1 | Group compositor resource slots and fix hidden-edge FBO disposal | `pending` (structural slot grouping & hidden-edge FBO leak fix; unit-tested via `RenderDisposable.test.ts`) |
+
+## Limitations
+
+- Tracked `RenderMemory.Statistics` bytes measure compositor-owned attachments, not total driver/process VRAM.
+- Cross-browser and Windows/Linux verification remain outstanding until CI / multi-host runs complete.

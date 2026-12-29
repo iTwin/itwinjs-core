@@ -56,6 +56,16 @@ function collectMsBufferStatistics(msBuff: RenderBufferMultiSample | undefined, 
     stats.addTextureAttachment(msBuff.bytesUsed);
 }
 
+const textureSlots = [
+  "accumulation", "revealage", "color", "featureId", "depthAndOrder", "depthAndOrderHidden", "hilite", "occlusion", "occlusionBlur",
+] as const;
+const msBufferSlots = [
+  "colorMsBuff", "featureIdMsBuff", "featureIdMsBuffHidden", "depthAndOrderMsBuff", "depthAndOrderMsBuffHidden", "hiliteMsBuff",
+] as const;
+// Classifier attachments are counted with their peers but disposed together after the other buffers.
+const allTextureSlots = [...textureSlots, "volClassBlend"] as const;
+const allMsBufferSlots = [...msBufferSlots, "volClassBlendMsBuff"] as const;
+
 // Maintains the textures used by a SceneCompositor. The textures are reallocated when the dimensions of the viewport change.
 class Textures implements WebGLDisposable, RenderMemory.Consumer {
   public accumulation?: TextureHandle;
@@ -77,63 +87,23 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
   public volClassBlendMsBuff?: RenderBufferMultiSample;
 
   public get isDisposed(): boolean {
-    return undefined === this.accumulation
-      && undefined === this.revealage
-      && undefined === this.color
-      && undefined === this.featureId
-      && undefined === this.depthAndOrder
-      && undefined === this.depthAndOrderHidden
-      && undefined === this.hilite
-      && undefined === this.occlusion
-      && undefined === this.occlusionBlur
-      && undefined === this.volClassBlend
-      && undefined === this.colorMsBuff
-      && undefined === this.featureIdMsBuff
-      && undefined === this.featureIdMsBuffHidden
-      && undefined === this.depthAndOrderMsBuff
-      && undefined === this.depthAndOrderMsBuffHidden
-      && undefined === this.hiliteMsBuff
-      && undefined === this.volClassBlendMsBuff;
+    return allTextureSlots.every((slot) => undefined === this[slot]) && allMsBufferSlots.every((slot) => undefined === this[slot]);
   }
 
   public [Symbol.dispose]() {
-    this.accumulation = dispose(this.accumulation);
-    this.revealage = dispose(this.revealage);
-    this.color = dispose(this.color);
-    this.featureId = dispose(this.featureId);
-    this.depthAndOrder = dispose(this.depthAndOrder);
-    this.depthAndOrderHidden = dispose(this.depthAndOrderHidden);
-    this.hilite = dispose(this.hilite);
-    this.occlusion = dispose(this.occlusion);
-    this.occlusionBlur = dispose(this.occlusionBlur);
-    this.colorMsBuff = dispose(this.colorMsBuff);
-    this.featureIdMsBuff = dispose(this.featureIdMsBuff);
-    this.featureIdMsBuffHidden = dispose(this.featureIdMsBuffHidden);
-    this.depthAndOrderMsBuff = dispose(this.depthAndOrderMsBuff);
-    this.depthAndOrderMsBuffHidden = dispose(this.depthAndOrderMsBuffHidden);
-    this.hiliteMsBuff = dispose(this.hiliteMsBuff);
-    this.volClassBlend = dispose(this.volClassBlend);
-    this.volClassBlendMsBuff = dispose(this.volClassBlendMsBuff);
+    for (const slot of textureSlots)
+      this[slot] = dispose(this[slot]);
+
+    this.disableMultiSampling();
+    this.disableVolumeClassifier();
   }
 
   public collectStatistics(stats: RenderMemory.Statistics): void {
-    collectTextureStatistics(this.accumulation, stats);
-    collectTextureStatistics(this.revealage, stats);
-    collectTextureStatistics(this.color, stats);
-    collectTextureStatistics(this.featureId, stats);
-    collectTextureStatistics(this.depthAndOrder, stats);
-    collectTextureStatistics(this.depthAndOrderHidden, stats);
-    collectTextureStatistics(this.hilite, stats);
-    collectTextureStatistics(this.occlusion, stats);
-    collectTextureStatistics(this.occlusionBlur, stats);
-    collectTextureStatistics(this.volClassBlend, stats);
-    collectMsBufferStatistics(this.colorMsBuff, stats);
-    collectMsBufferStatistics(this.featureIdMsBuff, stats);
-    collectMsBufferStatistics(this.featureIdMsBuffHidden, stats);
-    collectMsBufferStatistics(this.depthAndOrderMsBuff, stats);
-    collectMsBufferStatistics(this.depthAndOrderMsBuffHidden, stats);
-    collectMsBufferStatistics(this.hiliteMsBuff, stats);
-    collectMsBufferStatistics(this.volClassBlendMsBuff, stats);
+    for (const slot of allTextureSlots)
+      collectTextureStatistics(this[slot], stats);
+
+    for (const slot of allMsBufferSlots)
+      collectMsBufferStatistics(this[slot], stats);
   }
 
   public init(width: number, height: number, numSamples: number): boolean {
@@ -218,30 +188,26 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
   }
 
   public enableMultiSampling(width: number, height: number, numSamples: number): boolean {
-    this.colorMsBuff = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
-    this.featureIdMsBuff = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
-    this.featureIdMsBuffHidden = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
-    this.depthAndOrderMsBuff = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
-    this.depthAndOrderMsBuffHidden = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
-    this.hiliteMsBuff = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
-    return undefined !== this.colorMsBuff
-      && undefined !== this.featureIdMsBuff
-      && undefined !== this.featureIdMsBuffHidden
-      && undefined !== this.depthAndOrderMsBuff
-      && undefined !== this.depthAndOrderMsBuffHidden
-      && undefined !== this.hiliteMsBuff;
+    for (const slot of msBufferSlots)
+      this[slot] = RenderBufferMultiSample.create(width, height, WebGL2RenderingContext.RGBA8, numSamples);
+
+    return msBufferSlots.every((slot) => undefined !== this[slot]);
   }
 
   public disableMultiSampling(): boolean {
-    this.colorMsBuff = dispose(this.colorMsBuff);
-    this.featureIdMsBuff = dispose(this.featureIdMsBuff);
-    this.featureIdMsBuffHidden = dispose(this.featureIdMsBuffHidden);
-    this.depthAndOrderMsBuff = dispose(this.depthAndOrderMsBuff);
-    this.depthAndOrderMsBuffHidden = dispose(this.depthAndOrderMsBuffHidden);
-    this.hiliteMsBuff = dispose(this.hiliteMsBuff);
+    for (const slot of msBufferSlots)
+      this[slot] = dispose(this[slot]);
+
     return true;
   }
 }
+
+const frameBufferSlots = [
+  "opaqueColor", "opaqueAndCompositeColor", "depthAndOrder", "hilite", "hiliteUsingStencil", "occlusion", "occlusionBlur",
+  "stencilSet", "altZOnly", "volClassCreateBlend", "volClassCreateBlendAltZ", "opaqueAll", "opaqueAndCompositeAll",
+  "opaqueAndCompositeAllHidden", "pingPong", "pingPongMS", "translucent", "clearTranslucent", "idsAndZ", "idsAndAltZ",
+  "idsAndZComposite", "idsAndAltZComposite", "edlDrawCol",
+] as const;
 
 // Maintains the framebuffers used by a SceneCompositor. The color attachments are supplied by a Textures object.
 class FrameBuffers implements WebGLDisposable {
@@ -469,41 +435,12 @@ class FrameBuffers implements WebGLDisposable {
   }
 
   public get isDisposed(): boolean {
-    return undefined === this.opaqueColor && undefined === this.opaqueAndCompositeColor && undefined === this.depthAndOrder
-      && undefined === this.hilite && undefined === this.hiliteUsingStencil && undefined === this.occlusion
-      && undefined === this.occlusionBlur && undefined === this.stencilSet && undefined === this.altZOnly
-      && undefined === this.volClassCreateBlend && undefined === this.volClassCreateBlendAltZ && undefined === this.opaqueAll
-      && undefined === this.opaqueAndCompositeAll && undefined === this.opaqueAndCompositeAllHidden && undefined === this.pingPong
-      && undefined === this.pingPongMS && undefined === this.translucent && undefined === this.clearTranslucent
-      && undefined === this.idsAndZ && undefined === this.idsAndAltZ && undefined === this.idsAndZComposite
-      && undefined === this.idsAndAltZComposite && undefined === this.edlDrawCol;
+    return frameBufferSlots.every((slot) => undefined === this[slot]);
   }
 
   public [Symbol.dispose]() {
-    this.opaqueColor = dispose(this.opaqueColor);
-    this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
-    this.depthAndOrder = dispose(this.depthAndOrder);
-    this.hilite = dispose(this.hilite);
-    this.hiliteUsingStencil = dispose(this.hiliteUsingStencil);
-    this.occlusion = dispose(this.occlusion);
-    this.occlusionBlur = dispose(this.occlusionBlur);
-    this.stencilSet = dispose(this.stencilSet);
-    this.altZOnly = dispose(this.altZOnly);
-    this.volClassCreateBlend = dispose(this.volClassCreateBlend);
-    this.volClassCreateBlendAltZ = dispose(this.volClassCreateBlendAltZ);
-
-    this.opaqueAll = dispose(this.opaqueAll);
-    this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAll);
-    this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAllHidden);
-    this.pingPong = dispose(this.pingPong);
-    this.pingPongMS = dispose(this.pingPongMS);
-    this.translucent = dispose(this.translucent);
-    this.clearTranslucent = dispose(this.clearTranslucent);
-    this.idsAndZ = dispose(this.idsAndZ);
-    this.idsAndAltZ = dispose(this.idsAndAltZ);
-    this.idsAndZComposite = dispose(this.idsAndZComposite);
-    this.idsAndAltZComposite = dispose(this.idsAndAltZComposite);
-    this.edlDrawCol = dispose(this.edlDrawCol);
+    for (const slot of frameBufferSlots)
+      this[slot] = dispose(this[slot]);
   }
 }
 
@@ -511,6 +448,12 @@ export function collectGeometryStatistics(geom: CachedGeometry | undefined, stat
   if (undefined !== geom)
     geom.collectStatistics(stats);
 }
+
+const occlusionGeometrySlots = ["occlusion", "occlusionXBlur", "occlusionYBlur"] as const;
+const classifierGeometrySlots = ["volClassColorStencil", "volClassCopyZ", "volClassSetBlend", "volClassBlend"] as const;
+const passGeometrySlots = ["copyPickBuffers", "clearTranslucent", "clearPickAndColor"] as const;
+const geometrySlots = ["composite", ...occlusionGeometrySlots, ...classifierGeometrySlots, ...passGeometrySlots] as const;
+const geometryStatisticsSlots = ["composite", ...classifierGeometrySlots, ...occlusionGeometrySlots, ...passGeometrySlots] as const;
 
 // Maintains the geometry used to execute screenspace operations for a SceneCompositor.
 class Geometry implements WebGLDisposable, RenderMemory.Consumer {
@@ -527,17 +470,8 @@ class Geometry implements WebGLDisposable, RenderMemory.Consumer {
   public clearPickAndColor?: ViewportQuadGeometry;
 
   public collectStatistics(stats: RenderMemory.Statistics): void {
-    collectGeometryStatistics(this.composite, stats);
-    collectGeometryStatistics(this.volClassColorStencil, stats);
-    collectGeometryStatistics(this.volClassCopyZ, stats);
-    collectGeometryStatistics(this.volClassSetBlend, stats);
-    collectGeometryStatistics(this.volClassBlend, stats);
-    collectGeometryStatistics(this.occlusion, stats);
-    collectGeometryStatistics(this.occlusionXBlur, stats);
-    collectGeometryStatistics(this.occlusionYBlur, stats);
-    collectGeometryStatistics(this.copyPickBuffers, stats);
-    collectGeometryStatistics(this.clearTranslucent, stats);
-    collectGeometryStatistics(this.clearPickAndColor, stats);
+    for (const slot of geometryStatisticsSlots)
+      collectGeometryStatistics(this[slot], stats);
   }
 
   public init(textures: Textures): boolean {
@@ -570,9 +504,8 @@ class Geometry implements WebGLDisposable, RenderMemory.Consumer {
 
   public disableOcclusion(): void {
     expectDefined(this.composite).occlusion = undefined;
-    this.occlusion = dispose(this.occlusion);
-    this.occlusionXBlur = dispose(this.occlusionXBlur);
-    this.occlusionYBlur = dispose(this.occlusionYBlur);
+    for (const slot of occlusionGeometrySlots)
+      this[slot] = dispose(this[slot]);
   }
 
   public enableVolumeClassifier(textures: Textures, depth: DepthBuffer): boolean {
@@ -586,29 +519,23 @@ class Geometry implements WebGLDisposable, RenderMemory.Consumer {
 
   public disableVolumeClassifier(): void {
     if (undefined !== this.volClassColorStencil) {
-      this.volClassColorStencil = dispose(this.volClassColorStencil);
-      this.volClassCopyZ = dispose(this.volClassCopyZ);
-      this.volClassSetBlend = dispose(this.volClassSetBlend);
-      this.volClassBlend = dispose(this.volClassBlend);
+      for (const slot of classifierGeometrySlots)
+        this[slot] = dispose(this[slot]);
     }
   }
 
   public get isDisposed(): boolean {
-    return undefined === this.composite && undefined === this.occlusion && undefined === this.occlusionXBlur
-      && undefined === this.occlusionYBlur && undefined === this.volClassColorStencil && undefined === this.volClassCopyZ
-      && undefined === this.volClassSetBlend && undefined === this.volClassBlend && undefined === this.copyPickBuffers
-      && undefined === this.clearTranslucent && undefined === this.clearPickAndColor;
+    return geometrySlots.every((slot) => undefined === this[slot]);
   }
 
   public [Symbol.dispose]() {
     this.composite = dispose(this.composite);
-    this.occlusion = dispose(this.occlusion);
-    this.occlusionXBlur = dispose(this.occlusionXBlur);
-    this.occlusionYBlur = dispose(this.occlusionYBlur);
+    for (const slot of occlusionGeometrySlots)
+      this[slot] = dispose(this[slot]);
+
     this.disableVolumeClassifier();
-    this.copyPickBuffers = dispose(this.copyPickBuffers);
-    this.clearTranslucent = dispose(this.clearTranslucent);
-    this.clearPickAndColor = dispose(this.clearPickAndColor);
+    for (const slot of passGeometrySlots)
+      this[slot] = dispose(this[slot]);
   }
 }
 
