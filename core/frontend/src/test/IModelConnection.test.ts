@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { GeoServiceStatus, Logger } from "@itwin/core-bentley";
+import { GeoServiceStatus, Guid, Logger } from "@itwin/core-bentley";
 import { Cartographic, DbResponseKind, DbResponseStatus, EmptyLocalization, GeoCoordinatesResponseProps, GeoCoordStatus, IModelReadRpcInterface, RpcMarshaling } from "@itwin/core-common";
 import { Point3d } from "@itwin/core-geometry";
 import { FrontendLoggerCategory } from "../common/FrontendLoggerCategory";
@@ -247,10 +247,34 @@ describe("getHeightRange and getHeightAverage utilities", () => {
   });
 });
 
-describe("IModelConnection.createQueryReader should return safely if the connection is closed", () => {
+describe("IModelConnection.createQueryReader", () => {
   beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
   afterAll(async () => IModelApp.shutdown());
   afterEach(() => vi.restoreAllMocks());
+
+  it("falls back to the default query path without retrying storage access when the IndexedDB getter throws", async () => {
+    const imodel: IModelConnection = createBlankConnection();
+    vi.spyOn(imodel, "isOpen", "get").mockReturnValue(true);
+    vi.spyOn(imodel, "iModelId", "get").mockReturnValue(Guid.createValue());
+    vi.spyOn(imodel, "isCheckpointConnection").mockReturnValue(true);
+    class TestClient extends IModelReadRpcInterface { }
+    const client = new TestClient();
+    const queryRows = vi.spyOn(client, "queryRows").mockResolvedValue(makeEmptyDoneResponse());
+    vi.spyOn(IModelReadRpcInterface, "getClientForRouting").mockReturnValue(client);
+    const warn = vi.spyOn(Logger, "logWarning").mockImplementation(() => {});
+    const access = vi.spyOn(globalThis, "indexedDB", "get").mockImplementation(() => {
+      throw new DOMException("Access denied", "SecurityError");
+    });
+
+    for (let i = 0; i < 2; ++i) {
+      expect(await imodel.createQueryReader("SELECT 1", undefined, { cacheResults: true }).toArray()).toEqual([]);
+    }
+
+    expect(queryRows).toHaveBeenCalledTimes(2);
+    expect(access).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(FrontendLoggerCategory.IModelConnection, expect.any(String), { reason: "SecurityError" });
+    await imodel.close();
+  });
 
   it("toArray() returns [] and does not throw when the connection is closed before iteration", async () => {
     const imodel = createBlankConnection();
@@ -298,9 +322,8 @@ describe("IModelConnection.createQueryReader should return safely if the connect
         }
         return { key: "" };
       },
-      createQueryReader: (...args: Parameters<IModelConnection["createQueryReader"]>) =>
-        IModelConnection.prototype.createQueryReader.apply(conn, args),
     } as unknown as IModelConnection;
+    Object.setPrototypeOf(conn, IModelConnection.prototype);
 
     const fakeClient = { queryRows: vi.fn().mockResolvedValue(makeEmptyDoneResponse()) };
     const getClientForRouting = vi.spyOn(IModelReadRpcInterface, "getClientForRouting").mockReturnValue(
@@ -329,9 +352,8 @@ describe("IModelConnection.createQueryReader should return safely if the connect
         if (closed) throw new Error("IModel is not open for rpc");
         return { key: "" };
       },
-      createQueryReader: (...args: Parameters<IModelConnection["createQueryReader"]>) =>
-        IModelConnection.prototype.createQueryReader.apply(conn, args),
     } as unknown as IModelConnection;
+    Object.setPrototypeOf(conn, IModelConnection.prototype);
 
     const fakeClient = { queryRows: vi.fn().mockResolvedValue(makeEmptyDoneResponse()) };
     const getClientForRouting = vi.spyOn(IModelReadRpcInterface, "getClientForRouting").mockReturnValue(

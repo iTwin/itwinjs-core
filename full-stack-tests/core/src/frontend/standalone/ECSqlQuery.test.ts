@@ -2,10 +2,11 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { expect } from "vitest";
-import { DbResult, ProcessDetector } from "@itwin/core-bentley";
-import { QueryRowFormat } from "@itwin/core-common";
+import { expect, vi } from "vitest";
+import { BeDuration, DbResult, ProcessDetector } from "@itwin/core-bentley";
+import { IModelReadRpcInterface, QueryBinder, QueryRowFormat } from "@itwin/core-common";
 import { IModelConnection } from "@itwin/core-frontend";
+import { minBackendResponseTimeMs } from "@itwin/core-frontend/lib/cjs/internal/test-support";
 import { TestUtility } from "../TestUtility";
 import { TestSnapshotConnection } from "../TestSnapshotConnection";
 
@@ -77,6 +78,43 @@ describe("ECSql Query", () => {
     expect(cancelled).toBeGreaterThanOrEqual(1);
     expect(successful).toBeGreaterThanOrEqual(1);
     expect(rowCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([
+    { format: "indexed", rowFormat: QueryRowFormat.UseECSqlPropertyIndexes, count: 5 },
+    { format: "named", rowFormat: QueryRowFormat.UseECSqlPropertyNames, count: 5 },
+    { format: "empty", rowFormat: QueryRowFormat.UseECSqlPropertyNames, count: 0 },
+  ])("createQueryReader preserves $format rows and metadata on a cache miss and hit", async ({ rowFormat, count }) => {
+    const ecsql = "SELECT ECInstanceId AS Id, Parent.Id AS ParentId FROM BisCore.Element ORDER BY ECInstanceId LIMIT ?";
+    const binder = new QueryBinder().bindInt(1, count);
+    const read = async (cacheResults: boolean) => {
+      const reader = imodel1.createQueryReader(ecsql, binder, { cacheResults, rowFormat });
+      return { meta: await reader.getMetaData(), rows: await reader.toArray() };
+    };
+    const expected = await read(false);
+    expect(expected.rows).toHaveLength(count);
+    expect(expected.meta.map((column) => column.name)).toEqual(["Id", "ParentId"]);
+
+    const client = IModelReadRpcInterface.getClientForRouting(imodel1.routingContext.token);
+    const execute = client.queryRows.bind(client);
+    const queryRows = vi.spyOn(client, "queryRows").mockImplementationOnce(async (...args) => {
+      // Ensure even a fast local query meets the cache admission threshold.
+      const [response] = await Promise.all([execute(...args), BeDuration.wait(minBackendResponseTimeMs + 5)]);
+      return response;
+    });
+    try {
+      expect(await read(true)).toEqual(expected);
+      expect(queryRows).toHaveBeenCalledTimes(1);
+
+      // Writes are asynchronous. Wait for a read that needs no backend request.
+      await vi.waitUntil(async () => {
+        queryRows.mockClear();
+        expect(await read(true)).toEqual(expected);
+        return queryRows.mock.calls.length === 0;
+      });
+    } finally {
+      queryRows.mockRestore();
+    }
   });
 
   it("concurrent query use primary connection", async () => {
