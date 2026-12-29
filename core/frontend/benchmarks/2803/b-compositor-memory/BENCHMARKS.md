@@ -21,6 +21,7 @@
 | Commit | Subject | Measured Results |
 | --- | --- | --- |
 | 1 | Group compositor resource slots and fix hidden-edge FBO disposal | `pending` (structural slot grouping & hidden-edge FBO leak fix; unit-tested via `RenderDisposable.test.ts`) |
+| 2 | Skip unused translucent and hilite composite passes | `pending` (composite input pass guards; unit-tested via `PickableGraphics.test.ts`) |
 
 ## Limitations
 

@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Point3d, Vector3d } from "@itwin/core-geometry";
 import { ColorDef, EmptyLocalization, Feature, GeometryClass, RenderMode } from "@itwin/core-common";
 import { IModelConnection } from "../../../IModelConnection";
@@ -14,6 +14,7 @@ import { createBlankConnection } from "../../createBlankConnection";
 import { BoxDecorator, TestDecorator } from "../../TestDecorators";
 import { expectColors } from "../../ExpectColors";
 import { GraphicType } from "../../../core-frontend";
+import { OnScreenTarget } from "../../../internal/render/webgl/Target";
 
 describe("Pickable graphic", () => {
   let imodel: IModelConnection;
@@ -70,6 +71,32 @@ describe("Pickable graphic", () => {
     expectColors(viewport, [dec.color, viewport.view.displayStyle.backgroundColor]);
     expect(dec.pickable).toBeDefined();
     expectIds([dec.pickable!.id]);
+  });
+
+  it("only prepares the composite inputs used by the current frame", () => {
+    const id = "0x123";
+    const box = new BoxDecorator({ viewport, color: ColorDef.red, pickable: { id } });
+    const target = viewport.target as OnScreenTarget;
+    using record = vi.spyOn(target, "beginPerfMetricRecord");
+    const passes = () => {
+      record.mockClear();
+      viewport.invalidateScene();
+      viewport.renderFrame();
+      return record.mock.calls.map(([label]) => label).filter((label) => label === "Render Translucent" || label === "Render Hilite");
+    };
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
+    imodel.hilited.elements.addId(id);
+    try {
+      expect(passes()).toEqual(["Render Hilite"]);
+      box.color = ColorDef.red.withTransparency(128);
+      expect(passes()).toEqual(["Render Translucent", "Render Hilite"]);
+      imodel.hilited.elements.clear();
+      expect(passes()).toEqual(["Render Translucent"]);
+      box.color = ColorDef.red;
+      expect(passes()).toEqual([]);
+    } finally {
+      imodel.hilited.elements.clear();
+    }
   });
 
   it("optionally draws only for pick", () => {

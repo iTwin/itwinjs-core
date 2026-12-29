@@ -17,3 +17,6 @@
    - Decision: Group `Textures`, `FrameBuffers`, and `Geometry` resource slots into `const` tables so disposal, `isDisposed`, and `collectStatistics` cannot drift or skip fields. Fixes the pre-existing bug on master where `FrameBuffers[Symbol.dispose]` assigned `this.opaqueAndCompositeAll = dispose(this.opaqueAndCompositeAllHidden)`, leaving `this.opaqueAndCompositeAllHidden` undisposed on `isDisposed`.
    - Note: `frameBufferSlots` excludes `"featureId"` (owned by Lane D).
    - Timing status: `pending`.
+2. **Skip unused translucent and hilite composite passes**
+   - Decision: Guard `Render Translucent` and `Render Hilite` behind `CompositeFlags.Translucent` and `CompositeFlags.Hilite` so opaque/non-hilited frames avoid clearing and binding unused composite attachments. Apply `_noDepthMaskRenderState` before hilite when the translucent pass is skipped so the hilite clear cannot inherit disabled color writes.
+   - Timing status: `pending`.
