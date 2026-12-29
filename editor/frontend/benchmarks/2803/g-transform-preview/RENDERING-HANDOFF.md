@@ -17,6 +17,12 @@
   - `isOverlayModel` checks overlay presence before `Id64.isValidId64` so non-overlay models avoid ID validation overhead while invalid IDs remain non-overlay.
   - `cancelPendingRequests` returns early when `pending.size === 0` and sends pending request IDs once via `Array.from(this.pending.values())`.
   - Enabled `@itwin/editor-frontend` Node test script (`editor/frontend/scripts/transformGraphics.test.cjs`).
+- **Commit 3 (`Retain completed transform previews across agenda updates`):**
+  - Added module-private `AgendaGraphicsProvider` used by `TransformElementsTool.createAgendaGraphics` and `TransformElementsToolBase.createAgendaGraphics` when no custom subclass provider is set.
+  - Retains completed `RenderGraphicOwner`s for unchanged element IDs across both complete and partial agenda updates while on the same open `BriefcaseConnection` at the same `chordTolerance` without intervening transaction/geometry invalidations.
+  - For incomplete sets, moves completed owners out of `data` before calling `super.cleanupGraphics()` so generation fencing and IPC cancellation suppress late replies, then rechecks transaction, tolerance, and revision state after awaiting cancellation.
+  - Disposes removed owners, removes all transaction listeners on cleanup, and resets the provider when `this.iModel` changes.
+  - Public `@beta` signatures on `TransformGraphicsProvider`, `TransformElementsTool`, and `TransformElementsToolBase` remain unchanged.
 
 ## Non-Goals and Limitations
 

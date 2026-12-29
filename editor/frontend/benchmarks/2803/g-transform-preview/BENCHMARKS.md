@@ -20,6 +20,9 @@
 2. `Group transform preview graphics by overlay state`:
    - Measurement status: `pending`
    - Correctness checks: branch order preservation (overlay submitted before normal), per-frame plan projection setting refresh, 2D view bypass, invalid model ID handling, single-IPC cleanup cancellation.
+3. `Retain completed transform previews across agenda updates`:
+   - Measurement status: `pending`
+   - Correctness checks: owner retention for unchanged IDs on complete and partial agenda updates, stale reply fencing during cancellation, full reload after transaction notifications (`onCommit`, `onChangesApplied`, `onChangesDiscarded`, `onElementsChanged`, `onModelsChanged`, `onModelGeometryChanged`) or `chordTolerance` change, listener cleanup on tool exit.
 
 ## Limitations
 
