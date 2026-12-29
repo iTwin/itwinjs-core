@@ -3,7 +3,7 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { ImageMapLayerSettings, MapSubLayerProps } from "@itwin/core-common";
-import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, ImageryMapLayerFormat, IModelApp, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerImageryProvider, MapLayerSourceStatus, MapLayerSourceValidation, setBasicAuthorization, ValidateSourceArgs } from "@itwin/core-frontend";
+import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, ImageryMapLayerFormat, IModelApp, isLayerOrTrustedOrigin, MapLayerAuthenticationFailedError, MapLayerFetchResult, MapLayerImageryProvider, MapLayerSourceStatus, MapLayerSourceValidation, setBasicAuthorization, ValidateSourceArgs } from "@itwin/core-frontend";
 import { OgcApiFeaturesProvider } from "./OgcApiFeaturesProvider.js";
 
 /** @internal */
@@ -124,21 +124,7 @@ export class OgcApiFeaturesMapLayerFormat extends ImageryMapLayerFormat {
         // was actually served from (which may differ from the requested one if the request was redirected)
         // before appending query parameters or evaluating trust.
         const resolvedCollectionsUrl = new URL(collectionsLink.href, response.url || url).toString();
-        const tryGetHttpOrigin = (candidate: string): string | undefined => {
-          try {
-            const parsed = new URL(candidate);
-            return (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.origin : undefined;
-          } catch {
-            return undefined;
-          }
-        };
-        const collectionsOrigin = tryGetHttpOrigin(resolvedCollectionsUrl);
-        const sourceOrigin = tryGetHttpOrigin(source.url);
-        const allowCustomParams = collectionsOrigin !== undefined && sourceOrigin !== undefined && (
-          collectionsOrigin === sourceOrigin
-          || (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(collectionsOrigin)
-        );
-        const collectionsUrl = allowCustomParams
+        const collectionsUrl = isLayerOrTrustedOrigin(resolvedCollectionsUrl, source.url)
           ? appendQueryParams(resolvedCollectionsUrl, source.collectQueryParams())
           : resolvedCollectionsUrl;
 

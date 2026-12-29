@@ -1352,6 +1352,7 @@ export class ArcGisUtilities {
         maxLod?: number;
     };
     static isEpsg3857Compatible(tileInfo: any): boolean;
+    static urlHasTokenParam(urlString: string): boolean;
     static validateSource(args: ArcGisValidateSourceArgs): Promise<MapLayerSourceValidation>;
     static validateUrl(url: string, serviceType: string): MapLayerSourceStatus;
 }
@@ -5966,6 +5967,9 @@ export const isCheckboxFormatPropEditorSpec: (item: CustomFormatPropEditorSpec) 
 
 // @public
 export function isCustomQuantityTypeDefinition(item: QuantityTypeDefinition): item is CustomQuantityTypeDefinition;
+
+// @internal
+export function isLayerOrTrustedOrigin(url: string, layerUrl: string): boolean;
 
 // @public
 export const isTextInputFormatPropEditorSpec: (item: CustomFormatPropEditorSpec) => item is TextInputFormatPropEditorSpec;
