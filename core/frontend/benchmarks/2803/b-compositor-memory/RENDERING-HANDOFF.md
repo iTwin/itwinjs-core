@@ -23,3 +23,6 @@
 3. **Lazily allocate OIT, hilite, and optional MSAA/EDL compositor attachments**
    - Decision: Defer allocation of OIT (`accumulation`/`revealage` textures and FBOs), hilite (`hilite` texture/FBOs and `hiliteMsBuff`), and AO hidden-edge MSAA renderbuffers (`featureIdMsBuffHidden`/`depthAndOrderMsBuffHidden`) until a pass actually requires them. Fold in the MSAA toggle fixes (`changeMultiSampling` disposing `edlDrawCol` and checking both init return values, `ensureHiliteMs` checked before enabling EDL) and reuse `pingPong` for translucent clear (removing the duplicate `clearTranslucent` FBO) so no intermediate commit is broken.
    - Timing status: `pending`.
+4. **Use RGBA8 pick-copy attachments until transparency requires float precision**
+   - Decision: Allocate `accumulation`/`revealage` as `RGBA8` (`UnsignedByte`) when borrowed solely for opaque `pingPong` pick copies, and upgrade the same slots to float/half-float (`ensureOit`) only when a translucent pass or ambient occlusion requires higher precision. Inline the translucent clear into `renderTranslucent` and ensure OIT allocation up front in `draw()` whenever `CompositeFlags.Translucent` is set.
+   - Timing status: `pending`.
