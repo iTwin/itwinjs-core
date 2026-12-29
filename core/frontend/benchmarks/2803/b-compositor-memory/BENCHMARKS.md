@@ -25,6 +25,7 @@
 | 3 | Lazily allocate OIT, hilite, and optional MSAA/EDL compositor attachments | `pending` (deferred OIT/hilite/EDL-MSAA/AO-hidden-edge allocation; unit-tested via `RenderDisposable.test.ts` and `PickableGraphics.test.ts`) |
 | 4 | Use RGBA8 pick-copy attachments until transparency requires float precision | `pending` (RGBA8 pick-copy pair upgraded on transparency; unit-tested via `PickableGraphics.test.ts`) |
 | 5 | Release float OIT attachments when transparency is disabled | `pending` (float OIT release on transparency disable + `SmoothShade → HiddenLine → SmoothShade`, resize, MSAA, disposal & GL-error regressions; unit-tested via `PickableGraphics.test.ts`, `RenderDisposable.test.ts`, `FrameBuffer.test.ts`) |
+| 6 | Cover ambient occlusion MSAA transitions in compositor memory regression test | `pending` (AO + MSAA toggle retention/release assertions and `no-shadow` cleanup in `PickableGraphics.test.ts`) |
 
 ## Limitations
 

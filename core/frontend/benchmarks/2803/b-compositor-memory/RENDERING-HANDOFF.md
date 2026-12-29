@@ -29,3 +29,6 @@
 5. **Release float OIT attachments when transparency is disabled**
    - Decision: Free `_fbos.translucent` and the float `accumulation`/`revealage` pick pair (resetting composite OIT texture bindings to `composite.opaque`) when `CompositeFlags.Translucent` is unset, AO is inactive, and `currentViewFlags.transparency` is false (including `RenderMode.HiddenLine`). Keep the pair allocated across transient empty translucent frames while transparency or AO stays enabled. Added regressions covering `SmoothShade → HiddenLine → SmoothShade`, MSAA toggles, viewport resize, disposal/recreation, and WebGL error cleanliness.
    - Timing status: `pending`.
+6. **Cover ambient occlusion MSAA transitions in compositor memory regression test**
+   - Decision: Extend the `PickableGraphics.test.ts` compositor memory regression to verify AO retains the float OIT pair across MSAA toggles while active and releases it once both AO and transparency are disabled, and eliminate the shadowed `target` helper parameter flagged by ESLint.
+   - Timing status: `pending`.

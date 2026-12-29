@@ -118,13 +118,13 @@ describe("Pickable graphic", () => {
     const expectNoGlError = () => {
       expect(gl.getError()).toBe(gl.NO_ERROR);
     };
-    const attachments = (target: OnScreenTarget) => {
+    const target = viewport.target as OnScreenTarget;
+    const attachments = () => {
       const stats = new RenderMemory.Statistics();
       target.compositor.collectStatistics(stats);
       return stats.textureAttachments;
     };
 
-    const target = viewport.target as OnScreenTarget;
     const bgColor = viewport.view.displayStyle.backgroundColor;
     const box = new BoxDecorator({ viewport, color: ColorDef.red.withTransparency(128), pickable: { id: "0x123" } });
 
@@ -132,7 +132,7 @@ describe("Pickable graphic", () => {
     viewport.viewFlags = viewport.viewFlags.withRenderMode(RenderMode.SmoothShade).with("transparency", true);
     viewport.renderFrame();
     expectNoGlError();
-    const smoothTranslucent = attachments(target);
+    const smoothTranslucent = attachments();
     expectIds(["0x123"]);
     expectNoGlError();
 
@@ -141,18 +141,18 @@ describe("Pickable graphic", () => {
     viewport.viewFlags = viewport.viewFlags.withRenderMode(RenderMode.HiddenLine);
     viewport.renderFrame();
     expectNoGlError();
-    const hiddenLine = attachments(target);
+    const hiddenLine = attachments();
     expect(hiddenLine.maxBytes).toBeLessThanOrEqual(4 * target.viewRect.width * target.viewRect.height);
     expect(hiddenLine.totalBytes).toBeLessThanOrEqual(smoothTranslucent.totalBytes);
     expectIds(["0x123"]);
     expectNoGlError();
-    expect(attachments(target).totalBytes).toBe(hiddenLine.totalBytes);
+    expect(attachments().totalBytes).toBe(hiddenLine.totalBytes);
 
     // Return to SmoothShade with transparency and verify restoration with MSAA and resize.
     viewport.viewFlags = viewport.viewFlags.withRenderMode(RenderMode.SmoothShade).with("transparency", true);
     viewport.renderFrame();
     expectNoGlError();
-    expect(attachments(target).totalBytes).toBe(smoothTranslucent.totalBytes);
+    expect(attachments().totalBytes).toBe(smoothTranslucent.totalBytes);
     expectIds(["0x123"]);
 
     viewport.antialiasSamples = 4;
@@ -162,9 +162,24 @@ describe("Pickable graphic", () => {
     viewport.antialiasSamples = 1;
     viewport.renderFrame();
     expectNoGlError();
-    expect(attachments(target).totalBytes).toBe(smoothTranslucent.totalBytes);
+    expect(attachments().totalBytes).toBe(smoothTranslucent.totalBytes);
+
+    // Ambient occlusion retains float OIT while active across MSAA toggles and releases it when both AO and transparency are disabled.
+    viewport.viewFlags = viewport.viewFlags.with("ambientOcclusion", true).with("transparency", false);
+    viewport.antialiasSamples = 4;
+    viewport.renderFrame();
+    expectNoGlError();
+    viewport.antialiasSamples = 1;
+    viewport.renderFrame();
+    expectNoGlError();
+    expect(attachments().totalBytes).toBeGreaterThanOrEqual(smoothTranslucent.totalBytes);
+    viewport.viewFlags = viewport.viewFlags.with("ambientOcclusion", false).with("transparency", false);
+    viewport.renderFrame();
+    expectNoGlError();
+    expect(attachments().maxBytes).toBeLessThanOrEqual(4 * target.viewRect.width * target.viewRect.height);
 
     // Resize the viewport and verify attachments reallocate cleanly with no stale pixels or GL errors.
+    viewport.viewFlags = viewport.viewFlags.with("transparency", true);
     div.style.width = div.style.height = "32px";
     try {
       viewport.renderFrame();
@@ -187,7 +202,7 @@ describe("Pickable graphic", () => {
     const view = viewport.view.clone();
     viewport[Symbol.dispose]();
     expect(target.compositor.isDisposed).toBe(true);
-    expect(attachments(target).count).toBe(0);
+    expect(attachments().count).toBe(0);
     viewport = ScreenViewport.create(div, view);
     viewport.antialiasSamples = 1;
     viewport.renderFrame();
