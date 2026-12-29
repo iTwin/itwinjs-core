@@ -1,7 +1,7 @@
 {
   "changes": [
     {
-      "comment": "Speed up JSON-only RPC decoding and isolate binary chunks across nested serializations.",
+      "comment": "Speed up JSON-only RPC decoding, isolate binary chunks across nested serializations, and avoid single-chunk binary copy for owned RPC responses.",
       "type": "none",
       "packageName": "@itwin/core-common"
     }
