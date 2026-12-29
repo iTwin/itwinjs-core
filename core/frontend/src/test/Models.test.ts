@@ -3,6 +3,8 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { describe, expect, it, Mock, vi } from "vitest";
+import { BriefcaseConnection } from "../BriefcaseConnection";
+import { _attachToBriefcase } from "../common/internal/Symbols";
 import { IModelConnection } from "../IModelConnection";
 import { BeEvent, IModelStatus } from "@itwin/core-bentley";
 import { Range3d, Range3dProps } from "@itwin/core-geometry";
@@ -17,6 +19,9 @@ describe("IModelConnection.Models", () => {
     );
 
     const extents = Range3d.fromArrayBuffer((new Uint8Array(Object.values(bbox))).buffer);
+
+    const changedBbox = { ...bbox, 0: 1 };
+    const changedExtents = Range3d.fromArrayBuffer((new Uint8Array(Object.values(changedBbox))).buffer);
 
     it("should get an extent from the cache", async () => {
       const modelId = "0x1";
@@ -94,6 +99,7 @@ describe("IModelConnection.Models", () => {
       } as unknown as IModelConnection;
 
       const models = new IModelConnection.Models(iModelConnectionFake);
+      models[_attachToBriefcase](iModelConnectionFake as BriefcaseConnection); // as opening a briefcase does
       expect(models["_loadedExtents"]).to.be.empty;
 
       const firstResult = await models.queryExtents(modelIds);
@@ -126,8 +132,7 @@ describe("IModelConnection.Models", () => {
       const { iModelConnectionFake, onModelGeometryChanged } = createBriefcaseConnectionFake(vi.fn().mockReturnValueOnce(createEcsqlFake(nextSpy)));
       const otherIModel = createIModelConnectionFake();
 
-      const models = new IModelConnection.Models(iModelConnectionFake);
-      IModelConnection.onOpen.raiseEvent(iModelConnectionFake); // as opening a briefcase does
+      const models = openBriefcaseFake(iModelConnectionFake);
       await models.queryExtents(modelId);
       expect(models["_loadedExtents"].size).to.be.equal(1);
       expect(onModelGeometryChanged.numberOfListeners).to.be.equal(1);
@@ -142,12 +147,42 @@ describe("IModelConnection.Models", () => {
       expect(models["_loadedExtents"]).to.be.empty;
     });
 
+    it("should not give stale extents to a listener added once the briefcase is open", async () => {
+      const modelId = "0x1";
+      const nextSpy = vi.fn()
+        /* eslint-disable @typescript-eslint/naming-convention */
+        .mockResolvedValueOnce({ done: false, value: { ECInstanceId: modelId, bbox } })
+        .mockResolvedValueOnce({ done: true })
+        .mockResolvedValueOnce({ done: false, value: { ECInstanceId: modelId, bbox: changedBbox } })
+        .mockResolvedValueOnce({ done: true });
+        /* eslint-enable @typescript-eslint/naming-convention */
+      const createQueryReaderMock = vi.fn().mockReturnValue(createEcsqlFake(nextSpy));
+      const { iModelConnectionFake, onModelGeometryChanged } = createBriefcaseConnectionFake(createQueryReaderMock);
+      const models = openBriefcaseFake(iModelConnectionFake);
+
+      // An application reacts to a geometry change by asking for the new extents. It subscribes before it has ever
+      // asked for extents, so nothing it did could have put the cache's own listener ahead of this one.
+      let extentsSeenByListener: Promise<ModelExtentsProps[]> | undefined;
+      onModelGeometryChanged.addListener(() => {
+        extentsSeenByListener = models.queryExtents(modelId);
+      });
+
+      expectExtent((await models.queryExtents(modelId))[0], modelId, extents);
+      expect(createQueryReaderMock).toHaveBeenCalledTimes(1);
+
+      onModelGeometryChanged.raiseEvent([{ id: modelId }]);
+
+      expect(extentsSeenByListener).toBeDefined();
+      expectExtent((await extentsSeenByListener!)[0], modelId, changedExtents);
+      expect(createQueryReaderMock).toHaveBeenCalledTimes(2);
+    });
+
     it("should not listen to the events raised for every iModel", async () => {
       const numOnOpenListeners = IModelConnection.onOpen.numberOfListeners;
       const numOnCloseListeners = IModelConnection.onClose.numberOfListeners;
 
       const { iModelConnectionFake } = createBriefcaseConnectionFake(vi.fn().mockReturnValue(createEcsqlFake(vi.fn().mockResolvedValue({ done: true }))));
-      const models = new IModelConnection.Models(iModelConnectionFake);
+      const models = openBriefcaseFake(iModelConnectionFake);
       await models.queryExtents("0x1");
 
       expect(IModelConnection.onOpen.numberOfListeners).to.be.equal(numOnOpenListeners);
@@ -323,6 +358,14 @@ describe("IModelConnection.Models", () => {
       } as unknown as IModelConnection;
 
       return { iModelConnectionFake, onModelGeometryChanged };
+    }
+
+    /** Create the fake's models the way opening a briefcase does. */
+    function openBriefcaseFake(iModelConnectionFake: IModelConnection): IModelConnection.Models {
+      const models = new IModelConnection.Models(iModelConnectionFake);
+      models[_attachToBriefcase](iModelConnectionFake as BriefcaseConnection);
+      IModelConnection.onOpen.raiseEvent(iModelConnectionFake);
+      return models;
     }
 
     function expectExtent(extent: ModelExtentsProps, expectedId: string, expectedExtents: Range3dProps, expectedStatus = IModelStatus.Success) {

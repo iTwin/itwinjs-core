@@ -33,7 +33,7 @@ import { HiliteSet, SelectionSet } from "./SelectionSet";
 import { SubCategoriesCache } from "./SubCategoriesCache";
 import { Tiles } from "./Tiles";
 import { ViewState } from "./ViewState";
-import { _loadModels, _requestSnap } from "./common/internal/Symbols";
+import { _attachToBriefcase, _loadModels, _requestSnap } from "./common/internal/Symbols";
 import { IpcApp } from "./IpcApp";
 import { type GetSchemaViewArgs, SchemaContext, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, schemaViewFormatVersion, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcLocater, RpcIncrementalSchemaLocater } from '@itwin/ecschema-rpcinterface-common';
@@ -927,7 +927,6 @@ export namespace IModelConnection {
   /** The collection of loaded ModelState objects for an [[IModelConnection]]. */
   export class Models implements Iterable<ModelState> {
     private _loadedExtents = new Map<Id64String, ModelExtentsProps>();
-    private _invalidatesExtentsOnGeometryChange = false;
 
     private _loaded = new Map<string, ModelState>();
     private readonly _loadingIds = new Set<Id64Set>();
@@ -944,16 +943,16 @@ export namespace IModelConnection {
     constructor(private _iModel: IModelConnection) { }
 
     /** Discard the cached extents of a model when its geometry changes, which can only happen in a briefcase.
-     * A briefcase's `txns` do not exist yet when this object is constructed, so this is called when extents are first
-     * requested, before any are cached. The listener is registered on this iModel's own `txns`, which removes it when
-     * the iModel is closed; nothing that outlives the iModel refers to it.
+     * [[BriefcaseConnection]] calls this as soon as its `txns` exist; they do not yet when this object is constructed.
+     * It must be the first listener for the event: listeners run in the order they were added, and one added by an
+     * application may call [[queryExtents]], which must not answer from the extents cached before the change.
+     * The listener is registered on the iModel's own `txns`, which remove it when the iModel is closed; nothing that
+     * outlives the iModel refers to it.
+     * @internal
      */
-    private invalidateExtentsOnGeometryChange(): void {
-      if (this._invalidatesExtentsOnGeometryChange || !this._iModel.isBriefcaseConnection())
-        return;
-
-      this._invalidatesExtentsOnGeometryChange = true;
-      this._iModel.txns.onModelGeometryChanged.addListener((changes) => {
+    public [_attachToBriefcase](briefcase: BriefcaseConnection): void {
+      assert(briefcase === this._iModel);
+      briefcase.txns.onModelGeometryChanged.addListener((changes) => {
         for (const change of changes)
           this._loadedExtents.delete(change.id);
       });
@@ -1120,8 +1119,6 @@ export namespace IModelConnection {
     public async queryExtents(modelIds: Id64String | Id64String[]): Promise<ModelExtentsProps[]> {
       if (!this._iModel.isOpen)
         return [];
-
-      this.invalidateExtentsOnGeometryChange();
 
       if (typeof modelIds === "string")
         modelIds = [modelIds];
