@@ -82,7 +82,7 @@ describe("GeometryAccumulator tests", () => {
     const displayParams: DisplayParams = DisplayParams.createForMesh(gfParams, false);
 
     expect(accum.geometries.isEmpty).toBe(true);
-    expect(accum.addLoop(loop, displayParams, Transform.createIdentity(), false)).toBe(true);
+    expect(accum.addRegion(loop, displayParams, Transform.createIdentity(), false)).toBe(true);
     expect(accum.geometries.length).toEqual(1);
 
     // ###TODO test case where addLoop returns false
@@ -109,7 +109,7 @@ describe("GeometryAccumulator tests", () => {
     loop.range(undefined, loopRange);
     expect(loopRange.isNull).toBe(false);
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     // query polyface list from loopGeom
     const pfPrimList = loopGeom.getPolyfaces(0)!;
@@ -166,7 +166,7 @@ describe("GeometryAccumulator tests", () => {
     const loopRange: Range3d = new Range3d();
     loop.range(undefined, loopRange);
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     const pathPoints: Point3d[] = [];
     pathPoints.push(new Point3d(0, 0, 0));
@@ -207,7 +207,7 @@ describe("GeometryAccumulator tests", () => {
     const loopRange: Range3d = new Range3d();
     loop.range(undefined, loopRange);
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     const pathPoints: Point3d[] = [];
     pathPoints.push(new Point3d(0, 0, 0));
@@ -252,7 +252,7 @@ describe("GeometryAccumulator tests", () => {
     const loopRange: Range3d = new Range3d();
     loop.range(undefined, loopRange);
 
-    const loopGeom = Geometry.createFromLoop(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
+    const loopGeom = Geometry.createFromRegion(loop, Transform.createIdentity(), loopRange, displayParams, false, undefined);
 
     const pathPoints: Point3d[] = [];
     pathPoints.push(new Point3d(0, 0, 0));

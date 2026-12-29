@@ -13,6 +13,7 @@ import { AnalysisStyleDisplacement } from '@itwin/core-common';
 import { Angle } from '@itwin/core-geometry';
 import { AngleSweep } from '@itwin/core-geometry';
 import { AnyCurvePrimitive } from '@itwin/core-geometry';
+import { AnyRegion } from '@itwin/core-geometry';
 import { Arc3d } from '@itwin/core-geometry';
 import { Atmosphere } from '@itwin/core-common';
 import { AuthorizationClient } from '@itwin/core-common';
@@ -227,6 +228,7 @@ import { OrderedComparator } from '@itwin/core-bentley';
 import { OrderedId64Array } from '@itwin/core-bentley';
 import { OrderedId64Iterable } from '@itwin/core-bentley';
 import { PackedFeatureTable } from '@itwin/core-common';
+import { ParityRegion } from '@itwin/core-geometry';
 import { ParseResults } from '@itwin/appui-abstract';
 import { ParserSpec } from '@itwin/core-quantity';
 import { Path } from '@itwin/core-geometry';
@@ -345,6 +347,7 @@ import { UiAdmin } from '@itwin/appui-abstract';
 import { Uint16ArrayBuilder } from '@itwin/core-bentley';
 import { UintArray } from '@itwin/core-bentley';
 import { UintArrayBuilder } from '@itwin/core-bentley';
+import { UnionRegion } from '@itwin/core-geometry';
 import { UnitConversionProps } from '@itwin/core-quantity';
 import { UnitProps } from '@itwin/core-quantity';
 import { UnitsProvider } from '@itwin/core-quantity';
@@ -4568,6 +4571,7 @@ export abstract class GraphicAssembler {
     addRangeBox(range: Range3d, solid?: boolean): void;
     addRangeBoxFromCorners(p: Point3d[]): void;
     addRangeBoxSidesFromCorners(p: Point3d[]): void;
+    addRegion(region: AnyRegion): void;
     addShape(points: Point3d[]): void;
     addShape2d(points: Point2d[], zDepth: number): void;
     addSolidPrimitive(primitive: SolidPrimitive): void;
@@ -4801,11 +4805,19 @@ export interface GraphicPolyface {
 }
 
 // @public
-export type GraphicPrimitive = GraphicLineString | GraphicLineString2d | GraphicPointString | GraphicPointString2d | GraphicShape | GraphicShape2d | GraphicArc | GraphicArc2d | GraphicPath | GraphicLoop | GraphicPolyface | GraphicSolidPrimitive;
+export type GraphicPrimitive = GraphicLineString | GraphicLineString2d | GraphicPointString | GraphicPointString2d | GraphicShape | GraphicShape2d | GraphicArc | GraphicArc2d | GraphicPath | GraphicLoop | GraphicRegion | GraphicPolyface | GraphicSolidPrimitive;
 
 // @public
 export interface GraphicPrimitive2d {
     zDepth: number;
+}
+
+// @public
+export interface GraphicRegion {
+    // (undocumented)
+    region: ParityRegion | UnionRegion;
+    // (undocumented)
+    type: "region";
 }
 
 // @internal (undocumented)
@@ -9901,7 +9913,7 @@ export abstract class RenderTarget implements Disposable, RenderMemory.Consumer 
     abstract get screenSpaceEffects(): Iterable<string>;
     abstract set screenSpaceEffects(_effectNames: Iterable<string>);
     // @internal (undocumented)
-    setFlashed(_element: IModelAndElementId | undefined, _intensity: number): void;
+    setFlashed(_element: IModelAndElementId | undefined, _intensity: number, _additionalIds?: Id64Set): void;
     // @internal (undocumented)
     setRenderToScreen(_toScreen: boolean): HTMLCanvasElement | undefined;
     // @internal (undocumented)
@@ -11120,6 +11132,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     activeVolumeClassifierTexture?: WebGLTexture;
     // (undocumented)
     addBatch(batch: Batch): void;
+    get additionalFlashedIds(): Id64.Uint32Set | undefined;
+    get additionalFlashedSyncTarget(): SyncTarget;
     // (undocumented)
     protected allocateFbo(): FrameBuffer | undefined;
     // (undocumented)
@@ -11352,7 +11366,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     // (undocumented)
-    setFlashed(flashed: IModelAndElementId, intensity: number): void;
+    setFlashed(flashed: IModelAndElementId | undefined, intensity: number, additionalIds?: Id64Set): void;
     // (undocumented)
     get shadowFrustum(): Frustum | undefined;
     // (undocumented)
@@ -13991,6 +14005,8 @@ export abstract class Viewport implements Disposable, TileUser {
     addFeatureOverrideProvider(provider: FeatureOverrideProvider): boolean;
     // @internal (undocumented)
     addFeatureOverrides(ovrs: FeatureSymbology.Overrides): void;
+    // @beta
+    get additionalFlashedElements(): ReadonlySet<Id64String> | undefined;
     addOnAnalysisStyleChangedListener(listener: (newStyle: AnalysisStyle | undefined) => void): () => void;
     addScreenSpaceEffect(effectName: string): void;
     addTiledGraphicsProvider(provider: TiledGraphicsProvider): void;
@@ -14262,6 +14278,8 @@ export abstract class Viewport implements Disposable, TileUser {
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     scroll(screenDist: XAndY, options?: ViewChangeOptions): void;
+    // @beta
+    setAdditionalFlashedElements(forElement: IModelAndElementId, ids: Id64String | Iterable<Id64String> | undefined): boolean;
     // @internal
     setAllValid(): void;
     // @deprecated
