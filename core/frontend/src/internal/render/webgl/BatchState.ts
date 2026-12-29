@@ -6,10 +6,43 @@
  * @module WebGL
  */
 
-import { assert, Id64, Id64String, lowerBound } from "@itwin/core-bentley";
+import { assert, Id64String, lowerBound } from "@itwin/core-bentley";
+import { RenderFeatureTable } from "@itwin/core-common";
 import { BranchStack } from "./BranchStack";
 import { Batch } from "./Graphic";
-import { IModelDisplayFeature, IModelDisplayReference } from "../../../IModelDisplayReference";
+import { IModelDisplayReference } from "../../../IModelDisplayReference";
+
+/** Immutable metadata needed to resolve a picked feature ID without holding onto mutable Batch._context state.
+ * @internal
+ */
+export interface BatchLookupEntry {
+  readonly batchId: number;
+  readonly featureTable: RenderFeatureTable;
+  readonly iModelRef?: IModelDisplayReference;
+  readonly tileId?: string;
+  readonly viewAttachmentId?: Id64String;
+  readonly inSectionDrawingAttachment?: boolean;
+}
+
+/** Read-only feature-ID lookup shared by live [[BatchState]] and detached snapshots for cached [[PixelBuffer]]s.
+ * @internal
+ */
+export class BatchLookup<T extends BatchLookupEntry = BatchLookupEntry> {
+  public constructor(protected readonly _batches: T[]) { }
+
+  public find(featureId: number): T | undefined {
+    if (featureId <= 0)
+      return undefined;
+
+    const found = lowerBound(featureId, this._batches, (id: number, batch: T) => {
+      if (id < batch.batchId)
+        return -1;
+
+      return id < batch.batchId + Math.max(1, batch.featureTable.numFeatures) ? 0 : 1;
+    });
+    return this._batches[found.index];
+  }
+}
 
 /**
  * Assigns a transient, unique 32-bit integer ID to each Batch in a RenderCommands.
@@ -26,12 +59,12 @@ import { IModelDisplayFeature, IModelDisplayReference } from "../../../IModelDis
  * Features from the Batch's FeatureTables.
  * @internal
  */
-export class BatchState {
+export class BatchState extends BatchLookup<Batch> {
   private readonly _stack: BranchStack;
-  private _batches: Batch[] = []; // NB: this list is ordered - but *not* indexed - by batch ID.
   private _curBatch?: Batch;
 
   public constructor(stack: BranchStack) {
+    super([]);
     this._stack = stack;
   }
 
@@ -58,34 +91,6 @@ export class BatchState {
 
     this._batches.length = 0;
     this._curBatch = undefined;
-  }
-
-  private static readonly _scratchElementIdPair = { lower: 0, upper: 0 };
-  public getElementId(featureId: number): Id64String {
-    const batch = this.find(featureId);
-    if (undefined === batch)
-      return Id64.invalid;
-
-    const featureIndex = featureId - batch.batchId;
-    assert(featureIndex >= 0);
-
-    const parts = batch.featureTable.getElementIdPair(featureIndex, BatchState._scratchElementIdPair);
-    return Id64.fromUint32Pair(parts.lower, parts.upper);
-  }
-
-  public getFeature(featureId: number, result: IModelDisplayFeature): IModelDisplayFeature | undefined {
-    const batch = this.find(featureId);
-    if (undefined === batch || undefined === batch.iModelRef)
-      return undefined;
-
-    const featureIndex = featureId - batch.batchId;
-    assert(featureIndex >= 0);
-
-    if (undefined === batch.featureTable.findFeature(featureIndex, result))
-      return undefined;
-
-    result.iModelRef = batch.iModelRef;
-    return result;
   }
 
   public get numFeatureIds() { return this.nextBatchId; }
@@ -119,25 +124,20 @@ export class BatchState {
     return batch.batchId;
   }
 
-  private indexOf(featureId: number): number {
-    if (featureId <= 0)
-      return -1;
-
-    const found = lowerBound(featureId, this._batches, (lhs: number, rhs: Batch) => {
-      // Determine if the requested feature ID is within the range of this batch.
-      if (lhs < rhs.batchId)
-        return -1;
-
-      const numFeatures = rhs.featureTable.numFeatures;
-      const nextBatchId = rhs.batchId + (numFeatures > 0 ? numFeatures : 1);
-      return lhs < nextBatchId ? 0 : 1;
-    });
-
-    return found.index < this._batches.length ? found.index : -1;
-  }
-
-  public find(featureId: number): Batch | undefined {
-    const index = this.indexOf(featureId);
-    return -1 !== index ? this._batches[index] : undefined;
+  /** Capture an immutable lookup snapshot so cached pick buffers stay valid after [[reset]] clears Batch._context. */
+  public snapshot(): BatchLookup {
+    const entries: BatchLookupEntry[] = new Array(this._batches.length);
+    for (let i = 0; i < this._batches.length; ++i) {
+      const b = this._batches[i];
+      entries[i] = {
+        batchId: b.batchId,
+        featureTable: b.featureTable,
+        iModelRef: b.iModelRef,
+        tileId: b.tileId,
+        viewAttachmentId: b.viewAttachmentId,
+        inSectionDrawingAttachment: b.inSectionDrawingAttachment,
+      };
+    }
+    return new BatchLookup(entries);
   }
 }
