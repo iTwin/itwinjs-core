@@ -3,10 +3,11 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { ViewDefinition3dProps } from "@itwin/core-common";
-import { IModelApp } from "@itwin/core-frontend";
-import { Cartesian3, Clock, Color, defined, Ellipsoid, OrthographicFrustum, PerspectiveFrustum } from "@cesium/core";
-import { createWorldImageryAsync, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene } from "@cesium/engine";
+import { Cartographic, EcefLocation, ViewDefinition3dProps } from "@itwin/core-common";
+import { CoordSystem, IModelApp, IModelConnection, Viewport } from "@itwin/core-frontend";
+import { XAndY } from "@itwin/core-geometry";
+import { Cartesian2, Cartesian3, Clock, Color, defined, Ellipsoid, IntersectionTests, OrthographicFrustum, PerspectiveFrustum, Ray } from "@cesium/core";
+import { Cesium3DTileset, createWorldImageryAsync, Globe, ImageryLayer, Ion, IonWorldImageryStyle, PointPrimitiveCollection, PolylineCollection, PrimitiveCollection, Scene } from "@cesium/engine";
 import { createCesiumCameraProps } from "./CesiumCamera.js";
 
 /** Options to configure a Cesium scene.
@@ -15,6 +16,41 @@ import { createCesiumCameraProps } from "./CesiumCamera.js";
 export interface CesiumSceneOptions {
   clock?: Clock; // Optional clock to control time in the scene. Default: new Clock()
   shouldAnimate?: boolean; // Whether the scene should advance the simulation time. Default: false
+}
+
+/** The groups into which a viewport's decorations are sorted. Each maps to a list in [Decorations]($frontend).
+ * @internal
+ */
+export type DecorationBucket = "world" | "normal" | "viewBackground" | "worldOverlay" | "viewOverlay";
+
+const decorationBuckets: DecorationBucket[] = ["viewBackground", "normal", "world", "worldOverlay", "viewOverlay"];
+
+/** The Cesium collections holding the primitives for one [[DecorationBucket]].
+ * @internal
+ */
+export interface CesiumDecorationCollections {
+  readonly pointCollection: PointPrimitiveCollection;
+  readonly polylineCollection: PolylineCollection;
+  readonly primitivesCollection: PrimitiveCollection;
+}
+
+const fallbackEcefLocations = new WeakMap<IModelConnection, EcefLocation>();
+
+/** The iModel's ECEF location. An iModel that is not geolocated is placed with the center of its project extents on the ellipsoid at
+ * 0 latitude, 0 longitude, which is where tilesets published from such iModels are located.
+ * @internal
+ */
+export function getEcefLocation(iModel: IModelConnection): EcefLocation {
+  if (iModel.ecefLocation)
+    return iModel.ecefLocation;
+
+  let location = fallbackEcefLocations.get(iModel);
+  if (!location) {
+    location = EcefLocation.createFromCartographicOrigin(Cartographic.createZero(), iModel.projectExtents.center);
+    fallbackEcefLocations.set(iModel, location);
+  }
+
+  return location;
 }
 
 const scenesByCanvas = new WeakMap<HTMLCanvasElement, CesiumScene>();
@@ -33,9 +69,9 @@ export class CesiumScene {
   private readonly _canvas: HTMLCanvasElement;
   private readonly _scene: Scene;
   private readonly _clock: Clock;
-  private readonly _pointCollection: PointPrimitiveCollection;
-  private readonly _polylineCollection: PolylineCollection;
-  private readonly _primitivesCollection: PrimitiveCollection;
+  private readonly _tilesets = new PrimitiveCollection();
+  private readonly _decorations = new Map<DecorationBucket, CesiumDecorationCollections>();
+  private _isDisposed = false;
   private _canvasClientWidth: number = 0;
   private _canvasClientHeight: number = 0;
   private _lastDevicePixelRatio: number = 1;
@@ -45,19 +81,48 @@ export class CesiumScene {
     return this._scene;
   }
 
-  /** Get access to the PointPrimitiveCollection for adding point decorations */
-  public get pointCollection(): PointPrimitiveCollection {
-    return this._pointCollection;
+  public get isDisposed(): boolean {
+    return this._isDisposed;
   }
 
-  /** Get access to the PolylineCollection for adding line decorations */
-  public get polylineCollection(): PolylineCollection {
-    return this._polylineCollection;
+  /** Add a tileset to the scene. The scene takes ownership of it. */
+  public addTileset(tileset: Cesium3DTileset): void {
+    this._tilesets.add(tileset);
   }
 
-  /** Get access to the PrimitiveCollection for adding shape decorations */
-  public get primitivesCollection(): PrimitiveCollection {
-    return this._primitivesCollection;
+  /** Remove and destroy a tileset previously passed to [[addTileset]].
+   * @returns false if the tileset is not in the scene.
+   */
+  public removeTileset(tileset: Cesium3DTileset): boolean {
+    return !this._isDisposed && this._tilesets.remove(tileset);
+  }
+
+  /** The collections to which the primitives for `bucket` are added. */
+  public getDecorations(bucket: DecorationBucket): CesiumDecorationCollections {
+    const collections = this._decorations.get(bucket);
+    if (!collections)
+      throw new Error(`Unknown decoration bucket: ${bucket}`);
+
+    return collections;
+  }
+
+  /** Remove and destroy the primitives for `bucket`, or for every bucket if omitted. */
+  public clearDecorations(bucket?: DecorationBucket): void {
+    for (const [key, collections] of this._decorations) {
+      if (bucket && bucket !== key)
+        continue;
+
+      collections.pointCollection.removeAll();
+      collections.polylineCollection.removeAll();
+      collections.primitivesCollection.removeAll();
+    }
+  }
+
+  /** The topmost object at `point`, in CSS pixels relative to the canvas, as returned by Cesium's `Scene.pick`: a `Cesium3DTileFeature`,
+   * an object with a `primitive` property, or undefined if nothing is there.
+   */
+  public pick(point: XAndY): unknown {
+    return this._scene.pick(new Cartesian2(point.x, point.y));
   }
 
   public constructor(args: { canvas: HTMLCanvasElement, sceneOptions?: CesiumSceneOptions }) {
@@ -108,17 +173,18 @@ export class CesiumScene {
     const imageryLayer = ImageryLayer.fromProviderAsync(imageryProvider);
     this._scene.imageryLayers.add(imageryLayer);
 
-    // Create PointPrimitiveCollection for direct primitive rendering
-    this._pointCollection = new PointPrimitiveCollection();
-    this._scene.primitives.add(this._pointCollection);
-
-    // Create PolylineCollection for line rendering
-    this._polylineCollection = new PolylineCollection();
-    this._scene.primitives.add(this._polylineCollection);
-
-    // Create PrimitiveCollection for shape rendering
-    this._primitivesCollection = new PrimitiveCollection();
-    this._scene.primitives.add(this._primitivesCollection);
+    // Tilesets draw first, then decorations by bucket.
+    this._scene.primitives.add(this._tilesets);
+    for (const bucket of decorationBuckets) {
+      const group = new PrimitiveCollection();
+      const collections: CesiumDecorationCollections = {
+        pointCollection: group.add(new PointPrimitiveCollection()),
+        polylineCollection: group.add(new PolylineCollection()),
+        primitivesCollection: group.add(new PrimitiveCollection()),
+      };
+      this._decorations.set(bucket, collections);
+      this._scene.primitives.add(group);
+    }
 
     // iTwin.js tools own input. Cesium's camera controller listens for pointer events on the canvas and calls preventDefault on
     // pointerdown, which suppresses the mouse events iTwin.js relies on. The controller only updates in Scene.initializeFrame,
@@ -132,50 +198,104 @@ export class CesiumScene {
       console.log(title, error);
     };
     this._scene.renderError.addEventListener(onRenderError);
+  }
 
-    IModelApp.viewManager.onBeginRender.addListener(() => {
-      this.resize();
+  /** Draw the scene. */
+  public render(): void {
+    // ###TODO figure out how to handle the need to call `initializeFrame` in Cesium.
+    // That function inside Cesium has the following comment: "Destroy released shaders and textures once every 120 frames to avoid thrashing the cache"
+    // That seems important.
+    // this._scene.initializeFrame();
 
-      // ###TODO figure out how to handle the need to call `initializeFrame` in Cesium.
-      // That function inside Cesium has the following comment: "Destroy released shaders and textures once every 120 frames to avoid thrashing the cache"
-      // That seems important.
-      // this._scene.initializeFrame();
+    const currentTime = this._clock.tick();
+    this._scene.render(currentTime);
+  }
 
-      const currentTime = this._clock.tick();
-      this._scene.render(currentTime);
+  /** Update the Cesium camera to match the viewport's view.
+   * ###TODO A view whose eye point is not centered on its extents is drawn as if it were.
+   */
+  public syncCamera(viewport: Viewport): void {
+    const imodelEcef = getEcefLocation(viewport.iModel);
+    const cesiumCam = createCesiumCameraProps({
+      viewDefinition: viewport.view.toJSON() as ViewDefinition3dProps,
+      ecefLoc: imodelEcef
     });
 
-    IModelApp.viewManager.onViewOpen.addListener((vp) => {
-
-      vp.onViewChanged.addListener((viewport) => {
-
-        const imodelEcef = viewport.iModel.ecefLocation;
-        const cesiumCam = createCesiumCameraProps({
-          viewDefinition: viewport.view.toJSON() as ViewDefinition3dProps,
-          ecefLoc: imodelEcef
-        });
-
-        if (cesiumCam.frustum.fov) {
-          this._scene.camera.frustum = new PerspectiveFrustum({
-            fov: cesiumCam.frustum.fov,
-            aspectRatio: this._canvas.width / this._canvas.height,
-          });
-        } else {
-          this._scene.camera.frustum = new OrthographicFrustum({
-            width: cesiumCam.frustum.width,
-            aspectRatio: this._canvas.width / this._canvas.height,
-          });
-        }
-
-        this._scene.camera.setView({
-          destination: new Cartesian3(cesiumCam.position.x, cesiumCam.position.y, cesiumCam.position.z),
-          orientation: {
-            direction: new Cartesian3(cesiumCam.direction.x, cesiumCam.direction.y, cesiumCam.direction.z),
-            up: new Cartesian3(cesiumCam.up.x, cesiumCam.up.y, cesiumCam.up.z)
-          },
-        });
+    const aspectRatio = this._canvas.width / this._canvas.height;
+    const { fov, width } = cesiumCam.frustum;
+    if (fov) {
+      // The view's field of view is horizontal. Cesium expects the vertical angle when the canvas is taller than it is wide.
+      this._scene.camera.frustum = new PerspectiveFrustum({
+        fov: aspectRatio >= 1 ? fov : 2 * Math.atan(Math.tan(fov / 2) / aspectRatio),
+        aspectRatio,
       });
-    });
+    } else {
+      this._scene.camera.frustum = new OrthographicFrustum({ width, aspectRatio });
+    }
+
+    // Set the camera's vectors directly instead of calling Camera.setView. setView converts the orientation to heading, pitch and roll, and discards
+    // the roll when the view looks within a few degrees of straight up or down. It also resizes an orthographic frustum to the camera's height above the globe.
+    const camera = this._scene.camera;
+    const { position, direction, up } = cesiumCam;
+    Cartesian3.fromElements(position.x, position.y, position.z, camera.position);
+    Cartesian3.normalize(Cartesian3.fromElements(direction.x, direction.y, direction.z, camera.direction), camera.direction);
+    Cartesian3.normalize(Cartesian3.fromElements(up.x, up.y, up.z, camera.up), camera.up);
+    Cartesian3.normalize(Cartesian3.cross(camera.direction, camera.up, camera.right), camera.right);
+
+    if (!fov && width !== undefined)
+      this.backOffOrthographicCamera(viewport, width, width / aspectRatio);
+  }
+
+  /** An orthographic view has no eye point, so the camera's distance does not affect the image, but Cesium clips whatever is behind the camera.
+   * Move the camera back until the view's contents and the part of the globe it shows are in front of it. It is moved no farther than needed,
+   * because depth precision is spread over the distance from the camera.
+   */
+  private backOffOrthographicCamera(viewport: Viewport, width: number, height: number): void {
+    const camera = this._scene.camera;
+    const { position, direction, right, up } = camera;
+    const offset = new Cartesian3();
+    let backOff = 0;
+
+    // iTwin.js extends the front of the view's volume to enclose the contents when it draws.
+    const toEcef = getEcefLocation(viewport.iModel).getTransform();
+    for (const corner of viewport.getFrustum(CoordSystem.World, true).points) {
+      const ecef = toEcef.multiplyPoint3d(corner);
+      Cartesian3.subtract(Cartesian3.fromElements(ecef.x, ecef.y, ecef.z, offset), position, offset);
+      backOff = Math.max(backOff, -Cartesian3.dot(offset, direction));
+    }
+
+    // Where the globe is seen through each corner of the view. Looking toward the horizon, that is far in front of the contents.
+    const farBehind = 4 * Ellipsoid.default.maximumRadius;
+    const ray = new Ray(undefined, direction);
+    for (const x of [-0.5, 0.5]) {
+      for (const y of [-0.5, 0.5]) {
+        Cartesian3.multiplyByScalar(right, x * width, ray.origin);
+        Cartesian3.add(ray.origin, Cartesian3.multiplyByScalar(up, y * height, offset), ray.origin);
+        Cartesian3.add(ray.origin, position, ray.origin);
+        Cartesian3.subtract(ray.origin, Cartesian3.multiplyByScalar(direction, farBehind, offset), ray.origin);
+        const hit = IntersectionTests.rayEllipsoid(ray, Ellipsoid.default);
+        if (hit)
+          backOff = Math.max(backOff, farBehind - hit.start);
+      }
+    }
+
+    // Leave room for the near plane.
+    backOff += 2 * camera.frustum.near;
+    Cartesian3.subtract(position, Cartesian3.multiplyByScalar(direction, backOff, offset), position);
+  }
+
+  /** Destroy the Cesium scene along with its tilesets and decorations. */
+  public dispose(): void {
+    if (this._isDisposed)
+      return;
+
+    this._isDisposed = true;
+    if (scenesByCanvas.get(this._canvas) === this)
+      scenesByCanvas.delete(this._canvas);
+
+    // The constructor already destroyed the aggregator; clear it so Scene.destroy does not destroy it a second time, which throws.
+    (this._scene.screenSpaceCameraController as unknown as { _aggregator?: unknown })._aggregator = undefined; // eslint-disable-line @typescript-eslint/naming-convention
+    this._scene.destroy();
   }
 
   private configurePixelRatio() {
@@ -203,21 +323,25 @@ export class CesiumScene {
     this._lastDevicePixelRatio = window.devicePixelRatio;
   }
 
-  private resize() {
+  /** Match the drawing buffer to the canvas's displayed size.
+   * @returns true if the size changed.
+   */
+  public resize(): boolean {
     const canvas = this._canvas;
     if (
       this._canvasClientWidth === canvas.clientWidth &&
       this._canvasClientHeight === canvas.clientHeight &&
       this._lastDevicePixelRatio === window.devicePixelRatio
     ) {
-      return;
+      return false;
     }
 
     this.configureCanvasSize();
     this.configureCameraFrustum();
 
     this._scene.requestRender();
-  };
+    return true;
+  }
 
   // ###TODO -- do we need better typing in Cesium for frustum properties? I needed to cast frustum as any, below, because Cesium relies on the defined() macro to check for existence of properties like aspectRatio, right, top, etc.
   private configureCameraFrustum() {

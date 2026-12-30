@@ -6,15 +6,15 @@ import { IModelConnection } from "@itwin/core-frontend";
 import { LineString3d, Loop, Point3d } from "@itwin/core-geometry";
 import { Cartesian3, ColorGeometryInstanceAttribute, GeometryInstance, PolygonGeometry, PolygonHierarchy } from "@cesium/core";
 import { PerInstanceColorAppearance, Primitive, PrimitiveCollection } from "@cesium/engine";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { PrimitiveConverter, RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import type { DecorationPrimitiveEntry, LoopEntry } from "./DecorationTypes.js";
 
 export class LoopPrimitiveConverter extends PrimitiveConverter {
   protected readonly primitiveType = 'loop' as const;
-  private _currentScene?: CesiumScene;
+  private _currentScene?: CesiumDecorationCollections;
 
-  protected override getCollection(scene: CesiumScene): PrimitiveCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PrimitiveCollection {
     this._currentScene = scene;
     return scene.primitivesCollection;
   }

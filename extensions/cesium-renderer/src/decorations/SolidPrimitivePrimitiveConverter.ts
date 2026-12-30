@@ -20,14 +20,14 @@ import {
   Primitive,
   PrimitiveCollection,
 } from "@cesium/engine";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections } from "../CesiumScene.js";
 import { PrimitiveConverter, RenderGraphicWithCoordinates } from "./PrimitiveConverter.js";
 import { DecorationPrimitiveEntry, SolidPrimitiveEntry } from "./DecorationTypes.js";
 
 export class SolidPrimitivePrimitiveConverter extends PrimitiveConverter {
   protected readonly primitiveType = 'solidPrimitive' as const;
 
-  protected override getCollection(scene: CesiumScene): PrimitiveCollection {
+  protected override getCollection(scene: CesiumDecorationCollections): PrimitiveCollection {
     return scene.primitivesCollection;
   }
 

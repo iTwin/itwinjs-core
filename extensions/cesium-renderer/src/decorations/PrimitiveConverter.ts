@@ -18,7 +18,7 @@ import {
   PrimitiveCollection,
 } from "@cesium/engine";
 import { ColorDef } from "@itwin/core-common";
-import { CesiumScene } from "../CesiumScene.js";
+import { CesiumDecorationCollections, CesiumScene, DecorationBucket } from "../CesiumScene.js";
 import { CesiumCoordinateConverter } from "./CesiumCoordinateConverter.js";
 import type { DecorationPrimitiveEntry } from "./DecorationTypes.js";
 import { getPrimitiveConverterLookup } from "./PrimitiveConverterRegistry.js";
@@ -45,7 +45,7 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
   protected abstract readonly primitiveType: DecorationPrimitiveEntry["type"];
 
   // Unified convert method that uses the subclass primitiveType
-  public convertDecorations(graphics: GraphicList, type: string, scene: CesiumScene, iModel?: IModelConnection): void {
+  public convertDecorations(graphics: GraphicList, type: string, scene: CesiumDecorationCollections, iModel?: IModelConnection): void {
     this.convertDecorationsTemplate(graphics, type, scene, this.primitiveType, iModel);
   }
 
@@ -84,7 +84,7 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
   protected convertDecorationsTemplate(
     graphics: GraphicList,
     type: string,
-    scene: CesiumScene,
+    scene: CesiumDecorationCollections,
     primitiveType: string,
     iModel?: IModelConnection
   ): void {
@@ -128,7 +128,7 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
   }
 
   /** Abstract methods that must be implemented by subclasses */
-  protected abstract getCollection(scene: CesiumScene): PointPrimitiveCollection | PolylineCollection | PrimitiveCollection | undefined;
+  protected abstract getCollection(scene: CesiumDecorationCollections): PointPrimitiveCollection | PolylineCollection | PrimitiveCollection | undefined;
   protected abstract createPrimitiveFromGraphic(
     graphic: RenderGraphicWithCoordinates,
     primitiveId: string,
@@ -152,7 +152,7 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
   /** Convert decorations of a specific type, optionally clearing existing Cesium primitives for that type first. */
   public convertDecorationType(
     graphics: GraphicList | undefined,
-    type: string,
+    type: DecorationBucket,
     scene: CesiumScene,
     iModel?: IModelConnection,
     opts?: { clear?: boolean }
@@ -161,12 +161,12 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
     const shouldClear = opts?.clear !== false;
 
     if (shouldClear)
-      this.clearDecorationsForType(scene, type);
+      scene.clearDecorations(type);
 
     if (list.length === 0)
       return;
 
-    this.autoDispatchGraphics(list, type, scene, iModel);
+    this.autoDispatchGraphics(list, type, scene.getDecorations(type), iModel);
   }
 
   /** Convenience for existing callers: converts all known decoration buckets sequentially. */
@@ -178,7 +178,7 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
     this.convertDecorationType(decorations.viewBackground ? [decorations.viewBackground] : undefined, "viewBackground", scene, iModel);
   }
 
-  private autoDispatchGraphics(graphics: GraphicList, type: string, scene: CesiumScene, iModel?: IModelConnection): void {
+  private autoDispatchGraphics(graphics: GraphicList, type: string, scene: CesiumDecorationCollections, iModel?: IModelConnection): void {
     const lookup = getPrimitiveConverterLookup();
     if (!lookup)
       return;
@@ -196,43 +196,6 @@ export abstract class PrimitiveConverter<TPrimitiveData = DecorationPrimitiveEnt
         });
       }
     });
-  }
-
-  /** Remove all decorations previously converted for a specific decoration bucket. */
-  public clearDecorationsForType(scene: CesiumScene, type: string): void {
-    const matchesType = (id: any) => typeof id === "string" && id.startsWith(`${type}_`);
-
-    this.removeMatching(scene.pointCollection, matchesType);
-    this.removeMatching(scene.polylineCollection, matchesType);
-    this.removeMatching(scene.primitivesCollection, matchesType);
-  }
-
-  /** Remove all converted decorations from the Cesium scene. */
-  public clearAllDecorations(scene: CesiumScene): void {
-    scene.pointCollection?.removeAll();
-    scene.polylineCollection?.removeAll();
-    scene.primitivesCollection?.removeAll();
-  }
-
-  private removeMatching<T extends { id?: any; destroy?: () => void }>(
-    collection: { length: number; get: (index: number) => T | undefined; remove: (item: T) => void } | undefined,
-    predicate: (id: any) => boolean
-  ): number {
-    if (!collection)
-      return 0;
-
-    const toRemove: T[] = [];
-    for (let i = 0; i < collection.length; i++) {
-      const item = collection.get(i);
-      if (!item)
-        continue;
-      const id = (item as any).id;
-      if (predicate(id))
-        toRemove.push(item);
-    }
-
-    toRemove.forEach((item) => collection.remove(item));
-    return toRemove.length;
   }
 
   // Shared helpers to reduce duplication in converters
