@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Mark Electron RPC response binary payloads as owned for single-chunk zero-copy unmarshaling.",
+      "type": "none",
+      "packageName": "@itwin/core-electron"
+    }
+  ],
+  "packageName": "@itwin/core-electron",
+  "email": "aruniverse@users.noreply.github.com"
+}

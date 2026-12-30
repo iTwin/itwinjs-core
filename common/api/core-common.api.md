@@ -9535,6 +9535,7 @@ export interface RpcSerializedValue {
     data: Uint8Array[];
     // (undocumented)
     objects: string;
+    ownedData?: boolean;
     // (undocumented)
     stream?: BackendReadable;
 }
