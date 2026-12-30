@@ -95,6 +95,11 @@ describe("BriefcaseConnection", () => {
 
   it.each([ChangesetType.Schema, ChangesetType.SchemaSync])("refreshes a retained schema context after applying changes of type %i", async (changesType) => {
     const connection = await openTestBriefcase({});
+    const bisCore = new SchemaKey("BisCore");
+    const cachedVersions: Array<number | undefined> = [];
+    connection.txns.onApplyIncomingChangesEnd.addListener(() => {
+      cachedVersions.push(connection.schemaContext.getCachedSchemaSync(bisCore)?.schemaKey.version.minor);
+    });
     const context = connection.schemaContext;
     const schemaUrl = ECSchemaNamespaceUris.SCHEMAURL3_2_JSON;
     let version = "01.00.26";
@@ -102,7 +107,6 @@ describe("BriefcaseConnection", () => {
       ? { $schema: schemaUrl, name, alias: "bis", version }
       : { $schema: schemaUrl, name, alias: "ana", version: "01.00.01", references: [{ name: "BisCore", version }] }));
 
-    const bisCore = new SchemaKey("BisCore");
     const original = await context.getSchema(bisCore);
     expect(original?.schemaKey.version.minor).toBe(26);
     const regular = { changesType: ChangesetType.Regular, id: "data", parentId: "", index: 2, description: "", briefcaseId: 1, pushDate: "", userCreated: "", size: 0 };
@@ -111,9 +115,114 @@ describe("BriefcaseConnection", () => {
 
     version = "01.00.27";
     connection.txns.notifyApplyIncomingChangesEnd([regular, { ...regular, changesType, id: "schema", parentId: regular.id, index: 3 }]);
+    expect(cachedVersions).toEqual([26, undefined]);
     const analytical = await context.getSchema(new SchemaKey("Analytical"));
     expect(analytical?.references[0].schemaKey.version.minor).toBe(27);
     expect(await connection.schemaContext.getSchema(bisCore)).toBe(analytical?.references[0]);
+  });
+
+  describe("close", () => {
+    it("shares cleanup with concurrent calls and calls from onExiting and onClose", async () => {
+      const closeIModel = vi.fn().mockResolvedValue(undefined);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+      let reentrant: Promise<void> | undefined;
+      scope.onExiting.addListener(() => { reentrant = connection.close(); });
+      let closeFromListener: Promise<void> | undefined;
+      const onClose = vi.fn(() => { closeFromListener = connection.close(); });
+      connection.onClose.addListener(onClose);
+
+      expect(connection.isClosing).toBe(false);
+      const closing = connection.close();
+      expect(connection.isClosing).toBe(true);
+      expect(connection.isClosed).toBe(false);
+      expect(connection.close()).toBe(closing);
+      await closing;
+
+      expect(reentrant).toBe(closing);
+      expect(closeFromListener).toBe(closing);
+      expect(connection.isClosing).toBe(false);
+      expect(connection.isClosed).toBe(true);
+      await connection.close();
+      expect(onClose).toHaveBeenCalledOnce();
+      expect(closeIModel).toHaveBeenCalledExactlyOnceWith(testKey);
+    });
+
+    it("clears the editing scope when it is disposed during exit", async () => {
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel: vi.fn(), toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+
+      const closing = connection.close();
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- Legacy disposal clears the onExited listener before exit completes.
+      scope.dispose();
+      await closing;
+
+      expect(connection.editingScope).toBeUndefined();
+    });
+
+    it("starts exiting the editing scope before another caller can exit it", async () => {
+      const closeIModel = vi.fn().mockResolvedValue(undefined);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+
+      const [closing, exiting] = await Promise.allSettled([connection.close(), scope.exit()]);
+      expect(closing.status).toBe("fulfilled");
+      expect(exiting.status).toBe("rejected");
+      expect(closeIModel).toHaveBeenCalledExactlyOnceWith(testKey);
+    });
+
+    it("shares a backend failure even after the frontend has closed", async () => {
+      let rejectClose!: (error: Error) => void;
+      const closeIModel = vi.fn().mockReturnValue(new Promise<void>((_, reject) => rejectClose = reject));
+      const connection = await openTestBriefcase({ closeIModel });
+      const closing = connection.close();
+      await vi.waitFor(() => expect(closeIModel).toHaveBeenCalledOnce());
+      expect(connection.isClosing).toBe(true);
+      expect(connection.isClosed).toBe(true);
+      const second = connection.close();
+      const error = new Error("backend close failed");
+      rejectClose(error);
+
+      // At the first microtask where a fresh close can succeed, the original rejection must already be settled.
+      for (let i = 0; i < 10 && connection.isClosing; i++)
+        await Promise.resolve();
+
+      expect(connection.isClosing).toBe(false);
+      await expect(Promise.race([closing, connection.close()])).rejects.toBe(error);
+      await expect(closing).rejects.toBe(error);
+      await expect(second).rejects.toBe(error);
+      await connection.close();
+      expect(closeIModel).toHaveBeenCalledOnce();
+    });
+
+    it("retries closing after the backend fails to exit the editing scope", async () => {
+      const error = new Error("failed to exit editing scope");
+      const closeIModel = vi.fn().mockResolvedValue(undefined);
+      const toggleGraphicalEditingScope = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(error).mockResolvedValueOnce(false);
+      const connection = await openTestBriefcase({ closeIModel, toggleGraphicalEditingScope });
+      const scope = await connection.enterEditingScope();
+      const listenerCount = connection.txns.onModelsChanged.numberOfListeners;
+      const onExited = vi.fn();
+      scope.onExited.addListener(onExited);
+
+      await expect(connection.close()).rejects.toBe(error);
+      expect(connection.isClosing).toBe(false);
+      expect(connection.isClosed).toBe(false);
+      expect(connection.editingScope).toBe(scope);
+      expect(scope.isDisposed).toBe(false);
+      expect(connection.txns.onModelsChanged.numberOfListeners).toBe(listenerCount);
+      expect(onExited).not.toHaveBeenCalled();
+      expect(closeIModel).not.toHaveBeenCalled();
+      await connection.close();
+      expect(connection.editingScope).toBeUndefined();
+      expect(scope.isDisposed).toBe(true);
+      expect(onExited).toHaveBeenCalledOnce();
+      expect(toggleGraphicalEditingScope).toHaveBeenLastCalledWith(testKey, false);
+      expect(closeIModel).toHaveBeenCalledOnce();
+    });
   });
 
   describe("pullChanges", () => {

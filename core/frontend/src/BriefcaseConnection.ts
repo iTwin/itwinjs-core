@@ -12,6 +12,7 @@ import {
   PullChangesOptions as IpcAppPullChangesOptions, PushChangesOptions as IpcAppPushChangesOptions, LockState, OpenBriefcaseProps, StandaloneOpenOptions,
 } from "@itwin/core-common";
 import { BriefcaseTxns } from "./BriefcaseTxns";
+import { _attachToBriefcase } from "./common/internal/Symbols";
 import { GraphicalEditingScope } from "./GraphicalEditingScope";
 import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
@@ -130,15 +131,15 @@ class ModelChangeMonitor {
   }
 
   public async close(): Promise<void> {
-    for (const removal of this._removals)
-      removal();
-
-    this._removals.length = 0;
-
     if (this._editingScope) {
       await this._editingScope.exit();
       this._editingScope = undefined;
     }
+
+    for (const removal of this._removals)
+      removal();
+
+    this._removals.length = 0;
   }
 
   public get editingScope(): GraphicalEditingScope | undefined {
@@ -284,6 +285,7 @@ export class BriefcaseEditorToolSettings {
  */
 export class BriefcaseConnection extends IModelConnection {
   protected _isClosed?: boolean;
+  private _closePromise?: Promise<void>;
   private readonly _modelsMonitor: ModelChangeMonitor;
   private _locks?: LockService;
 
@@ -319,6 +321,8 @@ export class BriefcaseConnection extends IModelConnection {
     this._openMode = openMode;
     this.briefcaseId = props.briefcaseId;
     this.txns = new BriefcaseTxns(this);
+    // Before anything else listens to txns: a listener that asks for a model's extents must not get stale ones.
+    this.models[_attachToBriefcase](this);
     this._modelsMonitor = new ModelChangeMonitor(this);
     if (OpenMode.ReadWrite === this._openMode)
       this.txns.onAfterUndoRedo.addListener(async () => { await IModelApp.toolAdmin.restartPrimitiveTool(); });
@@ -354,19 +358,45 @@ export class BriefcaseConnection extends IModelConnection {
     return connection;
   }
 
-  /** Returns `true` if [[close]] has already been called. */
+  /** Returns `true` once the frontend resources have been released, before the backend finishes closing. */
   public get isClosed(): boolean { return this._isClosed === true; }
 
+  /** True while [[close]] is in progress, including while [[isClosed]] is true and the backend is still closing.
+   * @public
+   */
+  public get isClosing(): boolean { return this._closePromise !== undefined; }
+
   /**
-   * Close this BriefcaseConnection.
+   * Close this BriefcaseConnection. Overlapping calls share the same operation and its result.
    * @note make sure to call [[saveChanges]] before calling this method. Unsaved local changes are abandoned.
    */
-  public async close(): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/promise-function-async
+  public close(): Promise<void> {
+    if (this._closePromise)
+      return this._closePromise;
+
     if (this.isClosed)
-      return;
+      return Promise.resolve();
 
+    // Scope exit must start synchronously, but its listeners can immediately call close again.
+    let start!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      start = () => resolve(this.closeImpl());
+    });
+
+    this._closePromise = pending.then(
+      () => { this._closePromise = undefined; },
+      (error: unknown) => {
+        this._closePromise = undefined;
+        throw error;
+      },
+    );
+    start();
+    return this._closePromise;
+  }
+
+  private async closeImpl(): Promise<void> {
     await this._modelsMonitor.close();
-
     this.beforeClose();
     this.txns[Symbol.dispose]();
 

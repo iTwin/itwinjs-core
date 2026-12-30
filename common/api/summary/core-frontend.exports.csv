@@ -305,6 +305,7 @@ public;interface;GraphicPointString2d
 public;interface;GraphicPolyface
 public;type;GraphicPrimitive
 public;interface;GraphicPrimitive2d
+public;interface;GraphicRegion
 internal;interface;GraphicsGeometryRenderer
 public;interface;GraphicShape
 public;interface;GraphicShape2d
@@ -375,6 +376,7 @@ public;interface;IpcAppOptions
 beta;class;IpcHandler
 public;const;isCheckboxFormatPropEditorSpec
 public;function;isCustomQuantityTypeDefinition
+internal;function;isLayerOrTrustedOrigin
 public;const;isTextInputFormatPropEditorSpec
 public;const;isTextSelectFormatPropEditorSpec
 public;enum;ItemField

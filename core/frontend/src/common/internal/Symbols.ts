@@ -14,6 +14,7 @@ function sym(name: string): string {
 }
 
 export const _accumulator = Symbol.for(sym("accumulator"));
+export const _attachToBriefcase = Symbol.for(sym("attachToBriefcase"));
 export const _attachToViewport = Symbol.for(sym("attachToViewport"));
 /** @internal */
 export const _backingView = Symbol.for(sym("backingView"));

@@ -1888,6 +1888,8 @@ export namespace CodeService {
 
 // @public @preview
 export class CodeSpecs {
+    // @internal (undocumented)
+    [_invalidateCodeSpecCache](): void;
     constructor(imodel: IModelDb);
     getById(codeSpecId: Id64String): CodeSpec;
     getByName(name: string): CodeSpec;

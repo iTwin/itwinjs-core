@@ -12,7 +12,7 @@ import { Angle } from "@itwin/core-geometry";
 import { IModelApp } from "../../IModelApp";
 import { NotifyMessageDetails, OutputMessagePriority } from "../../NotificationManager";
 import { ScreenViewport } from "../../Viewport";
-import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, GeographicTilingScheme, ImageryMapTile, ImageryMapTileTree, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAccessClient, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerRequest, MapTilingScheme, QuadId, WebMercatorTilingScheme } from "../internal";
+import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, GeographicTilingScheme, ImageryMapTile, ImageryMapTileTree, isLayerOrTrustedOrigin, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAccessClient, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerRequest, MapTilingScheme, QuadId, WebMercatorTilingScheme } from "../internal";
 import { HitDetail } from "../../HitDetail";
 import { headersIncludeAuthMethod, setBasicAuthorization, setRequestTimeout } from "../../request/utils";
 import { DecorateContext } from "../../ViewContext";
@@ -834,23 +834,11 @@ export abstract class MapLayerImageryProvider {
     }
   }
 
-  private isCustomParamsSharingAllowed(url: string): boolean {
-    const origin = tryGetOrigin(url);
-    const settingsOrigin = tryGetOrigin(this._settings.url);
-    if (origin === undefined || settingsOrigin === undefined)
-      return false;
-
-    if (origin === settingsOrigin)
-      return true;
-
-    return (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(origin);
-  }
-
   /** Append custom parameters for settings to provided URL object when targeting the layer's origin or a trusted origin.
    * @internal
    */
   protected appendCustomParams(url: string) {
-    if (!this.isCustomParamsSharingAllowed(url))
+    if (!isLayerOrTrustedOrigin(url, this._settings.url))
       return url;
 
     return appendQueryParams(url, this._settings.collectQueryParams());

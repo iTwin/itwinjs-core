@@ -6,6 +6,7 @@ publish: false
 <!-- prettier-ignore -->
 - [NextVersion](#nextversion)
   - [Frontend](#frontend)
+    - [Closing a briefcase](#closing-a-briefcase)
     - [Tooltip HTML formatting](#tooltip-html-formatting)
     - [Cesium ion imagery map layers](#cesium-ion-imagery-map-layers)
     - [ArcGIS Enterprise OAuth origin validation](#arcgis-enterprise-oauth-origin-validation)
@@ -16,6 +17,8 @@ publish: false
     - [View flags required by shadows, masks, and map draping](#view-flags-required-by-shadows-masks-and-map-draping)
     - [Model clips with an outside clip color](#model-clips-with-an-outside-clip-color)
     - [Flashing additional elements](#flashing-additional-elements)
+    - [Planar regions with holes in graphic builders](#planar-regions-with-holes-in-graphic-builders)
+    - [Custom iMdl worker URL](#custom-imdl-worker-url)
   - [Backend](#backend)
     - [Channel checks after a channel root changes](#channel-checks-after-a-channel-root-changes)
     - [Bulk ElementAspect operations](#bulk-elementaspect-operations)
@@ -32,6 +35,10 @@ publish: false
     - [Settings container versioning rollout](#settings-container-versioning-rollout)
 
 ## Frontend
+
+### Closing a briefcase
+
+Overlapping calls to [BriefcaseConnection.close]($frontend) now wait for the same operation and receive the same result. Use [BriefcaseConnection.isClosing]($frontend) to avoid starting work during cleanup. Check `isClosing || isClosed` before using the connection: `isClosed` remains false while the editing scope exits, then becomes true before the backend finishes closing.
 
 ### Tooltip HTML formatting
 
@@ -130,6 +137,14 @@ viewport.onFlashedElementChanged.addListener(async () => {
     viewport.setAdditionalFlashedElements(flashed, await getAssemblyMembers(flashed));
 });
 ```
+
+### Planar regions with holes in graphic builders
+
+[GraphicAssembler.addRegion]($frontend) adds any planar region to a [GraphicBuilder]($frontend) or [GraphicDescriptionBuilder]($frontend), including a [ParityRegion]($core-geometry), which can have holes, and a [UnionRegion]($core-geometry), made of multiple separate areas. Previously only a single [Loop]($core-geometry) could be added, via [GraphicAssembler.addLoop]($frontend). The new [GraphicRegion]($frontend) primitive (`{ type: "region", region }`) lets you pass a parity or union region to [GraphicAssembler.addPrimitive]($frontend) too.
+
+### Custom iMdl worker URL
+
+[TileAdmin.Props.imdlWorkerUrl]($frontend) (`@beta`) lets applications specify an explicit URL for the iMdl tile parser web worker script (`parse-imdl-worker.js`) instead of loading it from `${IModelApp.publicPath}scripts/parse-imdl-worker.js`. This allows bundlers and hosts to serve the worker script from a content-hashed, immutable URL for long-term caching.
 
 ## Backend
 

@@ -14,7 +14,7 @@ import {
   Cartographic, ChangesetType, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
   ElementProps, EntityQueryParams, FontMap, GeoCoordStatus, GeographicCRSProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, GeometrySummaryRequestProps, IModel, IModelConnectionProps, IModelError,
   IModelReadRpcInterface, mapToGeoServiceStatus, MassPropertiesPerCandidateRequestProps, MassPropertiesPerCandidateResponseProps,
-  MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelIdAndGeometryGuid, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
+  MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
   Placement3d, QueryBinder, QueryOptions, QueryRowFormat, RpcManager, SnapRequestProps, SnapResponseProps,
   SnapshotIModelRpcInterface, SubCategoryAppearance, SubCategoryResultRow, TextureData, TextureLoadProps, ViewDefinitionProps,
   ViewIdString, ViewQueryParams, ViewStateLoadProps, ViewStateProps, ViewStoreRpc,
@@ -33,7 +33,7 @@ import { HiliteSet, SelectionSet } from "./SelectionSet";
 import { SubCategoriesCache } from "./SubCategoriesCache";
 import { Tiles } from "./Tiles";
 import { ViewState } from "./ViewState";
-import { _loadModels, _requestSnap } from "./common/internal/Symbols";
+import { _attachToBriefcase, _loadModels, _requestSnap } from "./common/internal/Symbols";
 import { IpcApp } from "./IpcApp";
 import { type GetSchemaViewArgs, SchemaContext, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, schemaViewFormatVersion, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcLocater, RpcIncrementalSchemaLocater } from '@itwin/ecschema-rpcinterface-common';
@@ -934,7 +934,6 @@ export namespace IModelConnection {
   /** The collection of loaded ModelState objects for an [[IModelConnection]]. */
   export class Models implements Iterable<ModelState> {
     private _loadedExtents = new Map<Id64String, ModelExtentsProps>();
-    private _geometryChangedListener?: (changes: readonly ModelIdAndGeometryGuid[]) => void;
 
     private _loaded = new Map<string, ModelState>();
     private readonly _loadingIds = new Set<Id64Set>();
@@ -948,24 +947,21 @@ export namespace IModelConnection {
     }
 
     /** @internal */
-    constructor(private _iModel: IModelConnection) {
-      IModelConnection.onOpen.addListener(() => {
-        if (this._iModel.isBriefcaseConnection()) {
-          this._geometryChangedListener = (changes) => {
-            changes.forEach((change) => {
-              this._loadedExtents.delete(change.id);
-            });
-          };
+    constructor(private _iModel: IModelConnection) { }
 
-          this._iModel.txns.onModelGeometryChanged.addListener(this._geometryChangedListener);
-        }
-      });
-
-      IModelConnection.onClose.addListener(() => {
-        if (this._iModel.isBriefcaseConnection() && this._geometryChangedListener) {
-          this._iModel.txns.onModelGeometryChanged.removeListener(this._geometryChangedListener);
-          this._geometryChangedListener = undefined;
-        }
+    /** Discard the cached extents of a model when its geometry changes, which can only happen in a briefcase.
+     * [[BriefcaseConnection]] calls this as soon as its `txns` exist; they do not yet when this object is constructed.
+     * It must be the first listener for the event: listeners run in the order they were added, and one added by an
+     * application may call [[queryExtents]], which must not answer from the extents cached before the change.
+     * The listener is registered on the iModel's own `txns`, which remove it when the iModel is closed; nothing that
+     * outlives the iModel refers to it.
+     * @internal
+     */
+    public [_attachToBriefcase](briefcase: BriefcaseConnection): void {
+      assert(briefcase === this._iModel);
+      briefcase.txns.onModelGeometryChanged.addListener((changes) => {
+        for (const change of changes)
+          this._loadedExtents.delete(change.id);
       });
     }
 

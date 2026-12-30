@@ -25,6 +25,8 @@ export const _releaseAllLocks = Symbol.for(sym("releaseAllLocks"));
 export const _verifyChannel = Symbol.for(sym("verifyChannel"));
 export const _invalidateChannelCache = Symbol.for(sym("invalidateChannelCache"));
 /** @internal */
+export const _invalidateCodeSpecCache = Symbol.for(sym("invalidateCodeSpecCache"));
+/** @internal */
 export const _hubAccess = Symbol.for(sym("hubAccess"));
 export const _setHubAccess = Symbol.for(sym("setHubAccess"));
 export const _getHubAccess = Symbol.for(sym("getHubAccess"));
