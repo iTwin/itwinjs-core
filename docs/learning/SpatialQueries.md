@@ -39,3 +39,5 @@ SELECT rt.ECInstanceId FROM BisCore.SpatialIndex rt, BisCore.SpatialElement el W
 *Tip:* The OR operator should not be used in a WHERE clause that contains a spatial index MATCH.
 
 The [ECSQL built-in geometry functions](./GeometrySqlFuncs.md) are sometimes used along with spatial queries as additional WHERE criteria.
+
+For OGC predicates and metrics (`ST_*`), lazy geometry-stream access (`GeomVLib.ElementGeometry`, `GeomVLib.GeometryEntries`), bounding-box candidates (`GeomVLib.Candidates3d`, `GeomVLib.Candidates2d`), ranked 3D neighbors (`GeomVLib.Nearest3d`), and native solid operations (`iModel_solid_*`, `iModel_volume`, `iModel_surface_area`), see [Spatial Geometry Queries](./ECSqlReference/GeometryQueries.md).

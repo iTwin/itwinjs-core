@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" role="img" aria-labelledby="title desc">
+  <title id="title">Occupied-Solid Distance and Intersection Pipeline</title>
+  <desc id="desc">Four-stage algorithm for iModel_solid_distance, iModel_solid_intersects, and iModel_solid_dwithin: strict closed-solid validation with local-frame range tree reuse, AABB pruning, transverse face intersection, 3-ray majority-vote connected-shell containment, and disjoint closest-approach search.</desc>
+  <defs>
+    <style>
+      .font { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .title { font-size: 16px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-size: 12px; fill: #475569; }
+      .stage-tag { font-size: 10px; font-weight: 700; letter-spacing: 0.4px; }
+      .heading { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .body { font-size: 11px; fill: #334155; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10px; fill: #1E293B; }
+      .case-title { font-size: 12px; font-weight: 700; fill: #0F172A; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="ray-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="1" y="1" width="958" height="438" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="24" y="32" class="font title">How iModel_solid_distance / iModel_solid_intersects Evaluate Occupied 3D Solids</text>
+  <text x="24" y="51" class="font subtitle">Treats closed solids as filled 3D volumes (not hollow boundary shells) using prebuilt PolyfaceIndexedHeapRangeTree acceleration.</text>
+
+  <!-- TOP ROW: 4 Pipeline Stages (each ~210w with 24px gap) -->
+  <!-- Stage 1: Validate & Frame Reuse -->
+  <rect x="24" y="70" width="212" height="162" rx="9" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <rect x="34" y="80" width="118" height="18" rx="9" fill="#DBEAFE"/>
+  <text x="43" y="93" class="font stage-tag" fill="#1D4ED8">STAGE 1 • VALIDATE</text>
+  <text x="34" y="116" class="font heading">Closed-Solid Check</text>
+  <text x="34" y="133" class="font body">• Verify closed manifold mesh</text>
+  <text x="42" y="147" class="font body">or exact planar SolidPrimitive</text>
+  <text x="34" y="163" class="font body">• Reject open shells, singular</text>
+  <text x="42" y="177" class="font body">transforms, un-tessellated</text>
+  <text x="42" y="191" class="font body">curved solids / BReps</text>
+  <text x="34" y="210" class="font body" font-weight="600" fill="#1E40AF">Rigid-scale parts reuse</text>
+  <text x="34" y="223" class="font body" font-weight="600" fill="#1E40AF">cached local range tree.</text>
+
+  <line x1="236" y1="151" x2="256" y2="151" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Stage 2: AABB + Transverse Intersection -->
+  <rect x="258" y="70" width="212" height="162" rx="9" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+  <rect x="268" y="80" width="142" height="18" rx="9" fill="#FEE2E2"/>
+  <text x="277" y="93" class="font stage-tag" fill="#B91C1C">STAGE 2 • BOUNDARY HIT</text>
+  <text x="268" y="116" class="font heading">Prune &amp; Intersect</text>
+  <text x="268" y="133" class="font body">• Element &amp; SubGraphicRange</text>
+  <text x="276" y="147" class="font body">AABB prune vs best / cutoff</text>
+  <text x="268" y="165" class="font body">• Range-tree face pairs via</text>
+  <text x="268" y="179" class="mono">SearchIntersectionSegments</text>
+  <text x="268" y="196" class="font body">• Transverse bit hit =&gt;</text>
+  <text x="276" y="212" class="font body" font-weight="700" fill="#991B1B">Return distance = 0</text>
+  <text x="268" y="226" class="font body" fill="#64748B">(coplanar-disjoint filtered)</text>
+
+  <line x1="470" y1="151" x2="490" y2="151" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Stage 3: Containment -->
+  <rect x="492" y="70" width="212" height="162" rx="9" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="502" y="80" width="148" height="18" rx="9" fill="#EDE9FE"/>
+  <text x="511" y="93" class="font stage-tag" fill="#6D28D9">STAGE 3 • CONTAINMENT</text>
+  <text x="502" y="116" class="font heading">3-Ray Majority Vote</text>
+  <text x="502" y="133" class="font body">• Union-find picks 1 referenced</text>
+  <text x="510" y="147" class="font body">vertex per connected shell</text>
+  <text x="502" y="163" class="font body">• Cast 3 skewed rays into other</text>
+  <text x="510" y="177" class="font body">mesh; deduplicate edge hits</text>
+  <text x="502" y="194" class="font body">• Odd hits on &gt;= 2/3 rays =&gt;</text>
+  <text x="510" y="210" class="font body" font-weight="700" fill="#5B21B6">Enclosed: distance = 0</text>
+  <text x="502" y="224" class="font body" fill="#64748B">(tested A-in-B and B-in-A)</text>
+
+  <line x1="704" y1="151" x2="724" y2="151" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Stage 4: Disjoint Closest Approach -->
+  <rect x="726" y="70" width="210" height="162" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <rect x="736" y="80" width="136" height="18" rx="9" fill="#D1FAE5"/>
+  <text x="745" y="93" class="font stage-tag" fill="#047857">STAGE 4 • CLEARANCE</text>
+  <text x="736" y="116" class="font heading">Closest Approach</text>
+  <text x="736" y="133" class="font body">• Exact triangle-pair distance:</text>
+  <text x="736" y="147" class="mono">SearchClosestApproach</text>
+  <text x="736" y="164" class="font body">• Uses both heap range trees</text>
+  <text x="736" y="180" class="font body">• Safe cutoff pruning for</text>
+  <text x="744" y="194" class="font body">DWithin / Intersects (1e-9)</text>
+  <text x="736" y="212" class="font body" font-weight="700" fill="#065F46">Returns exact gap d</text>
+  <text x="736" y="225" class="font body" fill="#64748B">(snaps d &lt;= 1e-9 to 0.0)</text>
+
+  <!-- BOTTOM ROW: 3 Visual Cases -->
+  <!-- Case A: Overlapping / Piercing -->
+  <rect x="24" y="250" width="292" height="170" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="38" y="272" class="font case-title">Case A: Overlapping / Piercing</text>
+  <!-- Solid A -->
+  <rect x="58" y="294" width="106" height="68" rx="3" fill="#BFDBFE" fill-opacity="0.7" stroke="#2563EB" stroke-width="1.8"/>
+  <!-- Solid B intersecting -->
+  <rect x="132" y="310" width="106" height="68" rx="3" fill="#FECACA" fill-opacity="0.65" stroke="#DC2626" stroke-width="1.8"/>
+  <!-- Intersection line highlight -->
+  <line x1="164" y1="310" x2="164" y2="362" stroke="#991B1B" stroke-width="3.2"/>
+  <text x="88" y="332" class="font body" font-weight="700" fill="#1E40AF">A</text>
+  <text x="206" y="348" class="font body" font-weight="700" fill="#991B1B">B</text>
+  <text x="38" y="398" class="mono" fill="#991B1B">Stage 2 -&gt; distance = 0, intersects = 1</text>
+  <text x="38" y="412" class="font body">Transverse boundary intersection found.</text>
+
+  <!-- Case B: Fully Enclosed (Occupied Solid vs Surface) -->
+  <rect x="334" y="250" width="292" height="170" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="348" y="272" class="font case-title">Case B: Strictly Contained (Keep-Out)</text>
+  <!-- Outer Solid A -->
+  <rect x="366" y="290" width="188" height="90" rx="4" fill="#DDD6FE" fill-opacity="0.45" stroke="#7C3AED" stroke-width="1.8"/>
+  <text x="376" y="307" class="font body" font-weight="700" fill="#5B21B6">Outer Solid A</text>
+  <!-- Inner Solid B -->
+  <rect x="434" y="318" width="54" height="36" rx="3" fill="#93C5FD" fill-opacity="0.85" stroke="#1D4ED8" stroke-width="1.8"/>
+  <text x="456" y="340" class="font body" font-weight="700" fill="#1E3A8A">B</text>
+  <!-- Representative vertex + 3 skewed rays -->
+  <circle cx="488" cy="318" r="3.5" fill="#7C3AED"/>
+  <line x1="488" y1="318" x2="546" y2="278" stroke="#7C3AED" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#ray-arr)"/>
+  <line x1="488" y1="318" x2="578" y2="338" stroke="#7C3AED" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#ray-arr)"/>
+  <line x1="488" y1="318" x2="538" y2="390" stroke="#7C3AED" stroke-width="1.4" stroke-dasharray="3,2" marker-end="url(#ray-arr)"/>
+  <!-- Hit dots on outer shell (1 hit each = odd) -->
+  <circle cx="529" cy="290" r="3.2" fill="#DC2626"/>
+  <circle cx="554" cy="333" r="3.2" fill="#DC2626"/>
+  <circle cx="531" cy="380" r="3.2" fill="#DC2626"/>
+  <text x="348" y="398" class="mono" fill="#5B21B6">Stage 3 -&gt; distance = 0, intersects = 1</text>
+  <text x="348" y="412" class="font body">Odd ray hits (1) =&gt; inside occupied volume.</text>
+
+  <!-- Case C: Disjoint Clearance -->
+  <rect x="644" y="250" width="292" height="170" rx="9" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="658" y="272" class="font case-title">Case C: Disjoint Clearance</text>
+  <!-- Solid A -->
+  <rect x="670" y="300" width="84" height="68" rx="3" fill="#BFDBFE" fill-opacity="0.7" stroke="#2563EB" stroke-width="1.8"/>
+  <text x="706" y="338" class="font body" font-weight="700" fill="#1E40AF">A</text>
+  <!-- Solid B -->
+  <polygon points="834,296 908,312 894,374 824,358" fill="#A7F3D0" fill-opacity="0.7" stroke="#059669" stroke-width="1.8"/>
+  <text x="862" y="339" class="font body" font-weight="700" fill="#065F46">B</text>
+  <!-- Closest approach segment -->
+  <line x1="754" y1="348" x2="824" y2="358" stroke="#D97706" stroke-width="2.4"/>
+  <circle cx="754" cy="348" r="3.5" fill="#D97706"/>
+  <circle cx="824" cy="358" r="3.5" fill="#D97706"/>
+  <text x="789" y="343" text-anchor="middle" class="font body" font-weight="700" fill="#B45309">d</text>
+  <text x="658" y="398" class="mono" fill="#065F46">Stage 4 -&gt; distance = d (&gt; 0)</text>
+  <text x="658" y="412" class="font body">Exact shortest facet-to-facet segment.</text>
+</svg>
