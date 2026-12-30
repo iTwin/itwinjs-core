@@ -25,7 +25,7 @@ describe("Workspace Examples", () => {
 
   /**
    * One example for docs/learning/backend/Workspace.md: LandscapePro, an application that adds trees to an iModel.
-   * The organization is Acme Landscaping. Its iTwin is Riverside Park. The iModel is the Riverside Park site.
+   * The organization is Acme Landscaping. Its iTwin is Riverside Park. The iModel is North Lawn.
    */
   describe("LandscapePro", () => {
     afterEach(() => {
@@ -41,7 +41,7 @@ describe("Workspace Examples", () => {
       const organizationId = Guid.createValue(); // Acme Landscaping
       const iTwinId = Guid.createValue(); // Riverside Park
       AzuriteTest.setAccountITwin(iTwinId, organizationId);
-      const iModelId = iModel.iModelId; // the Riverside Park site
+      const iModelId = iModel.iModelId; // North Lawn
 
       // __PUBLISH_EXTRACT_START__ LandscapePro.RegisterSchema
       IModelHost.settingsSchemas.addGroup({
@@ -90,14 +90,14 @@ describe("Workspace Examples", () => {
         settings: { "landscapePro/pricing/treeEach": 450 },
       });
 
-      // Riverside Park (iTwin): its contract sets a lower price.
+      // Riverside Park (iTwin): this project uses a lower price.
       await WorkspaceEditor.saveSettingDictionary({
         iTwinId,
         name: "landscapePro",
         settings: { "landscapePro/pricing/treeEach": 420 },
       });
 
-      // The Riverside Park site (iModel): this site is in hardiness zones 6 to 8.
+      // North Lawn (iModel): this site is in hardiness zones 6 to 8.
       await WorkspaceEditor.saveSettingDictionary({
         iTwinId,
         iModelId,
@@ -132,13 +132,39 @@ describe("Workspace Examples", () => {
         expect(afterDelete.settings.getObject("landscapePro/hardinessRange")).to.deep.equal({ minimum: 1, maximum: 13 });
       }
 
-      // Re-save the site hardiness range before continuing the WorkspaceDb walkthrough.
+      // __PUBLISH_EXTRACT_START__ LandscapePro.DraftSettings
+      // Stage changes across dictionaries in an unpublished draft. Normal readers still see the published schema default (1 to 13).
       await WorkspaceEditor.saveSettingDictionary({
         iTwinId,
         iModelId,
         name: "landscapePro",
         settings: { "landscapePro/hardinessRange": { minimum: 6, maximum: 8 } },
+        draft: true,
       });
+      await WorkspaceEditor.saveSettingDictionary({
+        iTwinId,
+        iModelId,
+        name: "landscapePro/pricing",
+        settings: { "landscapePro/pricing/treeEach": 410 },
+        draft: true,
+      });
+
+      // Preview both drafted dictionaries before publishing.
+      using draftPreview = await IModelHost.getITwinWorkspace({ iTwinId, iModelId, includeDraft: true });
+      const previewRange = draftPreview.settings.getObject<HardinessRange>("landscapePro/hardinessRange"); // { minimum: 6, maximum: 8 }
+      const previewPrice = draftPreview.settings.getNumber("landscapePro/pricing/treeEach"); // 410
+
+      // Delete the temporary price override from the draft and publish what remains as one version.
+      await WorkspaceEditor.deleteSettingDictionary({ iTwinId, iModelId, name: "landscapePro/pricing", draft: true });
+      await WorkspaceEditor.publishSettingsDraft({ iTwinId, iModelId });
+      // __PUBLISH_EXTRACT_END__
+      expect(previewRange).to.deep.equal({ minimum: 6, maximum: 8 });
+      expect(previewPrice).to.equal(410);
+      {
+        using afterPublish = await IModelHost.getITwinWorkspace({ iTwinId, iModelId });
+        expect(afterPublish.settings.getObject("landscapePro/hardinessRange")).to.deep.equal({ minimum: 6, maximum: 8 });
+        expect(afterPublish.settings.getNumber("landscapePro/pricing/treeEach")).to.equal(420);
+      }
 
       // __PUBLISH_EXTRACT_START__ LandscapePro.CreateTreeDb
       interface TreeResource {
@@ -204,10 +230,10 @@ describe("Workspace Examples", () => {
       // __PUBLISH_EXTRACT_END__
 
       // __PUBLISH_EXTRACT_START__ LandscapePro.LinkTreeDbs
-      // Read the existing dictionaries so adding tree libraries keeps the prices saved earlier.
-      using currentWorkspace = await IModelHost.getITwinWorkspace({ iTwinId });
+      // Read the existing dictionaries so adding tree libraries keeps the settings saved earlier.
+      using currentWorkspace = await IModelHost.getITwinWorkspace({ iTwinId, iModelId });
       const orgDict = currentWorkspace.settings.dictionaries.find((d) => d.props.priority === SettingsPriority.organization && d.props.name === "landscapePro")?.toJSON();
-      const iTwinDict = currentWorkspace.settings.dictionaries.find((d) => d.props.priority === SettingsPriority.iTwin && d.props.name === "landscapePro")?.toJSON();
+      const siteDict = currentWorkspace.settings.dictionaries.find((d) => d.props.priority === SettingsPriority.iModel && d.props.name === "landscapePro")?.toJSON();
 
       // Organization scope (Acme Landscaping): every iTwin in the organization shares the dogwood library.
       await WorkspaceEditor.saveSettingDictionary({
@@ -216,11 +242,12 @@ describe("Workspace Examples", () => {
         settings: { ...orgDict, "landscapePro/flora/treeDbs": [{ ...cornusProps, version: "^1" }] },
       });
 
-      // iTwin scope (Riverside Park): add the project-specific fir library for this iTwin only.
+      // iModel scope (North Lawn): use v1 of Riverside Park's fir library.
       await WorkspaceEditor.saveSettingDictionary({
         iTwinId,
+        iModelId,
         name: "landscapePro",
-        settings: { ...iTwinDict, "landscapePro/flora/treeDbs": [{ ...abiesProps, version: "^1" }] },
+        settings: { ...siteDict, "landscapePro/flora/treeDbs": [{ ...abiesProps, version: "^1" }] },
       });
       // __PUBLISH_EXTRACT_END__
 
@@ -292,12 +319,47 @@ describe("Workspace Examples", () => {
         expect(patchedTrees).to.deep.equal(["Balsam Fir", "Northern Swamp Dogwood", "Pagoda Dogwood"]);
       }
 
+      {
+        const southMeadowId = Guid.createValue(); // South Meadow, a second Riverside Park site across the river in Year 2
+
+        // __PUBLISH_EXTRACT_START__ LandscapePro.MajorVersionSite
+        // Year 2: publish version 2.0.0 of Riverside Park's fir library with Fraser Fir for new sites.
+        const majorEditor = WorkspaceEditor.construct();
+        try {
+          const abiesContainer = await majorEditor.getContainerAsync({ ...abiesProps, writeable: true });
+          await editNewVersion(abiesContainer, "major", (abiesV2) => {
+            addTree(abiesV2, "fraseri", { commonName: "Fraser Fir", hardiness: { minimum: 4, maximum: 7 } });
+          });
+        } finally {
+          majorEditor.close();
+        }
+
+        // South Meadow (across the river in Year 2) uses "^2", while North Lawn stays on "^1".
+        await WorkspaceEditor.saveSettingDictionary({
+          iTwinId,
+          iModelId: southMeadowId,
+          name: "landscapePro",
+          settings: {
+            "landscapePro/hardinessRange": { minimum: 6, maximum: 8 },
+            "landscapePro/flora/treeDbs": [{ ...abiesProps, version: "^2" }],
+          },
+        });
+
+        using northLawn = await IModelHost.getITwinWorkspace({ iTwinId, iModelId });
+        using southMeadow = await IModelHost.getITwinWorkspace({ iTwinId, iModelId: southMeadowId });
+        const northLawnTrees = await getAvailableTrees(northLawn); // ["Balsam Fir", "Northern Swamp Dogwood", "Pagoda Dogwood"]
+        const southMeadowTrees = await getAvailableTrees(southMeadow); // ["Balsam Fir", "Fraser Fir", "Northern Swamp Dogwood", "Pagoda Dogwood"]
+        // __PUBLISH_EXTRACT_END__
+        expect(northLawnTrees).to.deep.equal(["Balsam Fir", "Northern Swamp Dogwood", "Pagoda Dogwood"]);
+        expect(southMeadowTrees).to.deep.equal(["Balsam Fir", "Fraser Fir", "Northern Swamp Dogwood", "Pagoda Dogwood"]);
+      }
+
       // __PUBLISH_EXTRACT_START__ LandscapePro.FindSettingsContainers
       // Administrators list settings containers for an iTwin and its iModels (default labels, order unspecified).
       const containers = await WorkspaceEditor.queryContainers({ iTwinId, containerType: "settings" });
       const labels = containers.map((container) => container.label); // contains "iTwin settings" and "iModel settings"
       // __PUBLISH_EXTRACT_END__
-      expect(labels.sort()).to.deep.equal(["iModel settings", "iTwin settings"]);
+      expect(labels.sort()).to.deep.equal(["iModel settings", "iModel settings", "iTwin settings"]);
 
       // An older version of LandscapePro saved a price override and an outdated hardiness range inside the iModel.
       await withEditTxn(iModel, async (txn) => txn.saveSettingDictionary("landscapePro", {

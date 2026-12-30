@@ -431,7 +431,7 @@ export class IModelHost {
   public static get appWorkspace(): Workspace { return definedInStartup(this._appWorkspace); }
 
   /** Obtain the [[Workspace]] for an iTwin (and optionally an iModel in it) by discovering its settings containers.
-   * Loads the latest published settings for the organization (account iTwin) at [[SettingsPriority.organization]],
+   * Loads the latest published settings (or each scope's unpublished draft when `args.includeDraft` is `true`) for the organization (account iTwin) at [[SettingsPriority.organization]],
    * the iTwin at [[SettingsPriority.iTwin]], and (when `args.iModelId` is supplied) the iModel at [[SettingsPriority.iModel]].
    * Unset values fall back to [[IModelHost.appWorkspace]].
    * @note Requires [[IModelHost.authorizationClient]] and [[BlobContainer.service]] to be configured.

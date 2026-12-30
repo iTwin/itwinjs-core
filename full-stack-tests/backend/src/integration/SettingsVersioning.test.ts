@@ -292,4 +292,84 @@ describe("Versioned settings containers", () => {
       workspace.close();
     }
   });
+
+  it("stages multiple dictionary saves and deletes in a draft, previews with includeDraft, and publishes or discards cleanly", async () => {
+    const iTwinId = Guid.createValue();
+    const iModelId = Guid.createValue();
+
+    // Draft on a brand-new iTwin container creates 1.0.0-beta.0, hidden from default readers until published.
+    await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "app/a", settings: { "app/a": 1 }, draft: true });
+    await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "app/b", settings: { "app/b": 2 }, draft: true });
+
+    const { editor, container } = (await SettingsEditor.getForITwin(iTwinId))!;
+    try {
+      expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0-beta.0"]);
+
+      // Default reader ignores the draft; includeDraft: true sees both drafted dictionaries.
+      const normalWs = await IModelHost.getITwinWorkspace({ iTwinId });
+      try {
+        expect(normalWs.settings.getNumber("app/a")).undefined;
+        expect(normalWs.settings.getNumber("app/b")).undefined;
+      } finally {
+        normalWs.close();
+      }
+
+      const previewWs = await IModelHost.getITwinWorkspace({ iTwinId, includeDraft: true });
+      try {
+        expect(previewWs.settings.getNumber("app/a")).equal(1);
+        expect(previewWs.settings.getNumber("app/b")).equal(2);
+      } finally {
+        previewWs.close();
+      }
+
+      // First publish of a brand-new draft is always 1.0.0 (even when versionType is "minor").
+      await WorkspaceEditor.publishSettingsDraft({ iTwinId, versionType: "minor" });
+      expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0"]);
+
+      // Subsequent draft edits (save + delete) publish together as one 1.1.0 version.
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "app/a", settings: { "app/a": 10 }, draft: true });
+      await WorkspaceEditor.deleteSettingDictionary({ iTwinId, name: "app/b", draft: true });
+      expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0", "settings-db:1.0.1-beta.0"]);
+
+      // Unchanged draft save leaves the existing draft intact without publishing.
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "app/a", settings: { "app/a": 10 }, draft: true });
+      expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0", "settings-db:1.0.1-beta.0"]);
+
+      await WorkspaceEditor.publishSettingsDraft({ iTwinId, versionType: "minor" });
+      expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0", "settings-db:1.1.0"]);
+
+      const publishedWs = await IModelHost.getITwinWorkspace({ iTwinId });
+      try {
+        expect(publishedWs.settings.getNumber("app/a")).equal(10);
+        expect(publishedWs.settings.getNumber("app/b")).undefined;
+      } finally {
+        publishedWs.close();
+      }
+
+      // Unchanged draft save when no draft exists creates no draft.
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId, name: "app/a", settings: { "app/a": 10 }, draft: true });
+      expect(settingsDbs(container)).deep.equal(["settings-db:0.0.0", "settings-db:1.0.0", "settings-db:1.1.0"]);
+
+      // Discard removes a pending draft without touching published versions (also tested on iModel scope).
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId, iModelId, name: "imodel/x", settings: { "imodel/x": 100 } });
+      await WorkspaceEditor.saveSettingDictionary({ iTwinId, iModelId, name: "imodel/x", settings: { "imodel/x": 999 }, draft: true });
+
+      const draftIModelWs = await IModelHost.getITwinWorkspace({ iTwinId, iModelId, includeDraft: true });
+      try {
+        expect(draftIModelWs.settings.getNumber("imodel/x")).equal(999);
+      } finally {
+        draftIModelWs.close();
+      }
+
+      await WorkspaceEditor.discardSettingsDraft({ iTwinId, iModelId });
+      const afterDiscardWs = await IModelHost.getITwinWorkspace({ iTwinId, iModelId, includeDraft: true });
+      try {
+        expect(afterDiscardWs.settings.getNumber("imodel/x")).equal(100);
+      } finally {
+        afterDiscardWs.close();
+      }
+    } finally {
+      editor.close();
+    }
+  });
 });

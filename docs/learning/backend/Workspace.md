@@ -22,7 +22,7 @@ Before using cloud settings or `WorkspaceDb`s, configure [IModelHost.authorizati
 
 ## iTwin and iModel settings
 
-The examples below configure **LandscapePro**, an imaginary app that plants trees in an iModel. **Acme Landscaping** (organization) uses it for **Riverside Park** (iTwin) and the **Riverside Park site** (iModel).
+The examples below configure **LandscapePro**, an imaginary app that plants trees in an iModel. **Acme Landscaping** (organization) uses it for **Riverside Park** (iTwin) and **North Lawn** (iModel).
 
 ### 1. Register a schema and app default
 
@@ -46,7 +46,7 @@ Add the application's default price in [IModelHost.appWorkspace]($backend) at [S
 
 > Administrators with `settings_write` permission usually edit settings through a UI tool, such as a settings editor. These examples call [WorkspaceEditor]($backend) directly. They show how an administrator sets a price of `450` per tree for every iTwin in the organization unless an iTwin overrides it.
 
-Save a named set of key-value pairs (a [SettingsDictionary]($backend)) to an organization, iTwin, or iModel with [WorkspaceEditor.saveSettingDictionary]($backend). In the example below, `organizationId`, `iTwinId`, and `iModelId` identify Acme Landscaping, Riverside Park, and the Riverside Park site. Name the dictionary after your `schemaPrefix` (`"landscapePro"`) because all apps share one container per scope. Each of these three scopes has its own container, so all three can use the same dictionary name:
+Save a named set of key-value pairs (a [SettingsDictionary]($backend)) to an organization, iTwin, or iModel with [WorkspaceEditor.saveSettingDictionary]($backend). In the example below, `organizationId`, `iTwinId`, and `iModelId` identify Acme Landscaping, Riverside Park, and North Lawn. Name the dictionary after your `schemaPrefix` (`"landscapePro"`) because all apps share one container per scope. Each of these three scopes has its own container, so all three can use the same dictionary name:
 
 ```ts
 [[include:LandscapePro.SaveSettings]]
@@ -54,7 +54,7 @@ Save a named set of key-value pairs (a [SettingsDictionary]($backend)) to an org
 
 - Pass the organization's `iTwinId` for organization settings, the iTwin's `iTwinId` for iTwin settings, and add `iModelId` for an iModel.
 - The first save creates the container and publishes `1.0.0`. Later saves replace the dictionary and publish a new immutable version (`versionType` defaults to `"patch"` and accepts `"minor"` or `"major"`).
-- A save that changes nothing publishes no version (unless an unpublished prerelease already exists). Saving needs `settings_write` permission and writes nothing to the iModel (no iModel lock or changeset).
+- A save that changes nothing publishes no version (unless an unpublished draft already exists). Saving needs `settings_write` permission and writes nothing to the iModel (no iModel lock or changeset).
 
 ### 3. Read settings
 
@@ -74,7 +74,18 @@ Delete a scope's dictionary and publish a new version with [WorkspaceEditor.dele
 [[include:LandscapePro.DeleteSettings]]
 ```
 
-To continue the `WorkspaceDb` walkthrough below with zones `6` to `8`, save the site's `hardinessRange` again.
+### 5. Draft and publish settings
+
+Pass `draft: true` to [WorkspaceEditor.saveSettingDictionary]($backend) or [WorkspaceEditor.deleteSettingDictionary]($backend) to stage changes before users see them. Draft edits stay unpublished until you publish them together as one version with [WorkspaceEditor.publishSettingsDraft]($backend):
+
+```ts
+[[include:LandscapePro.DraftSettings]]
+```
+
+- Readers ignore drafts unless they pass `includeDraft: true` to [IModelHost.getITwinWorkspace]($backend).
+- A non-draft save or delete publishes any existing draft along with its change.
+- Call [WorkspaceEditor.discardSettingsDraft]($backend) to discard a draft without affecting published versions.
+- Do not pass `versionType` when `draft` is `true`. Pass `versionType` to `publishSettingsDraft` instead.
 
 ## WorkspaceDbs
 
@@ -151,6 +162,16 @@ Because `"^1"` matches the newest `1.x` version, reopening the workspace loads v
 | `"^1"`    | Newest `1.x` version. A workspace queries the cloud for new versions when it is the first open workspace in the process to connect to the container. Close other workspaces using that container to load a new version. |
 | `"1.0.0"` | Exact version `1.0.0`.                                                                                                                                                                                                  |
 
+### 4. Keep an existing site on v1 while a new site uses v2
+
+In Year 2, **Riverside Park** opens a second site on the other side of the river (**South Meadow**, `southMeadowId`). Riverside Park publishes version `2.0.0` of its fir library (`abiesProps`) with a new species (**Fraser Fir**). Because **North Lawn** asks for `"^1"`, it stays on `1.0.0`, while **South Meadow** asks for `"^2"` and loads `2.0.0`:
+
+```ts
+[[include:LandscapePro.MajorVersionSite]]
+```
+
+The same pattern works for shared settings templates. Store a template in a versioned `WorkspaceDb` and reference it in [WorkspaceSettingNames.settingsWorkspaces]($backend) so existing sites keep `"^1"` while new sites use `"^2"`.
+
 ---
 
 That completes the LandscapePro walkthrough. The reference sections below cover settings containers, schema evolution, and migration from iModel-embedded settings.
@@ -163,7 +184,7 @@ A settings container is a cloud container with `containerType: "settings"`. For 
 [[include:LandscapePro.FindSettingsContainers]]
 ```
 
-A scope must have at most one settings container. If a scope has more than one, [IModelHost.getITwinWorkspace]($backend), [WorkspaceEditor.saveSettingDictionary]($backend), and [WorkspaceEditor.deleteSettingDictionary]($backend) throw an error. To recover:
+A scope must have at most one settings container. If a scope has more than one, [IModelHost.getITwinWorkspace]($backend) and the [WorkspaceEditor]($backend) settings methods throw an error. To recover:
 
 1. List containers with `queryContainers` and filter to the duplicate scope (`iModelId === undefined` for an iTwin or organization, or matching `iModelId` for an iModel).
 2. Call `BlobContainer.service.requestToken` for each `containerId` to obtain `baseUri`, `provider`, and `token`.

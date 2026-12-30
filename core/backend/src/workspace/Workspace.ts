@@ -433,7 +433,10 @@ export interface SettingsScope {
 /** Arguments for [[IModelHost.getITwinWorkspace]].
  * @beta
  */
-export type GetITwinWorkspaceArgs = SettingsScope;
+export interface GetITwinWorkspaceArgs extends SettingsScope {
+  /** If `true`, load each scope's unpublished draft when one exists, falling back to its latest published version. Default `false`. */
+  readonly includeDraft?: boolean;
+}
 
 /** A [[Workspace]] owned by the caller, who must close it.
  * @see [[IModelHost.getITwinWorkspace]].

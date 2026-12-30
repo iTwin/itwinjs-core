@@ -17,7 +17,7 @@ import {
 } from "./Workspace";
 import { WorkspaceSqliteDb } from "../internal/workspace/WorkspaceSqliteDb";
 import { constructWorkspaceEditor } from "../internal/workspace/WorkspaceImpl";
-import { changeSettingDictionary } from "../internal/workspace/SettingsEditorImpl";
+import { changeSettingDictionary, discardSettingsDraft as discardSettingsDraftImpl, publishSettingsDraft as publishSettingsDraftImpl } from "../internal/workspace/SettingsEditorImpl";
 import { _implementationProhibited } from "../internal/Symbols";
 import { CloudSqlite } from "../CloudSqlite";
 import { IModelHost } from "../IModelHost";
@@ -70,26 +70,57 @@ export namespace WorkspaceEditor {
   }
 
   /**
-   * Save a named [[SettingsDictionary]] to the settings container of an iTwin (or of an iModel when you supply `args.iModelId`) and publish it.
-   * The first save creates the container and publishes version `1.0.0`. Each later change increments the version by `args.versionType` (default `"patch"`).
-   * Readers see the new version when they next call [[IModelHost.getITwinWorkspace]].
-   * When the dictionary does not change, this method writes and publishes nothing unless an unpublished prerelease draft already exists in the container (in which case it publishes that draft).
+   * Save a named [[SettingsDictionary]] to the settings container of an iTwin (or of an iModel when you supply `args.iModelId`).
+   * The first save creates the container if it does not exist. By default (`draft` is `false`), this method publishes immediately: the first publish creates version `1.0.0`, and each later change increments by `args.versionType` (default `"patch"`). A non-draft save also publishes any existing draft in the container, even when this dictionary did not change.
+   * Pass `draft: true` to write to an unpublished draft instead. [[IModelHost.getITwinWorkspace]] ignores drafts unless `includeDraft` is `true`. Call [[publishSettingsDraft]] to publish staged edits as one version, or [[discardSettingsDraft]] to discard them.
    * @note Requires SCS `settings_write` permission on the iTwin. Uses [[IModelHost.userMoniker]] as the user name for the container's write lock.
    */
   export async function saveSettingDictionary(args: SaveSettingDictionaryArgs): Promise<void> {
-    return changeSettingDictionary({ iTwinId: args.iTwinId, iModelId: args.iModelId, name: args.name, settings: args.settings, versionType: args.versionType, delete: false });
+    return changeSettingDictionary({ iTwinId: args.iTwinId, iModelId: args.iModelId, name: args.name, settings: args.settings, versionType: args.versionType, draft: args.draft, delete: false });
   }
 
   /**
    * Delete a named [[SettingsDictionary]] from the settings container of an iTwin (or of an iModel when you supply `args.iModelId`).
-   * This method publishes the result, as [[saveSettingDictionary]] does.
-   * If the container does not exist, this method does nothing. If the dictionary does not exist, this method writes and publishes nothing unless an unpublished prerelease draft already exists in the container (in which case it publishes that draft).
+   * Publishes immediately by default, or writes to the container's unpublished draft when `args.draft` is `true`, following the same rules as [[saveSettingDictionary]].
+   * If the container does not exist, this method does nothing. If the dictionary does not exist, this method writes nothing (and when `draft` is `false`, still publishes any existing draft in the container).
    * @note Requires SCS `settings_write` permission on the iTwin.
    */
   export async function deleteSettingDictionary(args: DeleteSettingDictionaryArgs): Promise<void> {
-    return changeSettingDictionary({ iTwinId: args.iTwinId, iModelId: args.iModelId, name: args.name, versionType: args.versionType, delete: true });
+    return changeSettingDictionary({ iTwinId: args.iTwinId, iModelId: args.iModelId, name: args.name, versionType: args.versionType, draft: args.draft, delete: true });
+  }
+
+  /**
+   * Publish the unpublished draft in the settings container of an iTwin (or of an iModel when you supply `args.iModelId`) as a new immutable version under one write lock.
+   * The first published version is always `1.0.0`. Later versions increment by `args.versionType` (default `"patch"`).
+   * If the container does not exist or has no unpublished draft, this method does nothing.
+   * @note Requires SCS `settings_write` permission on the iTwin. Uses [[IModelHost.userMoniker]] as the user name for the container's write lock.
+   */
+  export async function publishSettingsDraft(args: PublishSettingsDraftArgs): Promise<void> {
+    return publishSettingsDraftImpl(args);
+  }
+
+  /**
+   * Discard the unpublished draft in the settings container of an iTwin (or of an iModel when you supply `args.iModelId`) under one write lock.
+   * Published versions are untouched. If the container does not exist or has no unpublished draft, this method does nothing.
+   * @note Requires SCS `settings_write` permission on the iTwin. Uses [[IModelHost.userMoniker]] as the user name for the container's write lock.
+   */
+  export async function discardSettingsDraft(args: DiscardSettingsDraftArgs): Promise<void> {
+    return discardSettingsDraftImpl(args);
   }
 }
+
+/** Arguments for [[WorkspaceEditor.publishSettingsDraft]].
+ * @beta
+ */
+export interface PublishSettingsDraftArgs extends SettingsScope {
+  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. */
+  readonly versionType?: "patch" | "minor" | "major";
+}
+
+/** Arguments for [[WorkspaceEditor.discardSettingsDraft]].
+ * @beta
+ */
+export type DiscardSettingsDraftArgs = SettingsScope;
 
 /** Arguments for [[WorkspaceEditor.deleteSettingDictionary]].
  * @beta
@@ -97,8 +128,10 @@ export namespace WorkspaceEditor {
 export interface DeleteSettingDictionaryArgs extends SettingsScope {
   /** The name of the dictionary. */
   readonly name: string;
-  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. */
+  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. Cannot be specified when `draft` is `true`. */
   readonly versionType?: "patch" | "minor" | "major";
+  /** If `true`, write the deletion into the container's unpublished draft instead of publishing a new version. Default `false`. */
+  readonly draft?: boolean;
 }
 
 /** Arguments for [[WorkspaceEditor.saveSettingDictionary]].
@@ -109,8 +142,10 @@ export interface SaveSettingDictionaryArgs extends SettingsScope {
   readonly name: string;
   /** The settings to store in the dictionary. */
   readonly settings: SettingsContainer;
-  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. */
+  /** How to increment the published version. Default `"patch"`. Ignored for a container that was never published, whose first version is `1.0.0`. Cannot be specified when `draft` is `true`. */
   readonly versionType?: "patch" | "minor" | "major";
+  /** If `true`, write the change into the container's unpublished draft instead of publishing a new version. Default `false`. */
+  readonly draft?: boolean;
 }
 
 /** Arguments supplied to [[WorkspaceEditor.createNewCloudContainer]] to create a new [[EditableWorkspaceContainer]].
