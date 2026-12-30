@@ -47,15 +47,12 @@ export class TransformGraphicsProvider {
     this.pending = new Map<Id64String, string>();
   }
 
-  private getRequestId(id: Id64String): string { return `${this.prefix}-${id}`; }
+  private _generation = 0;
+  private getRequestId(id: Id64String): string { return `${this.prefix}-${this._generation}-${id}`; }
   private getToleranceLog10(): number { return Math.floor(Math.log10(this.chordTolerance)); }
 
-  private async createRequest(id: Id64String): Promise<TransformGraphicsData | undefined> {
-    const elementProps = (await this.iModel.elements.getProps(id)) as GeometricElementProps[];
-    if (0 === elementProps.length)
-      return;
-
-    const placementProps = elementProps[0].placement;
+  private async createRequest(id: Id64String, element: GeometricElementProps, generation: number): Promise<TransformGraphicsData | undefined> {
+    const placementProps = element.placement;
     if (undefined === placementProps)
       return;
 
@@ -72,13 +69,18 @@ export class TransformGraphicsProvider {
     this.pending.set(id, requestProps.id); // keep track of requests so they can be cancelled...
 
     const graphicData = await IModelApp.tileAdmin.requestElementGraphics(this.iModel, requestProps);
-    if (undefined === graphicData)
+    if (!graphicData || generation !== this._generation)
       return;
 
-    const modelId = elementProps[0].model;
+    const modelId = element.model;
     const graphic = await readElementGraphics(graphicData, this.iModel, modelId, placement.is3d, { noFlash: true, noHilite: true });
     if (undefined === graphic)
       return;
+
+    if (generation !== this._generation) {
+      graphic[Symbol.dispose]();
+      return;
+    }
 
     return { id, placement, graphic: IModelApp.renderSystem.createGraphicOwner(graphic), modelId };
   }
@@ -92,13 +94,11 @@ export class TransformGraphicsProvider {
   }
 
   private async cancelPendingRequests(): Promise<void> {
-    const requests = new Array<string>();
-    for (const [_key, id] of this.pending)
-      requests.push(id);
-
-    this.pending.clear();
-    if (0 === requests.length)
+    if (0 === this.pending.size)
       return;
+
+    const requests = Array.from(this.pending.values());
+    this.pending.clear();
 
     return IpcApp.appFunctionIpc.cancelElementGraphicsRequests(this.iModel.key, requests);
   }
@@ -107,19 +107,49 @@ export class TransformGraphicsProvider {
  * @see [[cleanupGraphics]] Must be called when the tool exits.
  */
   public async createSingleGraphic(id: Id64String): Promise<boolean> {
+    const generation = this._generation;
     try {
-      const info = await this.createRequest(id);
+      const [element] = await this.iModel.elements.getProps(id);
+      return element && generation === this._generation ? this.loadGraphic(id, element as GeometricElementProps, generation) : false;
+    } catch {
+      return false;
+    }
+  }
 
-      if (undefined !== info?.id)
-        this.pending.delete(info.id);
-
-      if (undefined === info?.graphic)
+  private async loadGraphic(id: Id64String, element: GeometricElementProps, generation: number): Promise<boolean> {
+    try {
+      const info = await this.createRequest(id, element, generation);
+      if (!info)
         return false;
+
+      if (generation !== this._generation) {
+        info.graphic.disposeGraphic();
+        return false;
+      }
 
       this.data.push(info);
       return true;
     } catch {
       return false;
+    } finally {
+      if (generation === this._generation)
+        this.pending.delete(id);
+    }
+  }
+
+  private async loadGroup(ids: Id64String[], generation: number): Promise<void> {
+    try {
+      const elements = await this.iModel.elements.getProps(ids);
+      if (generation !== this._generation)
+        return;
+
+      // Missing elements are omitted from a multi-ID response. Match by ID, not array position.
+      for (const element of elements)
+        void this.loadGraphic(element.id, element as GeometricElementProps, generation);
+    } catch {
+      if (generation === this._generation)
+        for (const id of ids)
+          void this.createSingleGraphic(id);
     }
   }
 
@@ -129,39 +159,28 @@ export class TransformGraphicsProvider {
    * @see [[cleanupGraphics]] Must be called when the tool exits.
    */
   public createGraphics(elements: Id64Arg): void {
-    if (0 === Id64.sizeOf(elements))
-      return;
+    const ids = Array.from(Id64.iterable(elements));
+    // Start the first preview independently of the larger property responses.
+    if (ids.length)
+      void this.createSingleGraphic(ids[0]);
 
-    try {
-      for (const id of Id64.iterable(elements)) {
-        const promise = this.createRequest(id);
-
-        // eslint-disable-next-line @typescript-eslint/no-floating-promises
-        promise.then((info) => {
-          if (undefined !== info?.id)
-            this.pending.delete(info.id);
-
-          if (undefined !== info?.graphic)
-            this.data.push(info);
-        });
-      }
-    } catch { }
+    const groupSize = 32;
+    for (let i = 1; i < ids.length; i += groupSize)
+      void this.loadGroup(ids.slice(i, i + groupSize), this._generation);
   }
 
   /** Call to dispose of [[RenderGraphic]] held by [[RenderGraphicOwner]] and cancel requests that are still pending.
    * @note Must be called when the tool exits to avoid leaks of graphics memory or other webgl resources.
    */
   public async cleanupGraphics(): Promise<void> {
-    await this.cancelPendingRequests();
+    ++this._generation;
     this.disposeOfGraphics();
+    await this.cancelPendingRequests();
   }
 
   private isOverlayModel(vp: Viewport, modelId?: Id64String): boolean {
-    if (undefined === modelId || !Id64.isValidId64(modelId) || !vp.view.is3d())
-      return false;
-
-    const planProjectionSettings = vp.view.displayStyle.settings.getPlanProjectionSettings(modelId);
-    return (planProjectionSettings?.overlay ? true : false);
+    return undefined !== modelId && vp.view.is3d()
+      && !!vp.view.displayStyle.settings.getPlanProjectionSettings(modelId)?.overlay && Id64.isValidId64(modelId);
   }
 
   public addSingleGraphic(graphic: RenderGraphic, transform: Transform, context: DynamicsContext): void {
@@ -193,32 +212,100 @@ export class TransformGraphicsProvider {
     if (0 === this.data.length)
       return;
 
-    let branch;
-    let overlayBranch;
-
-    for (const data of this.data) {
-      const isOverlay = this.isOverlayModel(context.viewport, data.modelId);
-
-      if (isOverlay) {
-        if (undefined === overlayBranch)
-          overlayBranch = new GraphicBranch(false);
-        overlayBranch.add(data.graphic);
-      } else {
-        if (undefined === branch)
-          branch = new GraphicBranch(false);
-        branch.add(data.graphic);
+    const view = context.viewport.view;
+    const checkOverlays = view.is3d() && view.displayStyle.settings.planProjectionSettings.size > 0;
+    let branch: GraphicBranch | undefined;
+    let overlayBranch: GraphicBranch | undefined;
+    let previousModel: Id64String | undefined;
+    let overlay = false;
+    for (const { modelId, graphic } of this.data) {
+      // Settings can change between frames, but consecutive elements often share a model.
+      if (checkOverlays && modelId !== previousModel) {
+        previousModel = modelId;
+        overlay = this.isOverlayModel(context.viewport, modelId);
       }
+
+      if (overlay)
+        (overlayBranch ??= new GraphicBranch(false)).add(graphic);
+      else
+        (branch ??= new GraphicBranch(false)).add(graphic);
     }
 
-    if (undefined !== overlayBranch) {
-      const overlayBranchGraphic = context.createBranch(overlayBranch, transform);
-      context.addOverlay(overlayBranchGraphic);
+    if (overlayBranch)
+      context.addOverlay(context.createBranch(overlayBranch, transform));
+    if (branch)
+      context.addGraphic(context.createBranch(branch, transform));
+  }
+}
+
+// Only the built-in agenda path can assume exclusive ownership of these previews.
+class AgendaGraphicsProvider extends TransformGraphicsProvider {
+  private readonly _removeListeners: Array<() => void> = [];
+  private _expected?: number;
+  private _tolerance?: number;
+  private _revision = 0;
+
+  public constructor(iModel: IModelConnection, prefix: string) {
+    super(iModel, prefix);
+    if (iModel.isBriefcaseConnection()) {
+      // A change to a shared geometry part can affect elements not listed in the notification.
+      const invalidate = () => { this._expected = undefined; };
+      const txns = iModel.txns;
+      this._removeListeners.push(
+        txns.onCommit.addListener(invalidate), txns.onChangesApplied.addListener(invalidate), txns.onChangesDiscarded.addListener(invalidate),
+        txns.onElementsChanged.addListener(invalidate), txns.onModelsChanged.addListener(invalidate), txns.onModelGeometryChanged.addListener(invalidate),
+      );
+    }
+  }
+
+  public override async cleanupGraphics(): Promise<void> {
+    ++this._revision;
+    for (const remove of this._removeListeners)
+      remove();
+    this._removeListeners.length = 0;
+    await super.cleanupGraphics();
+  }
+
+  public async update(ids: Id64String[]): Promise<void> {
+    const revision = ++this._revision;
+    let missing = ids;
+    const canReuse = () => this._removeListeners.length && this.iModel.isOpen && this._expected !== undefined && this._tolerance === this.chordTolerance;
+    if (canReuse()) {
+      const wanted = new Set(ids);
+      // Keep owners out of cleanup while it fences late replies, including outstanding property reads.
+      const incomplete = this._expected !== this.data.length;
+      const completed = incomplete ? this.data.splice(0) : this.data;
+      const cancellation = incomplete ? super.cleanupGraphics() : undefined;
+      let retained = 0;
+      for (const entry of completed) {
+        if (wanted.delete(entry.id))
+          this.data[retained++] = entry;
+        else
+          entry.graphic.disposeGraphic();
+      }
+      this.data.length = retained;
+      if (cancellation) {
+        await cancellation;
+        if (revision !== this._revision)
+          return;
+      }
+      missing = [...wanted];
     }
 
-    if (undefined !== branch) {
-      const branchGraphic = context.createBranch(branch, transform);
-      context.addGraphic(branchGraphic);
+    // A transaction or tolerance change during cancellation also invalidates retained owners.
+    if (revision > 1 && !canReuse()) {
+      missing = ids;
+      await super.cleanupGraphics();
+      if (revision !== this._revision)
+        return;
     }
+
+    this._expected = ids.length;
+    this._tolerance = this.chordTolerance;
+    if (ids.length === 1 && missing.length)
+      await this.createSingleGraphic(ids[0]);
+    else if (missing.length)
+      this.createGraphics(missing);
   }
 }
 
@@ -264,11 +351,14 @@ export abstract class TransformElementsTool extends ElementSetTool {
         return; // Use existing graphics...
     }
 
-    if (undefined === this._graphicsProvider)
-      this._graphicsProvider = new TransformGraphicsProvider(this.iModel, this.toolId);
-    else
-      await this._graphicsProvider.cleanupGraphics();
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider && this._graphicsProvider.iModel !== this.iModel)
+      await this.clearAgendaGraphics();
 
+    this._graphicsProvider ??= new AgendaGraphicsProvider(this.iModel, this.toolId);
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider)
+      return this._graphicsProvider.update(this.agenda.elements);
+
+    await this._graphicsProvider.cleanupGraphics();
     if (1 === this.agenda.length) {
       await this._graphicsProvider.createSingleGraphic(this.agenda.elements[0]);
       return;
@@ -448,12 +538,15 @@ export abstract class TransformElementsToolBase extends MultiIModelElementSetToo
         return; // Use existing graphics...
     }
 
-    if (undefined === this._graphicsProvider)
-      this._graphicsProvider = new TransformGraphicsProvider(this.iModel, this.toolId);
-    else
-      await this._graphicsProvider.cleanupGraphics();
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider && this._graphicsProvider.iModel !== this.iModel)
+      await this.clearAgendaGraphics();
 
+    this._graphicsProvider ??= new AgendaGraphicsProvider(this.iModel, this.toolId);
     const ids = [...this.agenda.getElementIds()];
+    if (this._graphicsProvider instanceof AgendaGraphicsProvider)
+      return this._graphicsProvider.update(ids);
+
+    await this._graphicsProvider.cleanupGraphics();
     if (1 === ids.length) {
       await this._graphicsProvider.createSingleGraphic(ids[0]);
       return;

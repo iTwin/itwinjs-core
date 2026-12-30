@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Fetch transform preview placements progressively in groups, avoid repeated overlay checks per dynamics frame, and retain completed preview graphics across agenda updates.",
+      "type": "none",
+      "packageName": "@itwin/editor-frontend"
+    }
+  ],
+  "packageName": "@itwin/editor-frontend",
+  "email": "aruniverse@users.noreply.github.com"
+}

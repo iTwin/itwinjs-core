@@ -2,12 +2,13 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
+import { TransformElementsToolBase, TransformGraphicsProvider } from "@itwin/editor-frontend";
 import { BeDuration, compareStrings, DbOpcode, Guid, Id64String, OpenMode, ProcessDetector } from "@itwin/core-bentley";
 import { Point3d, Range3d, Transform } from "@itwin/core-geometry";
 import { BatchType, ChangedEntities, ElementGeometryChange, IModelError, RenderSchedule } from "@itwin/core-common";
 import {
-  BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, OnScreenTarget, StandardViewId, TileLoadPriority,
+  BriefcaseConnection, GeometricModel3dState, GraphicalEditingScope, IModelApp, MultiIModelElementAgenda, OnScreenTarget, StandardViewId, TileLoadPriority,
   ViewCreator3d
 } from "@itwin/core-frontend";
 import { DynamicIModelTile } from "@itwin/core-frontend/lib/cjs/internal/tile/DynamicIModelTile";
@@ -153,6 +154,105 @@ describe("GraphicalEditingScope", () => {
       await addAllowedChannel(rwConn, "shared");
       return rwConn;
     }
+
+    async function createPreviewElements() {
+      const db = imodel = await openWritable();
+      const model = await coreFullStackTestCommandIpc.createAndInsertPhysicalModel(db.key, await makeModelCode(db, db.models.repositoryModelId, Guid.createValue()));
+      const category = await coreFullStackTestCommandIpc.createAndInsertSpatialCategory(db.key, await db.models.getDictionaryModel(), Guid.createValue(), { color: 0 });
+      const ids: Id64String[] = [];
+      for (let i = 0; i < 4; i++) {
+        const start = db.projectExtents.low.plusXYZ(1, i + 1, 0);
+        ids.push(await insertLineElement(db, model, category, makeLineSegment(start, start.plusXYZ(1, 0, 0))));
+      }
+      await saveBriefcaseChanges(db);
+      return { db, ids };
+    }
+
+    it("displays the first transform preview while grouped placements are pending and ignores removed elements", async () => {
+      const { db, ids } = await createPreviewElements();
+      const provider = new TransformGraphicsProvider(db, "preview");
+      const getProps = db.elements.getProps.bind(db.elements);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      using reads = vi.spyOn(db.elements, "getProps");
+      reads.mockImplementation(async (arg) => {
+        if (typeof arg !== "string")
+          await gate;
+        return (await getProps(arg)).reverse();
+      });
+      try {
+        provider.createGraphics([...ids, "0xabcdef"]);
+        expect(reads).toHaveBeenCalledTimes(2);
+        await vi.waitFor(() => expect(provider.data.map((entry) => entry.id)).toEqual([ids[0]]));
+        release();
+        await vi.waitFor(() => expect(new Set(provider.data.map((entry) => entry.id))).toEqual(new Set(ids)));
+        for (const entry of provider.data)
+          expect(entry.placement.origin.y).toBeCloseTo(db.projectExtents.low.y + ids.indexOf(entry.id) + 1);
+        expect(provider.pending.size).toBe(0);
+      } finally {
+        release();
+        await provider.cleanupGraphics();
+      }
+    });
+
+    it("does not start graphics for a placement received after preview cleanup", async () => {
+      const { db, ids } = await createPreviewElements();
+      const provider = new TransformGraphicsProvider(db, "late");
+      using requests = vi.spyOn(IModelApp.tileAdmin, "requestElementGraphics");
+      const loading = provider.createSingleGraphic(ids[0]);
+      await provider.cleanupGraphics();
+      expect(await loading).toBe(false);
+      expect(requests).not.toHaveBeenCalled();
+      expect(provider.data).toHaveLength(0);
+    });
+
+    it("retains unchanged agenda graphics but refreshes after a save or tolerance change", async () => {
+      const { db, ids } = await createPreviewElements();
+      class PreviewTool extends TransformElementsToolBase {
+        public override get iModel() { return db; }
+        private readonly _testAgenda = new MultiIModelElementAgenda(db);
+        protected override get agenda() { return this._testAgenda; }
+        public override async onRestartTool() { }
+        protected override calculateTransform() { return undefined; }
+        protected override async transformAgenda() { }
+        protected override async transformAndCopyAgenda() { return undefined; }
+        public async clear() { return this.clearAgendaGraphics(); }
+        public async show(elements: Id64String[]) {
+          this.agenda.clear();
+          this.agenda.add(elements);
+          await this.createAgendaGraphics(!!this._graphicsProvider);
+          const provider = this._graphicsProvider;
+          if (!provider)
+            throw new Error("Missing graphics provider");
+          await vi.waitFor(() => expect(new Set(provider.data.map((x) => x.id))).toEqual(new Set(elements)));
+          return provider;
+        }
+      }
+      const tool = new PreviewTool();
+      const listeners = db.txns.onCommit.numberOfListeners;
+      using requests = vi.spyOn(IModelApp.tileAdmin, "requestElementGraphics");
+      try {
+        const provider = await tool.show(ids.slice(0, 3));
+        const original = new Map(provider.data.map((x) => [x.id, x.graphic]));
+        requests.mockClear();
+        await tool.show(ids.slice(1));
+        expect(requests).toHaveBeenCalledTimes(1);
+        expect(requests.mock.calls[0][1].elementId).toBe(ids[3]);
+        expect(provider.data.find((x) => x.id === ids[1])?.graphic).toBe(original.get(ids[1]));
+
+        await transformElements(db, [ids[1]], Transform.createTranslationXYZ(1, 0, 0));
+        await saveBriefcaseChanges(db);
+        await tool.show([ids[1]]);
+        expect(provider.data[0].graphic).not.toBe(original.get(ids[1]));
+        const moved = provider.data[0].graphic;
+        provider.chordTolerance *= 10;
+        await tool.show([ids[1]]);
+        expect(provider.data[0].graphic).not.toBe(moved);
+      } finally {
+        await tool.clear();
+      }
+      expect(db.txns.onCommit.numberOfListeners).toBe(listeners);
+    });
 
     it("throws if enter is called repeatedly", async () => {
       imodel = await openWritable();
