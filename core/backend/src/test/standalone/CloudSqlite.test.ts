@@ -4,7 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { expect } from "chai";
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import * as sinon from "sinon";
+import { BriefcaseStatus } from "@itwin/core-bentley";
 import { NativeLibrary } from "@bentley/imodeljs-native";
 import { CloudSqlite } from "../../CloudSqlite";
 import { BlobContainer } from "../../BlobContainerService";
@@ -143,6 +147,107 @@ describe("CloudSqlite.createCloudContainer token-refresh scheduling", () => {
       expect(container.refreshPromise, "the stale refresh must not clobber the current generation's in-flight refreshPromise").to.equal(currentRefreshPromise);
     } finally {
       container.onDisconnect?.(container, false);
+    }
+  });
+});
+
+describe("CloudSqlite block compression wrappers", () => {
+  afterEach(() => sinon.restore());
+
+  it("compressContainer delegates to CancellableCloudSqliteJob with compress direction and options", async () => {
+    const ctorCalls: Array<{ direction: string, container: unknown, options: unknown }> = [];
+    class FakeJob {
+      public promise = Promise.resolve();
+      public constructor(direction: string, container: unknown, options: unknown) {
+        ctorCalls.push({ direction, container, options });
+      }
+      public getProgress() { return { loaded: 1, total: 1 }; }
+      public cancelTransfer() { }
+    }
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    sinon.stub(NativeLibrary, "nativeLib").get(() => ({ CancellableCloudSqliteJob: FakeJob }));
+
+    const fakeContainer = {} as CloudSqlite.CloudContainer;
+    const opts: CloudSqlite.CompressContainerOptions = {
+      algorithm: "zstd",
+      compressAll: true,
+      compThreshold: 90,
+      debugLogging: true,
+    };
+
+    await CloudSqlite.compressContainer(fakeContainer, opts);
+
+    expect(ctorCalls).to.have.lengthOf(1);
+    expect(ctorCalls[0].direction).to.equal("compress");
+    expect(ctorCalls[0].container).to.equal(fakeContainer);
+    expect(ctorCalls[0].options).to.equal(opts);
+  });
+
+  it("compressContainer cancels transfer on non-zero onProgress and maps cancelled error", async () => {
+    let rejectJob!: (err: Error) => void;
+    let cancelled = false;
+    class FakeJob {
+      public promise = new Promise<void>((_, reject) => { rejectJob = reject; });
+      public getProgress() { return { loaded: 2, total: 10 }; }
+      public cancelTransfer() {
+        cancelled = true;
+        rejectJob(new Error("cancelled"));
+      }
+    }
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    sinon.stub(NativeLibrary, "nativeLib").get(() => ({ CancellableCloudSqliteJob: FakeJob }));
+
+    const clock = sinon.useFakeTimers({ toFake: ["setInterval"] });
+    try {
+      const progressCalls: Array<[number, number]> = [];
+      const jobPromise = CloudSqlite.compressContainer({} as CloudSqlite.CloudContainer, {
+        algorithm: "zlib",
+        compressAll: true,
+        onProgress: (loaded, total) => {
+          progressCalls.push([loaded, total]);
+          return 1;
+        },
+      });
+
+      await clock.tickAsync(250);
+      let caught: any;
+      try {
+        await jobPromise;
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(cancelled).to.be.true;
+      expect(progressCalls).to.deep.equal([[2, 10]]);
+      expect(caught).to.be.instanceOf(Error);
+      expect(caught.message).to.equal("cancelled");
+      expect(caught.errorNumber).to.equal(BriefcaseStatus.DownloadCancelled);
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it("CloudCaches.getCache forwards compThreshold when provided", () => {
+    const cacheArgs: Array<Record<string, unknown>> = [];
+    class FakeCloudCache {
+      public constructor(args: Record<string, unknown>) {
+        cacheArgs.push(args);
+      }
+      public setLogMask() { }
+      public destroy() { }
+    }
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    sinon.stub(NativeLibrary, "nativeLib").get(() => ({ CloudCache: FakeCloudCache }));
+
+    const tempDir = mkdtempSync(join(tmpdir(), "cloud-cache-comp-"));
+    const cacheName = `test-comp-threshold-${Date.now()}`;
+    try {
+      CloudSqlite.CloudCaches.getCache({ cacheName, cacheDir: tempDir, compThreshold: 85 });
+      expect(cacheArgs).to.have.lengthOf(1);
+      expect(cacheArgs[0].compThreshold).to.equal(85);
+    } finally {
+      CloudSqlite.CloudCaches.dropCache(cacheName);
+      rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });

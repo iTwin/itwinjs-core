@@ -1404,6 +1404,7 @@ export namespace CloudSqlite {
     }
     export interface CacheProps extends CloudHttpProps {
         cacheSize?: string;
+        compThreshold?: number;
         curlDiagnostics?: boolean;
         name: string;
         rootDir: string;
@@ -1453,11 +1454,13 @@ export namespace CloudSqlite {
             detach?: boolean;
         }): void;
         get garbageBlocks(): number;
+        getCompression(): Promise<CompressionAlgorithm | undefined>;
         get hasLocalChanges(): boolean;
         get hasWriteLock(): boolean;
         initializeContainer(args: {
             checksumBlockNames?: boolean;
             blockSize: number;
+            compression?: CompressionAlgorithm;
         }): void;
         get isConnected(): boolean;
         get isPublic(): boolean;
@@ -1495,6 +1498,16 @@ export namespace CloudSqlite {
         readonly dbName: string;
         promise: Promise<boolean>;
     }
+    export function compressContainer(container: CloudContainer, options: CompressContainerOptions): Promise<void>;
+    // (undocumented)
+    export interface CompressContainerOptions extends CloudHttpProps, TransferProgress {
+        algorithm: CompressionAlgorithm;
+        compressAll?: boolean;
+        compThreshold?: number;
+        debugLogging?: boolean;
+    }
+    // (undocumented)
+    export type CompressionAlgorithm = "none" | "zlib" | "zstd";
     export interface ContainerAccessProps extends ContainerProps {
         accessToken: string;
         readonly alias?: string;
@@ -1516,6 +1529,7 @@ export namespace CloudSqlite {
         cacheDir?: string;
         cacheName: string;
         cacheSize?: string;
+        compThreshold?: number;
     }
     export function createCloudContainer(args: ContainerAccessProps & {
         accessLevel?: BlobContainer.RequestAccessLevel;
@@ -1649,6 +1663,7 @@ export namespace CloudSqlite {
     export function transferDb(direction: TransferDirection, container: CloudContainer, props: TransferDbProps): Promise<void>;
     // (undocumented)
     export interface TransferDbProps extends DbNameProp, TransferProgress, CloudHttpProps {
+        compThreshold?: number;
         localFileName: LocalFileName;
     }
     // (undocumented)

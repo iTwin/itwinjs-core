@@ -972,4 +972,199 @@ describe("CloudSqlite", () => {
     await expect(CloudSqlite.requestToken(contProps)).to.be.rejectedWith("BlobContainer service is not available");
     BlobContainer.service = service;
   });
+
+  describe("block compression", () => {
+    const getContainerBlockBytes = async (containerId: string): Promise<number> => {
+      const azClient = AzuriteTest.createAzClient(containerId);
+      let total = 0;
+      for await (const blob of azClient.listBlobsFlat()) {
+        if (blob.name !== "manifest.bcv")
+          total += blob.properties.contentLength ?? 0;
+      }
+      return total;
+    };
+
+    const createCompressibleDb = (filePath: string): string => {
+      if (IModelJsFs.existsSync(filePath))
+        IModelJsFs.removeSync(filePath);
+      const db = new SQLiteDb();
+      db.createDb(filePath, undefined, { rawSQLite: true });
+      db.executeSQL("CREATE TABLE TestData(id INTEGER PRIMARY KEY, val TEXT)");
+      const payload = "compressible-cloud-sqlite-block-data-".repeat(1000);
+      for (let i = 1; i <= 20; ++i)
+        db.executeSQL(`INSERT INTO TestData(id, val) VALUES (${i}, '${payload}')`);
+      db.saveChanges();
+      db.closeDb();
+      return payload;
+    };
+
+    const verifyCompressedDbReadable = (container: CloudSqlite.CloudContainer, cache: CloudSqlite.CloudCache, dbName: string, expectedPayload: string) => {
+      container.connect(cache);
+      const db = new SQLiteDb();
+      try {
+        db.openDb(dbName, OpenMode.Readonly, container);
+        db.withPreparedSqliteStatement("SELECT COUNT(*), MIN(val) FROM TestData", (stmt) => {
+          expect(stmt.step()).to.equal(DbResult.BE_SQLITE_ROW);
+          expect(stmt.getValueInteger(0)).to.equal(20);
+          expect(stmt.getValueString(1)).to.equal(expectedPayload);
+        });
+      } finally {
+        if (db.isOpen)
+          db.closeDb();
+        container.disconnect({ detach: true });
+      }
+    };
+
+    it("supports initializing containers with none, zlib, and zstd and reduces stored block size", async () => {
+      const id = Guid.createValue();
+      const localFile = join(KnownLocations.tmpdir, `compress-init-${id}.db`);
+      const expectedPayload = createCompressibleDb(localFile);
+      const uploadCache = azSqlite.makeCache(`comp-upload-${id}`);
+      const readCache = azSqlite.makeCache(`comp-read-${id}`);
+
+      try {
+        const [plainCont, zlibCont, zstdCont] = await azSqlite.createContainers([
+          { containerId: `comp-plain-${id}` },
+          { containerId: `comp-zlib-${id}` },
+          { containerId: `comp-zstd-${id}` },
+        ]);
+
+        plainCont.initializeContainer({ checksumBlockNames: true, blockSize: 64 * 1024 });
+        zlibCont.initializeContainer({ checksumBlockNames: true, blockSize: 64 * 1024, compression: "zlib" });
+        zstdCont.initializeContainer({ checksumBlockNames: true, blockSize: 64 * 1024, compression: "zstd" });
+
+        expect(await plainCont.getCompression()).to.be.undefined;
+        expect(await zlibCont.getCompression()).to.equal("zlib");
+        expect(await zstdCont.getCompression()).to.equal("zstd");
+
+        await azSqlite.uploadFile(plainCont, uploadCache, "db1", localFile);
+        await azSqlite.uploadFile(zlibCont, uploadCache, "db1", localFile);
+        await azSqlite.uploadFile(zstdCont, uploadCache, "db1", localFile);
+
+        const plainBytes = await getContainerBlockBytes(plainCont.containerId);
+        const zlibBytes = await getContainerBlockBytes(zlibCont.containerId);
+        const zstdBytes = await getContainerBlockBytes(zstdCont.containerId);
+
+        expect(plainBytes).to.be.greaterThan(0);
+        expect(zlibBytes).to.be.lessThan(plainBytes / 2);
+        expect(zstdBytes).to.be.lessThan(plainBytes / 2);
+
+        verifyCompressedDbReadable(plainCont, readCache, "db1", expectedPayload);
+        verifyCompressedDbReadable(zlibCont, readCache, "db1", expectedPayload);
+        verifyCompressedDbReadable(zstdCont, readCache, "db1", expectedPayload);
+      } finally {
+        uploadCache.destroy();
+        readCache.destroy();
+        IModelJsFs.removeSync(localFile);
+      }
+    });
+
+    it("supports upgrading, switching, and reverting container compression via compressContainer", async () => {
+      const id = Guid.createValue();
+      const localFile = join(KnownLocations.tmpdir, `compress-migrate-${id}.db`);
+      const expectedPayload = createCompressibleDb(localFile);
+      const workCache = azSqlite.makeCache(`comp-mig-work-${id}`);
+      const readCache = azSqlite.makeCache(`comp-mig-read-${id}`);
+
+      try {
+        const [container] = await azSqlite.createContainers([{ containerId: `comp-mig-${id}` }]);
+        container.initializeContainer({ checksumBlockNames: true, blockSize: 64 * 1024 });
+        await azSqlite.uploadFile(container, workCache, "db1", localFile);
+
+        expect(await container.getCompression()).to.be.undefined;
+        const uncompressedBytes = await getContainerBlockBytes(container.containerId);
+
+        // Upgrade format 4 -> format 5 with zstd and recompress all blocks
+        container.connect(workCache);
+        await CloudSqlite.withWriteLock({ user: "compress-test", container }, async () => {
+          await CloudSqlite.compressContainer(container, { algorithm: "zstd", compressAll: true });
+          await CloudSqlite.cleanDeletedBlocks(container, { nSeconds: 0, findOrphanedBlocks: false });
+        });
+        container.disconnect({ detach: true });
+
+        expect(await container.getCompression()).to.equal("zstd");
+        const zstdBytes = await getContainerBlockBytes(container.containerId);
+        expect(zstdBytes).to.be.lessThan(uncompressedBytes / 2);
+        verifyCompressedDbReadable(container, readCache, "db1", expectedPayload);
+
+        // Switch zstd -> zlib and verify subsequent write + upload succeeds (manifest stays in sync)
+        container.connect(workCache);
+        await CloudSqlite.withWriteLock({ user: "compress-test", container }, async () => {
+          await CloudSqlite.compressContainer(container, { algorithm: "zlib", compressAll: true });
+          const db = new SQLiteDb();
+          try {
+            db.openDb("db1", OpenMode.ReadWrite, container);
+            db.executeSQL(`INSERT INTO TestData(id, val) VALUES (21, '${expectedPayload}')`);
+            db.saveChanges();
+          } finally {
+            db.closeDb();
+          }
+          await container.uploadChanges();
+        });
+        container.disconnect({ detach: true });
+        expect(await container.getCompression()).to.equal("zlib");
+
+        // Revert format 5 -> format 4 with algorithm "none" and compressAll: true
+        container.connect(workCache);
+        await CloudSqlite.withWriteLock({ user: "compress-test", container }, async () => {
+          await CloudSqlite.compressContainer(container, { algorithm: "none", compressAll: true });
+        });
+        container.disconnect({ detach: true });
+        expect(await container.getCompression()).to.be.undefined;
+
+        // Verify the row added after switching compression is preserved
+        container.connect(readCache);
+        const verifyDb = new SQLiteDb();
+        try {
+          verifyDb.openDb("db1", OpenMode.Readonly, container);
+          verifyDb.withPreparedSqliteStatement("SELECT COUNT(*) FROM TestData", (stmt) => {
+            expect(stmt.step()).to.equal(DbResult.BE_SQLITE_ROW);
+            expect(stmt.getValueInteger(0)).to.equal(21);
+          });
+        } finally {
+          verifyDb.closeDb();
+          container.disconnect({ detach: true });
+        }
+      } finally {
+        workCache.destroy();
+        readCache.destroy();
+        IModelJsFs.removeSync(localFile);
+      }
+    });
+
+    it("rejects invalid compThreshold and compressContainer with uncommitted local changes", async () => {
+      const id = Guid.createValue();
+      const localFile = join(KnownLocations.tmpdir, `compress-err-${id}.db`);
+      createCompressibleDb(localFile);
+      const workCache = azSqlite.makeCache(`comp-err-${id}`);
+
+      try {
+        const [container] = await azSqlite.createContainers([{ containerId: `comp-err-${id}` }]);
+        container.initializeContainer({ checksumBlockNames: true, blockSize: 64 * 1024 });
+        await azSqlite.uploadFile(container, workCache, "db1", localFile);
+
+        container.connect(workCache);
+        await CloudSqlite.withWriteLock({ user: "compress-err", container }, async () => {
+          await expect(CloudSqlite.compressContainer(container, { algorithm: "zstd", compThreshold: 0 })).to.be.rejected;
+          await expect(CloudSqlite.compressContainer(container, { algorithm: "zstd", compThreshold: 101 })).to.be.rejected;
+
+          const db = new SQLiteDb();
+          try {
+            db.openDb("db1", OpenMode.ReadWrite, container);
+            db.executeSQL("INSERT INTO TestData(id, val) VALUES (99, 'dirty')");
+            db.saveChanges();
+          } finally {
+            db.closeDb();
+          }
+          expect(container.hasLocalChanges).to.be.true;
+          await expect(CloudSqlite.compressContainer(container, { algorithm: "zstd", compressAll: true })).to.be.rejectedWith(/uncommitted local changes/i);
+          container.abandonChanges();
+        });
+        container.disconnect({ detach: true });
+      } finally {
+        workCache.destroy();
+        IModelJsFs.removeSync(localFile);
+      }
+    });
+  });
 });
