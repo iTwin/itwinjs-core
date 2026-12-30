@@ -243,7 +243,7 @@ See [Workspaces and settings]($docs/learning/backend/Workspace.md#itwin-and-imod
 
 ### Missing elements in tooltip and element graphics requests
 
-Requesting a tooltip for an element that no longer exists, for example one deleted while a hover was pending, now returns an empty tooltip instead of rejecting with `IModelStatus.NotFound`.
+Requesting a tooltip for an element that no longer exists, for example one deleted while a hover was pending, now returns an empty tooltip instead of rejecting with `IModelStatus.NotFound`. [ViewManager.getElementToolTip]($frontend) returns an empty string for an empty tooltip, and AccuSnap no longer opens an empty tooltip.
 
 [IModelDb.generateElementGraphics]($backend) now rejects a request for a missing element with `IModelStatus.NotFound` instead of `IModelStatus.BadRequest`, matching other missing-element lookups. Code that checks for `IModelStatus.BadRequest` to detect a missing element should check for `IModelStatus.NotFound`.
 
@@ -255,7 +255,7 @@ Added `"multiple-imodel-settings-containers"` and optional `iModelId` to the `@b
 
 ### RPC rejection logging
 
-The backend logs an RPC operation rejected with `IModelStatus.NotFound`, `IModelStatus.NoContent` or `RpcNotFoundResponse` at warning level instead of error level, and no longer records it as a tracing exception. These rejections are routine, for example when the frontend asks for an element deleted while the request was in flight. Other rejections are still logged as errors.
+The backend logs an RPC operation rejected with `IModelStatus.NotFound`, `IModelStatus.NoContent` or `RpcNotFoundResponse` at warning level instead of error level, and no longer records it as a tracing exception. Web backends also log the `RpcInterface.backend.error` message for these rejections at warning level. These rejections are routine, for example when the frontend asks for an element deleted while the request was in flight. Other rejections are still logged as errors.
 
 The `"Error in RPC operation"` log metadata now includes the rejection's `errorNumber` and `statusCategory`, when available, so logging hosts can filter or route rejections without matching error messages.
 

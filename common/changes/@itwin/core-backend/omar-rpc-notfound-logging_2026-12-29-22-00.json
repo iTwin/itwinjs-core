@@ -2,7 +2,7 @@
   "changes": [
     {
       "packageName": "@itwin/core-backend",
-      "comment": "Return an empty tooltip for a missing element and reject element graphics requests for a missing element with IModelStatus.NotFound.",
+      "comment": "Return an empty tooltip for a missing element, reject element graphics requests for a missing element with IModelStatus.NotFound, and log expected web RPC rejections as warnings.",
       "type": "none"
     }
   ],

@@ -9014,6 +9014,7 @@ export class RpcInvocation {
     static current(rpcImpl: RpcInterface): RpcInvocation;
     get elapsed(): number;
     readonly fulfillment: Promise<RpcRequestFulfillment>;
+    static isExpectedRejection(error: unknown): boolean;
     readonly operation: RpcOperation;
     readonly protocol: RpcProtocol;
     readonly request: SerializedRpcRequest;

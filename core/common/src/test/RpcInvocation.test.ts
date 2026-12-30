@@ -154,7 +154,9 @@ describe("RpcInvocation error logging", () => {
   it("logs an RpcNotFoundResponse rejection as a warning", async () => {
     await rejectWith(new RpcNotFoundResponse());
     expect(errorSpy).not.toHaveBeenCalled();
+    expect(recordSpy).not.toHaveBeenCalled();
     expect(warningSpy).toHaveBeenCalledOnce();
+    expect(warningSpy.mock.calls[0][2]).toMatchObject({ statusCategory: "NotFound" });
   });
 
   it("logs other rejections as errors with their status", async () => {

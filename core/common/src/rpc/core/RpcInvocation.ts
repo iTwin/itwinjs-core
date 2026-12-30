@@ -193,8 +193,10 @@ export class RpcInvocation {
     return typeof errorNumber === "number" ? errorNumber : undefined;
   }
 
-  /** Rejections that callers routinely handle, such as a lookup of an element deleted while the request was in flight. */
-  private static isExpectedRejection(error: unknown): boolean {
+  /** Rejections that callers routinely handle, such as a lookup of an element deleted while the request was in flight.
+   * @internal
+   */
+  public static isExpectedRejection(error: unknown): boolean {
     if (error instanceof RpcNotFoundResponse)
       return true;
 
@@ -204,7 +206,12 @@ export class RpcInvocation {
 
   private static getErrorStatus(error: unknown): { errorNumber?: number, statusCategory?: string } {
     const errorNumber = RpcInvocation.getErrorNumber(error);
-    const statusCategory = error instanceof Error ? StatusCategory.for(error).name : undefined;
+    let statusCategory: string | undefined;
+    if (error instanceof RpcNotFoundResponse)
+      statusCategory = "NotFound";
+    else if (error instanceof Error)
+      statusCategory = StatusCategory.for(error).name;
+
     return {
       ...(undefined !== errorNumber ? { errorNumber } : {}),
       ...(undefined !== statusCategory ? { statusCategory } : {}),

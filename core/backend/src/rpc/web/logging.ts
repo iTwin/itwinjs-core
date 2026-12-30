@@ -42,6 +42,9 @@ export class WebAppRpcLoggingBackend extends WebAppRpcLogging {
       ...pathIds,
     };
 
-    Logger.logError(CommonLoggerCategory.RpcInterfaceBackend, `${message}.${operationDescriptor}`, metadata);
+    if (RpcInvocation.isExpectedRejection(result))
+      Logger.logWarning(CommonLoggerCategory.RpcInterfaceBackend, `${message}.${operationDescriptor}`, metadata);
+    else
+      Logger.logError(CommonLoggerCategory.RpcInterfaceBackend, `${message}.${operationDescriptor}`, metadata);
   }
 }

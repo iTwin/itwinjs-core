@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OnScreenTarget } from "../internal/render/webgl/Target";
 import { IModelApp } from "../IModelApp";
+import { HitDetail } from "../HitDetail";
 import { IModelConnection } from "../IModelConnection";
 import { createBlankConnection } from "./createBlankConnection";
 import { openBlankViewport } from "./openBlankViewport";
@@ -22,6 +23,12 @@ describe("ViewManager", () => {
   afterEach(async () => {
     await imodel.close();
     await IModelApp.shutdown();
+  });
+
+  it("returns an empty element tooltip when the backend has no messages", async () => {
+    vi.spyOn(imodel, "getToolTipMessage").mockResolvedValue([]);
+    const hit = { iModel: imodel, sourceId: "0x1" } as HitDetail;
+    expect(await IModelApp.viewManager.getElementToolTip(hit)).toBe("");
   });
 
   it("should resize fbo properly after dropping a recently-resized viewport", async () => {
