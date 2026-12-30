@@ -48,7 +48,7 @@ import { TextDecorationTool } from "./TextDecoration";
 import { ToggleShadowMapTilesTool } from "./ShadowMapDecoration";
 import { signIn, signOut } from "./signIn";
 import {
-  CloneViewportTool, CloseIModelTool, CloseWindowTool, CreateWindowTool, DockWindowTool, FocusWindowTool, MaximizeWindowTool, OpenIModelTool,
+  CloneViewportTool, CloseIModelTool, CloseWindowTool, CreateWindowTool, DockWindowTool, FocusWindowTool, MaximizeWindowTool, OpenCheckpointTool, OpenIModelTool,
   ReopenIModelTool, ResizeWindowTool, RestoreWindowTool, Surface,
 } from "./Surface";
 import { CreateSectionDrawingTool } from "./CreateSectionDrawingTool";
@@ -58,6 +58,7 @@ import { TimePointComparisonTool } from "./TimePointComparison";
 import { UiManager } from "./UiManager";
 import { MarkupTool, ModelClipTool, ZoomToSelectedElementsTool } from "./Viewer";
 import { MacroTool } from "./MacroTools";
+import { LoadExternalSavedViewsTool } from "./SavedViews";
 import { RecordTileSizesTool } from "./TileSizeRecorder";
 import { TerrainDrapeTool } from "./TerrainDrapeTool";
 import { SaveImageTool } from "./SaveImageTool";
@@ -387,12 +388,14 @@ export class DisplayTestApp {
       InvokeFrontendIpcTool,
       PathDecorationTestTool,
       MacroTool,
+      LoadExternalSavedViewsTool,
       MarkupSelectTestTool,
       MarkupTool,
       MaximizeWindowTool,
       ModelClipTool,
       MoveElementTool,
       OpenIModelTool,
+      OpenCheckpointTool,
       OpenRealityModelSettingsTool,
       OutputShadersTool,
       PlaceLineStringTool,
