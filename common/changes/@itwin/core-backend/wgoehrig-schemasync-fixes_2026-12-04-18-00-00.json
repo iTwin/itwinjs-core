@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "CloudSqlite.requestToken returns an empty token when a supplied baseUri does not match the one reported by the BlobContainer service. SchemaSync rebase no longer creates duplicate aspects and relationships for reserved elements, and fails when a reserved element's identity differs between briefcases.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}

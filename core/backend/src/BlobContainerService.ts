@@ -8,7 +8,7 @@
 
 // spell:ignore datacenter
 
-import { AccessToken, GuidString, Id64String } from "@itwin/core-bentley";
+import { AccessToken, GuidString, Id64String, Optional } from "@itwin/core-bentley";
 import { SettingsContainer } from "./workspace/Settings";
 
 /**
@@ -128,8 +128,11 @@ export namespace BlobContainer {
    */
   export type RequestAccessLevel = "write" | "read" | "admin" | "writeIfPossible";
 
-  /** Information required to request an access token for a container. */
-  export interface RequestTokenProps extends Omit<AccessContainerProps, "baseUri"> {
+  /** Information required to request an access token for a container.
+   * @note `baseUri`, if supplied, is the location the caller intends to send the token to. Services are not required to
+   * check it. [CloudSqlite.requestToken]($backend) withholds the token unless it matches the `baseUri` in the [[TokenProps]] returned.
+   */
+  export interface RequestTokenProps extends Optional<AccessContainerProps, "baseUri"> {
     /** the level of access requested. If not specified, defaults to `"writeIfPossible"`. */
     accessLevel?: RequestAccessLevel;
     /** the number of seconds before the token should expire.

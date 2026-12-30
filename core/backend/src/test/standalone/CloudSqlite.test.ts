@@ -61,6 +61,33 @@ describe("CloudSqlite.requestToken", () => {
 
     expect(token).to.equal("my-sas-token");
   });
+
+  describe("when the caller supplies the baseUri it will send the token to", () => {
+    const serviceBaseUri = "https://trusted.blob.core.windows.net";
+    const setServiceResponse = (response: Partial<BlobContainer.TokenProps>) => {
+      BlobContainer.service = { requestToken: sinon.stub().resolves(response) } as any;
+    };
+
+    it("returns the token if the baseUri matches the one reported by the service", async () => {
+      setServiceResponse({ token: "my-sas-token", baseUri: serviceBaseUri });
+      expect(await CloudSqlite.requestToken({ ...args, baseUri: serviceBaseUri })).to.equal("my-sas-token");
+    });
+
+    it("ignores case and trailing slashes when comparing baseUris", async () => {
+      setServiceResponse({ token: "my-sas-token", baseUri: `${serviceBaseUri}/` });
+      expect(await CloudSqlite.requestToken({ ...args, baseUri: serviceBaseUri.toUpperCase() })).to.equal("my-sas-token");
+    });
+
+    it("withholds the token if the baseUri does not match the one reported by the service", async () => {
+      setServiceResponse({ token: "my-sas-token", baseUri: serviceBaseUri });
+      expect(await CloudSqlite.requestToken({ ...args, baseUri: "http://127.0.0.1:18971" })).to.equal("");
+    });
+
+    it("withholds the token if the service does not report a baseUri", async () => {
+      setServiceResponse({ token: "my-sas-token" });
+      expect(await CloudSqlite.requestToken({ ...args, baseUri: serviceBaseUri })).to.equal("");
+    });
+  });
 });
 
 describe("CloudSqlite.createCloudContainer token-refresh scheduling", () => {
