@@ -1045,30 +1045,97 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
   assert.equal(hOff.hasTool("dta_edit_check_changes"), false);
   assert.equal(hOff.hasTool("dta_edit_verify_elements"), false);
 
-  // 2. Path disposability rules
+  // 2. Path disposability rules — fail closed on ordinary, ambiguous, traversal, and vague paths
   const { isDisposableIModelPath } = hOff.editingMod;
-  assert.equal(isDisposableIModelPath(""), false);
-  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim"), false);
-  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim", "JoesHouse.bim"), false);
-  assert.equal(isDisposableIModelPath("test-models/JoesHouse-disposable.bim"), false);
-  assert.equal(isDisposableIModelPath("/Users/dev/project/house.bim"), false);
-  assert.equal(isDisposableIModelPath("/tmp/dta-edit/JoesHouse.bim"), true);
-  assert.equal(isDisposableIModelPath("/var/folders/xx/yy/T/JoesHouse.bim"), true);
-  assert.equal(isDisposableIModelPath("/Users/dev/house-disposable.bim"), true);
-  assert.equal(isDisposableIModelPath("/Users/dev/house_scratch.bim"), true);
-  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "custom.bim"), true);
+  for (const rejected of [
+    "",
+    "   ",
+    "/tmp/",
+    "/tmp/.",
+    "/tmp/JoesHouse.bim ",
+    "house-disposable.bim",
+    "./house-disposable.bim",
+    "../house-disposable.bim",
+    "tmp/JoesHouse.bim",
+    "test-models/JoesHouse-disposable.bim",
+    "/repo/test-models/JoesHouse.bim",
+    "/tmp/test-models/JoesHouse-disposable.bim",
+    "/Users/dev/project/house.bim",
+    "/projects/temp/production.bim",
+    "/projects/tmp/production.bim",
+    "/projects/_scratch/production.bim",
+    "/projects/disposable/production.bim",
+    "/projects/production-scratchpad.bim",
+    "/Users/dev/house_scratch.bim",
+    "/Users/dev/house-scratch.bim",
+    "/projects/house-disposable-backup.bim",
+    "/projects/house-disposable2.bim",
+    "/projects/not-disposable-production.bim",
+    "/projects/disposable.bim",
+    "/projects/.disposable.bim",
+    "/projects/house-disposable.bim.bak",
+    "/projects/house-disposable",
+    "/tmp/../projects/production.bim",
+    "/private/tmp/sub/../../projects/production.bim",
+    "/tmp/./JoesHouse.bim",
+    "/tmp-other/production.bim",
+    "/var/folders/xx/yy/C/production.bim",
+    "/var/folders/xx/production.bim",
+    "C:\\projects\\temp\\production.bim",
+    "C:\\Temp\\production.bim",
+    "C:\\Users\\dev\\AppData\\Local\\Temp\\..\\..\\Documents\\production.bim",
+    "\\\\server\\share\\tmp\\production.bim",
+  ]) {
+    assert.equal(isDisposableIModelPath(rejected), false, `expected '${rejected}' to be rejected`);
+  }
 
-  // 3. Rejects read-only and non-disposable models at runtime
+  // Fixture paths and ambiguous allowlist values stay rejected even when allowModel is supplied
+  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim", "JoesHouse.bim"), false);
+  assert.equal(isDisposableIModelPath("/repo/test-models/JoesHouse.bim", "/repo/test-models/JoesHouse.bim"), false);
+  assert.equal(isDisposableIModelPath("custom.bim", "custom.bim"), false);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "   "), false);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "*"), false);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "work/custom.bim"), false);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/other.bim", "/Users/dev/work/custom.bim"), false);
+
+  // Affirmative disposable copies: recognized OS temp roots, exact terminal disposable markers, and explicit allowlist
+  for (const accepted of [
+    "/tmp/dta-edit/JoesHouse.bim",
+    "/private/tmp/JoesHouse.bim",
+    "/var/folders/xx/yy/T/JoesHouse.bim",
+    "/private/var/folders/ab/cdef1234/T//JoesHouse.bim",
+    "C:\\Users\\dev\\AppData\\Local\\Temp\\dta-edit\\JoesHouse.bim",
+    "C:\\Windows\\Temp\\JoesHouse.bim",
+    "/Users/dev/house-disposable.bim",
+    "/Users/dev/house_disposable.bim",
+    "/Users/dev/house.disposable.bim",
+    "/Users/dev/house-disposable.ibim",
+    "/Users/dev/results/run1/_scratch/edit-latency-s7/s7-0/test_ec_4003-s7-0-disposable.bim",
+    "/Users/dev/results/run1/_scratch/edit-ordinary-s9/s9-1/planprojection-standalone-s9-1-disposable.bim",
+  ]) {
+    assert.equal(isDisposableIModelPath(accepted), true, `expected '${accepted}' to be accepted`);
+  }
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "custom.bim"), true);
+  assert.equal(isDisposableIModelPath("/Users/dev/work/custom.bim", "/Users/dev/work/custom.bim"), true);
+  assert.equal(isDisposableIModelPath("C:\\work\\custom.bim", "C:/work/custom.bim"), true);
+
+  // 3. Rejects read-only and non-disposable models at runtime (including temp-substring, scratchpad, traversal, and missing key)
   const roVp = makeViewport(1);
   roVp.iModel.isBriefcaseConnection = () => false;
-  const nonDispIModel = {
-    isReadonly: false,
-    isBriefcaseConnection: () => true,
-    key: "/repo/test-models/JoesHouse.bim",
-    name: "JoesHouse.bim",
-    hilited: { elements: makeHiliteIdSet() },
-  };
-  const nonDispVp = makeViewport(2, { iModel: nonDispIModel });
+  const makeNonDisposableVp = (id, key, name) => makeViewport(id, {
+    iModel: {
+      isReadonly: false,
+      isBriefcaseConnection: () => true,
+      key,
+      name,
+      hilited: { elements: makeHiliteIdSet() },
+    },
+  });
+  const nonDispVp = makeNonDisposableVp(2, "/repo/test-models/JoesHouse.bim", "JoesHouse.bim");
+  const tempSubstringVp = makeNonDisposableVp(4, "/projects/temp/production.bim", "production.bim");
+  const scratchpadVp = makeNonDisposableVp(5, "/projects/production-scratchpad.bim", "production-scratchpad.bim");
+  const traversalVp = makeNonDisposableVp(6, "/tmp/../projects/production.bim", "production.bim");
+  const missingKeyVp = makeNonDisposableVp(7, "", "house-disposable.bim");
 
   // 4. Writable disposable iModel
   let editingScope;
@@ -1093,7 +1160,20 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
     pixelLookup: () => ({ elementId: "0x500", type: MockPixel.GeometryType.Surface }),
   });
 
-  const hEdit = createHarness({ viewports: [roVp, nonDispVp, dispVp], selectedView: dispVp });
+  const harnessDispVp = makeViewport(8, {
+    iModel: {
+      isReadonly: false,
+      isBriefcaseConnection: () => true,
+      key: "/Users/dev/results/run1/_scratch/edit-latency-s7/s7-0/test_ec_4003-s7-0-disposable.bim",
+      name: "test_ec_4003-s7-0-disposable.bim",
+      hilited: { elements: makeHiliteIdSet() },
+    },
+  });
+
+  const hEdit = createHarness({
+    viewports: [roVp, nonDispVp, dispVp, tempSubstringVp, scratchpadVp, traversalVp, missingKeyVp, harnessDispVp],
+    selectedView: dispVp,
+  });
   dispIModel.createQueryReader = async function* (sql) {
     if (sql.includes("WHERE ECInstanceId IN")) {
       for (const [id, elem] of hEdit.insertedElements.entries())
@@ -1111,7 +1191,10 @@ test("WebMCP editing tools are gated, reject fixtures/read-only, and work on dis
   assert.equal(hEdit.hasTool("dta_edit_verify_elements"), true);
 
   await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 1, action: "enter" }), /\[READ_ONLY\]/);
-  await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: 2, action: "enter" }), /\[NOT_DISPOSABLE\]/);
+  for (const blockedVpId of [2, 4, 5, 6, 7])
+    await assert.rejects(() => hEdit.getTool("dta_edit_scope").execute({ viewportId: blockedVpId, action: "enter" }), /\[NOT_DISPOSABLE\]/);
+  const harnessScopeStatus = JSON.parse(await hEdit.getTool("dta_edit_scope").execute({ viewportId: 8, action: "status" }));
+  assert.equal(harnessScopeStatus.inEditingScope, false);
 
   const check = hEdit.getTool("dta_edit_check_changes");
   await assert.rejects(() => check.execute({ elementIds: ["0x1"] }), /\[NOT_FOUND\]/);

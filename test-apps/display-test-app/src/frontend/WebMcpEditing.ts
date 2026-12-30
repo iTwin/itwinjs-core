@@ -249,48 +249,96 @@ async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, invalida
   });
 }
 
-function getBasename(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, "/");
-  const idx = normalized.lastIndexOf("/");
-  return -1 === idx ? normalized : normalized.slice(idx + 1);
+const DISPOSABLE_BASENAME_REGEX = /^[^./_-][^/]*[-_.]disposable\.(?:bim|ibim|imodel)$/i;
+const MACOS_TMP_ROOT_REGEX = /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/t\/.+$/;
+const WINDOWS_USER_TEMP_ROOT_REGEX = /^[a-z]:\/users\/[^/]+\/appdata\/local\/temp\/.+$/;
+const WINDOWS_SYSTEM_TEMP_ROOT_REGEX = /^[a-z]:\/windows\/temp\/.+$/;
+
+interface NormalizedAbsolutePath {
+  normalized: string;
+  lower: string;
+  segments: string[];
+  basename: string;
+}
+
+function normalizeAbsolutePath(filePath: string): NormalizedAbsolutePath | undefined {
+  if (!filePath || filePath !== filePath.trim() || filePath.includes("\0"))
+    return undefined;
+
+  const raw = filePath.replace(/\\/g, "/");
+  // Reject UNC/network paths, relative paths, drive-relative paths, and directory paths.
+  if (raw.startsWith("//") || raw.endsWith("/"))
+    return undefined;
+
+  const isPosixAbsolute = raw.startsWith("/");
+  const isWindowsAbsolute = /^[a-zA-Z]:\//.test(raw);
+  if (!isPosixAbsolute && !isWindowsAbsolute)
+    return undefined;
+
+  const normalized = raw.replace(/\/+/g, "/");
+  const remainder = isPosixAbsolute ? normalized.slice(1) : normalized.slice(3);
+  const segments = remainder.split("/");
+  if (0 === segments.length || segments.some((seg) => "" === seg || "." === seg || ".." === seg))
+    return undefined;
+
+  return {
+    normalized,
+    lower: normalized.toLowerCase(),
+    segments,
+    basename: segments[segments.length - 1],
+  };
+}
+
+function isInRecognizedTempRoot(lowerNormalizedPath: string): boolean {
+  return (
+    lowerNormalizedPath.startsWith("/tmp/") ||
+    lowerNormalizedPath.startsWith("/private/tmp/") ||
+    MACOS_TMP_ROOT_REGEX.test(lowerNormalizedPath) ||
+    WINDOWS_USER_TEMP_ROOT_REGEX.test(lowerNormalizedPath) ||
+    WINDOWS_SYSTEM_TEMP_ROOT_REGEX.test(lowerNormalizedPath)
+  );
+}
+
+function matchesExplicitAllowModel(parsed: NormalizedAbsolutePath, allowModel?: string): boolean {
+  const trimmed = allowModel?.trim();
+  if (!trimmed || trimmed.includes("\0"))
+    return false;
+
+  if (!trimmed.includes("/") && !trimmed.includes("\\")) {
+    if ("." === trimmed || ".." === trimmed || "*" === trimmed)
+      return false;
+    return parsed.basename === trimmed;
+  }
+
+  const normalizedAllow = normalizeAbsolutePath(trimmed);
+  if (!normalizedAllow)
+    return false;
+
+  return /^[a-z]:\//.test(parsed.lower)
+    ? normalizedAllow.lower === parsed.lower
+    : normalizedAllow.normalized === parsed.normalized;
 }
 
 /**
- * Returns true only for paths that clearly refer to a disposable copy rather than a shared fixture.
- * Rejects any path inside a `test-models` directory unconditionally.
+ * Returns true only for normalized absolute paths that affirmatively identify a disposable copy.
+ * Rejects empty, relative, traversal, ambiguous, and `test-models` paths unconditionally.
  */
-export function isDisposableIModelPath(iModelPath: string, allowModelBasename?: string): boolean {
-  if (!iModelPath || 0 === iModelPath.trim().length)
+export function isDisposableIModelPath(iModelPath: string, allowModel?: string): boolean {
+  const parsed = normalizeAbsolutePath(iModelPath);
+  if (!parsed)
     return false;
 
-  const normalized = iModelPath.replace(/\\/g, "/");
-  const lower = normalized.toLowerCase();
-  if (lower.includes("/test-models/") || lower.startsWith("test-models/"))
+  // Never allow editing shared repository fixtures inside any `test-models` directory.
+  if (parsed.segments.slice(0, -1).some((seg) => "test-models" === seg.toLowerCase()))
     return false;
 
-  const base = getBasename(normalized);
-  if (allowModelBasename && base === allowModelBasename)
+  if (matchesExplicitAllowModel(parsed, allowModel))
     return true;
 
-  if (
-    lower.startsWith("/tmp/") ||
-    lower.startsWith("/private/tmp/") ||
-    lower.startsWith("/var/folders/") ||
-    lower.startsWith("/private/var/folders/") ||
-    lower.includes("/temp/") ||
-    lower.includes("/tmp/")
-  ) {
+  if (isInRecognizedTempRoot(parsed.lower))
     return true;
-  }
 
-  const lowerBase = base.toLowerCase();
-  return (
-    lowerBase.includes(".disposable.") ||
-    lowerBase.includes("-disposable") ||
-    lowerBase.includes("_disposable") ||
-    lowerBase.includes("-scratch") ||
-    lowerBase.includes("_scratch")
-  );
+  return DISPOSABLE_BASENAME_REGEX.test(parsed.basename);
 }
 
 function requireEditableDisposableViewport(
@@ -305,11 +353,11 @@ function requireEditableDisposableViewport(
   if (!iModel.isBriefcaseConnection() || iModel.isReadonly)
     throw new WebMcpError("READ_ONLY", "Editing requires a read-write standalone/briefcase iModel (set IMJS_READ_WRITE=1).");
 
-  const keyOrName = iModel.key || iModel.name;
-  if (!isDisposableIModelPath(keyOrName, configuration.webMcpEditingAllowModel)) {
+  const iModelPath = iModel.key;
+  if (!isDisposableIModelPath(iModelPath, configuration.webMcpEditingAllowModel)) {
     throw new WebMcpError(
       "NOT_DISPOSABLE",
-      `Refusing to edit non-disposable iModel '${keyOrName}'. Copy the BIM to a temporary directory or name it with '-disposable' / '-scratch'.`,
+      `Refusing to edit non-disposable iModel '${iModelPath || iModel.name}'. Copy the BIM to a recognized temporary directory, suffix its filename with '-disposable', '_disposable', or '.disposable', or set IMJS_WEBMCP_EDITING_ALLOW_MODEL.`,
     );
   }
 
