@@ -36,6 +36,7 @@ import { Unit } from "./Unit";
 import { UnitSystem } from "./UnitSystem";
 import { ECSchemaNamespaceUris } from "../Constants";
 import { SchemaLoadingController } from "../utils/SchemaLoadingController";
+import type { ECClassHierarchy } from "../utils/ECClassHierarchy";
 
 /**
  * @public @preview
@@ -43,6 +44,7 @@ import { SchemaLoadingController } from "../utils/SchemaLoadingController";
 export class Schema implements CustomAttributeContainerProps {
   private static _currentECSpecVersion = "3.2";
   private _context: SchemaContext;
+  private _classHierarchy: ECClassHierarchy;
   private _schemaKey?: SchemaKey;
   private _alias?: string;
   private _label?: string;
@@ -80,6 +82,7 @@ export class Schema implements CustomAttributeContainerProps {
   constructor(context: SchemaContext, nameOrKey?: SchemaKey | string, alias?: string, readVer?: number, writeVer?: number, minorVer?: number) {
     this._schemaKey = (typeof (nameOrKey) === "string") ? new SchemaKey(nameOrKey, new ECVersion(readVer, writeVer, minorVer)) : nameOrKey;
     this._context = context;
+    this._classHierarchy = context.classHierarchy;
     this.references = [];
     this._items = new Map<string, SchemaItem>();
 
@@ -153,6 +156,11 @@ export class Schema implements CustomAttributeContainerProps {
 
   /** Returns the schema context this schema is within. */
   public get context(): SchemaContext { return this._context; }
+
+  /** Keep late writes from a partially loaded schema in its original hierarchy.
+   * @internal
+   */
+  public get classHierarchy(): ECClassHierarchy { return this._classHierarchy; }
 
   /** Returns whether this schema is dynamic schema */
   public get isDynamic(): boolean {
@@ -479,6 +487,7 @@ export class Schema implements CustomAttributeContainerProps {
   /** @internal */
   protected setContext(context: SchemaContext): void {
     this._context = context;
+    this._classHierarchy = context.classHierarchy;
   }
 
   /**

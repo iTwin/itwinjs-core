@@ -72,6 +72,46 @@ describe("IncrementalSchemaLocater Tests", () => {
     expect((await context.getSchemaInfo(original, SchemaMatchType.Latest))?.schemaKey).toBe(upgraded);
   });
 
+  describe("reset during schema loading", () => {
+    const schemaKey = new SchemaKey("SchemaA", 1, 0, 1);
+    const props: SchemaProps = {
+      $schema: ECSchemaNamespaceUris.SCHEMAURL3_2_JSON, name: schemaKey.name, version: "01.00.01", alias: "a",
+    };
+
+    beforeEach(() => {
+      vi.spyOn(locater, "loadSchemaInfos").mockResolvedValue([{ schemaKey, references: [], alias: props.alias }]);
+    });
+
+    it("discards pending partials before registering a schema", async () => {
+      vi.spyOn(locater, "getSchemaPartials").mockImplementationOnce(async () => {
+        context.clearCache();
+        return [props];
+      });
+      await expect(context.getSchema(schemaKey)).rejects.toThrow("schema cache was cleared");
+      expect(context.schemaExists(schemaKey)).toBe(false);
+    });
+
+    it("does not register a schema if the cache changes while parsing its header", async () => {
+      const pending = Schema.startLoadingFromJson(props, context);
+      context.clearCache();
+      await expect(pending).rejects.toThrow("schema cache was cleared");
+      expect(context.schemaExists(schemaKey)).toBe(false);
+    });
+
+    it("discards the full schema if a reset occurs after returning the stub", async () => {
+      vi.spyOn(locater, "getSchemaPartials").mockResolvedValue([props]);
+      let finish!: (value: SchemaProps) => void;
+      vi.spyOn(locater, "getSchemaJson").mockReturnValue(new Promise<SchemaProps>((resolve) => { finish = resolve; }));
+      const stub = await context.getSchema(schemaKey);
+      const pending = stub?.loadingController?.wait();
+      context.clearCache();
+      finish({ ...props, label: "Stale" });
+      await expect(pending).rejects.toThrow("schema cache was cleared");
+      expect(stub?.label).toBeUndefined();
+      expect(context.schemaExists(schemaKey)).toBe(false);
+    });
+  });
+
   it("get schema info, different context", async () => {
     const schemaKeyA = new SchemaKey("SchemaA", 1, 1, 1);
     const schemaKeyB = new SchemaKey("SchemaB", 1, 1, 1);

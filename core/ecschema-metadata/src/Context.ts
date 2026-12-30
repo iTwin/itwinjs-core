@@ -73,6 +73,12 @@ export class SchemaCache implements ISchemaLocater {
 
   public get count() { return this._schema.length; }
 
+  /** Prevent an in-flight load from writing into a replacement cache. */
+  public assertCurrent(context: SchemaContext): void {
+    if (this !== context.schemaCache)
+      throw new ECSchemaError(ECSchemaStatus.UnableToLoadSchema, "The schema cache was cleared during loading.");
+  }
+
   private loadedSchemaExists(schemaKey: SchemaKey): boolean {
     return undefined !== this._schema.find((entry: SchemaEntry) => entry.schemaInfo.schemaKey.matches(schemaKey, SchemaMatchType.Latest) && !entry.schemaPromise);
   }

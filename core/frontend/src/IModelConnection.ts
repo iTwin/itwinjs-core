@@ -11,7 +11,7 @@ import {
   PickAsyncMethods, TransientIdSequence,
 } from "@itwin/core-bentley";
 import {
-  Cartographic, ChangesetType, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
+  Cartographic, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
   ElementProps, EntityQueryParams, FontMap, GeoCoordStatus, GeographicCRSProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, GeometrySummaryRequestProps, IModel, IModelConnectionProps, IModelError,
   IModelReadRpcInterface, mapToGeoServiceStatus, MassPropertiesPerCandidateRequestProps, MassPropertiesPerCandidateResponseProps,
   MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
@@ -676,16 +676,17 @@ export abstract class IModelConnection extends IModel {
         context.addLocater(new RpcIncrementalSchemaLocater(this._getRpcProps()));
       }
       context.addFallbackLocater(new ECSchemaRpcLocater(this._getRpcProps()));
-      if (this.isBriefcaseConnection()) {
-        this.txns.onApplyIncomingChangesEnd.addListener((changesets) => {
-          if (changesets.some((change) => (change.changesType & ChangesetType.Schema) !== 0))
-            context.clearCache();
-        });
-      }
       this._schemaContext = context;
     }
 
     return this._schemaContext;
+  }
+
+  /** Invalidate retained schema references without creating a context on first pull.
+   * @internal
+   */
+  protected clearSchemaCache(): void {
+    this._schemaContext?.clearCache();
   }
 
   /** Get the schema view for this iModel. The view is built lazily on

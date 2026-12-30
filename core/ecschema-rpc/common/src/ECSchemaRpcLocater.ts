@@ -36,11 +36,14 @@ export class ECSchemaRpcLocater implements ISchemaLocater {
     * @param matchType The match type to use when locating the schema
     */
   public async getSchemaInfo(schemaKey: SchemaKey, matchType: SchemaMatchType, context: SchemaContext): Promise<SchemaInfo | undefined> {
+    context ??= new SchemaContext();
+    const cache = context.schemaCache;
     const schemaJson = await ECSchemaRpcInterface.getClient().getSchemaJSON(this.token, schemaKey.name);
     if (!schemaJson)
       return undefined;
 
-    const schemaInfo = await Schema.startLoadingFromJson(schemaJson, context || new SchemaContext());
+    cache.assertCurrent(context);
+    const schemaInfo = await Schema.startLoadingFromJson(schemaJson, context);
     if (schemaInfo !== undefined && schemaInfo.schemaKey.matches(schemaKey, matchType)) {
       return schemaInfo;
     }

@@ -7,6 +7,7 @@ import { ECSchemaNamespaceUris, SchemaContext, SchemaKey, SchemaMatchType } from
 import { RpcIncrementalSchemaLocater } from "../RpcIncrementalSchemaLocater";
 import { DbQueryResponse, DbResponseKind, DbResponseStatus, IModelReadRpcInterface } from "@itwin/core-common";
 import { ECSchemaRpcInterface } from "../ECSchemaRpcInterface";
+import { ECSchemaRpcLocater } from "../ECSchemaRpcLocater";
 import { expect } from "chai";
 import * as sinon from "sinon";
 
@@ -31,6 +32,24 @@ describe("RpcIncrementalSchemaLocater Tests", () => {
 
   afterEach(() => {
     sinon.restore();
+  });
+
+  it("does not cache a schema returned by an RPC started before a reset", async () => {
+    const context = new SchemaContext();
+    const locater = new ECSchemaRpcLocater({ key: "rpc-test-imodel" });
+    const key = new SchemaKey("TestSchema");
+    const props = { $schema: ECSchemaNamespaceUris.SCHEMAURL3_2_JSON, name: key.name, alias: "ts" };
+    sinon.stub(ecschemaRpcInterface, "getSchemaJSON")
+      .onFirstCall().resolves({ ...props, version: "01.00.01" })
+      .onSecondCall().resolves({ ...props, version: "01.00.02" });
+
+    const pending = locater.getSchema(key, SchemaMatchType.Latest, context);
+    context.clearCache();
+    const [result] = await Promise.allSettled([pending]);
+    expect(result).to.have.nested.property("reason.message").that.includes("schema cache was cleared");
+    expect(context.schemaExists(key)).to.be.false;
+    const fresh = await locater.getSchema(key, SchemaMatchType.Latest, context);
+    expect(fresh?.schemaKey.version.minor).to.equal(2);
   });
 
   it("get schema info, schema found", async () => {
