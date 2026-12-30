@@ -67,7 +67,7 @@ export interface DtaStringConfiguration {
   mapLayerAuthQueryParams?: string; // default is undefined; comma-separated "name=value" pairs injected for mapLayerAuthFormats at the layer's own origin or an additional mapLayerAuthOrigins destination. See README.md.
   mapLayerAuthFormats?: string; // default is undefined; comma-separated list of map-layer format ids the IMJS_MAP_LAYER_AUTH_HEADER/IMJS_MAP_LAYER_AUTH_QUERY_PARAMS fetch handler applies to. Required for the handler to be registered.
   mapLayerAuthOrigins?: string; // optional comma-separated exact HTTP(S) origins allowed in addition to the layer's own origin; independent of SSO trust.
-  webMcpEditingAllowModel?: string; // optional exact basename or absolute path allowlist for controlled WebMCP editing outside recognized OS temp directories
+  webMcpEditingAllowModel?: string; // optional exact basename or absolute path allowlist for controlled WebMCP editing of non-disposable-named BIMs
 }
 
 export interface DtaNumberConfiguration {

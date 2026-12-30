@@ -250,9 +250,6 @@ async function waitForNextRender(vp: ScreenViewport, timeoutMs: number, invalida
 }
 
 const DISPOSABLE_BASENAME_REGEX = /^[^./_-][^/]*[-_.]disposable\.(?:bim|ibim|imodel)$/i;
-const MACOS_TMP_ROOT_REGEX = /^\/(?:private\/)?var\/folders\/[^/]+\/[^/]+\/t\/.+$/;
-const WINDOWS_USER_TEMP_ROOT_REGEX = /^[a-z]:\/users\/[^/]+\/appdata\/local\/temp\/.+$/;
-const WINDOWS_SYSTEM_TEMP_ROOT_REGEX = /^[a-z]:\/windows\/temp\/.+$/;
 
 interface NormalizedAbsolutePath {
   normalized: string;
@@ -289,16 +286,6 @@ function normalizeAbsolutePath(filePath: string): NormalizedAbsolutePath | undef
   };
 }
 
-function isInRecognizedTempRoot(lowerNormalizedPath: string): boolean {
-  return (
-    lowerNormalizedPath.startsWith("/tmp/") ||
-    lowerNormalizedPath.startsWith("/private/tmp/") ||
-    MACOS_TMP_ROOT_REGEX.test(lowerNormalizedPath) ||
-    WINDOWS_USER_TEMP_ROOT_REGEX.test(lowerNormalizedPath) ||
-    WINDOWS_SYSTEM_TEMP_ROOT_REGEX.test(lowerNormalizedPath)
-  );
-}
-
 function matchesExplicitAllowModel(parsed: NormalizedAbsolutePath, allowModel?: string): boolean {
   const trimmed = allowModel?.trim();
   if (!trimmed || trimmed.includes("\0"))
@@ -320,8 +307,9 @@ function matchesExplicitAllowModel(parsed: NormalizedAbsolutePath, allowModel?: 
 }
 
 /**
- * Returns true only for normalized absolute paths that affirmatively identify a disposable copy.
- * Rejects empty, relative, traversal, ambiguous, and `test-models` paths unconditionally.
+ * Returns true only for normalized absolute paths that carry an exact disposable filename suffix
+ * or match explicit `allowModel` configuration. Rejects empty, relative, traversal, ambiguous,
+ * and `test-models` paths unconditionally.
  */
 export function isDisposableIModelPath(iModelPath: string, allowModel?: string): boolean {
   const parsed = normalizeAbsolutePath(iModelPath);
@@ -333,9 +321,6 @@ export function isDisposableIModelPath(iModelPath: string, allowModel?: string):
     return false;
 
   if (matchesExplicitAllowModel(parsed, allowModel))
-    return true;
-
-  if (isInRecognizedTempRoot(parsed.lower))
     return true;
 
   return DISPOSABLE_BASENAME_REGEX.test(parsed.basename);
@@ -357,7 +342,7 @@ function requireEditableDisposableViewport(
   if (!isDisposableIModelPath(iModelPath, configuration.webMcpEditingAllowModel)) {
     throw new WebMcpError(
       "NOT_DISPOSABLE",
-      `Refusing to edit non-disposable iModel '${iModelPath || iModel.name}'. Copy the BIM to a recognized temporary directory, suffix its filename with '-disposable', '_disposable', or '.disposable', or set IMJS_WEBMCP_EDITING_ALLOW_MODEL.`,
+      `Refusing to edit non-disposable iModel '${iModelPath || iModel.name}'. Copy the BIM with a '-disposable', '_disposable', or '.disposable' filename suffix, or set IMJS_WEBMCP_EDITING_ALLOW_MODEL.`,
     );
   }
 
