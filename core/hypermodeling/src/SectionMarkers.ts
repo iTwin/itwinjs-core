@@ -89,7 +89,7 @@ export class SectionMarker extends Marker {
     // Lazily load the tooltip.
     if (undefined === this.title) {
       IModelReadRpcInterface.getClientForRouting(this.state.iModel.routingContext.token).getToolTipMessage(this.state.iModel.getRpcProps(), this.state.id).then((tooltipMsg) => {
-        this.title = IModelApp.formatElementToolTip(tooltipMsg);
+        this.title = tooltipMsg.length > 0 ? IModelApp.formatElementToolTip(tooltipMsg) : this.description;
       }).catch((_) => {
         this.title = this.description;
       });

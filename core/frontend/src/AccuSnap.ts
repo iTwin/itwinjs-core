@@ -407,7 +407,7 @@ export class AccuSnap implements Decorator {
   }
 
   private showLocateMessage(viewPt: XAndY, vp: ScreenViewport, msg: HTMLElement | string) {
-    if (IModelApp.viewManager.doesHostHaveFocus)
+    if ("" !== msg && IModelApp.viewManager.doesHostHaveFocus)
       vp.openToolTip(msg, viewPt);
   }
 

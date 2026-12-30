@@ -4,9 +4,9 @@
 *--------------------------------------------------------------------------------------------*/
 
 import { expect } from "chai";
-import { assert, ByteStream, utf8ToString } from "@itwin/core-bentley";
+import { assert, ByteStream, IModelStatus, utf8ToString } from "@itwin/core-bentley";
 import {
-  CurrentImdlVersion, DynamicGraphicsRequest3dProps, ElementGeometry, ElementGeometryDataEntry, ElementGraphicsRequestProps, FeatureTableHeader, GeometryStreamIterator, GltfHeader, ImdlHeader,
+  CurrentImdlVersion, DynamicGraphicsRequest3dProps, ElementGeometry, ElementGeometryDataEntry, ElementGraphicsRequestProps, FeatureTableHeader, GeometryStreamIterator, GltfHeader, ImdlHeader, IModelError,
 } from "@itwin/core-common";
 import { ElementGraphicsStatus } from "@bentley/imodeljs-native";
 import { _nativeDb, GeometricElement3d, SnapshotDb } from "../../core-backend";
@@ -202,6 +202,25 @@ describe("ElementGraphics", () => {
 
       prevGraphics = newGraphics;
     }
+  });
+
+  it("rejects a request for a missing element with IModelStatus.NotFound", async () => {
+    const request: ElementGraphicsRequestProps = {
+      id: "missing",
+      elementId: "0x12345678",
+      toleranceLog10: -2,
+      formatVersion: CurrentImdlVersion.Major,
+    };
+
+    let error: unknown;
+    try {
+      await imodel.generateElementGraphics(request);
+    } catch (e) {
+      error = e;
+    }
+
+    expect(error).instanceof(IModelError);
+    expect((error as IModelError).errorNumber).to.equal(IModelStatus.NotFound);
   });
 
   it("produces expected errors", async () => {

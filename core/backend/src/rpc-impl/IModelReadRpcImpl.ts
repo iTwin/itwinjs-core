@@ -322,7 +322,7 @@ export class IModelReadRpcImpl extends RpcInterface implements IModelReadRpcInte
 
   public async getToolTipMessage(tokenProps: IModelRpcProps, id: string): Promise<string[]> {
     const iModelDb = await getIModelForRpc(tokenProps);
-    const el = iModelDb.elements.getElement(id);
+    const el = iModelDb.elements.tryGetElement(id);
     return (el === undefined) ? [] : el.getToolTipMessage();
   }
 

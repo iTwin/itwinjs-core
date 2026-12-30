@@ -28,8 +28,7 @@ export async function generateElementGraphics(request: ElementGraphicsRequestPro
       error = "Unknown major format version";
       break;
     case ElementGraphicsStatus.ElementNotFound:
-      error = `Element Id ${request.elementId} not found`;
-      break;
+      throw new IModelError(IModelStatus.NotFound, `Element Id ${request.elementId} not found`);
     case ElementGraphicsStatus.DuplicateRequestId:
       error = `Duplicate request Id "${request.id}"`;
       break;

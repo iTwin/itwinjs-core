@@ -492,6 +492,9 @@ export class ViewManager implements Iterable<ScreenViewport> {
    */
   public async getElementToolTip(hit: HitDetail): Promise<HTMLElement | string> {
     const msg: string[] = await hit.iModel.getToolTipMessage(hit.sourceId); // wait for the locate message(s) from the backend
+    if (0 === msg.length)
+      return "";
+
     return IModelApp.formatElementToolTip(msg);
   }
 
