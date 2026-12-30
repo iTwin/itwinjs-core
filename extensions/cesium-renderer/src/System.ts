@@ -3,16 +3,53 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
+import { Logger } from "@itwin/core-bentley";
 import { ElementAlignedBox3d, RenderFeatureTable } from "@itwin/core-common";
 import { Transform } from "@itwin/core-geometry";
 import { BatchOptions, CreateGraphicFromTemplateArgs, CustomGraphicBuilderOptions, GraphicBranch, GraphicBranchOptions, GraphicBuilder, IModelApp, IModelConnection, InstancedGraphicParams, RenderAreaPattern, RenderGeometry, RenderGraphic, RenderSystem, RenderTarget, ViewportGraphicBuilderOptions, ViewRect } from "@itwin/core-frontend";
 import { CesiumOffScreenTarget, CesiumOnScreenTarget } from "./Target.js";
 import { CesiumGraphic } from "./Graphic.js";
+import { loggerCategory } from "./LoggerCategory.js";
+import { CesiumTilesetGraphic, computeTilesetRange, TilesetBoundsProps } from "./CesiumTilesetGraphic.js";
 import { PrimitiveConverterFactory } from "./decorations/PrimitiveConverterFactory.js";
 
 /** @internal */
 export function createCesiumRenderSystem(optionsIn?: RenderSystem.Options): RenderSystem {
   return CesiumSystem.create(optionsIn);
+}
+
+/** Arguments supplied to [[createCesiumTilesetGraphic]].
+ * @alpha
+ */
+export interface CesiumTilesetGraphicArgs {
+  /** URL of the tileset.json, including any query parameters required to access it. */
+  url: URL;
+  /** The parsed contents of the tileset.json. */
+  json: unknown;
+  /** The iModel that the tileset represents. */
+  iModel: IModelConnection;
+}
+
+/** Create a graphic that, when added to a viewport's scene, has Cesium stream and draw a 3D Tiles tileset located in ECEF.
+ * Pass this function as `FrontendTilesOptions.createTilesetGraphic` to `initializeFrontendTiles` to draw each iModel's published tileset.
+ * @returns undefined, after logging an error, if the Cesium render system is not in use or the tileset is not 3D Tiles.
+ * @alpha
+ */
+export function createCesiumTilesetGraphic(args: CesiumTilesetGraphicArgs): RenderGraphic | undefined {
+  if (!(IModelApp.renderSystem instanceof CesiumSystem)) {
+    Logger.logError(loggerCategory, "createCesiumTilesetGraphic requires the Cesium render system.");
+    return undefined;
+  }
+
+  // Tilesets published for iTwin.js's own renderer use a different version, tile format and coordinate system.
+  const json = args.json as (TilesetBoundsProps & { asset?: { version?: unknown } }) | null | undefined;
+  const version = json?.asset?.version;
+  if ("0.0" !== version && "1.0" !== version && "1.1" !== version) {
+    Logger.logError(loggerCategory, `Cannot draw ${args.url.pathname}: expected 3D Tiles version 0.0, 1.0 or 1.1, not "${String(version)}".`);
+    return undefined;
+  }
+
+  return new CesiumTilesetGraphic({ url: args.url.toString() }, computeTilesetRange(json ?? {}, args.iModel));
 }
 
 /** @internal */

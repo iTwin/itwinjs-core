@@ -104,6 +104,16 @@ describe("CesiumScene", () => {
     expect(onViewChanged.numberOfListeners).toBe(0);
   });
 
+  it("hides the globe and leaves the camera alone for a view that is not spatial", () => {
+    createTarget();
+    const camera = scene.cesiumScene.camera;
+    const position = camera.positionWC.clone();
+
+    scene.syncCamera({ view: { isSpatialView: () => false } } as unknown as Viewport);
+    expect(scene.cesiumScene.globe.show).toBe(false);
+    expect(Cartesian3.equals(camera.positionWC, position)).toBe(true);
+  });
+
   it("destroys the Cesium scene when the target is disposed", () => {
     createTarget();
     target.drawFrame();
