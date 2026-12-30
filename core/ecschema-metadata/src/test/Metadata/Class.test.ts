@@ -27,6 +27,18 @@ import { expectAsyncToThrow, expectToThrow } from "../TestUtils/AssertionHelpers
 describe("ECClass", () => {
   let schema: Schema;
 
+  it("keeps late base class registrations out of a refreshed context", () => {
+    const context = new SchemaContext();
+    const previous = new Schema(context, "TestSchema", "ts", 1, 0, 0);
+    const hierarchy = context.classHierarchy;
+    context.clearCache();
+
+    const derived = new EntityClass(previous, "Derived");
+    derived.fromJSONSync({ baseClass: "TestSchema.Base" });
+    expect(hierarchy.getBaseClassKeys(derived.key)).toHaveLength(1);
+    expect(context.classHierarchy.getBaseClassKeys(derived.key)).toHaveLength(0);
+  });
+
   describe("get properties", () => {
     beforeEach(() => {
       schema = new Schema(new SchemaContext(), "TestSchema", "ts", 1, 0, 0);

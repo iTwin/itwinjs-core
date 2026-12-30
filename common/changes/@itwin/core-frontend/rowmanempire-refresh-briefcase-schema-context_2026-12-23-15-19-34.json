@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Refresh cached schema metadata when an open briefcase receives schema changes so newly imported elements can be selected without reopening the iModel.",
+      "type": "none",
+      "packageName": "@itwin/core-frontend"
+    }
+  ],
+  "packageName": "@itwin/core-frontend",
+  "email": "54706661+romradchenko@users.noreply.github.com"
+}

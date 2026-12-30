@@ -73,6 +73,12 @@ export class SchemaCache implements ISchemaLocater {
 
   public get count() { return this._schema.length; }
 
+  /** Prevent an in-flight load from writing into a replacement cache. */
+  public assertCurrent(context: SchemaContext): void {
+    if (this !== context.schemaCache)
+      throw new ECSchemaError(ECSchemaStatus.UnableToLoadSchema, "The schema cache was cleared during loading.");
+  }
+
   private loadedSchemaExists(schemaKey: SchemaKey): boolean {
     return undefined !== this._schema.find((entry: SchemaEntry) => entry.schemaInfo.schemaKey.matches(schemaKey, SchemaMatchType.Latest) && !entry.schemaPromise);
   }
@@ -270,6 +276,20 @@ export class SchemaContext {
   }
 
   public get locaters(): ReadonlyArray<ISchemaLocater> { return this._locaters; }
+
+  /** Identifies the current generation of cached schemas.
+   * @internal
+   */
+  public get schemaCache(): SchemaCache { return this._knownSchemas; }
+
+  /** Discard cached schemas and class relationships without detaching registered locaters.
+   * @internal
+   */
+  public clearCache(): void {
+    this._knownSchemas = new SchemaCache();
+    this._locaters[0] = this._knownSchemas;
+    this._classHierarchy = new ECClassHierarchy();
+  }
 
   /** @internal */
   public get classHierarchy(): ECClassHierarchy {

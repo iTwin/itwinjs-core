@@ -76,9 +76,9 @@ export abstract class ECClass extends SchemaItem implements CustomAttributeConta
     this._baseClass = baseClass;
 
     if (baseClass)
-      this.schema.context.classHierarchy.addBaseClass(this.key, baseClass);
+      this.schema.classHierarchy.addBaseClass(this.key, baseClass);
     else if (oldBaseClass)
-      this.schema.context.classHierarchy.removeBaseClass(this.key, oldBaseClass);
+      this.schema.classHierarchy.removeBaseClass(this.key, oldBaseClass);
   }
 
   /**
@@ -92,7 +92,7 @@ export abstract class ECClass extends SchemaItem implements CustomAttributeConta
    */
   public async getDerivedClasses(): Promise<ECClass[] | undefined> {
     const derivedClasses: ECClass[] = [];
-    for (const derivedClassKey of this.schema.context.classHierarchy.getDerivedClassKeys(this.key)) {
+    for (const derivedClassKey of this.schema.classHierarchy.getDerivedClassKeys(this.key)) {
       let derivedClass = await this.schema.getItem(derivedClassKey.name, ECClass); // if the derived class is in the same schema this will get it without going to the context
       if (derivedClass) {
         derivedClasses.push(derivedClass);
@@ -570,7 +570,7 @@ export abstract class ECClass extends SchemaItem implements CustomAttributeConta
       }
 
       this._baseClass = lazyBase;
-      this.schema.context.classHierarchy.addBaseClass(this.key, lazyBase);
+      this.schema.classHierarchy.addBaseClass(this.key, lazyBase);
     }
   }
 
@@ -596,7 +596,7 @@ export abstract class ECClass extends SchemaItem implements CustomAttributeConta
    * This is essentially a depth-first traversal through the inheritance tree.
    */
   public async *getAllBaseClasses(): AsyncIterable<ECClass> {
-    for (const baseClassKey of this.schema.context.classHierarchy.getBaseClassKeys(this.key)) {
+    for (const baseClassKey of this.schema.classHierarchy.getBaseClassKeys(this.key)) {
       const baseClass = await this.getClassFromReferencesRecursively(baseClassKey); // Search in schema ref tree all the way to the top
       if (baseClass)
         yield baseClass;
@@ -626,7 +626,7 @@ export abstract class ECClass extends SchemaItem implements CustomAttributeConta
   }
 
   public *getAllBaseClassesSync(): Iterable<AnyClass> {
-    for (const baseClassKey of this.schema.context.classHierarchy.getBaseClassKeys(this.key)) {
+    for (const baseClassKey of this.schema.classHierarchy.getBaseClassKeys(this.key)) {
       const baseClass = this.getClassFromReferencesRecursivelySync(baseClassKey); // Search in schema ref tree all the way to the top
       if (baseClass)
         yield baseClass;
@@ -858,7 +858,7 @@ export abstract class ECClass extends SchemaItem implements CustomAttributeConta
       targetSchemaKey = targetClass.key;
     }
 
-    for (const baseClassKey of this.schema.context.classHierarchy.getBaseClassKeys(this.key)) {
+    for (const baseClassKey of this.schema.classHierarchy.getBaseClassKeys(this.key)) {
       if (baseClassKey.matchesFullName(targetSchemaKey.fullName)) {
         return true;
       }

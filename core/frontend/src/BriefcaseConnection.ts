@@ -8,7 +8,7 @@
 
 import { assert, BeEvent, CompressedId64Set, Guid, GuidString, Id64Set, Id64String, IModelStatus, OpenMode } from "@itwin/core-bentley";
 import {
-  BriefcaseConnectionProps, ChangesetIndex, ChangesetIndexAndId, getPullChangesIpcChannel, getPushChangesIpcChannel, IModelError,
+  BriefcaseConnectionProps, ChangesetIndex, ChangesetIndexAndId, ChangesetType, getPullChangesIpcChannel, getPushChangesIpcChannel, IModelError,
   PullChangesOptions as IpcAppPullChangesOptions, PushChangesOptions as IpcAppPushChangesOptions, LockState, OpenBriefcaseProps, StandaloneOpenOptions,
 } from "@itwin/core-common";
 import { BriefcaseTxns } from "./BriefcaseTxns";
@@ -321,6 +321,10 @@ export class BriefcaseConnection extends IModelConnection {
     this._openMode = openMode;
     this.briefcaseId = props.briefcaseId;
     this.txns = new BriefcaseTxns(this);
+    this.txns.onApplyIncomingChangesEnd.addListener((changesets) => {
+      if (changesets.some((change) => (change.changesType & ChangesetType.Schema) !== 0))
+        this.clearSchemaCache();
+    });
     // Before anything else listens to txns: a listener that asks for a model's extents must not get stale ones.
     this.models[_attachToBriefcase](this);
     this._modelsMonitor = new ModelChangeMonitor(this);

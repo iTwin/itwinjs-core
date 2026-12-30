@@ -1988,6 +1988,8 @@ export class Schema implements CustomAttributeContainerProps {
     protected addReferenceSync(refSchema: Schema): void;
     // (undocumented)
     get alias(): string;
+    // @internal
+    get classHierarchy(): ECClassHierarchy;
     get context(): SchemaContext;
     // @internal (undocumented)
     protected createClass<T extends AnyClass>(type: (new (_schema: Schema, _name: string, _modifier?: ECClassModifier) => T), name: string, modifier?: ECClassModifier): T;
@@ -2151,6 +2153,7 @@ export class SchemaCache implements ISchemaLocater {
     addSchema(schema: Schema): Promise<void>;
     addSchemaPromise(schemaInfo: SchemaInfo, schema: Schema, schemaPromise: Promise<Schema>): Promise<void>;
     addSchemaSync(schema: Schema): void;
+    assertCurrent(context: SchemaContext): void;
     // (undocumented)
     get count(): number;
     getAllSchemas(): Iterable<Schema>;
@@ -2174,6 +2177,8 @@ export class SchemaContext {
     addSchemaSync(schema: Schema): void;
     // @internal (undocumented)
     get classHierarchy(): ECClassHierarchy;
+    // @internal
+    clearCache(): void;
     // @internal
     getCachedSchema(schemaKey: SchemaKey, matchType?: SchemaMatchType): Promise<Schema | undefined>;
     // @internal
@@ -2201,6 +2206,8 @@ export class SchemaContext {
     getSchemaSync(schemaKey: SchemaKey, matchType?: SchemaMatchType): Schema | undefined;
     // (undocumented)
     get locaters(): ReadonlyArray<ISchemaLocater>;
+    // @internal
+    get schemaCache(): SchemaCache;
     schemaExists(schemaKey: SchemaKey): boolean;
 }
 

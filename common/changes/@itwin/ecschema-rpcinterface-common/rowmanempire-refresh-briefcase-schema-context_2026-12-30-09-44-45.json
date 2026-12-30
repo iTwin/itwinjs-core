@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Prevent pending schema requests from caching outdated metadata after a schema change.",
+      "type": "none",
+      "packageName": "@itwin/ecschema-rpcinterface-common"
+    }
+  ],
+  "packageName": "@itwin/ecschema-rpcinterface-common",
+  "email": "54706661+romradchenko@users.noreply.github.com"
+}

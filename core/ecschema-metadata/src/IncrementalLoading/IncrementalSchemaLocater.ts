@@ -3,7 +3,7 @@
  * See LICENSE.md in the project root for license terms and full copyright notice.
  *--------------------------------------------------------------------------------------------*/
 import { ECSchemaNamespaceUris } from "../Constants";
-import { ISchemaLocater, SchemaContext } from "../Context";
+import { ISchemaLocater, SchemaCache, SchemaContext } from "../Context";
 import { SchemaProps, SchemaReferenceProps } from "../Deserialization/JsonProps";
 import { SchemaGraphUtil } from "../Deserialization/SchemaGraphUtil";
 import { SchemaMatchType } from "../ECObjects";
@@ -81,7 +81,9 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
    * @param context     The [[SchemaContext]] for loading schema references.
    */
   public async getSchema(schemaKey: SchemaKey, matchType: SchemaMatchType, context: SchemaContext): Promise<Schema | undefined> {
+    const cache = context.schemaCache;
     const schemaInfo = await this.getSchemaInfo(schemaKey, matchType, context);
+    cache.assertCurrent(context);
     return schemaInfo
       ? this.loadSchema(schemaInfo, context)
       : undefined;
@@ -139,11 +141,13 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
    * @param schemaContext The schema context to load the schema into.
    */
   protected async loadSchema(schemaInfo: SchemaInfo, schemaContext: SchemaContext): Promise<Schema> {
+    const cache = schemaContext.schemaCache;
     // If the meta schema is an earlier version than 4.0.3, we can't use the ECSql query interface to get the schema
     // information required to load the schema entirely. In this case, we fallback to use the ECSchema RPC interface
     // to fetch the whole schema json.
     if (!await this.supportPartialSchemaLoading(schemaContext)) {
       const schemaJson = await this.getSchemaJson(schemaInfo.schemaKey, schemaContext);
+      cache.assertCurrent(schemaContext);
       if(schemaJson === undefined)
         throw new ECSchemaError(ECSchemaStatus.UnableToLocateSchema, `Could not locate the schema, ${schemaInfo.schemaKey.name}.${schemaInfo.schemaKey.version.toString()}`);
 
@@ -154,6 +158,7 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
     // actual schema props of the schema to load, the following items are schema props of referenced
     // schema items that are needed to resolve the schema properly.
     const schemaPartials = await this.getSchemaPartials(schemaInfo.schemaKey, schemaContext);
+    cache.assertCurrent(schemaContext);
     if (schemaPartials === undefined)
       throw new ECSchemaError(ECSchemaStatus.UnableToLocateSchema, `Could not locate the schema, ${schemaInfo.schemaKey.name}.${schemaInfo.schemaKey.version.toString()}`);
 
@@ -162,10 +167,12 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
     // schemas, we would not want to request the whole schema props.
     const sortedPartials = await this.sortSchemaPartials(schemaPartials, schemaContext);
     for (const schemaProps of sortedPartials) {
+      cache.assertCurrent(schemaContext);
       await this.startLoadingPartialSchema(schemaProps, schemaContext);
     }
 
-    const schema = await schemaContext.getCachedSchema(schemaInfo.schemaKey);
+    const schema = await cache.getSchema(schemaInfo.schemaKey);
+    cache.assertCurrent(schemaContext);
     if (!schema)
       throw new Error(`Schema ${schemaInfo.schemaKey.name} could not be found.`);
 
@@ -212,14 +219,17 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
     const schema = new Schema(schemaContext);
     schema.setLoadingController(controller);
 
+    const cache = schemaContext.schemaCache;
     await schemaReader.readSchema(schema, schemaProps);
+    cache.assertCurrent(schemaContext);
 
     if (!this._options.loadPartialSchemaOnly)
       controller.start(this.startLoadingFullSchema(schema));
   }
 
-  private async loadFullSchema(schema: Schema): Promise<void> {
-    const fullSchemaProps = await this.getSchemaJson(schema.schemaKey, schema.context)
+  private async loadFullSchema(schema: Schema, cache: SchemaCache): Promise<void> {
+    const fullSchemaProps = await this.getSchemaJson(schema.schemaKey, schema.context);
+    cache.assertCurrent(schema.context);
     const reader = new IncrementalSchemaReader(schema.context, false);
     await reader.readSchema(schema, fullSchemaProps, false);
   }
@@ -236,6 +246,7 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
     // Since the schema relies on it's references, they get triggered to be resolved
     // first by recursively calling this method. After all references has been resolved
     // the schema itself gets resolved.
+    const cache = schema.context.schemaCache;
     await Promise.all(schema.references.map(async (referenceSchema) => {
       if (referenceSchema.loadingController && referenceSchema.loadingController.inProgress)
         return referenceSchema.loadingController.wait();
@@ -243,7 +254,8 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
         return this.startLoadingFullSchema(referenceSchema);
     }));
 
-    return this.loadFullSchema(schema);
+    cache.assertCurrent(schema.context);
+    return this.loadFullSchema(schema, cache);
   }
 
   private async sortSchemaPartials(schemaPartials: ReadonlyArray<SchemaProps>, schemaContext: SchemaContext): Promise<ReadonlyArray<SchemaProps>> {
@@ -266,20 +278,20 @@ export abstract class IncrementalSchemaLocater implements ISchemaLocater {
  * Helper class to manage schema infos for a schema context.
  */
 class SchemaInfoCache {
-  private readonly _schemaInfoCache: WeakMap<SchemaContext, Array<IncrementalSchemaInfo>>;
+  private readonly _schemaInfoCache = new WeakMap<SchemaCache, IncrementalSchemaInfo[]>();
   private readonly _schemaInfoLoader: LoadSchemaInfoHandler;
 
   constructor(schemaInfoLoader: LoadSchemaInfoHandler) {
-    this._schemaInfoCache = new WeakMap<SchemaContext, Array<IncrementalSchemaInfo>>();
     this._schemaInfoLoader = schemaInfoLoader;
   }
 
   public async getSchemasByContext(context: SchemaContext): Promise<IncrementalSchemaInfo[] | undefined> {
-    if (!this._schemaInfoCache.has(context)) {
+    const cache = context.schemaCache;
+    if (!this._schemaInfoCache.has(cache)) {
       const schemaInfos = await this._schemaInfoLoader(context);
-      this._schemaInfoCache.set(context, Array.from(schemaInfos));
+      this._schemaInfoCache.set(cache, Array.from(schemaInfos));
     }
-    return this._schemaInfoCache.get(context);
+    return this._schemaInfoCache.get(cache);
   }
 
   public async lookup(schemaKey: SchemaKey, matchType: SchemaMatchType, context: SchemaContext): Promise<IncrementalSchemaInfo | undefined> {
@@ -290,7 +302,7 @@ class SchemaInfoCache {
   }
 
   public remove(schemaKey: SchemaKey, context: SchemaContext): void {
-    const contextSchemaInfos = this._schemaInfoCache.get(context);
+    const contextSchemaInfos = this._schemaInfoCache.get(context.schemaCache);
     if (!contextSchemaInfos)
       return;
 

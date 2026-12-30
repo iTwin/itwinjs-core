@@ -83,7 +83,9 @@ export class SchemaReadHelper<T = unknown> {
     this._parser = new this._parserType(rawSchema);
 
     // Loads all of the properties on the Schema object
+    const cache = this._context.schemaCache;
     await schema.fromJSON(this._parser.parseSchema());
+    cache.assertCurrent(this._context);
 
     this._schema = schema;
 

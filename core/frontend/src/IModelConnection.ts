@@ -655,6 +655,7 @@ export abstract class IModelConnection extends IModel {
 
   /**
    * Gets the context that allows accessing the metadata (see `@itwin/ecschema-metadata` package) of this iModel.
+   * Applying incoming schema changes to a briefcase clears cached schemas but preserves the context and its locaters.
    * The context is created lazily when this property is accessed for the first time, with an `ECSchemaRpcLocater` registered as a fallback locater, enabling users to register their own locater that'd take more priority.
    * This means to correctly access schema context, client-side applications must register `ECSchemaRpcInterface` following instructions for [RPC configuration]($docs/learning/rpcinterface/#client-side-configuration).
    * Server-side applications would also [configure RPC]($docs/learning/rpcinterface/#server-side-configuration) as needed.
@@ -679,6 +680,13 @@ export abstract class IModelConnection extends IModel {
     }
 
     return this._schemaContext;
+  }
+
+  /** Invalidate retained schema references without creating a context on first pull.
+   * @internal
+   */
+  protected clearSchemaCache(): void {
+    this._schemaContext?.clearCache();
   }
 
   /** Get the schema view for this iModel. The view is built lazily on
