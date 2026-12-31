@@ -31,6 +31,15 @@ function getResponseBytes(data: TileRequest.ResponseData | undefined): number {
   return 0;
 }
 
+const dynamicRequests = new WeakSet<TileRequest>();
+
+/** True if `request` targets a dynamic tile tree, including after the tree reverts to static priority.
+ * @internal
+ */
+export function isDynamicTileRequest(request: TileRequest): boolean {
+  return request.tree.loadPriority === TileLoadPriority.Dynamic || dynamicRequests.has(request);
+}
+
 /** Represents a pending or active request to load the contents of a [[Tile]]. The request coordinates with the [[Tile.requestContent]] to obtain the raw content and
  * [[Tile.readContent]] to convert the result into a [[RenderGraphic]]. TileRequests are created internally as needed; it is never necessary or useful for external code to create them.
  * @public
@@ -125,7 +134,10 @@ export class TileRequest {
     assert(this._state === TileRequest.State.Queued);
     this._state = TileRequest.State.Dispatched;
     // The tree can revert to static priority before this request completes.
-    this._dynamicGraphics = this.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc && this.tree.loadPriority === TileLoadPriority.Dynamic;
+    const isDynamic = this.tree.loadPriority === TileLoadPriority.Dynamic;
+    if (isDynamic)
+      dynamicRequests.add(this);
+    this._dynamicGraphics = isDynamic && this.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc;
     this._reconnectCountAtDispatch = IModelApp.tileAdmin.reconnectCount;
     let response;
     try {

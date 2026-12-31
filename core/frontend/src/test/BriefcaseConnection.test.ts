@@ -231,7 +231,7 @@ describe("BriefcaseConnection", () => {
       await scope.exit();
     });
 
-    it("cancels only superseded dynamic graphics by their dispatched IDs across two edits", async () => {
+    it("does not forward superseded or scope-exit dynamic graphics cancellations to native IPC", async () => {
       const scope = await connection.enterEditingScope();
       using tree = createTree("0x10");
       using vp = openBlankViewport();
@@ -272,14 +272,19 @@ describe("BriefcaseConnection", () => {
       const fresh = current.dispatch(() => {});
       expect(sent).not.toContain(dispatch.mock.calls[14][1].id);
       ipcChannel.processCancellations();
-      expect(cancel).toHaveBeenCalledExactlyOnceWith(connection.key, sent.slice(0, 13));
+      expect(cancel).not.toHaveBeenCalled();
+      expect(ipcChannel.statistics.totalAbortedRequests).toBe(0);
       release();
       await Promise.all(pending);
       expect(replacement.request).toBe(current);
       expect(replacement.isNotFound).toBe(false);
+      await scope.exit();
+      current.cancel();
+      ipcChannel.processCancellations();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(ipcChannel.statistics.totalAbortedRequests).toBe(0);
       finish();
       await fresh;
-      await scope.exit();
     });
   });
 
