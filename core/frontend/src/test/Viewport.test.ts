@@ -35,7 +35,7 @@ import { FeatureSymbology } from "../render/FeatureSymbology";
 import { Decorator } from "../ViewManager";
 import { CanvasDecoration, DecorationsCache } from "../core-frontend";
 import { PerModelCategoryVisibility } from "../PerModelCategoryVisibility";
-import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, TileDrawArgs, TileGraphicType, TileTree, TileTreeReference } from "../tile/internal";
+import { createClassifierTileTreeReference, createMaskTreeReference, createRealityTileTreeReference, DisclosedTileTreeSet, GraphicsCollectorDrawArgs, RealityModelSource, type Tile, TileDrawArgs, TileGraphicType, TileRequest, TileTree, TileTreeReference } from "../tile/internal";
 import { RealityDataSource } from "../RealityDataSource";
 import { GeometricModel3dState, type GeometricModelState } from "../ModelState";
 import { ExtentLimits, ViewState, ViewState3d } from "../ViewState";
@@ -2341,6 +2341,93 @@ describe("Viewport", () => {
       expect(select).toHaveBeenCalled();
     } finally {
       IModelApp.viewManager.dropViewport(vp);
+    }
+  });
+
+  it("invalidates the last ready edit in a small viewport without draining a background queue", () => {
+    using vp = openBlankViewport();
+    const admin = IModelApp.tileAdmin;
+    const channel = admin.channels.elementGraphicsRpc;
+    using _pending = vi.spyOn(channel, "numPending", "get").mockReturnValue(500);
+    using redraw = vi.spyOn(vp, "invalidateScene");
+    const tile = { channel } as Tile;
+    const other = { channel, isReady: false };
+    const request = { tile, channel, state: TileRequest.State.Completed } as TileRequest;
+    admin.requestTiles(vp, new Set([tile, other as Tile]));
+    vp.onRequestStateChanged(request);
+    expect(redraw).not.toHaveBeenCalled();
+    other.isReady = true;
+    vp.onRequestStateChanged(request);
+    expect(redraw).toHaveBeenCalledOnce();
+    expect(channel.numPending).toBe(500);
+  });
+
+  it.each(["draw", "close", "error", "dispatch error", "background load", "background decode"])("finishes a managed edit without another animation tick: %s", async (outcome) => {
+    using vp = openBlankViewport();
+    IModelApp.viewManager.addViewport(vp);
+    const admin = IModelApp.tileAdmin;
+    const channel = admin.channels.elementGraphicsRpc;
+    const tile = { channel } as unknown as Tile;
+    let ready = false;
+    try {
+      await vi.waitFor(() => expect(vp.areAllTileTreesLoaded).toBe(true));
+      vp.addTiledGraphicsProvider({
+        forEachTileTreeRef: () => {},
+        addToScene: (context) => {
+          if (!ready)
+            context.missingTiles.add(tile);
+        },
+      });
+      using process = vi.spyOn(admin, "process").mockImplementation(() => {
+        if (outcome === "dispatch error")
+          throw new Error("dispatch failed");
+
+        tile.request = { channel, users: [] } as unknown as Tile["request"];
+      });
+      using render = vi.spyOn(vp, "renderFrame");
+      const listeners = admin.onTileLoad.numberOfListeners;
+      const complete = vp.waitForSceneCompletion();
+      if (outcome === "dispatch error") {
+        await expect(complete).rejects.toThrow("dispatch failed");
+        expect(admin.onTileLoad.numberOfListeners).toBe(listeners);
+        return;
+      }
+      await Promise.resolve();
+      expect(process).toHaveBeenCalledOnce();
+      expect(render).toHaveBeenCalledOnce();
+      using active = vi.spyOn(channel, "numActive", "get").mockReturnValue(1);
+      admin.onTileLoad.raiseEvent(tile);
+      await Promise.resolve();
+      expect(render).toHaveBeenCalledOnce();
+      active.mockReturnValue(0);
+      const release = channel.beginDecodingBytes(100);
+      admin.onTileLoad.raiseEvent(tile);
+      await Promise.resolve();
+      release();
+      expect(render).toHaveBeenCalledOnce();
+      ready = true;
+      const releaseBackground = outcome === "background decode" ? channel.beginDecodingBytes(100) : undefined;
+      if (outcome === "background load")
+        active.mockReturnValue(1);
+      admin.onTileLoad.raiseEvent(tile);
+      admin.onTileLoad.raiseEvent(tile);
+      Object.assign(tile, { isReady: true, request: undefined });
+      expect(render).toHaveBeenCalledOnce(); // No rendering inside a tile callback.
+      if (outcome === "close")
+        IModelApp.viewManager.dropViewport(vp);
+      if (outcome === "error") {
+        render.mockImplementationOnce(() => { throw new Error("draw failed"); });
+        await expect(complete).rejects.toThrow("draw failed");
+      } else {
+        await Promise.resolve();
+        releaseBackground?.();
+        expect(render).toHaveBeenCalledTimes(outcome === "close" ? 1 : 2);
+        await complete;
+      }
+      expect(admin.onTileLoad.numberOfListeners).toBe(listeners);
+    } finally {
+      if (!vp.isDisposed)
+        IModelApp.viewManager.dropViewport(vp);
     }
   });
 

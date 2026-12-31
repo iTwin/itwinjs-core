@@ -50,7 +50,7 @@ import { RenderTarget } from "./render/RenderTarget";
 import { StandardView, StandardViewId } from "./StandardView";
 import {
   DisclosedTileTreeSet, MapCartoRectangle, MapFeatureInfo, MapFeatureInfoOptions, MapLayerFeatureInfo, MapLayerImageryProvider, MapLayerIndex, MapLayerInfoFromTileTree, MapTiledGraphicsProvider,
-  MapTileTreeReference, MapTileTreeScaleRangeVisibility, TileBoundingBoxes, TiledGraphicsProvider, TileTreeLoadStatus, TileTreeReference, TileUser,
+  MapTileTreeReference, MapTileTreeScaleRangeVisibility, Tile, TileBoundingBoxes, TiledGraphicsProvider, TileRequest, TileTreeLoadStatus, TileTreeReference, TileUser,
 } from "./tile/internal";
 import { EventController } from "./tools/EventController";
 import { ToolSettings } from "./tools/ToolSettings";
@@ -472,11 +472,17 @@ export abstract class Viewport implements Disposable, TileUser {
     IModelApp.requestNextAnimation();
   }
 
+  private _dynamicInvalidateTimer?: ReturnType<typeof setTimeout>;
+
   /** Mark the viewport's scene as having changed, so that the next call to [[renderFrame]] will recreate it.
    * This method is not typically invoked directly - the scene is automatically invalidated in response to events such as moving the viewing frustum,
    * changing the set of viewed models, new tiles being loaded, etc.
    */
   public invalidateScene(): void {
+    if (undefined !== this._dynamicInvalidateTimer) {
+      clearTimeout(this._dynamicInvalidateTimer);
+      this._dynamicInvalidateTimer = undefined;
+    }
     this._sceneValid = false;
     this._timePointValid = false;
     this.onSceneInvalidated.raiseEvent(this);
@@ -1225,6 +1231,11 @@ export abstract class Viewport implements Disposable, TileUser {
   public [Symbol.dispose](): void {
     if (this.isDisposed)
       return;
+
+    if (undefined !== this._dynamicInvalidateTimer) {
+      clearTimeout(this._dynamicInvalidateTimer);
+      this._dynamicInvalidateTimer = undefined;
+    }
 
     this.clearFeatureOverrideProviderRegistrations();
     this._target = dispose(this._target);
@@ -3521,14 +3532,52 @@ export abstract class Viewport implements Disposable, TileUser {
     return this.viewportId;
   }
 
+  /** Schedule a coalesced scene invalidation while dynamic element graphics are actively draining.
+   * @internal
+   */
+  public scheduleDynamicSceneInvalidation(): void {
+    if (undefined === this._dynamicInvalidateTimer) {
+      this._dynamicInvalidateTimer = setTimeout(() => {
+        this._dynamicInvalidateTimer = undefined;
+        if (!this.isDisposed)
+          this.invalidateScene();
+      }, 150);
+    }
+  }
+
   /** TileUser implementation @internal */
-  public onRequestStateChanged(): void {
+  public onRequestStateChanged(request?: TileRequest): void {
+    // While elementGraphicsRpc is draining a large dynamic batch, coalesce scene invalidations so the main thread
+    // stays free to refill IPC slots instead of re-selecting and redrawing N elements on every rAF (avoiding O(N^2)).
+    if (request && request.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc) {
+      const channel = request.channel;
+      if ((channel.numPending > 0 || channel.numActive > 0) && !(request.state === TileRequest.State.Completed && finishesEditWave(this, request.tile))) {
+        this.scheduleDynamicSceneInvalidation();
+        return;
+      }
+    }
+
     this.invalidateScene();
   }
 
   /** @internal See [[OffScreenViewport.drawingToSheetTransform */
   public get drawingToSheetTransform(): Transform | undefined { return undefined; }
   public set drawingToSheetTransform(_: Transform | undefined) { assert(false, "drawingToSheetTransform is only relevant for OffScreenViewport"); }
+}
+
+// A small edit need not wait for another viewport to drain the shared channel. Bound the scan to one dispatch wave.
+function finishesEditWave(vp: Viewport, tile: Tile): boolean {
+  const admin = IModelApp.tileAdmin;
+  const requests = admin.getRequestsForUser(vp);
+  const graphics = admin.channels.elementGraphicsRpc;
+  if (!requests?.has(tile) || !(requests.size <= graphics.concurrency))
+    return false;
+
+  for (const other of requests)
+    if (other !== tile && other.channel === graphics && !other.isReady && !other.isNotFound)
+      return false;
+
+  return true;
 }
 
 /** An interactive Viewport that exists within an HTMLDivElement. ScreenViewports can receive HTML events.
@@ -4274,38 +4323,81 @@ export class ScreenViewport extends Viewport {
       return super.waitForSceneCompletion();
 
     const system = this.target.renderSystem;
-
-    // Let the ViewManager/TileAdmin initiate all further requests for tiles until no more requests are pending.
-    // We will latch onto the onRender event in order to know when tile requests are finished and the promise is fulfilled.
+    const admin = IModelApp.tileAdmin;
+    const graphics = admin.channels.elementGraphicsRpc;
     let done = false;
     let selectingReadyScene = false;
-    const promise = new Promise<void>((resolve) => {
-      const finish = () => {
+    let finish!: (error?: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      finish = (error) => {
         done = true;
         removeOnRender();
         removeOnClose();
         removeOnDispose();
-        resolve();
+        removeOnLoad();
+        if (error)
+          reject(error);
+        else
+          resolve();
       };
       const removeOnClose = IModelApp.viewManager.onViewClose.addListener((vp) => { if (vp === this) finish(); });
-      const removeOnDispose = this.onDisposed.addListener(finish);
+      const removeOnDispose = this.onDisposed.addListener(() => finish());
+      let queued = false;
+      const removeOnLoad = admin.onTileLoad.addListener((tile) => {
+        if (!selectingReadyScene || queued || tile.request?.channel !== graphics || !admin.getRequestsForUser(this)?.has(tile))
+          return;
+        if (graphics.size && !finishesEditWave(this, tile))
+          return;
+
+        // Wait until the request detaches from its tile. Only onRender can confirm the scene is complete.
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (done || this.sceneValid)
+            return;
+          if ((graphics.size || graphics.decodingBytes) && (tile.request || !tile.isReady || !finishesEditWave(this, tile)))
+            return;
+
+          try {
+            this.renderFrame();
+          } catch (err) {
+            finish(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
+      });
       const removeOnRender = this.onRender.addListener(() => {
         if (selectingReadyScene && this.areAllTileTreesLoaded && !this._hasMissingTiles && !this.hasAdditionalTiles() && !system.hasExternalTextureRequests)
           finish();
       });
     });
 
-    // Must first wait to ensure all tile trees are loaded -- tile requests will not happen before then; it may look like we have no requests pending, but in reality no requests even began.
-    await Promise.resolve(); // Account for pending work registered by the remainder of a synchronous selector event.
-    while (!done && !this.areAllTileTreesLoaded)
-      await BeDuration.wait(100);
+    try {
+      // Before the trees load, an empty queue can mean that selection hasn't started yet.
+      await Promise.resolve(); // Include work registered by the rest of a synchronous selector event.
+      while (!done && !this.areAllTileTreesLoaded)
+        await BeDuration.wait(100);
 
-    if (!done) {
+      if (done)
+        return;
+
       // A redraw before this selection may still contain the provider's old, incomplete scene.
       selectingReadyScene = true;
       this.invalidateScene();
       if (!done)
         this.renderFrame();
+
+      // This selection happened outside the render loop. Start new edit requests without waiting for its next tick.
+      if (!done && !graphics.size && this._hasMissingTiles) {
+        for (const tile of admin.getRequestsForUser(this) ?? []) {
+          if (!tile.request && tile.channel === graphics) {
+            admin.process();
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      finish();
+      throw err;
     }
 
     return promise;

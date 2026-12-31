@@ -12177,6 +12177,8 @@ export class TileRequestChannel {
     // @internal
     append(request: TileRequest): void;
     // @internal
+    beginDecodingBytes(bytes: number): () => void;
+    // @internal
     protected cancel(request: TileRequest): void;
     // @internal
     cancelAndClearAll(): void;
@@ -12185,7 +12187,11 @@ export class TileRequestChannel {
     // @internal
     contentCallback?: (tile: Tile, content: TileContent) => void;
     // @internal
+    get decodingBytes(): number;
+    // @internal
     protected dispatch(request: TileRequest): void;
+    // @internal
+    dispatchAvailable(): void;
     // @internal
     protected dropActiveRequest(request: TileRequest): void;
     readonly name: string;
@@ -14231,7 +14237,7 @@ export abstract class Viewport implements Disposable, TileUser {
     readonly onNeverDrawnChanged: BeEvent<(vp: Viewport) => void>;
     readonly onRender: BeEvent<(vp: Viewport) => void>;
     // @internal
-    onRequestStateChanged(): void;
+    onRequestStateChanged(request?: TileRequest): void;
     readonly onResized: BeEvent<(vp: Viewport) => void>;
     // @beta
     readonly onSceneInvalidated: BeEvent<(vp: Viewport) => void>;
@@ -14284,6 +14290,8 @@ export abstract class Viewport implements Disposable, TileUser {
     get sceneValid(): boolean;
     // @internal (undocumented)
     protected _sceneValid: boolean;
+    // @internal
+    scheduleDynamicSceneInvalidation(): void;
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     scroll(screenDist: XAndY, options?: ViewChangeOptions): void;

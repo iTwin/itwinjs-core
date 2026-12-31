@@ -12,6 +12,25 @@ import { IModelApp } from "../IModelApp";
 import { Viewport } from "../Viewport";
 import { ReadonlyTileUserSet, Tile, TileContent, TileRequestChannel, TileTree, TileUser } from "./internal";
 
+function getResponseBytes(data: TileRequest.ResponseData | undefined): number {
+  if (!data)
+    return 0;
+
+  try {
+    const payload = data instanceof Uint8Array ? data : data.data;
+    const bytes = typeof payload === "string"
+      ? payload.length
+      : payload instanceof ArrayBuffer || ArrayBuffer.isView(payload)
+        ? payload.byteLength
+        : 0;
+    return Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  } catch {
+    // Opaque or custom payloads must not throw before decoding starts.
+  }
+
+  return 0;
+}
+
 /** Represents a pending or active request to load the contents of a [[Tile]]. The request coordinates with the [[Tile.requestContent]] to obtain the raw content and
  * [[Tile.readContent]] to convert the result into a [[RenderGraphic]]. TileRequests are created internally as needed; it is never necessary or useful for external code to create them.
  * @public
@@ -194,6 +213,8 @@ export class TileRequest {
       return;
     }
 
+    const responseBytes = content ? 0 : getResponseBytes(data);
+    const releaseDecodingBytes = responseBytes > 0 ? this.channel.beginDecodingBytes(responseBytes) : undefined;
     try {
       const start = Date.now();
       if (!content) {
@@ -209,6 +230,8 @@ export class TileRequest {
       this.channel.recordCompletion(this.tile, content, Date.now() - start);
     } catch {
       this.setFailed();
+    } finally {
+      releaseDecodingBytes?.();
     }
   }
 }

@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BeDuration } from "@itwin/core-bentley";
 import { Range3d, Transform } from "@itwin/core-geometry";
-import { ServerTimeoutError } from "@itwin/core-common";
+import { ImageSource, ImageSourceFormat, ServerTimeoutError } from "@itwin/core-common";
 import { IModelConnection } from "../../IModelConnection";
 import { IModelApp } from "../../IModelApp";
 import { Viewport } from "../../Viewport";
@@ -21,7 +21,7 @@ async function runMicroTasks(): Promise<void> {
 
 class TestTile extends Tile {
   public priority;
-  public requestChannel: LoggingChannel;
+  public requestChannel: TileRequestChannel;
   public requestContentCalled = false;
   public readContentCalled = false;
   private _resolveRequest?: (response: TileRequest.Response) => void;
@@ -32,7 +32,7 @@ class TestTile extends Tile {
   public displayable?: boolean;
   public retriesWhenOnline = false;
 
-  public constructor(tree: TestTree, channel: LoggingChannel, priority = 0) {
+  public constructor(tree: TestTree, channel: TileRequestChannel, priority = 0) {
     super({
       contentId: priority.toString(),
       range: new Range3d(0, 0, 0, 1, 1, 1),
@@ -56,6 +56,9 @@ class TestTile extends Tile {
   }
 
   public get isActive() {
+    if (!(this.channel instanceof LoggingChannel))
+      throw new Error("Only logging channels expose active tiles");
+
     return this.channel.isActive(this);
   }
 
@@ -149,7 +152,7 @@ class TestTile extends Tile {
 class TestTree extends TileTree {
   private readonly _rootTile: TestTile;
 
-  public constructor(iModel: IModelConnection, channel: LoggingChannel, priority = TileLoadPriority.Primary) {
+  public constructor(iModel: IModelConnection, channel: TileRequestChannel, priority = TileLoadPriority.Primary) {
     super({
       iModel,
       id: "test",
@@ -346,6 +349,92 @@ describe("TileRequestChannel", () => {
     channel.expect(["swapPending", "process", "processCancellations", "recordCompletion"]);
     channel.expectRequests(0, 0);
     tree.rootTile.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("refills dynamic element requests on response without waiting for the next frame or decode", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const [first, second, third] = [0, 1, 2].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [third, first, second]);
+    await processOnce();
+    expect(first.awaitingRequest).toBe(true);
+    expect(channel.numPending).toBe(2);
+
+    first.resolveRequest();
+    await runMicroTasks();
+    expect(first.awaitingRead).toBe(true);
+    expect(second.awaitingRequest).toBe(true);
+    expect(third.requestContentCalled).toBe(false);
+    expect(channel.numActive).toBe(1);
+    first.resolveRead();
+    second.rejectRequest();
+    await runMicroTasks();
+    expect(third.awaitingRequest).toBe(true);
+    await third.resolveBoth();
+    expect(channel.numActive).toBe(0);
+    expect(channel.numPending).toBe(0);
+  });
+
+  it("refills other channels while the dynamic queue is draining", async () => {
+    const dynamic = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    dynamic.concurrency = 1;
+    const other = new LoggingChannel(1);
+    const edits = new TestTree(imodel, dynamic, TileLoadPriority.Dynamic);
+    const tree = new TestTree(imodel, other);
+    const [a, b] = [0, 1].map((i) => new TestTile(edits, dynamic, i));
+    const [first, second] = [0, 1].map((i) => new TestTile(tree, other, i));
+    requestTiles(mockViewport(imodel), [a, b, first, second]);
+    await processOnce();
+    await first.resolveBoth();
+    await processOnce();
+    expect(dynamic.numPending).toBe(1);
+    expect(second.awaitingRequest).toBe(true);
+    await second.resolveBoth();
+    await a.resolveBoth();
+    await b.resolveBoth();
+  });
+
+  it("skips superseded and abandoned elements when a request slot opens", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const [first, canceled, abandoned, last] = [0, 1, 2, 3].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [first, canceled, abandoned, last]);
+    await processOnce();
+    canceled.request!.cancel();
+    abandoned[Symbol.dispose]();
+    await first.resolveBoth();
+    expect(canceled.requestContentCalled).toBe(false);
+    expect(abandoned.requestContentCalled).toBe(false);
+    expect(last.awaitingRequest).toBe(true);
+    await last.resolveBoth();
+    expect(channel.numActive).toBe(0);
+    expect(channel.numPending).toBe(0);
+  });
+
+  it("leaves ordinary element requests on the frame scheduler and respects a reduced concurrency limit", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 2;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const first = new TestTile(tree, channel, 0);
+    const second = new TestTile(tree, channel, 1);
+    const next = new TestTile(tree, channel, 2);
+    const other = new TestTile(new TestTree(imodel, channel), channel);
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [first, second, next, other]);
+    await processOnce();
+    channel.concurrency = 1;
+    await first.resolveBoth();
+    expect(next.requestContentCalled).toBe(false);
+    await second.resolveBoth();
+    expect(next.awaitingRequest).toBe(true);
+    await next.resolveBoth();
+    expect(other.requestContentCalled).toBe(false);
+    requestTiles(vp, [other]);
+    await processOnce();
+    await other.resolveBoth();
+    expect(channel.numActive).toBe(0);
   });
 
   it("observes limits on max active requests", async () => {
@@ -883,5 +972,223 @@ describe("TileRequestChannel", () => {
     expectStats({ total: 30, mean: 15, min: 10, max: 20 });
     channel.recordCompletion(tile, content, 30);
     expectStats({ total: 60, mean: 20, min: 10, max: 30 });
+  });
+
+  it("tracks decodingBytes while tile decoding is in flight and releases idempotently", async () => {
+    const channel = new LoggingChannel(1);
+    const tree = new TestTree(imodel, channel);
+    const first = new TestTile(tree, channel, 1);
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [first]);
+    await processOnce();
+    expect(first.awaitingRequest).toBe(true);
+
+    first.resolveRequest(new Uint8Array(2048));
+    await runMicroTasks();
+    expect(first.awaitingRead).toBe(true);
+    expect(channel.decodingBytes).toBe(2048);
+
+    first.resolveRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    first.expectStatus(TileLoadStatus.Ready);
+
+    const releaseFirst = channel.beginDecodingBytes(100);
+    const releaseSecond = channel.beginDecodingBytes(50);
+    expect(channel.decodingBytes).toBe(150);
+    releaseFirst();
+    releaseFirst();
+    expect(channel.decodingBytes).toBe(50);
+    releaseSecond();
+    expect(channel.decodingBytes).toBe(0);
+  });
+
+  it("releases decodingBytes when tile decoding rejects", async () => {
+    const channel = new LoggingChannel(1);
+    const tree = new TestTree(imodel, channel);
+    const first = new TestTile(tree, channel, 1);
+    const second = new TestTile(tree, channel, 2);
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [first, second]);
+    await processOnce();
+
+    first.resolveRequest(new Uint8Array(2048));
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(2048);
+
+    first.rejectRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    await processOnce();
+    expect(second.awaitingRequest).toBe(true);
+    await second.resolveBoth();
+  });
+
+  it("decodes and settles opaque { data } payloads without probing arbitrary byteLength getters", async () => {
+    const channel = new LoggingChannel(1);
+    const tree = new TestTree(imodel, channel);
+    const opaqueTile = new TestTile(tree, channel, 1);
+    const throwingDataTile = new TestTile(tree, channel, 2);
+    const wrappedBytesTile = new TestTile(tree, channel, 3);
+    const imageTile = new TestTile(tree, channel, 4);
+    const vp = mockViewport(imodel);
+
+    let probedByteLength = false;
+    requestTiles(vp, [opaqueTile]);
+    await processOnce();
+    opaqueTile.resolveRequest({
+      data: {
+        get byteLength(): number {
+          probedByteLength = true;
+          throw new Error("unexpected byteLength probe");
+        },
+      },
+    });
+    await runMicroTasks();
+    expect(probedByteLength).toBe(false);
+    expect(channel.decodingBytes).toBe(0);
+    expect(opaqueTile.awaitingRead).toBe(true);
+    opaqueTile.resolveRead();
+    await runMicroTasks();
+    opaqueTile.expectStatus(TileLoadStatus.Ready);
+    expect(opaqueTile.request).toBeUndefined();
+
+    requestTiles(vp, [throwingDataTile]);
+    await processOnce();
+    throwingDataTile.resolveRequest({
+      get data(): unknown {
+        throw new Error("unexpected data getter failure");
+      },
+    });
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    expect(throwingDataTile.awaitingRead).toBe(true);
+    throwingDataTile.resolveRead();
+    await runMicroTasks();
+    throwingDataTile.expectStatus(TileLoadStatus.Ready);
+    expect(throwingDataTile.request).toBeUndefined();
+
+    requestTiles(vp, [wrappedBytesTile]);
+    await processOnce();
+    wrappedBytesTile.resolveRequest({ data: new Uint8Array(2048) });
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(2048);
+    wrappedBytesTile.resolveRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    wrappedBytesTile.expectStatus(TileLoadStatus.Ready);
+
+    requestTiles(vp, [imageTile]);
+    await processOnce();
+    imageTile.resolveRequest(new ImageSource(new Uint8Array(512), ImageSourceFormat.Png));
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(512);
+    imageTile.resolveRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    imageTile.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("ignores overridden non-numeric or non-finite byteLength values without polluting decodingBytes", async () => {
+    const channel = new LoggingChannel(1);
+    const tree = new TestTree(imodel, channel);
+    const vp = mockViewport(imodel);
+
+    const symbolTile = new TestTile(tree, channel, 1);
+    requestTiles(vp, [symbolTile]);
+    await processOnce();
+    symbolTile.resolveRequest({ data: Object.defineProperty(new Uint8Array(1), "byteLength", { value: Symbol() }) });
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    expect(symbolTile.awaitingRead).toBe(true);
+    symbolTile.resolveRead();
+    await runMicroTasks();
+    symbolTile.expectStatus(TileLoadStatus.Ready);
+    expect(symbolTile.request).toBeUndefined();
+    expect(channel.decodingBytes).toBe(0);
+
+    const stringGetterTile = new TestTile(tree, channel, 2);
+    let getterReads = 0;
+    const stringLengthPayload = Object.defineProperty(new Uint8Array(1), "byteLength", {
+      get: () => {
+        ++getterReads;
+        return "1024";
+      },
+    });
+    requestTiles(vp, [stringGetterTile]);
+    await processOnce();
+    stringGetterTile.resolveRequest({ data: stringLengthPayload });
+    await runMicroTasks();
+    expect(getterReads).toBe(1);
+    expect(channel.decodingBytes).toBe(0);
+    expect(stringGetterTile.awaitingRead).toBe(true);
+    stringGetterTile.resolveRead();
+    await runMicroTasks();
+    stringGetterTile.expectStatus(TileLoadStatus.Ready);
+    expect(stringGetterTile.request).toBeUndefined();
+
+    const nonFiniteTile = new TestTile(tree, channel, 3);
+    requestTiles(vp, [nonFiniteTile]);
+    await processOnce();
+    nonFiniteTile.resolveRequest({ data: Object.defineProperty(new Uint8Array(1), "byteLength", { value: Number.POSITIVE_INFINITY }) });
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    expect(nonFiniteTile.awaitingRead).toBe(true);
+    nonFiniteTile.resolveRead();
+    await runMicroTasks();
+    nonFiniteTile.expectStatus(TileLoadStatus.Ready);
+    expect(nonFiniteTile.request).toBeUndefined();
+
+    channel.beginDecodingBytes(Number.NaN)();
+    channel.beginDecodingBytes(Number.POSITIVE_INFINITY)();
+    channel.beginDecodingBytes(-10)();
+    channel.beginDecodingBytes("1024" as unknown as number)();
+    channel.beginDecodingBytes(Symbol() as unknown as number)();
+    expect(channel.decodingBytes).toBe(0);
+
+    const validTile = new TestTile(tree, channel, 4);
+    requestTiles(vp, [validTile]);
+    await processOnce();
+    validTile.resolveRequest(new Uint8Array(256));
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(256);
+    validTile.resolveRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    validTile.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("skips sorting pending queue when priorities are uniform", async () => {
+    const channel = new LoggingChannel(1);
+    const tree = new TestTree(imodel, channel);
+    const tiles = [1, 2, 3, 4].map((id) => {
+      const t = new TestTile(tree, channel, id);
+      t.computeLoadPriority = () => 0;
+      return t;
+    });
+    const vp = mockViewport(imodel);
+    requestTiles(vp, tiles);
+    using sortSpyA = vi.spyOn((channel as any)._pending, "sort");
+    using sortSpyB = vi.spyOn((channel as any)._previouslyPending, "sort");
+    IModelApp.tileAdmin.process();
+    expect(sortSpyA).not.toHaveBeenCalled();
+    expect(sortSpyB).not.toHaveBeenCalled();
+
+    // Changing one tile's priority out of order triggers sort on the active queue.
+    tiles[3].computeLoadPriority = () => -10;
+    requestTiles(vp, tiles);
+    IModelApp.tileAdmin.process();
+    expect(sortSpyA).toHaveBeenCalledTimes(1);
+    expect(sortSpyB).not.toHaveBeenCalled();
+
+    // Re-running out-of-order priorities after swapPending proves sortSpyB observes the first-pass queue too.
+    requestTiles(vp, tiles);
+    IModelApp.tileAdmin.process();
+    expect(sortSpyA).toHaveBeenCalledTimes(1);
+    expect(sortSpyB).toHaveBeenCalledTimes(1);
+
+    for (const t of tiles)
+      if (t.isActive)
+        await t.resolveBoth();
   });
 });
