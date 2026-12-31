@@ -1168,16 +1168,24 @@ describe("TileRequestChannel", () => {
     });
     const vp = mockViewport(imodel);
     requestTiles(vp, tiles);
-    const sortSpy = vi.spyOn((channel as any)._pending, "sort");
+    using sortSpyA = vi.spyOn((channel as any)._pending, "sort");
+    using sortSpyB = vi.spyOn((channel as any)._previouslyPending, "sort");
     IModelApp.tileAdmin.process();
-    expect(sortSpy).not.toHaveBeenCalled();
+    expect(sortSpyA).not.toHaveBeenCalled();
+    expect(sortSpyB).not.toHaveBeenCalled();
 
-    // Changing one tile's priority out of order triggers sort.
+    // Changing one tile's priority out of order triggers sort on the active queue.
     tiles[3].computeLoadPriority = () => -10;
     requestTiles(vp, tiles);
     IModelApp.tileAdmin.process();
-    expect(sortSpy).toHaveBeenCalledTimes(1);
-    sortSpy.mockRestore();
+    expect(sortSpyA).toHaveBeenCalledTimes(1);
+    expect(sortSpyB).not.toHaveBeenCalled();
+
+    // Re-running out-of-order priorities after swapPending proves sortSpyB observes the first-pass queue too.
+    requestTiles(vp, tiles);
+    IModelApp.tileAdmin.process();
+    expect(sortSpyA).toHaveBeenCalledTimes(1);
+    expect(sortSpyB).toHaveBeenCalledTimes(1);
 
     for (const t of tiles)
       if (t.isActive)
