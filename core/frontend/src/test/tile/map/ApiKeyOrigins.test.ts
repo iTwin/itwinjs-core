@@ -7,7 +7,8 @@ import { Logger } from "@itwin/core-bentley";
 import { EmptyLocalization, ImageMapLayerSettings } from "@itwin/core-common";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IModelApp } from "../../../IModelApp";
-import { MapLayerImageryProvider, MapLayerImageryProviderStatus } from "../../../tile/internal";
+import { ImageryMapLayerTreeReference, MapLayerImageryProvider, MapLayerImageryProviderStatus } from "../../../tile/internal";
+import { createBlankConnection } from "../../createBlankConnection";
 
 const secret = "SECRET";
 const proxyOrigin = "https://proxy.example.com";
@@ -82,6 +83,14 @@ describe("API key origin restrictions", () => {
       expectBlocked(provider, new URL(host).origin);
     });
 
+    it("withholds the key even from an explicitly trusted HTTP proxy", async () => {
+      const origin = "http://proxy.example.com";
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = [origin];
+      const provider = createProvider("MapboxImagery", `${origin}${path}`);
+      await provider.loadTile(1, 2, 3);
+      expectBlocked(provider, origin);
+    });
+
     it("checks the host of the final URL, not of the settings URL", async () => {
       // Without a trailing slash, appending the tile size to the settings URL changes its port.
       await createProvider("MapboxImagery", "https://api.mapbox.com:").loadTile(1, 2, 3);
@@ -121,22 +130,35 @@ describe("API key origin restrictions", () => {
       "http://dev.virtualearth.net",
     ])("sends no request to %s", async (host) => {
       const provider = createProvider("BingMaps", `${host}${bingQuery}`);
-      await expect(provider.initialize()).rejects.toThrow("Bing Maps key may not be sent");
+      await provider.initialize();
       expectBlocked(provider, host);
     });
 
     it("does not reveal a key substituted into the host name", async () => {
       const provider = createProvider("BingMaps", "https://{bingKey}.evil.example.com/");
-      await expect(provider.initialize()).rejects.toThrow("Bing Maps key may not be sent");
+      await provider.initialize();
       expect(fetchMock).not.toHaveBeenCalled();
-      expect(JSON.stringify([logError.mock.calls, provider.blockedOrigins])).not.toContain(secret);
+      expect(JSON.stringify([logError.mock.calls, provider.blockedOrigins]).toLowerCase()).not.toContain(secret.toLowerCase());
     });
 
-    it("sends the key to a proxy trusted by the application, without following redirects", async () => {
-      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = [proxyOrigin];
-      await createProvider("BingMaps", `${proxyOrigin}${bingQuery}`).initialize();
-      expect(fetchMock.mock.calls[0][0]).toContain(`key=${secret}`);
-      expect(fetchMock.mock.calls[0][1].redirect).toEqual("error");
+    it("exposes the blocked provider and retries metadata when the tree is reset after trusting the proxy", async () => {
+      const iModel = createBlankConnection();
+      try {
+        const layerSettings = ImageMapLayerSettings.fromJSON({ formatId: "BingMaps", url: `${proxyOrigin}${bingQuery}`, name: "Bing" });
+        const ref = new ImageryMapLayerTreeReference({ layerSettings, layerIndex: 0, iModel });
+        await ref.treeOwner.loadTree();
+        expectBlocked(ref.imageryProvider!, proxyOrigin);
+        expect(await ref.imageryProvider!.constructUrl(1, 2, 3)).toEqual("");
+
+        IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = [proxyOrigin];
+        ref.resetTreeOwner();
+        await ref.treeOwner.loadTree();
+        expect(ref.imageryProvider?.status).toEqual(MapLayerImageryProviderStatus.Valid);
+        expect(fetchMock.mock.calls[0][0]).toContain(`key=${secret}`);
+        expect(fetchMock.mock.calls[0][1].redirect).toEqual("error");
+      } finally {
+        await iModel.close();
+      }
     });
 
     it("does not restrict URLs without a key placeholder", async () => {

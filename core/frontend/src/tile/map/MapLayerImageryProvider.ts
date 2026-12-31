@@ -506,7 +506,7 @@ export abstract class MapLayerImageryProvider {
     const blockedOrigin = tryGetOrigin(this._settings.url) ?? "invalid URL";
     if (!this._blockedOrigins.has(blockedOrigin)) {
       Logger.logError(loggerCategory, `Map layer '${this._settings.name}' (${this._settings.formatId}) was not requested because its API key may not be sent to '${blockedOrigin}'. `
-        + `Allowed origins are ${serviceOrigins.join(", ")} and those listed in MapLayerFormatRegistry.trustedCredentialsOrigins.`);
+        + `Allowed origins are ${serviceOrigins.join(", ")} and HTTPS origins listed in MapLayerFormatRegistry.trustedCredentialsOrigins.`);
     }
 
     this.reportBlockedOrigin(blockedOrigin);

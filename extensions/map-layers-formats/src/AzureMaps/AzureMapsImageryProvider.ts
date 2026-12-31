@@ -14,8 +14,9 @@ export const azureMapsSubscriptionKeyParameter = "subscription-key";
 
 /** The origins to which the Azure Maps subscription key may be sent: the global, geographic and Azure Government
  * endpoints. See https://learn.microsoft.com/azure/azure-maps/geographic-scope.
+ * @internal
  */
-const azureMapsOrigins: ReadonlyArray<string> = [
+export const azureMapsOrigins: ReadonlyArray<string> = [
   "https://atlas.microsoft.com",
   "https://us.atlas.microsoft.com",
   "https://eu.atlas.microsoft.com",

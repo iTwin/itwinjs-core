@@ -5972,6 +5972,9 @@ export function isCustomQuantityTypeDefinition(item: QuantityTypeDefinition): it
 // @internal
 export function isLayerOrTrustedOrigin(url: string, layerUrl: string): boolean;
 
+// @internal
+export function isServiceOrTrustedOrigin(url: string, serviceOrigins: ReadonlyArray<string>): boolean;
+
 // @public
 export const isTextInputFormatPropEditorSpec: (item: CustomFormatPropEditorSpec) => item is TextInputFormatPropEditorSpec;
 

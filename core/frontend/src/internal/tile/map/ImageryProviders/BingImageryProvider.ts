@@ -6,7 +6,7 @@
  * @module Tiles
  */
 
-import { assert, BentleyError, expectDefined, IModelStatus } from "@itwin/core-bentley";
+import { assert, BentleyError, IModelStatus } from "@itwin/core-bentley";
 import { Range2d } from "@itwin/core-geometry";
 import { ImageMapLayerSettings, ImageSource } from "@itwin/core-common";
 import { request } from "../../../../request/Request";
@@ -116,12 +116,15 @@ export class BingMapsImageryLayerProvider extends MapLayerImageryProvider {
 
   // construct the Url from the desired Tile
   public async constructUrl(row: number, column: number, zoomLevel: number): Promise<string> {
+    if (!this._urlTemplate || !this._urlSubdomains)
+      return "";
+
     // From the tile, get a "quadKey" the Microsoft way.
     const quadKey: string = this.tileXYToQuadKey(column, row, zoomLevel);
-    const subdomain: string = expectDefined(this._urlSubdomains)[(row + column) % expectDefined(this._urlSubdomains).length];
+    const subdomain = this._urlSubdomains[(row + column) % this._urlSubdomains.length];
 
     // from the template url, construct the tile url.
-    let url: string = expectDefined(this._urlTemplate).replace("{subdomain}", subdomain);
+    let url = this._urlTemplate.replace("{subdomain}", subdomain);
     url = url.replace("{quadkey}", quadKey);
 
     return url;
@@ -174,7 +177,7 @@ export class BingMapsImageryLayerProvider extends MapLayerImageryProvider {
     // The URL may come from a persisted display style, so make sure it does not direct the key elsewhere.
     const sendsKey = bingKey.length > 0 && this._urlBase.includes("{bingKey}");
     if (sendsKey && !this.checkApiKeyAllowed(bingRequestUrl, bingMapsOrigins))
-      throw new BentleyError(IModelStatus.BadRequest, "Bing Maps key may not be sent to the origin of the map layer URL");
+      return; // Keep the tile tree available so the viewport can report UntrustedOrigin.
 
     try {
       const bingResponseProps = await request(bingRequestUrl, "json", { redirect: this.apiKeyRedirect(bingRequestUrl) });

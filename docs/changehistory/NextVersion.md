@@ -308,7 +308,7 @@ Both deprecated write methods forward to their replacements and follow the same 
 
 ### Map service credentials restricted to official origins
 
-Application credentials for Azure Maps, Mapbox, Bing Maps and Google Photorealistic 3D Tiles are now sent only to the official `https:` origins of those services. Previously, they were sent to whatever URL the map layer or reality model specified, including one saved in a display style.
+By default, application credentials for Azure Maps, Mapbox, Bing Maps and Google Photorealistic 3D Tiles are now sent only to the official `https:` origins of those services. Previously, they were sent to whatever URL the map layer or reality model specified, including one saved in a display style.
 
 | Service | Allowed by default | `trustedCredentialsOrigins` applies |
 | --- | --- | --- |
@@ -317,18 +317,22 @@ Application credentials for Azure Maps, Mapbox, Bing Maps and Google Photorealis
 | Bing Maps | `https://dev.virtualearth.net` | Yes |
 | Google Photorealistic 3D Tiles | `https://tile.googleapis.com` | No |
 
-**Who is affected:** only applications that send these credentials to another host, such as a proxy, or over `http:`. Applications using the default URLs need no change, and no API signature has changed.
+**Who is affected:** only applications that send these credentials to another host or over `http:`. Examples are a proxy that receives the key, including an `http://localhost` proxy used during development, and Mapbox's China endpoint (`https://api.mapbox.cn`). Applications using the default URLs need no change, and no API signature has changed.
 
 **What happens:** the request is not sent, an error naming the origin is logged, and that map layer or reality model is not displayed. The rest of the view is unaffected. For map layers, [MapLayerImageryProvider.status]($frontend) becomes `UntrustedOrigin`.
 
 **How to migrate:**
 
-- Azure Maps, Mapbox and Bing Maps through a proxy: list the proxy's origin in [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend) before opening any view. The proxy must answer directly, since requests that send it a key do not follow redirects.
+- Azure Maps, Mapbox and Bing Maps through a proxy: add the proxy's HTTPS origin to [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend) before opening any view. HTTP origins cannot receive these keys even if listed. The proxy must answer directly, since requests that send it a key do not follow redirects.
 
   ```ts
-  IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://maps-proxy.example.com"];
+  const registry = IModelApp.mapLayerFormatRegistry;
+  registry.trustedCredentialsOrigins = [...registry.trustedCredentialsOrigins, "https://maps-proxy.example.com"];
   ```
 
+- If a view was already open when the layer was blocked, call [Viewport.resetMapLayer]($frontend) for that layer after updating the list. Blocked tiles are not requested again otherwise.
+- Other official endpoints, such as `https://api.mapbox.cn`: list the origin in the same way.
+- Validating an Azure Maps source on an unlisted HTTPS origin now returns [MapLayerSourceStatus]($frontend) `UntrustedOrigin`.
 - Google Photorealistic 3D Tiles through a proxy: register your own [RealityDataSourceProvider]($frontend).
 - Saved `http:` URLs: change them to `https:`. Validating an Azure Maps source with an `http:` URL now returns [MapLayerSourceStatus]($frontend) `InvalidUrl`.
 

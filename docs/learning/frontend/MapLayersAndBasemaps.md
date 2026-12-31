@@ -134,7 +134,7 @@ The default is `false`, which preserves the legacy behavior. While the restricti
 
 ### API keys for commercial map services
 
-The keys an application supplies for Azure Maps, Mapbox and Bing Maps belong to the application, not to a layer, so the layer's own URL is not trusted to receive them. This rule is always enforced, whatever the value of `restrictCredentialsToTrustedOrigins`. A key is sent only to the official `https:` origins of the service, or to an origin listed in `trustedCredentialsOrigins`:
+The keys an application supplies for Azure Maps, Mapbox and Bing Maps belong to the application, not to a layer, so the layer's own URL is not trusted to receive them. This rule is always enforced, whatever the value of `restrictCredentialsToTrustedOrigins`. A key is sent only to the official `https:` origins of the service, or to an HTTPS origin listed in `trustedCredentialsOrigins`. Listing an HTTP origin does not permit sending these keys over HTTP; this includes `http://localhost` proxies used during development, which need to be served over HTTPS.
 
 | Format ID | Official origins |
 | --- | --- |
@@ -142,13 +142,14 @@ The keys an application supplies for Azure Maps, Mapbox and Bing Maps belong to 
 | `MapboxImagery` | `https://api.mapbox.com` |
 | `BingMaps` (deprecated) | `https://dev.virtualearth.net` |
 
-If your application accesses one of these services through a proxy that needs the key, list the proxy's origin before opening any view:
+If your application accesses one of these services through a proxy that needs the key, or through another endpoint of the service such as Mapbox's China endpoint (`https://api.mapbox.cn`), list that origin before opening any view:
 
 ```ts
-IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://maps-proxy.example.com"];
+const registry = IModelApp.mapLayerFormatRegistry;
+registry.trustedCredentialsOrigins = [...registry.trustedCredentialsOrigins, "https://maps-proxy.example.com"];
 ```
 
-Requests that send a key to such a proxy do not follow redirects, because the redirect target could receive the key.
+Requests that send a key to such a proxy do not follow redirects, even when `restrictCredentialsToTrustedOrigins` is disabled. Azure Maps source validation accepts the same HTTPS origins as tile requests and still requires the `/map/tile` path and a `tilesetId` query parameter. For such a URL on any other HTTPS origin, [MapLayerFormatRegistry.validateSource]($frontend) returns the [MapLayerSourceStatus]($frontend) member `UntrustedOrigin`, so the application can tell that the origin needs to be listed.
 
 When a key would go to any other origin, the request is not sent and that layer is not displayed; the rest of the view is unaffected. An error naming the layer and origin is logged, and the provider reports the origin as described in [Reacting to blocked origins](#reacting-to-blocked-origins). Requests that carry no key, such as those to a proxy that adds the key itself, are not restricted: configure Mapbox with an empty key value, or use a Bing Maps URL without the `{bingKey}` placeholder.
 
@@ -180,6 +181,8 @@ provider.onStatusChanged.addListener((p) => {
 ```
 
 [MapLayerImageryProvider.resetStatus]($frontend) clears the accumulated blocked origins, e.g. after the application has updated `trustedCredentialsOrigins`.
+
+For Azure Maps, Mapbox and Bing Maps, updating `trustedCredentialsOrigins` while a view is open does not restore the layer by itself: tiles that were blocked are not requested again, and Bing Maps also needs to reload its metadata. Call [Viewport.resetMapLayer]($frontend) with the affected layer index after updating the list. `resetStatus` alone is not enough.
 
 The same distinction is made during provider initialization and source validation: when fetching the capabilities or service metadata of a WMS, WMTS, or ArcGIS layer is blocked by the origin restriction, the provider's status transitions to `UntrustedOrigin` (with the blocked origin recorded in `blockedOrigins`) instead of `RequireAuth`, and [MapLayerFormatRegistry.validateSource]($frontend) returns the [MapLayerSourceStatus]($frontend) member `UntrustedOrigin` (`@beta`) instead of `RequireAuth`. Applications can therefore direct the user to whitelist the origin rather than prompt for credentials that would not help.
 
