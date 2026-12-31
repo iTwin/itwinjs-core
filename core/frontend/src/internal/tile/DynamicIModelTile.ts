@@ -14,6 +14,7 @@ import {
   ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearanceProvider, Frustum, FrustumPlanes, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
+import { nextDynamicGraphicsRequestId } from "./DynamicGraphicsRequestIds";
 import { IModelApp } from "../../IModelApp";
 import { Viewport } from "../../Viewport";
 import { ViewingSpace } from "../../ViewingSpace";
@@ -834,18 +835,6 @@ class ElementTile extends Tile {
   }
 }
 
-function* makeIdSequence() {
-  let current = 0;
-  while (true) {
-    if (current >= Number.MAX_SAFE_INTEGER)
-      current = 0;
-
-    yield ++current;
-  }
-}
-
-const requestIdSequence = makeIdSequence();
-
 /** Supplies graphics of a specific LOD for a single element. */
 class GraphicsTile extends Tile {
   public readonly toleranceLog10: number;
@@ -886,9 +875,6 @@ class GraphicsTile extends Tile {
 
     assert(undefined !== this.parent);
 
-    const requestId = requestIdSequence.next();
-    assert(!requestId.done);
-
     assert(this.tree instanceof IModelTileTree);
     const idProvider = this.tree.contentIdProvider;
 
@@ -905,7 +891,7 @@ class GraphicsTile extends Tile {
     const useAbsolutePositions = !this.range.isNull && maxCoord < this.absolutePositionThreshold;
 
     const props: ElementGraphicsRequestProps = {
-      id: requestId.value.toString(16),
+      id: nextDynamicGraphicsRequestId(this.request),
       elementId: this.parent.contentId,
       toleranceLog10: this.toleranceLog10,
       formatVersion: idProvider.majorFormatVersion,

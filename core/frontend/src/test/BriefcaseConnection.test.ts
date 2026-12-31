@@ -9,7 +9,7 @@ import { ClipMaskXYZRangePlanes, ClipShape, ClipVector, Range3d, Transform } fro
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest } from "../tile/internal";
+import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest, TileRequestChannels } from "../tile/internal";
 import { openBlankViewport } from "./openBlankViewport";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
@@ -209,6 +209,57 @@ describe("BriefcaseConnection", () => {
       expect(select()).toEqual([ids[0], "0x1000", ...visible.slice(1)]);
       scope.notifyGeometryChanged([{ ...model, deleted: CompressedId64Set.compressIds([ids[0]]) }]);
       expect(select()).toEqual(["0x1000", ...visible.slice(1)]);
+      await scope.exit();
+    });
+
+    it("cancels only superseded dynamic graphics by their dispatched IDs across two edits", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      using vp = openBlankViewport();
+      const admin = IModelApp.tileAdmin;
+      const ipcChannel = new TileRequestChannels(14, false).elementGraphicsRpc;
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      vi.spyOn(IpcApp, "appFunctionIpc", "get").mockReturnValue({ ...IpcApp.appFunctionIpc, cancelElementGraphicsRequests: cancel });
+      vi.spyOn(admin.channels.elementGraphicsRpc, "onActiveRequestCanceled").mockImplementation((request) => ipcChannel.onActiveRequestCanceled(request));
+      let release!: () => void;
+      const held = new Promise<undefined>((resolve) => { release = () => resolve(undefined); });
+      const dispatch = vi.spyOn(admin, "requestElementGraphics").mockReturnValue(held);
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const ids = Array.from({ length: 14 }, (_, i) => `0x${(i + 1).toString(16)}`);
+      scope.notifyGeometryChanged([{ ...model, inserted: inserted(...ids) }]);
+      const branch = tree.rootTile.children![1] as DynamicIModelTile;
+      const select = () => {
+        const missing: TileRequest["tile"][] = [];
+        branch.selectTiles([], {
+          location: Transform.createIdentity(), frustumPlanes: FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(-1, -1, -1, 2, 2, 2))),
+          markUsed: () => {}, insertMissing: (tile: TileRequest["tile"]) => missing.push(tile), getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        return missing;
+      };
+      const requests = select().map((tile) => tile.request = new TileRequest(tile, vp));
+      expect(requests).toHaveLength(14);
+      const pending = requests.map(async (request) => request.dispatch(() => {}));
+      const sent = dispatch.mock.calls.map(([, props]) => props.id);
+      expect(new Set(sent).size).toBe(14);
+      scope.notifyGeometryChanged([{ ...model, updated: inserted(...ids.slice(0, 13)) }]);
+      for (const request of requests)
+        request.cancel();
+      const replacement = select()[0];
+      expect(replacement.contentId).toBe(requests[0].tile.contentId);
+      expect(replacement).not.toBe(requests[0].tile);
+      let finish!: () => void;
+      dispatch.mockReturnValueOnce(new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+      const current = replacement.request = new TileRequest(replacement, vp);
+      const fresh = current.dispatch(() => {});
+      expect(sent).not.toContain(dispatch.mock.calls[14][1].id);
+      ipcChannel.processCancellations();
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(connection.key, sent.slice(0, 13));
+      release();
+      await Promise.all(pending);
+      expect(replacement.request).toBe(current);
+      expect(replacement.isNotFound).toBe(false);
+      finish();
+      await fresh;
       await scope.exit();
     });
   });
