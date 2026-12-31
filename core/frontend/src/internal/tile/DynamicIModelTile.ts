@@ -11,7 +11,7 @@ import {
 } from "@itwin/core-bentley";
 import { Range3d, Transform } from "@itwin/core-geometry";
 import {
-  BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, GeometryClass, TileFormat,
+  BatchType, ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearance, FeatureAppearanceProvider, FeatureAppearanceSource, Frustum, FrustumPlanes, GeometryClass, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
 import { IModelApp } from "../../IModelApp";
@@ -62,6 +62,53 @@ class ElementTiles extends SortedArray<ElementTile> {
   }
 }
 
+const scratchFrustum = new Frustum();
+
+function classifyRange(range: Range3d, args: TileDrawArgs): FrustumPlanes.Containment {
+  const box = Frustum.fromRange(range, scratchFrustum);
+  box.multiply(args.location);
+  return args.frustumPlanes.computeFrustumContainment(box);
+}
+
+// Bucket by center along the widest spread, but traverse in element order for drawing and requests.
+class ElementBlocks {
+  private readonly _blocks: Array<{ range: Range3d, visibility: FrustumPlanes.Containment }>;
+  private readonly _membership: Uint32Array;
+
+  public constructor(children: ElementTile[]) {
+    const centers = Range3d.createNull();
+    for (const child of children)
+      centers.extendPoint(child.center);
+
+    const diagonal = centers.diagonal();
+    const axis = diagonal.indexOfMaxAbs();
+    const low = centers.low.at(axis);
+    const span = diagonal.at(axis);
+    const count = span > 0 && Number.isFinite(span) ? Math.floor(children.length / 16) : 1;
+    this._blocks = Array.from({ length: count }, () => ({ range: Range3d.createNull(), visibility: FrustumPlanes.Containment.Outside }));
+    this._membership = new Uint32Array(children.length);
+    for (let i = 0; i < children.length; ++i) {
+      const child = children[i];
+      const fraction = count > 1 ? (child.center.at(axis) - low) / span : 0;
+      const block = Math.min(count - 1, Math.floor(fraction * count));
+      this._membership[i] = block;
+      this._blocks[block].range.extendRange(child.range);
+    }
+  }
+
+  public select(children: ElementTile[], selected: Tile[], args: TileDrawArgs, unclipped: boolean): void {
+    for (const block of this._blocks)
+      if (!block.range.isNull)
+        block.visibility = classifyRange(block.range, args);
+
+    for (let i = 0; i < children.length; ++i) {
+      const visibility = this._blocks[this._membership[i]].visibility;
+      if (visibility !== FrustumPlanes.Containment.Outside)
+        children[i].selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside);
+    }
+  }
+}
+
 /** The root tile. Each of its children represent a newly-inserted or modified element. */
 class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   private readonly _hiddenElements: Id64.Uint32Set;
@@ -71,6 +118,8 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
    */
   public readonly absolutePositionThreshold: number;
   private readonly _elements: ElementTiles;
+  private _hasUnknownRange = false;
+  private _blocks?: ElementBlocks;
 
   private get _imodelRoot() { return this.parent as RootIModelTile; }
 
@@ -125,8 +174,33 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
     return source.getAppearance(elemLo, elemHi, subcatLo, subcatHi, geomClass, modelLo, modelHi, type, animationNodeId);
   }
 
+  private extendRange(range: Range3d): void {
+    if (range.isNull)
+      this._hasUnknownRange = true;
+    else
+      this.range.extendRange(range);
+  }
+
+  // Only an element that supplied an extreme can move that face of the aggregate range inward.
+  private mayShrink(previous: Range3d, next?: Range3d): boolean {
+    const { low, high } = this.range;
+    if (!next)
+      return previous.isNull || previous.low.x === low.x || previous.low.y === low.y || previous.low.z === low.z
+        || previous.high.x === high.x || previous.high.y === high.y || previous.high.z === high.z;
+
+    return previous.isNull || next.isNull
+      || (previous.low.x === low.x && next.low.x > low.x)
+      || (previous.low.y === low.y && next.low.y > low.y)
+      || (previous.low.z === low.z && next.low.z > low.z)
+      || (previous.high.x === high.x && next.high.x < high.x)
+      || (previous.high.y === high.y && next.high.y < high.y)
+      || (previous.high.z === high.z && next.high.z < high.z);
+  }
+
   public handleGeometryChanges(changes: Iterable<ElementGeometryChange>): void {
     assert(undefined !== this.children);
+    this._blocks = undefined;
+    let rebuildRange = false;
 
     for (const change of changes) {
       if (change.type !== DbOpcode.Insert)
@@ -135,22 +209,30 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
       let tile = this._elements.findEquivalent((t: ElementTile) => compareStrings(t.contentId, change.id));
       if (change.type === DbOpcode.Delete) {
         if (tile) {
+          rebuildRange ||= this.mayShrink(tile.range);
           tile[Symbol.dispose]();
           this._elements.remove(tile);
         }
       } else {
         const range = change.range.isNull ? change.range.clone() : this.transformToTree.multiplyRange(change.range);
-        if (tile)
+        if (tile) {
+          rebuildRange ||= this.mayShrink(tile.range, range);
           tile.update(range);
-        else
+        } else {
           this._elements.insert(tile = new ElementTile(this, change.id, range));
+        }
+
+        if (!rebuildRange)
+          this.extendRange(range);
       }
     }
 
-    // Recompute range.
-    this.range.setNull();
-    for (const element of this._elements)
-      this.range.extendRange(element.range);
+    if (rebuildRange) {
+      this._hasUnknownRange = false;
+      this.range.setNull();
+      for (const element of this._elements)
+        this.extendRange(element.range);
+    }
 
     this._imodelRoot.updateDynamicRange(this);
   }
@@ -174,8 +256,26 @@ class RootTile extends DynamicIModelTile implements FeatureAppearanceProvider {
   }
 
   public selectTiles(selected: Tile[], args: TileDrawArgs): void {
-    for (const child of this._elementChildren)
-      child.selectTiles(selected, args);
+    const children = this._elementChildren;
+    let allVisible = false;
+    // The aggregate box changes with edits; the root's original bounding sphere does not.
+    if (children.length >= 16 && !this._hasUnknownRange) {
+      const containment = classifyRange(this.range, args);
+      if (containment === FrustumPlanes.Containment.Outside)
+        return;
+
+      const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
+      if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
+        this._blocks ??= new ElementBlocks(children);
+        this._blocks.select(children, selected, args, unclipped);
+        return;
+      }
+
+      allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
+    }
+
+    for (const child of children)
+      child.selectTiles(selected, args, allVisible);
   }
 
   public pruneChildren(olderThan: BeTimePoint): void {
@@ -242,9 +342,9 @@ class ElementTile extends Tile {
     children.sort((x, y) => y.toleranceLog10 - x.toleranceLog10);
   }
 
-  public selectTiles(selected: Tile[], args: TileDrawArgs): void {
+  public selectTiles(selected: Tile[], args: TileDrawArgs, knownVisible: boolean): void {
     assert(undefined !== this.children);
-    if (this.isRegionCulled(args))
+    if (!knownVisible && this.isRegionCulled(args))
       return;
 
     args.markUsed(this);
