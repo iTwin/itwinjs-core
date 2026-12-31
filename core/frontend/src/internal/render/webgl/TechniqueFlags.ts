@@ -64,6 +64,7 @@ export class TechniqueFlags {
   public isWiremesh: IsWiremesh = IsWiremesh.No;
   public positionType: PositionType = "quantized";
   public enableAtmosphere: EnableAtmosphere = EnableAtmosphere.No;
+  public useLogZ = false;
   private _isHilite = false;
 
   public constructor(translucent: boolean = false) {
@@ -85,9 +86,10 @@ export class TechniqueFlags {
 
     if (RenderPass.Hilite === pass || RenderPass.HiliteClassification === pass || RenderPass.HilitePlanarClassification === pass) {
       const isClassified = (classified === IsClassified.Yes && RenderPass.HilitePlanarClassification === pass) ? IsClassified.Yes : IsClassified.No;
-      this.initForHilite(numClipPlanes, instanced, isClassified, posType);
+      this.initForHilite(numClipPlanes, instanced, isClassified, posType, target.useLogZ);
     } else {
       this._isHilite = false;
+      this.useLogZ = target.useLogZ;
       this.isTranslucent = RenderPass.Translucent === pass;
       this.numClipPlanes = numClipPlanes;
       this.isAnimated = animated;
@@ -137,6 +139,7 @@ export class TechniqueFlags {
     this.isWiremesh = IsWiremesh.No;
     this.positionType = posType;
     this.enableAtmosphere = EnableAtmosphere.No;
+    this.useLogZ = false;
     this.numClipPlanes = 0;
   }
 
@@ -149,9 +152,10 @@ export class TechniqueFlags {
   }
 
   public get isHilite() { return this._isHilite; }
-  public initForHilite(numClipPlanes: number, instanced: IsInstanced, classified: IsClassified, posType: PositionType) {
+  public initForHilite(numClipPlanes: number, instanced: IsInstanced, classified: IsClassified, posType: PositionType, useLogZ = false) {
     this.featureMode = classified ? FeatureMode.None : FeatureMode.Overrides;
     this._isHilite = true;
+    this.useLogZ = useLogZ;
     this.isTranslucent = false;
     this.isEdgeTestNeeded = IsEdgeTestNeeded.No;
     this.isAnimated = IsAnimated.No;
@@ -174,6 +178,7 @@ export class TechniqueFlags {
       && this.isWiremesh === other.isWiremesh
       && this.positionType === other.positionType
       && this.enableAtmosphere === other.enableAtmosphere
+      && this.useLogZ === other.useLogZ
       && this.isHilite === other.isHilite;
   }
 
@@ -203,6 +208,8 @@ export class TechniqueFlags {
       parts.push("Unquantized");
     if (this.enableAtmosphere)
       parts.push("EnableAtmosphere");
+    if (this.useLogZ)
+      parts.push("LogZ");
 
     return parts.join("-");
   }
@@ -247,6 +254,9 @@ export class TechniqueFlags {
           break;
         case "EnableAtmosphere":
           flags.enableAtmosphere = EnableAtmosphere.Yes;
+          break;
+        case "LogZ":
+          flags.useLogZ = true;
           break;
         case "Pick":
           flags.featureMode = FeatureMode.Pick;
