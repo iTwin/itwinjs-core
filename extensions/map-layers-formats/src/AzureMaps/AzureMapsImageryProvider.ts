@@ -12,6 +12,17 @@ import { IModelApp, MapLayerImageryProvider, MapLayerImageryProviderStatus, Noti
 /** @internal */
 export const azureMapsSubscriptionKeyParameter = "subscription-key";
 
+/** The origins to which the Azure Maps subscription key may be sent: the global, geographic and Azure Government
+ * endpoints. See https://learn.microsoft.com/azure/azure-maps/geographic-scope.
+ * @internal
+ */
+export const azureMapsOrigins: ReadonlyArray<string> = [
+  "https://atlas.microsoft.com",
+  "https://us.atlas.microsoft.com",
+  "https://eu.atlas.microsoft.com",
+  "https://atlas.azure.us",
+];
+
 /** @internal */
 export function getAzureMapsSubscriptionKey(accessKey: MapLayerKey | undefined, fallbackSubscriptionKey?: string): string | undefined {
   // A layer access key takes precedence, but an empty value falls through to the configured fallback
@@ -76,7 +87,10 @@ export class AzureMapsLayerImageryProvider extends MapLayerImageryProvider {
     if (undefined === subscriptionKey)
       throw new AzureMapsRequireAuthError();
 
-    return `${this._settings.url}&${azureMapsSubscriptionKeyParameter}=${encodeURIComponent(subscriptionKey)}&api-version=2.0&zoom=${zoom}&x=${x}&y=${y}`;
+    const url = `${this._settings.url}&${azureMapsSubscriptionKeyParameter}=${encodeURIComponent(subscriptionKey)}&api-version=2.0&zoom=${zoom}&x=${x}&y=${y}`;
+
+    // The settings URL may come from a persisted display style, so make sure it does not direct the key elsewhere.
+    return this.checkApiKeyAllowed(url, azureMapsOrigins) ? url : "";
   }
 
   /** @deprecated in 5.0 - might be removed in next major version. Use [addAttributions] instead. */

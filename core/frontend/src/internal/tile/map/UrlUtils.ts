@@ -20,6 +20,22 @@ export function isLayerOrTrustedOrigin(url: string, layerUrl: string): boolean {
   return origin === layerOrigin || (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(origin);
 }
 
+/** Returns true if an application-wide API key for a commercial map service may be sent to `url`: its HTTPS origin must be
+ * one of the service's own `serviceOrigins`, or be listed in [[MapLayerFormatRegistry.trustedCredentialsOrigins]].
+ *
+ * Unlike [[isLayerOrTrustedOrigin]], the layer URL's origin is NOT implicitly trusted. The key belongs to the
+ * application rather than to the layer, and the layer URL may come from a persisted display style that someone else
+ * edited. Always pass the final request URL, so that no later string manipulation can change its host.
+ * @internal
+ */
+export function isServiceOrTrustedOrigin(url: string, serviceOrigins: ReadonlyArray<string>): boolean {
+  const origin = tryGetOrigin(url);
+  if (!origin?.startsWith("https:"))
+    return false;
+
+  return serviceOrigins.includes(origin) || (IModelApp.mapLayerFormatRegistry?.trustedCredentialsOrigins ?? []).includes(origin);
+}
+
 /** Append custom parameters for settings to provided URL object.
    *  Make sure custom parameters do no override query parameters already part of the URL (lower case comparison)
    * @internal

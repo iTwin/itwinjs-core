@@ -302,6 +302,7 @@ export type Google3dTilesProviderOptions = {
  * Will provide Google Photorealistic 3D Tiles (in 3dTile format).
  * A valid API key or getAuthToken fuction must be supplied when creating this provider.
  * To use this provider, you must register it with [[IModelApp.realityDataSourceProviders]].
+ * The API key or token is only sent to `https://tile.googleapis.com`; loading a tileset from any other origin fails.
  * Example usage:
  * ```ts
  * [[include:GooglePhotorealistic3dTiles_providerApiKey]]

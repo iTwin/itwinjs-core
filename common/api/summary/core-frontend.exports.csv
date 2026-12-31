@@ -377,6 +377,7 @@ beta;class;IpcHandler
 public;const;isCheckboxFormatPropEditorSpec
 public;function;isCustomQuantityTypeDefinition
 internal;function;isLayerOrTrustedOrigin
+internal;function;isServiceOrTrustedOrigin
 public;const;isTextInputFormatPropEditorSpec
 public;const;isTextSelectFormatPropEditorSpec
 public;enum;ItemField

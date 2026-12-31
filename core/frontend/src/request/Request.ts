@@ -32,6 +32,8 @@ export interface RequestOptions {
   headers?: any;
   timeout?: number;
   auth?: RequestBasicCredentials;
+  /** The `fetch` redirect policy. If undefined, redirects are followed. */
+  redirect?: RequestRedirect;
 }
 
 /** @internal */
@@ -59,6 +61,7 @@ export async function request(url: string, responseType: "arraybuffer" | "json" 
   const fetchOptions: RequestInit = {
     headers,
     signal: controller.signal,
+    redirect: options?.redirect,
   };
 
   const fetchFunc = async () => fetch(url, fetchOptions);

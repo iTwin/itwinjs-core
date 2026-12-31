@@ -5972,6 +5972,9 @@ export function isCustomQuantityTypeDefinition(item: QuantityTypeDefinition): it
 // @internal
 export function isLayerOrTrustedOrigin(url: string, layerUrl: string): boolean;
 
+// @internal
+export function isServiceOrTrustedOrigin(url: string, serviceOrigins: ReadonlyArray<string>): boolean;
+
 // @public
 export const isTextInputFormatPropEditorSpec: (item: CustomFormatPropEditorSpec) => item is TextInputFormatPropEditorSpec;
 
@@ -6518,12 +6521,16 @@ export abstract class MapLayerImageryProvider {
     // @deprecated (undocumented)
     addLogoCards(_cards: HTMLTableElement, _viewport: ScreenViewport): void;
     // @internal
+    protected apiKeyRedirect(requestUrl: string): RequestRedirect | undefined;
+    // @internal
     protected appendCustomParams(url: string): string;
     // @internal (undocumented)
     protected _areChildrenAvailable(_tile: ImageryMapTile): Promise<boolean>;
     get blockedOrigins(): ReadonlyArray<string>;
     get cartoRange(): MapCartoRectangle | undefined;
     set cartoRange(range: MapCartoRectangle | undefined);
+    // @internal
+    protected checkApiKeyAllowed(requestUrl: string, serviceOrigins: ReadonlyArray<string>): boolean;
     // @internal
     protected checkCredentialedRedirect(requestedUrl: string, response: Response): void;
     // (undocumented)

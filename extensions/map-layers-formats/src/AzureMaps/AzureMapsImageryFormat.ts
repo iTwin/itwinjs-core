@@ -7,9 +7,9 @@
  */
 
 import { ImageMapLayerSettings } from "@itwin/core-common";
-import { ImageryMapLayerFormat, IModelApp, MapLayerImageryProvider, MapLayerSourceStatus, type MapLayerSourceValidation, type ValidateSourceArgs } from "@itwin/core-frontend";
+import { ImageryMapLayerFormat, IModelApp, isServiceOrTrustedOrigin, MapLayerImageryProvider, MapLayerSourceStatus, type MapLayerSourceValidation, type ValidateSourceArgs } from "@itwin/core-frontend";
 import { MapLayersFormats } from "../mapLayersFormats.js";
-import { AzureMapsLayerImageryProvider, getAzureMapsSubscriptionKey } from "./AzureMapsImageryProvider.js";
+import { AzureMapsLayerImageryProvider, azureMapsOrigins, getAzureMapsSubscriptionKey } from "./AzureMapsImageryProvider.js";
 
 /**
  * Azure Maps imagery layer format.
@@ -29,13 +29,18 @@ export class AzureMapsMapLayerFormat extends ImageryMapLayerFormat {
       return MapLayerSourceStatus.InvalidUrl;
     }
 
-    if (!parsedUrl.protocol.startsWith("http"))
+    if (parsedUrl.protocol !== "https:")
       return MapLayerSourceStatus.InvalidUrl;
 
-    if (parsedUrl.hostname !== "atlas.microsoft.com" || parsedUrl.pathname !== "/map/tile")
+    if (parsedUrl.pathname !== "/map/tile")
       return MapLayerSourceStatus.IncompatibleFormat;
 
-    return parsedUrl.searchParams.has("tilesetId") ? MapLayerSourceStatus.Valid : MapLayerSourceStatus.InvalidUrl;
+    const hasTilesetId = parsedUrl.searchParams.has("tilesetId");
+    // An Azure Maps URL on another origin: tell the application that the origin must be trusted, rather than that the URL is wrong.
+    if (!isServiceOrTrustedOrigin(url, azureMapsOrigins))
+      return hasTilesetId ? MapLayerSourceStatus.UntrustedOrigin : MapLayerSourceStatus.IncompatibleFormat;
+
+    return hasTilesetId ? MapLayerSourceStatus.Valid : MapLayerSourceStatus.InvalidUrl;
   }
 
   public static override async validate(args: ValidateSourceArgs): Promise<MapLayerSourceValidation> {

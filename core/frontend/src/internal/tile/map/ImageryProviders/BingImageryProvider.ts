@@ -6,7 +6,7 @@
  * @module Tiles
  */
 
-import { assert, BentleyError, expectDefined, IModelStatus } from "@itwin/core-bentley";
+import { assert, BentleyError, IModelStatus } from "@itwin/core-bentley";
 import { Range2d } from "@itwin/core-geometry";
 import { ImageMapLayerSettings, ImageSource } from "@itwin/core-common";
 import { request } from "../../../../request/Request";
@@ -16,6 +16,9 @@ import {
   MapLayerImageryProvider, MapTile, MapTilingScheme, QuadId,
   Tile, WebMercatorTilingScheme,
 } from "../../../../tile/internal";
+
+/** The origins to which the application's Bing Maps key may be sent. */
+const bingMapsOrigins: ReadonlyArray<string> = ["https://dev.virtualearth.net"];
 
 /** Represents one range of geography and tile zoom levels for a bing data provider
  */
@@ -113,12 +116,15 @@ export class BingMapsImageryLayerProvider extends MapLayerImageryProvider {
 
   // construct the Url from the desired Tile
   public async constructUrl(row: number, column: number, zoomLevel: number): Promise<string> {
+    if (!this._urlTemplate || !this._urlSubdomains)
+      return "";
+
     // From the tile, get a "quadKey" the Microsoft way.
     const quadKey: string = this.tileXYToQuadKey(column, row, zoomLevel);
-    const subdomain: string = expectDefined(this._urlSubdomains)[(row + column) % expectDefined(this._urlSubdomains).length];
+    const subdomain = this._urlSubdomains[(row + column) % this._urlSubdomains.length];
 
     // from the template url, construct the tile url.
-    let url: string = expectDefined(this._urlTemplate).replace("{subdomain}", subdomain);
+    let url = this._urlTemplate.replace("{subdomain}", subdomain);
     url = url.replace("{quadkey}", quadKey);
 
     return url;
@@ -165,10 +171,16 @@ export class BingMapsImageryLayerProvider extends MapLayerImageryProvider {
   // initializes the BingImageryProvider by reading the templateUrl, logo image, and attribution list.
   public override async initialize(): Promise<void> {
     // get the template url
-    const bingRequestUrl = this._urlBase.replace("{bingKey}", this._settings.accessKey ? this._settings.accessKey.value : "");
+    const bingKey = this._settings.accessKey?.value ?? "";
+    const bingRequestUrl = this._urlBase.replace("{bingKey}", () => bingKey);
+
+    // The URL may come from a persisted display style, so make sure it does not direct the key elsewhere.
+    const sendsKey = bingKey.length > 0 && this._urlBase.includes("{bingKey}");
+    if (sendsKey && !this.checkApiKeyAllowed(bingRequestUrl, bingMapsOrigins))
+      return; // Keep the tile tree available so the viewport can report UntrustedOrigin.
 
     try {
-      const bingResponseProps = await request(bingRequestUrl, "json");
+      const bingResponseProps = await request(bingRequestUrl, "json", { redirect: this.apiKeyRedirect(bingRequestUrl) });
 
       const thisResourceSetProps = bingResponseProps.resourceSets[0];
       const thisResourceProps = thisResourceSetProps.resources[0];

@@ -43,6 +43,7 @@ export {
  type ImdlDecoder,
  ImdlReader,
  isLayerOrTrustedOrigin,
+ isServiceOrTrustedOrigin,
  type MapLayerInfoFromTileTree,
  MapTileTreeReference,
  RealityModelTileUtils,

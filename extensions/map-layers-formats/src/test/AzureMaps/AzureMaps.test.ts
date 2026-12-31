@@ -242,4 +242,58 @@ describe("AzureMaps", () => {
     await provider.loadTile(0, 0, 0);
     expect(provider.status).to.eq(MapLayerImageryProviderStatus.RequireAuth);
   });
+
+  describe("subscription key origin restrictions", () => {
+    const path = "/map/tile?tilesetId=microsoft.imagery";
+    const validate = async (url: string) => (await IModelApp.mapLayerFormatRegistry.validateSource({
+      source: MapLayerSource.fromJSON({ name: "Azure", formatId: "AzureMaps", url })!,
+    })).status;
+    const createProvider = (origin: string) => {
+      const settings = ImageMapLayerSettings.fromJSON({ formatId: "AzureMaps", name: "Azure", url: `${origin}${path}` });
+      return IModelApp.mapLayerFormatRegistry.createImageryProvider(settings) as AzureMapsLayerImageryProvider;
+    };
+
+    for (const origin of ["https://atlas.microsoft.com", "https://us.atlas.microsoft.com", "https://eu.atlas.microsoft.com", "https://atlas.azure.us"]) {
+      it(`sends the key to ${origin}`, async () => {
+        expect(await validate(`${origin}${path}`)).to.eq(MapLayerSourceStatus.Valid);
+        const provider = createProvider(origin);
+        const makeTileRequest = sandbox.stub(provider, "makeTileRequest").resolves({ status: 401 } as Response);
+        await provider.loadTile(0, 0, 0);
+        expect(makeTileRequest.calledOnce).to.be.true;
+        expect(makeTileRequest.firstCall.args[0]).to.contain(`${origin}/`).and.to.contain("subscription-key=dummyKey");
+      });
+    }
+
+    for (const origin of ["https://evil.example.com", "https://atlas.microsoft.com.evil.example.com", "https://atlas.microsoft.com:8443", "http://atlas.microsoft.com"]) {
+      it(`sends no request to ${origin}`, async () => {
+        expect(await validate(`${origin}${path}`)).not.to.eq(MapLayerSourceStatus.Valid);
+        const provider = createProvider(origin);
+        const makeTileRequest = sandbox.stub(provider, "makeTileRequest");
+        await provider.loadTile(0, 0, 0);
+        expect(makeTileRequest.called).to.be.false;
+        expect(provider.status).to.eq(MapLayerImageryProviderStatus.UntrustedOrigin);
+        expect(provider.blockedOrigins).to.deep.eq([origin]);
+      });
+    }
+
+    it("sends the key to a proxy trusted by the application", async () => {
+      const provider = createProvider("https://proxy.example.com");
+      expect(await provider.constructUrl(1, 2, 3)).to.eq("");
+      expect(await validate(`https://proxy.example.com${path}`)).to.eq(MapLayerSourceStatus.UntrustedOrigin);
+      expect(await validate("https://proxy.example.com/map/tile")).to.eq(MapLayerSourceStatus.IncompatibleFormat);
+
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://proxy.example.com"];
+      expect(await validate(`https://proxy.example.com${path}`)).to.eq(MapLayerSourceStatus.Valid);
+      expect(await validate("https://proxy.example.com/map/tile")).to.eq(MapLayerSourceStatus.InvalidUrl);
+      expect(await validate("https://proxy.example.com/other?tilesetId=microsoft.imagery")).to.eq(MapLayerSourceStatus.IncompatibleFormat);
+      expect(await provider.constructUrl(1, 2, 3)).to.contain("https://proxy.example.com/").and.to.contain("subscription-key=dummyKey");
+    });
+
+    it("rejects HTTP even when the application trusts the origin", async () => {
+      const origin = "http://atlas.microsoft.com";
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = [origin];
+      expect(await validate(`${origin}${path}`)).to.eq(MapLayerSourceStatus.InvalidUrl);
+      expect(await createProvider(origin).constructUrl(1, 2, 3)).to.eq("");
+    });
+  });
 });

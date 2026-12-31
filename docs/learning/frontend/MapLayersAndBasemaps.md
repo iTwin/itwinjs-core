@@ -123,11 +123,39 @@ When `restrictCredentialsToTrustedOrigins` is enabled:
 - SSO retries after an NTLM/Negotiate challenge are performed only for origins explicitly listed in `trustedCredentialsOrigins`. Unlike basic-auth, the settings-URL origin is *not* implicitly trusted for SSO, because SSO shares the user's ambient identity while the settings URL itself may come from untrusted input.
 - Tooltip HTML responses whose final origin is outside both the layer's settings-URL origin and `trustedCredentialsOrigins` (for example, after a cross-origin redirect) are escaped to literal text before tooltip HTML sanitization (see [Server-supplied text](#server-supplied-text) below).
 
-One rule applies whether or not `restrictCredentialsToTrustedOrigins` is enabled: an ArcGIS access-client `token` query parameter is attached only to requests targeting the origin of the layer's settings URL, or an origin listed in `trustedCredentialsOrigins`.
+Two rules apply whether or not `restrictCredentialsToTrustedOrigins` is enabled:
+
+- An ArcGIS access-client `token` query parameter is attached only to requests targeting the origin of the layer's settings URL, or an origin listed in `trustedCredentialsOrigins`.
+- An application's API key for Azure Maps, Mapbox or Bing Maps is sent only to that service or an origin listed in `trustedCredentialsOrigins`. See [API keys for commercial map services](#api-keys-for-commercial-map-services).
 
 Entries in `trustedCredentialsOrigins` are normalized to their origin (scheme + host + port); entries that are not `http:` or `https:` URLs are ignored and logged. Opaque schemes - `file:`, `data:`, `about:`, `blob:null` and the custom protocols an Electron host may register - are rejected because they all share the same serialized origin (`"null"`), so trusting one of them would trust every other. For the same reason, a request or settings URL using one of those schemes is never considered to match any origin, and credentials are withheld from it.
 
 The default is `false`, which preserves the legacy behavior. While the restriction is disabled, every request that sends credentials to an origin not listed in `trustedCredentialsOrigins` logs a warning, once per origin - including the capability and service-metadata requests issued during provider initialization and source validation. Applications can use those warnings to discover the set of origins they need to whitelist before opting in.
+
+### API keys for commercial map services
+
+The keys an application supplies for Azure Maps, Mapbox and Bing Maps belong to the application, not to a layer, so the layer's own URL is not trusted to receive them. This rule is always enforced, whatever the value of `restrictCredentialsToTrustedOrigins`. A key is sent only to the official `https:` origins of the service, or to an HTTPS origin listed in `trustedCredentialsOrigins`. Listing an HTTP origin does not permit sending these keys over HTTP; this includes `http://localhost` proxies used during development, which need to be served over HTTPS.
+
+| Format ID | Official origins |
+| --- | --- |
+| `AzureMaps` | `https://atlas.microsoft.com`, `https://us.atlas.microsoft.com`, `https://eu.atlas.microsoft.com`, `https://atlas.azure.us` |
+| `MapboxImagery` | `https://api.mapbox.com` |
+| `BingMaps` (deprecated) | `https://dev.virtualearth.net` |
+
+If your application accesses one of these services through a proxy that needs the key, or through another endpoint of the service such as Mapbox's China endpoint (`https://api.mapbox.cn`), list that origin before opening any view:
+
+```ts
+const registry = IModelApp.mapLayerFormatRegistry;
+registry.trustedCredentialsOrigins = [...registry.trustedCredentialsOrigins, "https://maps-proxy.example.com"];
+```
+
+Requests that send a key to such a proxy do not follow redirects, even when `restrictCredentialsToTrustedOrigins` is disabled. Azure Maps source validation accepts the same HTTPS origins as tile requests and still requires the `/map/tile` path and a `tilesetId` query parameter. For such a URL on any other HTTPS origin, [MapLayerFormatRegistry.validateSource]($frontend) returns the [MapLayerSourceStatus]($frontend) member `UntrustedOrigin`, so the application can tell that the origin needs to be listed.
+
+When a key would go to any other origin, the request is not sent and that layer is not displayed; the rest of the view is unaffected. An error naming the layer and origin is logged, and the provider reports the origin as described in [Reacting to blocked origins](#reacting-to-blocked-origins). Requests that carry no key, such as those to a proxy that adds the key itself, are not restricted: configure Mapbox with an empty key value, or use a Bing Maps URL without the `{bingKey}` placeholder.
+
+Listing an origin in `trustedCredentialsOrigins` also trusts it for the other credentials described in this section, so list only origins you control.
+
+A custom [MapLayerImageryProvider]($frontend) that adds an application key to its requests must perform its own check of the request URL.
 
 ### Redirects
 
@@ -141,6 +169,8 @@ While the restriction is disabled, credentialed requests keep following redirect
 
 When the origin restriction blocks authentication - that is, a request receives an authentication challenge (http 401) that cannot be answered because credentials were withheld for an untrusted origin, or a request whose basic-auth credentials were withheld is rejected with http 401 or 403 - the provider's status transitions to the [MapLayerImageryProviderStatus]($frontend) member `UntrustedOrigin` (`@beta`) and [MapLayerImageryProvider.onStatusChanged]($frontend) is raised. The blocked origins accumulate in [MapLayerImageryProvider.blockedOrigins]($frontend) (`@beta`), and the event is raised again each time a new origin is blocked. A request whose credentials were withheld but that nonetheless succeeds anonymously does not change the status.
 
+The status changes in the same way when a request is not sent because it would carry an [application API key](#api-keys-for-commercial-map-services) to an untrusted origin.
+
 Applications can use this to surface the problem to the user, or to prompt for whitelisting:
 
 ```ts
@@ -151,6 +181,8 @@ provider.onStatusChanged.addListener((p) => {
 ```
 
 [MapLayerImageryProvider.resetStatus]($frontend) clears the accumulated blocked origins, e.g. after the application has updated `trustedCredentialsOrigins`.
+
+For Azure Maps, Mapbox and Bing Maps, updating `trustedCredentialsOrigins` while a view is open does not restore the layer by itself: tiles that were blocked are not requested again, and Bing Maps also needs to reload its metadata. Call [Viewport.resetMapLayer]($frontend) with the affected layer index after updating the list. `resetStatus` alone is not enough.
 
 The same distinction is made during provider initialization and source validation: when fetching the capabilities or service metadata of a WMS, WMTS, or ArcGIS layer is blocked by the origin restriction, the provider's status transitions to `UntrustedOrigin` (with the blocked origin recorded in `blockedOrigins`) instead of `RequireAuth`, and [MapLayerFormatRegistry.validateSource]($frontend) returns the [MapLayerSourceStatus]($frontend) member `UntrustedOrigin` (`@beta`) instead of `RequireAuth`. Applications can therefore direct the user to whitelist the origin rather than prompt for credentials that would not help.
 

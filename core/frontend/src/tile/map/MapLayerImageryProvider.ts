@@ -12,7 +12,7 @@ import { Angle } from "@itwin/core-geometry";
 import { IModelApp } from "../../IModelApp";
 import { NotifyMessageDetails, OutputMessagePriority } from "../../NotificationManager";
 import { ScreenViewport } from "../../Viewport";
-import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, GeographicTilingScheme, ImageryMapTile, ImageryMapTileTree, isLayerOrTrustedOrigin, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAccessClient, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerRequest, MapTilingScheme, QuadId, WebMercatorTilingScheme } from "../internal";
+import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, GeographicTilingScheme, ImageryMapTile, ImageryMapTileTree, isLayerOrTrustedOrigin, isServiceOrTrustedOrigin, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAccessClient, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerRequest, MapTilingScheme, QuadId, WebMercatorTilingScheme } from "../internal";
 import { HitDetail } from "../../HitDetail";
 import { headersIncludeAuthMethod, setBasicAuthorization, setRequestTimeout } from "../../request/utils";
 import { DecorateContext } from "../../ViewContext";
@@ -67,7 +67,9 @@ export enum MapLayerImageryProviderStatus {
   Valid,
   RequireAuth,
   /** A request received an authentication challenge, but credentials were withheld because the request origin
-   * is not trusted (see [[MapLayerFormatRegistry.restrictCredentialsToTrustedOrigins]]).
+   * is not trusted (see [[MapLayerFormatRegistry.restrictCredentialsToTrustedOrigins]]); or a request was not sent
+   * because it would have carried an application API key to an origin that is neither the map service's own nor listed
+   * in [[MapLayerFormatRegistry.trustedCredentialsOrigins]].
    * The blocked origins are available via [[MapLayerImageryProvider.blockedOrigins]].
    * @beta
    */
@@ -104,7 +106,8 @@ export abstract class MapLayerImageryProvider {
   private readonly _blockedOrigins = new Set<string>();
 
   /** Origins of requests for which credentials were withheld because they are not trusted
-   * (see [[MapLayerFormatRegistry.restrictCredentialsToTrustedOrigins]]).
+   * (see [[MapLayerFormatRegistry.restrictCredentialsToTrustedOrigins]] and
+   * [[MapLayerFormatRegistry.trustedCredentialsOrigins]]).
    * Populated when [[status]] transitions to [[MapLayerImageryProviderStatus.UntrustedOrigin]];
    * [[onStatusChanged]] is raised again each time a new origin is added. Cleared by [[resetStatus]].
    * @beta
@@ -479,6 +482,46 @@ export abstract class MapLayerImageryProvider {
       this.onStatusChanged.raiseEvent(this);   // status unchanged, but a new origin was blocked
   }
 
+  /** Origins trusted by the application, other than the map service's own, to which an API key was allowed. */
+  private readonly _apiKeyProxyOrigins = new Set<string>();
+
+  /** Returns true if the application's API key for a commercial map service may be sent to `requestUrl`
+   * (see [[isServiceOrTrustedOrigin]]). Otherwise logs an error once per origin, reports the origin through
+   * [[blockedOrigins]], and returns false: the caller must then not issue the request.
+   * This check does not depend on [[MapLayerFormatRegistry.restrictCredentialsToTrustedOrigins]].
+   * @param requestUrl The final request URL, including the key.
+   * @param serviceOrigins The origins of the map service that issued the key.
+   * @internal
+   */
+  protected checkApiKeyAllowed(requestUrl: string, serviceOrigins: ReadonlyArray<string>): boolean {
+    if (isServiceOrTrustedOrigin(requestUrl, serviceOrigins)) {
+      const origin = tryGetOrigin(requestUrl);
+      if (origin !== undefined && !serviceOrigins.includes(origin))
+        this._apiKeyProxyOrigins.add(origin);
+
+      return true;
+    }
+
+    // Report the settings URL, never `requestUrl`: the latter contains the key, possibly even in its host name.
+    const blockedOrigin = tryGetOrigin(this._settings.url) ?? "invalid URL";
+    if (!this._blockedOrigins.has(blockedOrigin)) {
+      Logger.logError(loggerCategory, `Map layer '${this._settings.name}' (${this._settings.formatId}) was not requested because its API key may not be sent to '${blockedOrigin}'. `
+        + `Allowed origins are ${serviceOrigins.join(", ")} and HTTPS origins listed in MapLayerFormatRegistry.trustedCredentialsOrigins.`);
+    }
+
+    this.reportBlockedOrigin(blockedOrigin);
+    return false;
+  }
+
+  /** The redirect policy for a request carrying an API key allowed by [[checkApiKeyAllowed]]. Redirects from an
+   * application-trusted proxy are refused: the redirect target could receive the key, and is not itself validated.
+   * @internal
+   */
+  protected apiKeyRedirect(requestUrl: string): RequestRedirect | undefined {
+    const origin = tryGetOrigin(requestUrl);
+    return origin !== undefined && this._apiKeyProxyOrigins.has(origin) ? "error" : undefined;
+  }
+
   /** Logs a warning (once per origin, app-wide) when credentials are sent to an origin that would be blocked
    * if [[MapLayerFormatRegistry.restrictCredentialsToTrustedOrigins]] were enabled.
    * Helps applications discover the origins they need to whitelist before opting in to the restriction.
@@ -517,12 +560,13 @@ export abstract class MapLayerImageryProvider {
   private async sendDefaultRequest(request: MapLayerRequest, credentialed: boolean, hasCreds: boolean, hasSettingsCreds: boolean, timeoutMs?: number): Promise<Response> {
     const requestUrl = request.url;
     const includeCredentials = this.includeUserCredentials(requestUrl);
+    const apiKeyRedirect = this.apiKeyRedirect(requestUrl);
     const opts: RequestInit = {
       method: "GET",
       headers: request.headers,
       credentials: includeCredentials ? "include" : undefined,
       // Sends the handler modified may carry injected secrets: same redirect policy as credentialed ones.
-      redirect: (includeCredentials || credentialed) ? credentialedFetchRedirect() : undefined,
+      redirect: apiKeyRedirect ?? ((includeCredentials || credentialed) ? credentialedFetchRedirect() : undefined),
     };
 
     if (timeoutMs !== undefined)
@@ -549,7 +593,7 @@ export abstract class MapLayerImageryProvider {
         opts.credentials = "include";
         // A Negotiate/NTLM handshake is normally a same-URL 401 round-trip, but in legacy mode we preserve
         // the previous behavior and allow the browser to follow redirects after the authenticated retry.
-        opts.redirect = IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins ? "error" : undefined;
+        opts.redirect = IModelApp.mapLayerFormatRegistry.restrictCredentialsToTrustedOrigins ? "error" : apiKeyRedirect;
         this.logUntrustedOriginUse(challengedUrl);
 
         // We got a http 401 challenge, lets try again with SSO enabled (i.e. Windows Authentication)
