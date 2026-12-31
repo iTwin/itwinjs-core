@@ -13,6 +13,7 @@ import { ElectronRpcProtocol } from "./ElectronRpcProtocol.js";
 
 const OBJECTS_CHANNEL = iTwinChannel("rpc.objects");
 const DATA_CHANNEL = iTwinChannel("rpc.data");
+const INLINE_PAYLOAD_LIMIT = 64 * 1024;
 
 interface PartialPayload { id: string, index: number, data: Uint8Array }
 
@@ -105,6 +106,13 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
 
   private _send(message: IpcTransportMessage, value: RpcSerializedValue, evt?: any) {
     const chunks = value.data;
+    // Receivers already accept inline data when no chunks are pending. Bound the entire backing store, not just the view.
+    if (message.result && !value.chunks && chunks.length === 1) {
+      const byteSize = chunks[0].buffer.byteLength + 2 * value.objects.length;
+      if (byteSize <= INLINE_PAYLOAD_LIMIT)
+        return this.sendInlineResponse(message, byteSize, evt);
+    }
+
     if (chunks.length) {
       value.chunks = chunks.length;
       value.data = [];
@@ -116,6 +124,10 @@ export abstract class ElectronIpcTransport<TIn extends IpcTransportMessage = Ipc
       const chunk: PartialPayload = { id: message.id, index, data: chunks[index] };
       this.performSend(DATA_CHANNEL, chunk, evt);
     }
+  }
+
+  protected sendInlineResponse(message: IpcTransportMessage, _byteSize: number, evt: any) {
+    this.performSend(OBJECTS_CHANNEL, message, evt);
   }
 
   protected performSend(channel: string, message: any, evt: any) {
