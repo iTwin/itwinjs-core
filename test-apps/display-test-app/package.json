@@ -28,6 +28,7 @@
     "start:servers": "run-p \"start:webserver\" \"start:backend\"",
     "test": "",
     "test:map-layer-auth": "node --test ./scripts/mapLayerAuth.test.mjs",
+    "test:webmcp": "node --test ./scripts/webMcp.test.mjs",
     "cover": "",
     "copy:config": "internal-tools copy-config",
     "build:mobile": "npm run -s build:mobile-frontend && npm run -s build:mobile-backend && npm run -s build:mobile-env-json",
