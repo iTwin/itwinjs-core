@@ -61,6 +61,7 @@ export class FeatureOverrides implements WebGLDisposable {
   private readonly _iModel: IModelConnection;
   private _lut?: Texture2DHandle;
   private _mostRecentSymbologyOverrides?: FeatureSymbology.Overrides;
+  private _branchProvider?: FeatureAppearanceProvider;
   private _lastFlashId?: Id64String;
   private _additionalFlashedSyncObserver: SyncObserver = {};
   private _hiliteSyncObserver: SyncObserver = {};
@@ -430,6 +431,7 @@ export class FeatureOverrides implements WebGLDisposable {
 
     const ovrs: FeatureSymbology.Overrides = state.symbologyOverrides;
     this._mostRecentSymbologyOverrides = ovrs;
+    this._branchProvider = state.appearanceProvider;
     const hilite = this._iModel.hilited;
     const pickExclusions = state.iModelRef ? this.target.getPickExclusions(state.iModelRef) : undefined;
     this._lut = this._initialize(state, map, ovrs, pickExclusions ?? emptyPickExclusions, hilite, this.getFlashedFeatures());
@@ -442,10 +444,13 @@ export class FeatureOverrides implements WebGLDisposable {
   /** Updates the lookup table for `state`. See [[initFromMap]]. */
   public update(features: RenderFeatureTable, state: BranchState) {
     let ovrs: FeatureSymbology.Overrides | undefined = state.symbologyOverrides;
-    const ovrsUpdated = ovrs !== this._mostRecentSymbologyOverrides;
-    if (ovrsUpdated)
+    // Editing can hide static features when their replacements arrive, independently of viewport overrides.
+    const branchProvider = state.appearanceProvider;
+    const ovrsUpdated = ovrs !== this._mostRecentSymbologyOverrides || branchProvider !== this._branchProvider;
+    if (ovrsUpdated) {
       this._mostRecentSymbologyOverrides = ovrs;
-    else
+      this._branchProvider = branchProvider;
+    } else
       ovrs = undefined;
 
     const flashedId = this._iModel === this.target.flashedElem?.iModel ? this.target.flashedElem.id : undefined;

@@ -3,9 +3,9 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { BeEvent } from "@itwin/core-bentley";
+import { BeEvent, DbOpcode } from "@itwin/core-bentley";
 import { Point2d, Range3d, Transform } from "@itwin/core-geometry";
-import { ColorByName, ColorDef, EmptyLocalization, Feature, FeatureAppearance, FeatureTable, PackedFeatureTable, RenderMode, RgbColor } from "@itwin/core-common";
+import { BatchType, ColorByName, ColorDef, EmptyLocalization, Feature, FeatureAppearance, FeatureAppearanceProvider, FeatureTable, FrustumPlanes, PackedFeatureTable, RenderMode, RgbColor } from "@itwin/core-common";
 import { ViewRect } from "../../../common/ViewRect";
 import { IModelApp } from "../../../IModelApp";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
@@ -15,6 +15,8 @@ import { BranchState } from "../../../internal/render/webgl/BranchState";
 import { DrawCommands, extractHilitedVolumeClassifierCommands } from "../../../internal/render/webgl/DrawCommand";
 import { Texture2DDataUpdater } from "../../../internal/render/webgl/Texture";
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
+import { DynamicIModelTile } from "../../../internal/tile/DynamicIModelTile";
+import { RootIModelTile, Tile, TileDrawArgs } from "../../../tile/internal";
 import { openBlankViewport, readUniqueColors, testBlankViewport } from "../../openBlankViewport";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { Decorator } from "../../../ViewManager";
@@ -102,6 +104,54 @@ describe("FeatureOverrides", () => {
       onSourceDisposed: new BeEvent<() => void>(),
     };
   }
+
+  it("refreshes the static visibility mask when replacement graphics become ready without a viewport override change", () => {
+    using vp = openBlankViewport();
+    using batch = makeBatch();
+    const target = vp.target as Target;
+    const makeBranchState = (appearanceProvider: FeatureAppearanceProvider) => {
+      const graphic = IModelApp.renderSystem.createGraphicBranch(new GraphicBranch(), Transform.identity, { appearanceProvider }) as Branch;
+      return BranchState.fromBranch(target.currentBranch, graphic);
+    };
+    const pending = makeBranchState({ getFeatureAppearance: () => FeatureAppearance.defaults });
+    const committed = makeBranchState({ getFeatureAppearance: () => undefined });
+    expect(batch.getOverrides(vp.iModel, target, pending).allHidden).toBe(false);
+    expect(batch.getOverrides(vp.iModel, target, committed).allHidden).toBe(true);
+    expect(batch.getOverrides(vp.iModel, target, pending).allHidden).toBe(false);
+
+    // End-to-end with DynamicIModelTile: static graphic stays visible until dynamic tile settles, then only dynamic draws.
+    const ovrs = new FeatureSymbology.Overrides();
+    ovrs.ignoreSubCategory = true;
+    target.overrideFeatureSymbology(ovrs);
+    const parent = {
+      tree: { iModelTransform: Transform.createIdentity(), is3d: true, loadPriority: 0, batchType: BatchType.Primary, iModel: vp.iModel },
+      tileScreenSize: 512,
+      updateDynamicRange: () => {},
+    } as unknown as RootIModelTile;
+    using dynamic = DynamicIModelTile.create(parent, [{ id: "0x456", type: DbOpcode.Update, range: Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1) }], 10_000);
+    const missing = new Set<Tile>();
+    const args = {
+      location: Transform.createIdentity(),
+      frustumPlanes: FrustumPlanes.createEmpty(),
+      context: { missingTiles: missing },
+      markUsed: () => {},
+      insertMissing: (t: Tile) => missing.add(t),
+      getPixelSizeInMetersAtClosestPoint: () => 0.1,
+    } as unknown as TileDrawArgs;
+
+    const beforeSettle: Tile[] = [];
+    dynamic.selectTiles(beforeSettle, args);
+    expect(beforeSettle).toHaveLength(0);
+    expect(missing.size).toBe(1);
+    expect(batch.getOverrides(vp.iModel, target, makeBranchState(dynamic.appearanceProvider)).allHidden).toBe(false);
+
+    const [replacement] = Array.from(missing);
+    replacement.setContent({ graphic: IModelApp.renderSystem.createGraphicList([]), isLeaf: true });
+    const afterSettle: Tile[] = [];
+    dynamic.selectTiles(afterSettle, args);
+    expect(afterSettle).toEqual([replacement]);
+    expect(batch.getOverrides(vp.iModel, target, makeBranchState(dynamic.appearanceProvider)).allHidden).toBe(true);
+  });
 
   it("is allocated per combination of target, batch, and source", () => {
     const t1 = makeTarget();
