@@ -14237,7 +14237,7 @@ export abstract class Viewport implements Disposable, TileUser {
     readonly onNeverDrawnChanged: BeEvent<(vp: Viewport) => void>;
     readonly onRender: BeEvent<(vp: Viewport) => void>;
     // @internal
-    onRequestStateChanged(): void;
+    onRequestStateChanged(request?: TileRequest): void;
     readonly onResized: BeEvent<(vp: Viewport) => void>;
     // @beta
     readonly onSceneInvalidated: BeEvent<(vp: Viewport) => void>;
@@ -14290,6 +14290,8 @@ export abstract class Viewport implements Disposable, TileUser {
     get sceneValid(): boolean;
     // @internal (undocumented)
     protected _sceneValid: boolean;
+    // @internal
+    scheduleDynamicSceneInvalidation(): void;
     get screenSpaceEffects(): Iterable<string>;
     set screenSpaceEffects(effects: Iterable<string>);
     scroll(screenDist: XAndY, options?: ViewChangeOptions): void;

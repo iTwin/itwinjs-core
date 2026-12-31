@@ -109,6 +109,7 @@ export class TileAdmin {
   public readonly channels: TileRequestChannels;
   private readonly _users = new Set<TileUser>();
   private readonly _requestsPerUser = new Map<TileUser, Set<Tile>>();
+  private _requestsDirty = false;
   private readonly _tileUsagePerUser = new Map<TileUser, Set<TileUsageMarker>>();
   private readonly _selectedAndReady = new Map<TileUser, SelectedAndReadyTiles>();
   private readonly _tileUserSetsForRequests = new UniqueTileUserSets();
@@ -323,8 +324,8 @@ export class TileAdmin {
     this.contextPreloadParentSkip = Math.max(0, Math.min((options.contextPreloadParentSkip === undefined ? 1 : options.contextPreloadParentSkip), 5));
 
     const removals = [
-      this.onTileLoad.addListener(() => this.invalidateAllScenes()),
-      this.onTileChildrenLoad.addListener(() => this.invalidateAllScenes()),
+      this.onTileLoad.addListener((tile) => this.invalidateTileScenes(tile)),
+      this.onTileChildrenLoad.addListener((tile) => this.invalidateTileScenes(tile)),
       this.onTileTreeLoad.addListener(() => {
         // A reality model tile tree's range may extend outside of the project extents - we'll want to recompute the extents
         // of any spatial view's that may be displaying the reality model.
@@ -573,6 +574,7 @@ export class TileAdmin {
    */
   public requestTiles(user: TileUser, tiles: Set<Tile>): void {
     this._requestsPerUser.set(user, tiles);
+    this._requestsDirty = true;
   }
 
   /** Returns two sets of tiles associated with the specified user - typically, a viewport's current scene.
@@ -653,6 +655,18 @@ export class TileAdmin {
     return this._users;
   }
 
+  private invalidateTileScenes(tile: Tile): void {
+    const dynChannel = this.channels.elementGraphicsRpc;
+    if ((dynChannel.numPending > 0 || dynChannel.numActive > 0) && tile.request?.channel === dynChannel) {
+      for (const user of this.tileUsers)
+        if (user instanceof Viewport)
+          user.scheduleDynamicSceneInvalidation();
+      return;
+    }
+
+    this.invalidateAllScenes();
+  }
+
   /** @internal */
   public invalidateAllScenes() {
     for (const user of this.tileUsers)
@@ -675,6 +689,7 @@ export class TileAdmin {
       req.abandon();
 
     this._requestsPerUser.clear();
+    this._requestsDirty = false;
     this._retriesWhenOnline.clear();
     this._tileUserSetsForRequests.clear();
     this._tileUsagePerUser.clear();
@@ -905,6 +920,17 @@ export class TileAdmin {
   }
 
   private processQueue(): void {
+    // While elementGraphicsRpc is draining a large dynamic batch and no user changed its requested tile set,
+    // avoid tearing down and re-appending all K pending requests on every rAF; dropActiveRequest refills slots directly.
+    if (!this._requestsDirty && this.channels.elementGraphicsRpc.numPending > 0) {
+      for (const channel of this.channels)
+        if (channel.numPending > 0)
+          channel.dispatchAvailable();
+      return;
+    }
+
+    this._requestsDirty = false;
+
     // Mark all requests as being associated with no users, indicating they are no longer needed.
     this._tileUserSetsForRequests.clearAll();
 
@@ -1039,6 +1065,7 @@ export class TileAdmin {
       }
 
       this._requestsPerUser.delete(user);
+      this._requestsDirty = true;
     }
   }
 
