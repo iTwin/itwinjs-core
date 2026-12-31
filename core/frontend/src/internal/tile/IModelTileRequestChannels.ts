@@ -17,6 +17,12 @@ import { IModelTile, IModelTileContent, Tile, TileRequest, TileRequestChannel, T
  * use the IModelTileChannel instead.
  */
 class CloudStorageCacheChannel extends TileRequestChannel {
+  protected override cancel(request: TileRequest): void {
+    // The cache download cannot be aborted. Keep its slot and tile attached so a returning user can rejoin it.
+    if (request.isQueued)
+      super.cancel(request);
+  }
+
   public override async requestContent(tile: Tile): Promise<TileRequest.Response> {
     assert(tile instanceof IModelTile);
     return IModelApp.tileAdmin.requestCachedTileContent(tile);
