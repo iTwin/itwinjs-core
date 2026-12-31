@@ -2362,6 +2362,75 @@ describe("Viewport", () => {
     expect(channel.numPending).toBe(500);
   });
 
+  it.each(["draw", "close", "error", "dispatch error", "background load", "background decode"])("finishes a managed edit without another animation tick: %s", async (outcome) => {
+    using vp = openBlankViewport();
+    IModelApp.viewManager.addViewport(vp);
+    const admin = IModelApp.tileAdmin;
+    const channel = admin.channels.elementGraphicsRpc;
+    const tile = { channel } as unknown as Tile;
+    let ready = false;
+    try {
+      await vi.waitFor(() => expect(vp.areAllTileTreesLoaded).toBe(true));
+      vp.addTiledGraphicsProvider({
+        forEachTileTreeRef: () => {},
+        addToScene: (context) => {
+          if (!ready)
+            context.missingTiles.add(tile);
+        },
+      });
+      using process = vi.spyOn(admin, "process").mockImplementation(() => {
+        if (outcome === "dispatch error")
+          throw new Error("dispatch failed");
+
+        tile.request = { channel, users: [] } as unknown as Tile["request"];
+      });
+      using render = vi.spyOn(vp, "renderFrame");
+      const listeners = admin.onTileLoad.numberOfListeners;
+      const complete = vp.waitForSceneCompletion();
+      if (outcome === "dispatch error") {
+        await expect(complete).rejects.toThrow("dispatch failed");
+        expect(admin.onTileLoad.numberOfListeners).toBe(listeners);
+        return;
+      }
+      await Promise.resolve();
+      expect(process).toHaveBeenCalledOnce();
+      expect(render).toHaveBeenCalledOnce();
+      using active = vi.spyOn(channel, "numActive", "get").mockReturnValue(1);
+      admin.onTileLoad.raiseEvent(tile);
+      await Promise.resolve();
+      expect(render).toHaveBeenCalledOnce();
+      active.mockReturnValue(0);
+      const release = channel.beginDecodingBytes(100);
+      admin.onTileLoad.raiseEvent(tile);
+      await Promise.resolve();
+      release();
+      expect(render).toHaveBeenCalledOnce();
+      ready = true;
+      const releaseBackground = outcome === "background decode" ? channel.beginDecodingBytes(100) : undefined;
+      if (outcome === "background load")
+        active.mockReturnValue(1);
+      admin.onTileLoad.raiseEvent(tile);
+      admin.onTileLoad.raiseEvent(tile);
+      Object.assign(tile, { isReady: true, request: undefined });
+      expect(render).toHaveBeenCalledOnce(); // No rendering inside a tile callback.
+      if (outcome === "close")
+        IModelApp.viewManager.dropViewport(vp);
+      if (outcome === "error") {
+        render.mockImplementationOnce(() => { throw new Error("draw failed"); });
+        await expect(complete).rejects.toThrow("draw failed");
+      } else {
+        await Promise.resolve();
+        releaseBackground?.();
+        expect(render).toHaveBeenCalledTimes(outcome === "close" ? 1 : 2);
+        await complete;
+      }
+      expect(admin.onTileLoad.numberOfListeners).toBe(listeners);
+    } finally {
+      if (!vp.isDisposed)
+        IModelApp.viewManager.dropViewport(vp);
+    }
+  });
+
   it("finishes waiting when a managed viewport closes during a primary metadata load", async () => {
     using vp = openBlankViewport();
     IModelApp.viewManager.addViewport(vp);

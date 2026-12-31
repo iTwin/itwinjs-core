@@ -4323,38 +4323,81 @@ export class ScreenViewport extends Viewport {
       return super.waitForSceneCompletion();
 
     const system = this.target.renderSystem;
-
-    // Let the ViewManager/TileAdmin initiate all further requests for tiles until no more requests are pending.
-    // We will latch onto the onRender event in order to know when tile requests are finished and the promise is fulfilled.
+    const admin = IModelApp.tileAdmin;
+    const graphics = admin.channels.elementGraphicsRpc;
     let done = false;
     let selectingReadyScene = false;
-    const promise = new Promise<void>((resolve) => {
-      const finish = () => {
+    let finish!: (error?: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => {
+      finish = (error) => {
         done = true;
         removeOnRender();
         removeOnClose();
         removeOnDispose();
-        resolve();
+        removeOnLoad();
+        if (error)
+          reject(error);
+        else
+          resolve();
       };
       const removeOnClose = IModelApp.viewManager.onViewClose.addListener((vp) => { if (vp === this) finish(); });
-      const removeOnDispose = this.onDisposed.addListener(finish);
+      const removeOnDispose = this.onDisposed.addListener(() => finish());
+      let queued = false;
+      const removeOnLoad = admin.onTileLoad.addListener((tile) => {
+        if (!selectingReadyScene || queued || tile.request?.channel !== graphics || !admin.getRequestsForUser(this)?.has(tile))
+          return;
+        if (graphics.size && !finishesEditWave(this, tile))
+          return;
+
+        // Wait until the request detaches from its tile. Only onRender can confirm the scene is complete.
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (done || this.sceneValid)
+            return;
+          if ((graphics.size || graphics.decodingBytes) && (tile.request || !tile.isReady || !finishesEditWave(this, tile)))
+            return;
+
+          try {
+            this.renderFrame();
+          } catch (err) {
+            finish(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
+      });
       const removeOnRender = this.onRender.addListener(() => {
         if (selectingReadyScene && this.areAllTileTreesLoaded && !this._hasMissingTiles && !this.hasAdditionalTiles() && !system.hasExternalTextureRequests)
           finish();
       });
     });
 
-    // Must first wait to ensure all tile trees are loaded -- tile requests will not happen before then; it may look like we have no requests pending, but in reality no requests even began.
-    await Promise.resolve(); // Account for pending work registered by the remainder of a synchronous selector event.
-    while (!done && !this.areAllTileTreesLoaded)
-      await BeDuration.wait(100);
+    try {
+      // Before the trees load, an empty queue can mean that selection hasn't started yet.
+      await Promise.resolve(); // Include work registered by the rest of a synchronous selector event.
+      while (!done && !this.areAllTileTreesLoaded)
+        await BeDuration.wait(100);
 
-    if (!done) {
+      if (done)
+        return;
+
       // A redraw before this selection may still contain the provider's old, incomplete scene.
       selectingReadyScene = true;
       this.invalidateScene();
       if (!done)
         this.renderFrame();
+
+      // This selection happened outside the render loop. Start new edit requests without waiting for its next tick.
+      if (!done && !graphics.size && this._hasMissingTiles) {
+        for (const tile of admin.getRequestsForUser(this) ?? []) {
+          if (!tile.request && tile.channel === graphics) {
+            admin.process();
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      finish();
+      throw err;
     }
 
     return promise;
