@@ -9,7 +9,7 @@
 import { IpcApp } from "../IpcApp";
 import { IModelConnection } from "../IModelConnection";
 import {
-  IModelTile, IModelTileRequestChannels, TileRequest, TileRequestChannel, TileRequestChannelStatistics,
+  IModelTile, IModelTileRequestChannels, isDynamicTileRequest, TileRequest, TileRequestChannel, TileRequestChannelStatistics,
 } from "./internal";
 
 /** For an [[IpcApp]], allows backend element graphics requests in progress to be canceled. */
@@ -17,6 +17,10 @@ class ElementGraphicsChannel extends TileRequestChannel {
   private readonly _canceled = new Map<IModelConnection, string[]>();
 
   public override onActiveRequestCanceled(request: TileRequest): void {
+    // Do not forward dynamic graphics cancellations to native IPC; obsolete responses are discarded on arrival.
+    if (isDynamicTileRequest(request))
+      return;
+
     const imodel = request.tile.tree.iModel;
     let ids = this._canceled.get(imodel);
     if (!ids)

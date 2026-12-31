@@ -8,11 +8,12 @@ import { Range3d, Transform } from "@itwin/core-geometry";
 import { ImageSource, ImageSourceFormat, ServerTimeoutError } from "@itwin/core-common";
 import { IModelConnection } from "../../IModelConnection";
 import { IModelApp } from "../../IModelApp";
+import { IpcApp } from "../../IpcApp";
 import { Viewport } from "../../Viewport";
 import { MockRender } from "../../internal/render/MockRender";
 import { createBlankConnection } from "../createBlankConnection";
 import {
-  Tile, TileContent, TileContentDecodingStatistics, TileLoadPriority, TileLoadStatus, TileRequest, TileRequestChannel, TileRequestChannelStatistics, TileTree,
+  Tile, TileContent, TileContentDecodingStatistics, TileLoadPriority, TileLoadStatus, TileRequest, TileRequestChannel, TileRequestChannels, TileRequestChannelStatistics, TileTree,
 } from "../../tile/internal";
 
 async function runMicroTasks(): Promise<void> {
@@ -435,6 +436,209 @@ describe("TileRequestChannel", () => {
     await processOnce();
     await other.resolveBoth();
     expect(channel.numActive).toBe(0);
+  });
+
+  it("drops abandoned dynamic responses before decoding and immediately refills the active slot", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 1;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const [old, next] = [0, 1].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(mockViewport(imodel), [old, next]);
+    await processOnce();
+    old[Symbol.dispose]();
+    old.resolveRequest();
+    await runMicroTasks();
+    expect(old.readContentCalled).toBe(false);
+    expect(old.request).toBeUndefined();
+    old.expectStatus(TileLoadStatus.Abandoned);
+    expect(next.awaitingRequest).toBe(true);
+    expect(channel.numActive).toBe(1);
+    expect(channel.numPending).toBe(0);
+    await next.resolveBoth();
+    next.expectStatus(TileLoadStatus.Ready);
+    expect(channel.numActive).toBe(0);
+  });
+
+  it("still finishes a temporarily unselected dynamic tile without a replacement", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const tile = new TestTile(tree, channel);
+    requestTiles(mockViewport(imodel), [tile]);
+    await processOnce();
+    tile.request!.cancel();
+    await tile.resolveBoth();
+    tile.expectStatus(TileLoadStatus.Ready);
+  });
+
+  it("disposes obsolete decoded graphics without overwriting a replacement or reviving an abandoned tile", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const vp = mockViewport(imodel);
+    const [abandoned, replaced, failed] = [0, 1, 2].map((priority) => new TestTile(tree, channel, priority));
+    requestTiles(vp, [abandoned, replaced, failed]);
+    await processOnce();
+    abandoned.resolveRequest();
+    replaced.resolveRequest();
+    await runMicroTasks();
+    abandoned[Symbol.dispose]();
+    failed[Symbol.dispose]();
+    failed.rejectRequest();
+    replaced.request!.cancel();
+    const replacement = replaced.request = new TileRequest(replaced, vp);
+    const graphics = [new MockRender.Graphic(), new MockRender.Graphic()];
+    const disposals = graphics.map((graphic) => vi.spyOn(graphic, "dispose"));
+    abandoned.resolveRead({ graphic: graphics[0] });
+    replaced.resolveRead({ graphic: graphics[1] });
+    await runMicroTasks();
+    for (const disposal of disposals)
+      expect(disposal).toHaveBeenCalledTimes(1);
+    expect(replaced.request).toBe(replacement);
+    replaced.expectStatus(TileLoadStatus.Queued);
+    abandoned.expectStatus(TileLoadStatus.Abandoned);
+    failed.expectStatus(TileLoadStatus.Abandoned);
+    expect(channel.numActive).toBe(0);
+    replacement.cancel();
+  });
+
+  it("releases decoding bytes when an obsolete dynamic decode rejects without failing its replacement", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const tile = new TestTile(tree, channel, 1);
+    const vp = mockViewport(imodel);
+    requestTiles(vp, [tile]);
+    await processOnce();
+    tile.resolveRequest(new Uint8Array(128));
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(128);
+
+    tile.request!.cancel();
+    const replacement = tile.request = new TileRequest(tile, vp);
+    tile.rejectRead();
+    await runMicroTasks();
+    expect(channel.decodingBytes).toBe(0);
+    expect(tile.request).toBe(replacement);
+    tile.expectStatus(TileLoadStatus.Queued);
+    replacement.cancel();
+  });
+
+  it("preserves a replacement request across repeated cancellation when reselected before the old response arrives", async () => {
+    const channel = IModelApp.tileAdmin.channels.elementGraphicsRpc;
+    channel.concurrency = 2;
+    const tree = new TestTree(imodel, channel, TileLoadPriority.Dynamic);
+    const pendingRequests: Array<(response: TileRequest.Response) => void> = [];
+    class MultiRequestTile extends TestTile {
+      public override async requestContent(): Promise<TileRequest.Response> {
+        this.requestContentCalled = true;
+        return new Promise((resolve) => pendingRequests.push(resolve));
+      }
+    }
+
+    const tile = new MultiRequestTile(tree, channel);
+    const vp = mockViewport(imodel);
+
+    requestTiles(vp, [tile]);
+    await processOnce();
+    const first = tile.request;
+    expect(first).toBeDefined();
+    expect(pendingRequests).toHaveLength(1);
+    expect(channel.numActive).toBe(1);
+
+    // Temporarily deselect: first request stays active while tile.request clears.
+    requestTiles(vp, []);
+    await processOnce();
+    expect(tile.request).toBeUndefined();
+    tile.expectStatus(TileLoadStatus.NotLoaded);
+    expect(channel.numActive).toBe(1);
+
+    // Reselect before the first response arrives: repeated cancellation of the old active request must not clear the replacement.
+    requestTiles(vp, [tile]);
+    await processOnce();
+    const replacement = tile.request;
+    expect(replacement).toBeDefined();
+    expect(replacement).not.toBe(first);
+    tile.expectStatus(TileLoadStatus.Queued);
+    expect(pendingRequests).toHaveLength(2);
+    expect(channel.numActive).toBe(2);
+
+    // A subsequent process pass while still selected must keep the same replacement instead of creating a third request.
+    requestTiles(vp, [tile]);
+    await processOnce();
+    expect(tile.request).toBe(replacement);
+    expect(pendingRequests).toHaveLength(2);
+    expect(channel.numActive).toBe(2);
+
+    // Old response arrives first: discarded as obsolete without decoding or clearing the replacement.
+    pendingRequests[0](new Uint8Array(1));
+    await runMicroTasks();
+    expect(tile.readContentCalled).toBe(false);
+    expect(tile.request).toBe(replacement);
+    tile.expectStatus(TileLoadStatus.Queued);
+    expect(channel.numActive).toBe(1);
+
+    // Replacement completes normally.
+    pendingRequests[1](new Uint8Array(1));
+    await runMicroTasks();
+    expect(tile.awaitingRead).toBe(true);
+    tile.resolveRead();
+    await runMicroTasks();
+    tile.expectStatus(TileLoadStatus.Ready);
+    expect(tile.request).toBeUndefined();
+    expect(channel.numActive).toBe(0);
+  });
+
+  it("does not forward dynamic element graphics cancellations to native IPC while preserving ordinary cancellations", async () => {
+    const channel = new TileRequestChannels(4, false).elementGraphicsRpc;
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(IpcApp, "appFunctionIpc", "get").mockReturnValue({ ...IpcApp.appFunctionIpc, cancelElementGraphicsRequests: cancel });
+    const vp = mockViewport(imodel);
+
+    class DynamicPriorityTree extends TestTree {
+      public dynamicPriority = true;
+      public constructor(iModel: IModelConnection, ch: TileRequestChannel) {
+        super(iModel, ch, TileLoadPriority.Primary);
+      }
+      public override get loadPriority(): TileLoadPriority {
+        return this.dynamicPriority ? TileLoadPriority.Dynamic : super.loadPriority;
+      }
+    }
+
+    const dynamicTree = new DynamicPriorityTree(imodel, channel);
+    const [abandoned, unselected, reverted] = [0, 1, 2].map((priority) => new TestTile(dynamicTree, channel, priority));
+    const ordinaryTree = new TestTree(imodel, channel, TileLoadPriority.Primary);
+    const ordinary = new TestTile(ordinaryTree, channel, 7);
+
+    const pending = [abandoned, unselected, reverted, ordinary].map(async (tile) => {
+      const request = tile.request = new TileRequest(tile, vp);
+      return request.dispatch(() => { });
+    });
+
+    abandoned[Symbol.dispose]();
+    abandoned.request!.cancel();
+    unselected.request!.cancel();
+    dynamicTree.dynamicPriority = false;
+    reverted[Symbol.dispose]();
+    reverted.request!.cancel();
+
+    channel.processCancellations();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(channel.statistics.totalAbortedRequests).toBe(0);
+
+    ordinary.request!.cancel();
+    channel.processCancellations();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(imodel.key, [ordinary.contentId]);
+    expect(channel.statistics.totalAbortedRequests).toBe(1);
+
+    const ordinaryBeforeClose = new TestTile(ordinaryTree, channel, 8);
+    const closingPending = (ordinaryBeforeClose.request = new TileRequest(ordinaryBeforeClose, vp)).dispatch(() => { });
+    ordinaryBeforeClose.request.cancel();
+    channel.onIModelClosed(imodel);
+    channel.processCancellations();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(channel.statistics.totalAbortedRequests).toBe(1);
+
+    for (const tile of [abandoned, unselected, reverted, ordinary, ordinaryBeforeClose])
+      tile.resolveRequest("undefined");
+    await Promise.all([...pending, closingPending]);
   });
 
   it("observes limits on max active requests", async () => {

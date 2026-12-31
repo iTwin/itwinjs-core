@@ -5,11 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, MockInstance, vi } from "vitest";
 import { CompressedId64Set, Guid, UnexpectedErrors } from "@itwin/core-bentley";
 import { BatchType, type ChangesetIndexAndId, Frustum, FrustumPlanes, getPullChangesIpcChannel, getPushChangesIpcChannel, type IpcListener, type RemoveFunction } from "@itwin/core-common";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { ClipMaskXYZRangePlanes, ClipShape, ClipVector, Range3d, Transform } from "@itwin/core-geometry";
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest } from "../tile/internal";
+import { type DynamicIModelTile, IModelTileTree, Tile, type TileDrawArgs, TileLoadPriority, TileRequest, TileRequestChannels } from "../tile/internal";
 import { openBlankViewport } from "./openBlankViewport";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
@@ -93,6 +93,199 @@ describe("BriefcaseConnection", () => {
 
     expect(lockServiceFactory).toHaveBeenCalledExactlyOnceWith(connection);
     expect(connection.locks).toBe(mockLockService);
+  });
+
+  describe("graphical editing dynamic tiles", () => {
+    let connection: BriefcaseConnection;
+    const range = Range3d.createXYZXYZ(0, 0, 0, 1, 1, 1).toJSON();
+    const inserted = (...ids: string[]) => ({ ids: CompressedId64Set.compressIds(ids), ranges: ids.map(() => range) });
+
+    beforeEach(async () => {
+      connection = await openTestBriefcase({
+        toggleGraphicalEditingScope: async (_key: string, enter: boolean) => enter,
+        closeIModel: vi.fn(),
+      });
+    });
+
+    afterEach(async () => connection.close());
+
+    function createTree(modelId: string) {
+      return new IModelTileTree({
+        id: modelId, modelId, iModel: connection, location: Transform.createIdentity(), priority: TileLoadPriority.Primary, tileScreenSize: 512,
+        options: { allowInstancing: true, edges: false, batchType: BatchType.Primary, is3d: true, timeline: undefined },
+        rootTile: { contentId: "", range, maximumSize: 512, isLeaf: true },
+      }, { edges: false, type: BatchType.Primary });
+    }
+
+    it("extends dynamic bounds for interior moves and shrinks them when extremes move or disappear", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const box = (x: number) => Range3d.createXYZXYZ(x, x, x, x + 1, x + 1, x + 1).toJSON();
+      scope.notifyGeometryChanged([{ ...model, inserted: { ...inserted("0x1", "0x2", "0x3"), ranges: [box(-5), box(0), box(5)] } }]);
+      const bounds = tree.rootTile.children![1].range;
+      const extend = vi.spyOn(bounds, "extendRange");
+      const move = (id: string, x: number) => scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(id), ranges: [box(x)] } }]);
+      move("0x2", 2);
+      expect(extend).toHaveBeenCalledTimes(1);
+      expect(bounds).toEqual(Range3d.createXYZXYZ(-5, -5, -5, 6, 6, 6));
+      move("0x2", 9);
+      expect(bounds.high.x).toBe(10);
+      move("0x1", 4);
+      expect(bounds.low.y).toBe(4);
+      scope.notifyGeometryChanged([{ ...model, deleted: CompressedId64Set.compressIds(["0x2"]) }]);
+      expect(bounds.high.z).toBe(6);
+      expect(tree.rootTile.range.high.z).toBe(6);
+      await scope.exit();
+    });
+
+    it("culls dynamic groups in world coordinates but tests partial, clipped and unknown ranges individually", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const ids = Array.from({ length: 16 }, (_, i) => `0x${(i + 1).toString(16)}`);
+      scope.notifyGeometryChanged([{ ...model, inserted: inserted(...ids) }]);
+      const branch = tree.rootTile.children![1] as DynamicIModelTile;
+      const view = Range3d.createXYZXYZ(9, -1, -1, 12, 2, 2);
+      const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(view));
+      using test = vi.spyOn(frustumPlanes, "computeFrustumContainment");
+      using cull = vi.spyOn(Tile.prototype as any, "isRegionCulled");
+      const select = (x: number, clips?: { intersectionClip?: ClipVector, viewClip?: ClipVector }) => {
+        test.mockClear();
+        cull.mockClear();
+        const requested: string[] = [];
+        branch.selectTiles([], {
+          location: Transform.createTranslationXYZ(x, 0, 0), frustumPlanes, ...clips,
+          markUsed: vi.fn(),
+          insertMissing: (tile: { parent: { contentId: string } }) => requested.push(tile.parent.contentId),
+          getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        return requested;
+      };
+      expect(select(0)).toEqual([]);
+      expect(test).toHaveBeenCalledTimes(1);
+      expect(cull).not.toHaveBeenCalled();
+      expect(select(10)).toHaveLength(16);
+      expect(test).toHaveBeenCalledTimes(1);
+      expect(cull).not.toHaveBeenCalled();
+
+      const straddlingClip = ClipVector.create([ClipShape.createBlock(Range3d.createXYZXYZ(10.5, -1, -1, 12, 2, 2), ClipMaskXYZRangePlanes.All)]);
+      expect(select(10, { intersectionClip: straddlingClip })).toHaveLength(16);
+      expect(cull).toHaveBeenCalledTimes(16);
+      const clip = ClipVector.create([ClipShape.createBlock(view, ClipMaskXYZRangePlanes.All)]);
+      expect(select(10, { intersectionClip: clip })).toEqual([]);
+      expect(cull.mock.calls.length).toBeGreaterThanOrEqual(16);
+      const outsideClip = ClipVector.create([ClipShape.createBlock(Range3d.fromJSON(range), ClipMaskXYZRangePlanes.All)]);
+      expect(select(10, { viewClip: outsideClip })).toEqual([]);
+      expect(cull).toHaveBeenCalledTimes(16);
+
+      const update = (box: Range3d) => scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(ids[0]), ranges: [box.toJSON()] } }]);
+      update(Range3d.createXYZXYZ(10, 0, 0, 11, 1, 1));
+      expect(select(0)).toEqual([ids[0]]);
+      expect(cull).toHaveBeenCalledTimes(16);
+      update(Range3d.createNull());
+      expect(select(0)).toEqual([ids[0]]);
+      expect(test.mock.calls.filter((call) => call.length === 1)).toHaveLength(0);
+      expect(cull).toHaveBeenCalledTimes(16);
+      expect(select(10)).toHaveLength(16);
+      expect(test.mock.calls.filter((call) => call.length === 1)).toHaveLength(0);
+      expect(cull).toHaveBeenCalledTimes(16);
+      update(Range3d.fromJSON(range));
+      expect(select(0)).toEqual([]);
+      expect(test).toHaveBeenCalledTimes(1);
+      expect(cull).not.toHaveBeenCalled();
+      await scope.exit();
+    });
+
+    it("skips offscreen element groups and refreshes their bounds after moves, inserts and deletes", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const ids = Array.from({ length: 256 }, (_, i) => `0x${(i + 256).toString(16)}`);
+      const box = (x: number) => Range3d.createXYZXYZ(x, 0, 0, x + 1, 1, 1).toJSON();
+      // Interleave positions so grouping adjacent IDs would fail to reject any block.
+      const position = (i: number) => (i * 107) % ids.length;
+      scope.notifyGeometryChanged([{ ...model, inserted: { ...inserted(...ids), ranges: ids.map((_, i) => box(position(i) * 2)) } }]);
+      const branch = tree.rootTile.children![1] as DynamicIModelTile;
+      const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(125, -1, -1, 132, 2, 2)));
+      using tests = vi.spyOn(frustumPlanes, "computeFrustumContainment");
+      const select = () => {
+        const requested: string[] = [];
+        branch.selectTiles([], {
+          location: Transform.createTranslationXYZ(1, 0, 0), frustumPlanes,
+          markUsed: () => {},
+          insertMissing: (tile: { parent: { contentId: string } }) => requested.push(tile.parent.contentId),
+          getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        return requested;
+      };
+      const visible = ids.filter((_, i) => position(i) >= 62 && position(i) <= 65);
+      expect(select()).toEqual(visible);
+      expect(tests.mock.calls.length).toBeLessThan(ids.length / 2);
+      scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(ids[0], visible[0]), ranges: [box(128), box(0)] } }]);
+      expect(select()).toEqual([ids[0], ...visible.slice(1)]);
+      scope.notifyGeometryChanged([{ ...model, inserted: { ...inserted("0x1000"), ranges: [box(130)] } }]);
+      expect(select()).toEqual([ids[0], "0x1000", ...visible.slice(1)]);
+      scope.notifyGeometryChanged([{ ...model, deleted: CompressedId64Set.compressIds([ids[0]]) }]);
+      expect(select()).toEqual(["0x1000", ...visible.slice(1)]);
+      await scope.exit();
+    });
+
+    it("does not forward superseded or scope-exit dynamic graphics cancellations to native IPC", async () => {
+      const scope = await connection.enterEditingScope();
+      using tree = createTree("0x10");
+      using vp = openBlankViewport();
+      const admin = IModelApp.tileAdmin;
+      const ipcChannel = new TileRequestChannels(14, false).elementGraphicsRpc;
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      vi.spyOn(IpcApp, "appFunctionIpc", "get").mockReturnValue({ ...IpcApp.appFunctionIpc, cancelElementGraphicsRequests: cancel });
+      vi.spyOn(admin.channels.elementGraphicsRpc, "onActiveRequestCanceled").mockImplementation((request) => ipcChannel.onActiveRequestCanceled(request));
+      let release!: () => void;
+      const held = new Promise<undefined>((resolve) => { release = () => resolve(undefined); });
+      const dispatch = vi.spyOn(admin, "requestElementGraphics").mockReturnValue(held);
+      const model = { id: tree.modelId, guid: Guid.createValue(), range };
+      const ids = Array.from({ length: 14 }, (_, i) => `0x${(i + 1).toString(16)}`);
+      scope.notifyGeometryChanged([{ ...model, inserted: inserted(...ids) }]);
+      const branch = tree.rootTile.children![1] as DynamicIModelTile;
+      const select = () => {
+        const missing: TileRequest["tile"][] = [];
+        branch.selectTiles([], {
+          location: Transform.createIdentity(), frustumPlanes: FrustumPlanes.fromFrustum(Frustum.fromRange(Range3d.createXYZXYZ(-1, -1, -1, 2, 2, 2))),
+          markUsed: () => {}, insertMissing: (tile: TileRequest["tile"]) => missing.push(tile), getPixelSizeInMetersAtClosestPoint: () => 1,
+        } as unknown as TileDrawArgs);
+        return missing;
+      };
+      const requests = select().map((tile) => tile.request = new TileRequest(tile, vp));
+      expect(requests).toHaveLength(14);
+      const pending = requests.map(async (request) => request.dispatch(() => {}));
+      const sent = dispatch.mock.calls.map(([, props]) => props.id);
+      expect(new Set(sent).size).toBe(14);
+      scope.notifyGeometryChanged([{ ...model, updated: inserted(...ids.slice(0, 13)) }]);
+      for (const request of requests)
+        request.cancel();
+      const replacement = select()[0];
+      expect(replacement.contentId).toBe(requests[0].tile.contentId);
+      expect(replacement).not.toBe(requests[0].tile);
+      let finish!: () => void;
+      dispatch.mockReturnValueOnce(new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+      const current = replacement.request = new TileRequest(replacement, vp);
+      const fresh = current.dispatch(() => {});
+      expect(sent).not.toContain(dispatch.mock.calls[14][1].id);
+      ipcChannel.processCancellations();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(ipcChannel.statistics.totalAbortedRequests).toBe(0);
+      release();
+      await Promise.all(pending);
+      expect(replacement.request).toBe(current);
+      expect(replacement.isNotFound).toBe(false);
+      await scope.exit();
+      current.cancel();
+      ipcChannel.processCancellations();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(ipcChannel.statistics.totalAbortedRequests).toBe(0);
+      finish();
+      await fresh;
+    });
   });
 
   describe("close", () => {

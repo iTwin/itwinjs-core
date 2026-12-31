@@ -10,7 +10,7 @@ import { assert, base64StringToUint8Array, IModelStatus } from "@itwin/core-bent
 import { ImageSource } from "@itwin/core-common";
 import { IModelApp } from "../IModelApp";
 import { Viewport } from "../Viewport";
-import { ReadonlyTileUserSet, Tile, TileContent, TileRequestChannel, TileTree, TileUser } from "./internal";
+import { ReadonlyTileUserSet, Tile, TileContent, TileLoadPriority, TileLoadStatus, TileRequestChannel, TileTree, TileUser } from "./internal";
 
 function getResponseBytes(data: TileRequest.ResponseData | undefined): number {
   if (!data)
@@ -31,6 +31,15 @@ function getResponseBytes(data: TileRequest.ResponseData | undefined): number {
   return 0;
 }
 
+const dynamicRequests = new WeakSet<TileRequest>();
+
+/** True if `request` targets a dynamic tile tree, including after the tree reverts to static priority.
+ * @internal
+ */
+export function isDynamicTileRequest(request: TileRequest): boolean {
+  return request.tree.loadPriority === TileLoadPriority.Dynamic || dynamicRequests.has(request);
+}
+
 /** Represents a pending or active request to load the contents of a [[Tile]]. The request coordinates with the [[Tile.requestContent]] to obtain the raw content and
  * [[Tile.readContent]] to convert the result into a [[RenderGraphic]]. TileRequests are created internally as needed; it is never necessary or useful for external code to create them.
  * @public
@@ -47,6 +56,7 @@ export class TileRequest {
   public users: ReadonlyTileUserSet;
   private _state: TileRequest.State;
   private _reconnectCountAtDispatch = 0;
+  private _dynamicGraphics = false;
   /** Determines the order in which pending requests are pulled off the queue to become active. A tile with a lower priority value takes precedence over one with a higher value. */
   public priority = 0;
 
@@ -93,6 +103,26 @@ export class TileRequest {
     this.users = IModelApp.tileAdmin.getTileUserSetForRequest(user, this.users);
   }
 
+  private get _isObsolete(): boolean {
+    if (!this._dynamicGraphics)
+      return false;
+
+    // A temporarily unselected tile can still use its response. An abandoned or replaced one cannot.
+    const status = this.tile.loadStatus;
+    return status === TileLoadStatus.Abandoned || (this.tile.request !== this && status !== TileLoadStatus.NotLoaded);
+  }
+
+  private discardObsolete(content?: TileContent): boolean {
+    if (!this._isObsolete)
+      return false;
+
+    if (this.tile.request === this)
+      this.notifyAndClear();
+    this._state = TileRequest.State.Failed;
+    content?.graphic?.[Symbol.dispose]();
+    return true;
+  }
+
   /** Transition the request from "queued" to "active", kicking off a series of asynchronous operations usually beginning with an http request, and -
    * if the request is not subsequently canceled - resulting in either a successfully-loaded Tile, or a failed ("not found") Tile.
    * @internal
@@ -103,16 +133,22 @@ export class TileRequest {
 
     assert(this._state === TileRequest.State.Queued);
     this._state = TileRequest.State.Dispatched;
+    // The tree can revert to static priority before this request completes.
+    const isDynamic = this.tree.loadPriority === TileLoadPriority.Dynamic;
+    if (isDynamic)
+      dynamicRequests.add(this);
+    this._dynamicGraphics = isDynamic && this.channel === IModelApp.tileAdmin.channels.elementGraphicsRpc;
     this._reconnectCountAtDispatch = IModelApp.tileAdmin.reconnectCount;
     let response;
-    let gotResponse = false;
     try {
       response = await this.channel.requestContent(this.tile, () => this.isCanceled);
-      gotResponse = true;
 
       // Set this now, so our `isCanceled` check can see it.
       this._state = TileRequest.State.Loading;
     } catch (err: any) {
+      if (this.discardObsolete())
+        return;
+
       if (err.errorNumber && err.errorNumber === IModelStatus.ServerTimeout) {
         // Invalidate scene - if tile is re-selected, it will be re-requested.
         this.notifyAndClear();
@@ -122,12 +158,12 @@ export class TileRequest {
         // Unknown error - not retryable
         this.setFailed();
       }
+      return;
+    } finally {
+      onHttpResponse();
     }
 
-    // Notify caller that we have finished http activity.
-    onHttpResponse();
-
-    if (!gotResponse || this.isCanceled)
+    if (this.isCanceled)
       return;
 
     if (undefined === response && this.channel.onNoContent(this)) {
@@ -163,7 +199,8 @@ export class TileRequest {
   private notifyAndClear(): void {
     this.notify();
     this.users = IModelApp.tileAdmin.emptyTileUserSet;
-    this.tile.request = undefined;
+    if (this.tile.request === this)
+      this.tile.request = undefined;
   }
 
   private setFailed() {
@@ -208,6 +245,9 @@ export class TileRequest {
       }
     }
 
+    if (this.discardObsolete(content))
+      return;
+
     if (!content && !data) {
       this.setFailed();
       return;
@@ -219,8 +259,8 @@ export class TileRequest {
       const start = Date.now();
       if (!content) {
         assert(undefined !== data);
-        content = await this.tile.readContent(data, IModelApp.renderSystem, () => this.isCanceled);
-        if (this.isCanceled)
+        content = await this.tile.readContent(data, IModelApp.renderSystem, () => this.isCanceled || this._isObsolete);
+        if (this.discardObsolete(content) || this.isCanceled)
           return;
       }
 
@@ -229,7 +269,8 @@ export class TileRequest {
       this.notifyAndClear();
       this.channel.recordCompletion(this.tile, content, Date.now() - start);
     } catch {
-      this.setFailed();
+      if (!this.discardObsolete())
+        this.setFailed();
     } finally {
       releaseDecodingBytes?.();
     }
