@@ -132,6 +132,7 @@ export class TileRequestChannel {
   protected readonly _active = new Set<TileRequest>();
   private _pending = new TileRequestQueue();
   private _previouslyPending = new TileRequestQueue();
+  private _decodingBytes = 0;
   protected _statistics = new TileRequestChannelStatistics();
   /** Callback invoked by recordCompletion. See IModelTileMetadataCacheChannel.
    * @internal
@@ -263,6 +264,29 @@ export class TileRequestChannel {
 
       this.dispatch(request);
     }
+  }
+
+  /** The total raw payload bytes currently being decoded by active `readContent` calls on this channel.
+   * @internal
+   */
+  public get decodingBytes(): number {
+    return this._decodingBytes;
+  }
+
+  /** Track raw payload bytes entering `readContent` until decoding settles.
+   * @internal
+   */
+  public beginDecodingBytes(bytes: number): () => void {
+    if (!Number.isFinite(bytes) || bytes <= 0)
+      return () => { };
+    this._decodingBytes += bytes;
+    let released = false;
+    return () => {
+      if (released)
+        return;
+      released = true;
+      this._decodingBytes = Math.max(0, this._decodingBytes - bytes);
+    };
   }
 
   /** Cancel all active and queued requests and clear the active set and queue.

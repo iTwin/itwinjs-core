@@ -12177,6 +12177,8 @@ export class TileRequestChannel {
     // @internal
     append(request: TileRequest): void;
     // @internal
+    beginDecodingBytes(bytes: number): () => void;
+    // @internal
     protected cancel(request: TileRequest): void;
     // @internal
     cancelAndClearAll(): void;
@@ -12184,6 +12186,8 @@ export class TileRequestChannel {
     set concurrency(max: number);
     // @internal
     contentCallback?: (tile: Tile, content: TileContent) => void;
+    // @internal
+    get decodingBytes(): number;
     // @internal
     protected dispatch(request: TileRequest): void;
     // @internal
