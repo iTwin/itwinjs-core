@@ -11382,6 +11382,7 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     readonly uniforms: TargetUniforms;
     // (undocumented)
     updateSolarShadows(context: SceneContext | undefined): void;
+    get useLogZ(): boolean;
     // (undocumented)
     vcSupportIntersectingVolumes: boolean;
     // (undocumented)
