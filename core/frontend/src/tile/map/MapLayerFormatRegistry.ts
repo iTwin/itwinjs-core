@@ -225,6 +225,8 @@ export class MapLayerFormatRegistry {
    * SSO (i.e. Windows Authentication) retries after an NTLM or Negotiate http 401 challenge.
    * For basic-auth and SSO, only enforced when [[restrictCredentialsToTrustedOrigins]] is enabled.
    * ArcGIS access-client tokens are always limited to the layer's settings URL origin and the origins listed here.
+   * API keys for Azure Maps, Mapbox and Bing Maps are always limited to the official `https:` origins of those services
+   * and the origins listed here; list the origin of a proxy here if the application accesses them through one.
    * For basic-auth, the origin of each map layer's settings URL is always implicitly trusted; for SSO,
    * origins must be explicitly listed here.
    * Entries are normalized to their origin (scheme + host + port); only `http:` and `https:` URLs are accepted,

@@ -29,7 +29,7 @@ export class AzureMapsMapLayerFormat extends ImageryMapLayerFormat {
       return MapLayerSourceStatus.InvalidUrl;
     }
 
-    if (!parsedUrl.protocol.startsWith("http"))
+    if (parsedUrl.protocol !== "https:")
       return MapLayerSourceStatus.InvalidUrl;
 
     if (parsedUrl.hostname !== "atlas.microsoft.com" || parsedUrl.pathname !== "/map/tile")

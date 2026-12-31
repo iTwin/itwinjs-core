@@ -3,8 +3,10 @@
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
 
-import { beforeAll, describe, expect, it, vi } from "vitest";
-import { RealityDataSourceKey, RealityDataSourceProps } from "@itwin/core-common";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { Logger } from "@itwin/core-bentley";
+import { EmptyLocalization, RealityDataSourceKey, RealityDataSourceProps } from "@itwin/core-common";
+import { IModelApp } from "../IModelApp";
 import { RealityDataSourceGoogle3dTilesImpl } from "../internal/RealityDataSourceGoogle3dTilesImpl";
 import { getGoogle3dTilesUrl, Google3dTilesProvider, RealityDataSource } from "../RealityDataSource";
 
@@ -18,8 +20,11 @@ describe("RealityDataSourceGoogle3dTilesImpl", () => {
   let rdSource: RealityDataSource | undefined;
 
   beforeAll(async () => {
+    await IModelApp.startup({ localization: new EmptyLocalization() });
     rdSource = await provider.createRealityDataSource(rdSourceKey, undefined);
   });
+
+  afterAll(async () => IModelApp.shutdown());
 
   it("handle content type of relative urls", async () => {
     expect(rdSource).toBeDefined();
@@ -268,6 +273,54 @@ describe("RealityDataSourceGoogle3dTilesImpl", () => {
       } finally {
         fetchStub.mockRestore();
       }
+    });
+  });
+
+  describe("getRootDocument", () => {
+    const untrustedUrls = [
+      "https://evil.example.com/v1/3dtiles/root.json",
+      "https://tile.googleapis.com.evil.example.com/v1/3dtiles/root.json",
+      "https://tile.googleapis.com@evil.example.com/v1/3dtiles/root.json",
+      "http://tile.googleapis.com/v1/3dtiles/root.json",
+      "not a url",
+    ];
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = [];
+    });
+
+    it("sends credentials to Google", async () => {
+      const fetchStub = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+      await rdSource?.getRootDocument(undefined);
+      expect(fetchStub.mock.lastCall?.[0]).toEqual(`${getGoogle3dTilesUrl()}?key=testApiKey`);
+
+      const tokenSource = await new Google3dTilesProvider({ getAuthToken: async () => "token" }).createRealityDataSource(rdSourceKey, undefined);
+      await tokenSource?.getRootDocument(undefined);
+      expect(fetchStub.mock.lastCall?.[0]).toEqual(getGoogle3dTilesUrl());
+      expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).get("authorization")).toEqual("Bearer token");
+    });
+
+    it.each(untrustedUrls)("sends no request to %s", async (id) => {
+      const fetchStub = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}"));
+      const logError = vi.spyOn(Logger, "logError");
+      // This provider is restricted to Google even if the origin is trusted for map layers.
+      IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://evil.example.com"];
+      const getAuthToken = vi.fn(async () => "token");
+
+      for (const options of [{ apiKey: "testApiKey" }, { getAuthToken }]) {
+        const source = await new Google3dTilesProvider(options).createRealityDataSource({ ...rdSourceKey, id }, undefined);
+        await expect(source?.getRootDocument(undefined)).rejects.toThrow("may only be sent to https://tile.googleapis.com");
+        // A child tile requested after the failure must not receive a credential either.
+        expect(source).toBeDefined();
+        await source?.getTileJson("https://evil.example.com/tileset.json");
+        expect(fetchStub.mock.lastCall?.[0]).toEqual("https://evil.example.com/tileset.json");
+        expect(new Headers(fetchStub.mock.lastCall?.[1]?.headers).has("authorization")).toBe(false);
+      }
+
+      expect(fetchStub).toHaveBeenCalledTimes(2);
+      expect(getAuthToken).not.toHaveBeenCalled();
+      expect(JSON.stringify(logError.mock.calls)).not.toContain("testApiKey");
     });
   });
 });

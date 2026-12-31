@@ -5,12 +5,17 @@
 /** @packageDocumentation
  * @module Tiles
  */
-import { BentleyStatus, GuidString } from "@itwin/core-bentley";
+import { BentleyStatus, GuidString, Logger } from "@itwin/core-bentley";
 import { IModelError, RealityData, RealityDataFormat, RealityDataSourceKey, RealityDataSourceProps } from "@itwin/core-common";
 
 import { request } from "../request/Request";
 import { PublisherProductInfo, RealityDataSource, SpatialLocationAndExtents } from "../RealityDataSource";
-import { ThreeDTileFormatInterpreter } from "../tile/internal";
+import { ThreeDTileFormatInterpreter, tryGetOrigin } from "../tile/internal";
+
+const loggerCategory = "RealityDataSourceGoogle3dTilesImpl";
+
+/** The only origin to which the Google API key or OAuth token may be sent. */
+const google3dTilesOrigin = "https://tile.googleapis.com";
 
 /** This class provides access to the reality data provider services.
  * It encapsulates access to a reality data from the Google Photorealistic 3D Tiles service.
@@ -99,10 +104,21 @@ export class RealityDataSourceGoogle3dTilesImpl implements RealityDataSource {
     return this._tilesetUrl;
   }
 
+  /** Requests the root tileset. Its URL is this source's key, which may come from a persisted display style, so anything
+   * other than Google's own origin is rejected before a credential is obtained or sent. Child tiles only receive
+   * credentials if they share the origin of the root (see [[isSameOrigin]]), so this check covers them too.
+   */
   public async getRootDocument(_iTwinId: GuidString | undefined): Promise<any> {
     const url = this.getTilesetUrlWithKey();
     if (!url)
       throw new IModelError(BentleyStatus.ERROR, "Unable to get service url");
+
+    if (tryGetOrigin(url) !== google3dTilesOrigin) {
+      // Do not include `url` in the message: it may contain the API key.
+      const msg = `Google 3D Tiles credentials may only be sent to ${google3dTilesOrigin}, not to '${tryGetOrigin(this._tilesetUrl ?? "") ?? "invalid URL"}'`;
+      Logger.logError(loggerCategory, msg);
+      throw new IModelError(BentleyStatus.ERROR, msg);
+    }
 
     this.setBaseUrl(url);
 

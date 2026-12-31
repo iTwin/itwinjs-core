@@ -34,6 +34,7 @@ publish: false
     - [Connection-aware element tools](#connection-aware-element-tools)
     - [IModelHost settings workspace methods](#imodelhost-settings-workspace-methods)
   - [Breaking changes](#breaking-changes)
+    - [Map service credentials restricted to official origins](#map-service-credentials-restricted-to-official-origins)
     - [Settings container versioning rollout](#settings-container-versioning-rollout)
 
 ## Frontend
@@ -304,6 +305,34 @@ Deprecated `@beta` methods on [IModelHost]($backend):
 Both deprecated write methods forward to their replacements and follow the same publishing rules.
 
 ## Breaking changes
+
+### Map service credentials restricted to official origins
+
+Application credentials for Azure Maps, Mapbox, Bing Maps and Google Photorealistic 3D Tiles are now sent only to the official `https:` origins of those services. Previously, they were sent to whatever URL the map layer or reality model specified, including one saved in a display style.
+
+| Service | Allowed by default | `trustedCredentialsOrigins` applies |
+| --- | --- | --- |
+| Azure Maps | `https://atlas.microsoft.com`, `https://us.atlas.microsoft.com`, `https://eu.atlas.microsoft.com`, `https://atlas.azure.us` | Yes |
+| Mapbox | `https://api.mapbox.com` | Yes |
+| Bing Maps | `https://dev.virtualearth.net` | Yes |
+| Google Photorealistic 3D Tiles | `https://tile.googleapis.com` | No |
+
+**Who is affected:** only applications that send these credentials to another host, such as a proxy, or over `http:`. Applications using the default URLs need no change, and no API signature has changed.
+
+**What happens:** the request is not sent, an error naming the origin is logged, and that map layer or reality model is not displayed. The rest of the view is unaffected. For map layers, [MapLayerImageryProvider.status]($frontend) becomes `UntrustedOrigin`.
+
+**How to migrate:**
+
+- Azure Maps, Mapbox and Bing Maps through a proxy: list the proxy's origin in [MapLayerFormatRegistry.trustedCredentialsOrigins]($frontend) before opening any view. The proxy must answer directly, since requests that send it a key do not follow redirects.
+
+  ```ts
+  IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://maps-proxy.example.com"];
+  ```
+
+- Google Photorealistic 3D Tiles through a proxy: register your own [RealityDataSourceProvider]($frontend).
+- Saved `http:` URLs: change them to `https:`. Validating an Azure Maps source with an `http:` URL now returns [MapLayerSourceStatus]($frontend) `InvalidUrl`.
+
+See [API keys for commercial map services](../learning/frontend/MapLayersAndBasemaps.md#api-keys-for-commercial-map-services) for details.
 
 ### Settings container versioning rollout
 

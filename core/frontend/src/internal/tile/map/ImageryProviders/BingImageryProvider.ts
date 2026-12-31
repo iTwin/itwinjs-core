@@ -17,6 +17,9 @@ import {
   Tile, WebMercatorTilingScheme,
 } from "../../../../tile/internal";
 
+/** The origins to which the application's Bing Maps key may be sent. */
+const bingMapsOrigins: ReadonlyArray<string> = ["https://dev.virtualearth.net"];
+
 /** Represents one range of geography and tile zoom levels for a bing data provider
  */
 class Coverage {
@@ -165,10 +168,16 @@ export class BingMapsImageryLayerProvider extends MapLayerImageryProvider {
   // initializes the BingImageryProvider by reading the templateUrl, logo image, and attribution list.
   public override async initialize(): Promise<void> {
     // get the template url
-    const bingRequestUrl = this._urlBase.replace("{bingKey}", this._settings.accessKey ? this._settings.accessKey.value : "");
+    const bingKey = this._settings.accessKey?.value ?? "";
+    const bingRequestUrl = this._urlBase.replace("{bingKey}", () => bingKey);
+
+    // The URL may come from a persisted display style, so make sure it does not direct the key elsewhere.
+    const sendsKey = bingKey.length > 0 && this._urlBase.includes("{bingKey}");
+    if (sendsKey && !this.checkApiKeyAllowed(bingRequestUrl, bingMapsOrigins))
+      throw new BentleyError(IModelStatus.BadRequest, "Bing Maps key may not be sent to the origin of the map layer URL");
 
     try {
-      const bingResponseProps = await request(bingRequestUrl, "json");
+      const bingResponseProps = await request(bingRequestUrl, "json", { redirect: this.apiKeyRedirect(bingRequestUrl) });
 
       const thisResourceSetProps = bingResponseProps.resourceSets[0];
       const thisResourceProps = thisResourceSetProps.resources[0];

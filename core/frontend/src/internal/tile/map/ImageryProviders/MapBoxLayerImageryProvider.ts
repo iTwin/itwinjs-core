@@ -11,6 +11,8 @@ import { IModelApp } from "../../../../IModelApp";
 import { MapLayerImageryProvider } from "../../../../tile/internal";
 import { ScreenViewport } from "../../../../Viewport";
 
+/** The origins to which the application's Mapbox key may be sent. */
+const mapboxOrigins: ReadonlyArray<string> = ["https://api.mapbox.com"];
 
 /** Base class imagery map layer formats.  Subclasses should override formatId and [[MapLayerFormat.createImageryProvider]].
  */
@@ -42,6 +44,10 @@ export class MapBoxLayerImageryProvider extends MapLayerImageryProvider {
     let url: string = this._baseUrl.concat(this.tileWidth.toString());
     url = url.concat(`/${zoomLevel.toString()}/${column.toString()}/${row.toString()}`);
     url = url.concat(`?${this._settings.accessKey.key}=${this._settings.accessKey.value}`);
+
+    // The base URL may come from a persisted display style, so make sure it does not direct the key elsewhere.
+    if (this._settings.accessKey.value && !this.checkApiKeyAllowed(url, mapboxOrigins))
+      return "";
 
     return url;
   }
