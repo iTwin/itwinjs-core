@@ -7,14 +7,16 @@
  */
 
 import {
-  assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, partitionArray, SortedArray,
+  assert, BeTimePoint, ByteStream, compareStrings, DbOpcode, Id64, Id64Array, Id64String, lowerBound, partitionArray,
 } from "@itwin/core-bentley";
-import { Range3d, Transform } from "@itwin/core-geometry";
+import { Range3d, Transform, TransformProps } from "@itwin/core-geometry";
 import {
   ElementGeometryChange, ElementGraphicsRequestProps, FeatureAppearanceProvider, Frustum, FrustumPlanes, TileFormat,
 } from "@itwin/core-common";
 import { RenderSystem } from "../../render/RenderSystem";
 import { IModelApp } from "../../IModelApp";
+import { Viewport } from "../../Viewport";
+import { ViewingSpace } from "../../ViewingSpace";
 import {
   ImdlReader, IModelTileTree, RootIModelTile, Tile, TileContent, TileDrawArgs, TileParams, TileRequest, TileRequestChannel, TileTree,
 } from "../../tile/internal";
@@ -51,18 +53,29 @@ export abstract class DynamicIModelTile extends Tile {
   public abstract pruneChildren(olderThan: BeTimePoint): void;
 }
 
-/** The child tiles of the root tile, representing inserted or modified elements and sorted by element Id. */
-class ElementTiles extends SortedArray<ElementTile> {
-  public constructor() {
-    super((lhs, rhs) => compareStrings(lhs.contentId, rhs.contentId));
-  }
+const scratchFrustum = new Frustum();
 
-  public get array(): ElementTile[] {
-    return this._array;
-  }
+interface SelectionCache {
+  viewingSpace: ViewingSpace;
+  location: Transform;
+  lodScale: number;
+  selected: GraphicsTile[] | Map<ElementTile, GraphicsTile>;
+  // An element stays dirty until its requested graphics settle.
+  dirty: Set<ElementTile>;
+  removeDisposeListener: () => void;
 }
 
-const scratchFrustum = new Frustum();
+// Camera motion replaces the entire selection. Index it only for an incremental edit or eviction.
+function indexSelection(cache: SelectionCache): Map<ElementTile, GraphicsTile> {
+  if (Array.isArray(cache.selected)) {
+    const index = new Map<ElementTile, GraphicsTile>();
+    for (const tile of cache.selected)
+      index.set(tile.parent as ElementTile, tile);
+
+    cache.selected = index;
+  }
+  return cache.selected;
+}
 
 function classifyRange(range: Range3d, args: TileDrawArgs): FrustumPlanes.Containment {
   const box = Frustum.fromRange(range, scratchFrustum);
@@ -96,7 +109,14 @@ class ElementBlocks {
     }
   }
 
-  public select(children: ElementTile[], selected: Tile[], args: TileDrawArgs, unclipped: boolean, pending?: Set<ElementTile>): boolean {
+  public select(
+    children: ElementTile[],
+    selected: Tile[],
+    args: TileDrawArgs,
+    unclipped: boolean,
+    pending?: Set<ElementTile>,
+    unsettled?: Set<ElementTile>,
+  ): boolean {
     for (const block of this._blocks)
       if (!block.range.isNull)
         block.visibility = classifyRange(block.range, args);
@@ -106,8 +126,10 @@ class ElementBlocks {
       const visibility = this._blocks[this._membership[i]].visibility;
       if (visibility !== FrustumPlanes.Containment.Outside) {
         const child = children[i];
-        if (!child.selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside, pending?.has(child) ?? false))
+        if (!child.selectTiles(selected, args, unclipped && visibility === FrustumPlanes.Containment.Inside, pending?.has(child) ?? false)) {
           anyPendingUnsettled = true;
+          unsettled?.add(child);
+        }
       }
     }
     return anyPendingUnsettled;
@@ -135,23 +157,20 @@ class RootTile extends DynamicIModelTile {
   private readonly _hiddenElements: Id64.Uint32Set;
   private _appearanceProvider?: FeatureAppearanceProvider;
   public readonly transformToTree: Transform;
+  public readonly iModelTransformJson: TransformProps;
   /** The maximum world-space coordinate magnitude, in meters, at which element graphics use absolute float32 positions.
    * At or beyond it, per-element `rtcCenter` centering is used to preserve precision. Threaded down to each [[GraphicsTile]].
    */
   public readonly absolutePositionThreshold: number;
-  private readonly _elements: ElementTiles;
+  private readonly _elements = new Map<Id64String, ElementTile>();
+  private readonly _elementChildren: ElementTile[] = [];
   private _hasUnknownRange = false;
   private _blocks?: ElementBlocks;
   private _pendingBatch?: PendingBatch;
   private _culledPendingHide?: Id64.Uint32Set;
+  private readonly _selectionCaches = new Map<Viewport, SelectionCache>();
 
   private get _imodelRoot() { return this.parent as RootIModelTile; }
-
-  private get _elementChildren(): ElementTile[] {
-    assert(undefined !== this.children);
-    assert(this.children === this._elements.array);
-    return this._elements.array;
-  }
 
   public constructor(parent: RootIModelTile, elements: Iterable<ElementGeometryChange>, absolutePositionThreshold: number) {
     const params: TileParams = {
@@ -170,8 +189,8 @@ class RootTile extends DynamicIModelTile {
     const inverseTransform = parent.tree.iModelTransform.inverse();
     assert(undefined !== inverseTransform);
     this.transformToTree = inverseTransform;
+    this.iModelTransformJson = parent.tree.iModelTransform.toJSON();
 
-    this._elements = new ElementTiles();
     this.loadChildren(); // initially empty.
     assert(undefined !== this.children);
 
@@ -190,7 +209,7 @@ class RootTile extends DynamicIModelTile {
   }
 
   public get dynamicElements(): Id64Array {
-    return this._elements.array.map((tile) => tile.contentId);
+    return this._elementChildren.map((tile) => tile.contentId);
   }
 
   public get appearanceProvider(): FeatureAppearanceProvider {
@@ -268,10 +287,29 @@ class RootTile extends DynamicIModelTile {
       for (const elem of batch.pendingElements)
         elem.disposeStaleChild();
     }
+    for (const cache of this._selectionCaches.values()) {
+      for (const elem of batch.pendingElements)
+        cache.dirty.add(elem);
+    }
     batch.pendingElements.clear();
   }
 
+  private clearSelectionCaches(): void {
+    for (const cache of this._selectionCaches.values())
+      cache.removeDisposeListener();
+    this._selectionCaches.clear();
+  }
+
+  private deleteSelectionCache(vp: Viewport): void {
+    const cache = this._selectionCaches.get(vp);
+    if (cache) {
+      cache.removeDisposeListener();
+      this._selectionCaches.delete(vp);
+    }
+  }
+
   public override [Symbol.dispose](): void {
+    this.clearSelectionCaches();
     this.commitPendingBatch();
     super[Symbol.dispose]();
   }
@@ -285,10 +323,15 @@ class RootTile extends DynamicIModelTile {
 
     const hasInsertsOrUpdates = changeList.some((change) => change.type !== DbOpcode.Delete);
     const batch = hasInsertsOrUpdates ? this.ensurePendingBatch(Date.now()) : this._pendingBatch;
+    const children = this._elementChildren;
+    // A few native array moves cost less than scanning or sorting a long-lived edit session.
+    const splice = changeList.length <= 16;
+    const compareId = (id: Id64String, child: ElementTile) => compareStrings(id, child.contentId);
+    let sortChildren = false;
     let rebuildRange = false;
 
     for (const change of changeList) {
-      let tile = this._elements.findEquivalent((t: ElementTile) => compareStrings(t.contentId, change.id));
+      const tile = this._elements.get(change.id);
       if (change.type === DbOpcode.Delete) {
         if (hasInsertsOrUpdates && batch) {
           // Mixed delete+insert/update transaction: retain existing static or dynamic graphic until replacements settle.
@@ -308,8 +351,11 @@ class RootTile extends DynamicIModelTile {
         if (tile) {
           batch?.pendingElements.delete(tile);
           rebuildRange ||= this.mayShrink(tile.range);
+          if (splice)
+            children.splice(lowerBound(change.id, children, compareId).index, 1);
           tile[Symbol.dispose]();
-          this._elements.remove(tile);
+          this._elements.delete(change.id);
+          this.markElementDeletedInCaches(tile);
         }
       } else {
         assert(undefined !== batch);
@@ -319,12 +365,22 @@ class RootTile extends DynamicIModelTile {
           // Retain a loaded child as stale fallback only if it was already committed; pending elements preserve only prior fallbacks.
           tile.update(range, !batch.pendingElements.has(tile));
           batch.pendingElements.add(tile);
+          this.markElementDirtyInCaches(tile);
         } else {
           // First edit of a static element: defer hiding the static graphic until the replacement graphic settles.
           if (change.type !== DbOpcode.Insert && !this._hiddenElements.hasId(change.id))
             batch.pendingHide.addId(change.id);
-          this._elements.insert(tile = new ElementTile(this, change.id, range));
-          batch.pendingElements.add(tile);
+          const created = new ElementTile(this, change.id, range);
+          this._elements.set(change.id, created);
+          const outOfOrder = children.length > 0 && children[children.length - 1].contentId > change.id;
+          if (splice && outOfOrder) {
+            children.splice(lowerBound(change.id, children, compareId).index, 0, created);
+          } else {
+            sortChildren ||= outOfOrder;
+            children.push(created);
+          }
+          batch.pendingElements.add(created);
+          this.markElementDirtyInCaches(created);
         }
 
         if (!rebuildRange)
@@ -332,10 +388,22 @@ class RootTile extends DynamicIModelTile {
       }
     }
 
+    // Compact once per transaction, even if a deleted id was reinserted with a different tile.
+    if (children.length !== this._elements.size) {
+      let live = 0;
+      for (const child of children) {
+        if (this._elements.get(child.contentId) === child)
+          children[live++] = child;
+      }
+      children.length = live;
+    }
+    if (sortChildren)
+      children.sort((a, b) => compareStrings(a.contentId, b.contentId));
+
     if (rebuildRange) {
       this._hasUnknownRange = false;
       this.range.setNull();
-      for (const element of this._elements)
+      for (const element of children)
         this.extendRange(element.range);
     }
 
@@ -351,7 +419,7 @@ class RootTile extends DynamicIModelTile {
 
   protected _loadChildren(resolve: (children: Tile[] | undefined) => void, _reject: (errpr: Error) => void): void {
     // This is invoked from constructor. We will add a child per element later - for now just mark the children as having been loaded.
-    resolve(this._elements.array);
+    resolve(this._elementChildren);
   }
 
   public get channel(): TileRequestChannel {
@@ -367,11 +435,41 @@ class RootTile extends DynamicIModelTile {
     throw new Error("Root dynamic tile has no content");
   }
 
+  private markElementDirtyInCaches(elem: ElementTile): void {
+    for (const cache of this._selectionCaches.values())
+      cache.dirty.add(elem);
+  }
+
+  private markElementDeletedInCaches(elem: ElementTile): void {
+    for (const cache of this._selectionCaches.values()) {
+      cache.dirty.delete(elem);
+      indexSelection(cache).delete(elem);
+    }
+  }
+
+  private evaluateSingleForCache(cache: SelectionCache, child: ElementTile, selected: Tile[], args: TileDrawArgs, knownVisible: boolean, staged: boolean): GraphicsTile | undefined {
+    const start = selected.length;
+    if (child.selectTiles(selected, args, knownVisible, staged))
+      cache.dirty.delete(child);
+    else
+      cache.dirty.add(child);
+
+    // Each element selects at most one graphic. Emit it later in the map's stable order.
+    const chosen = selected.length > start ? selected.pop() as GraphicsTile : undefined;
+    const index = indexSelection(cache);
+    if (chosen)
+      index.set(child, chosen);
+    else
+      index.delete(child);
+    return chosen;
+  }
+
   private selectElementChildren(
     selected: Tile[],
     args: TileDrawArgs,
     containment?: FrustumPlanes.Containment,
     pending?: Set<ElementTile>,
+    unsettled?: Set<ElementTile>,
   ): boolean {
     const children = this._elementChildren;
     let allVisible = false;
@@ -379,7 +477,7 @@ class RootTile extends DynamicIModelTile {
       const unclipped = !args.clip && !args.viewClip && !args.intersectionClip;
       if (containment === FrustumPlanes.Containment.Partial && children.length >= 128) {
         this._blocks ??= new ElementBlocks(children);
-        return this._blocks.select(children, selected, args, unclipped, pending);
+        return this._blocks.select(children, selected, args, unclipped, pending, unsettled);
       }
 
       allVisible = unclipped && containment === FrustumPlanes.Containment.Inside;
@@ -387,10 +485,79 @@ class RootTile extends DynamicIModelTile {
 
     let anyPendingUnsettled = false;
     for (const child of children) {
-      if (!child.selectTiles(selected, args, allVisible, pending?.has(child) ?? false))
+      if (!child.selectTiles(selected, args, allVisible, pending?.has(child) ?? false)) {
         anyPendingUnsettled = true;
+        unsettled?.add(child);
+      }
     }
     return anyPendingUnsettled;
+  }
+
+  private selectTilesIncremental(selected: Tile[], args: TileDrawArgs, containment: FrustumPlanes.Containment | undefined, vp: Viewport, viewingSpace: ViewingSpace): void {
+    const lodScale = args.context.adjustPixelSizeForLOD(1);
+    const allVisible = containment === FrustumPlanes.Containment.Inside;
+    let batch = this._pendingBatch;
+
+    let cache = this._selectionCaches.get(vp);
+    const start = selected.length;
+    if (cache && cache.viewingSpace === viewingSpace && cache.lodScale === lodScale
+      && cache.location.origin.isExactEqual(args.location.origin) && cache.location.matrix.isExactEqual(args.location.matrix)) {
+      for (const elem of cache.dirty)
+        this.evaluateSingleForCache(cache, elem, selected, args, allVisible, batch?.pendingElements.has(elem) ?? false);
+    } else {
+      if (!cache) {
+        cache = {
+          viewingSpace, lodScale, location: args.location.clone(), selected: [], dirty: new Set(),
+          removeDisposeListener: vp.onDisposed.addOnce(() => this._selectionCaches.delete(vp)),
+        };
+        this._selectionCaches.set(vp, cache);
+      } else {
+        cache.viewingSpace = viewingSpace;
+        cache.lodScale = lodScale;
+        args.location.clone(cache.location);
+        cache.dirty.clear();
+      }
+
+      this.selectElementChildren(selected, args, containment, batch?.pendingElements, cache.dirty);
+      cache.selected = selected.slice(start) as GraphicsTile[];
+      if (!batch)
+        return;
+
+      selected.length = start;
+    }
+
+    if (batch) {
+      let waiting = false;
+      for (const elem of cache.dirty) {
+        if (batch.pendingElements.has(elem)) {
+          waiting = true;
+          break;
+        }
+      }
+      if (!waiting || Date.now() >= batch.deadlineMs) {
+        this.commitPendingBatch(waiting);
+        batch = undefined;
+        for (const elem of cache.dirty)
+          this.evaluateSingleForCache(cache, elem, selected, args, allVisible, false);
+      }
+    }
+
+    const emit = (tile: GraphicsTile) => {
+      if (tile.isReady && tile.hasGraphics) {
+        selected.push(tile);
+        args.markUsed(tile);
+      } else {
+        // LRU eviction: reselect only this element, preserving its position in the map.
+        const elem = tile.parent as ElementTile;
+        const replacement = this.evaluateSingleForCache(cache, elem, selected, args, allVisible, batch?.pendingElements.has(elem) ?? false);
+        if (replacement)
+          selected.push(replacement);
+      }
+    };
+    cache.selected.forEach(emit);
+
+    if (batch)
+      this.selectPendingDeletes(batch, selected, args);
   }
 
   private selectPendingDeletes(batch: PendingBatch, selected: Tile[], args: TileDrawArgs): void {
@@ -408,10 +575,19 @@ class RootTile extends DynamicIModelTile {
     const batch = this._pendingBatch;
     this._culledPendingHide = undefined;
     if (containment === FrustumPlanes.Containment.Outside) {
+      if (args.context?.viewport)
+        this.deleteSelectionCache(args.context.viewport);
       if (batch && Date.now() >= batch.deadlineMs)
         this.commitPendingBatch(true);
       else if (batch && !batch.pendingHide.isEmpty)
         this._culledPendingHide = batch.pendingHide;
+      return;
+    }
+
+    const vp = args.context?.viewport;
+    const viewingSpace = args.viewingSpace;
+    if (vp && viewingSpace && args.worldToViewMap === viewingSpace.worldToViewMap && !args.clip && !args.viewClip && !args.intersectionClip) {
+      this.selectTilesIncremental(selected, args, containment, vp, viewingSpace);
       return;
     }
 
@@ -437,8 +613,10 @@ class RootTile extends DynamicIModelTile {
 
   public pruneChildren(olderThan: BeTimePoint): void {
     // Never discard ElementTiles - do discard not-recently-used graphics.
-    for (const child of this._elementChildren)
-      child.pruneChildren(olderThan);
+    for (const child of this._elementChildren) {
+      if (child.pruneChildren(olderThan))
+        this.markElementDirtyInCaches(child);
+    }
   }
 }
 
@@ -483,7 +661,7 @@ class ElementTile extends Tile {
     throw new Error("ElementTile has no content");
   }
 
-  public pruneChildren(olderThan: BeTimePoint): void {
+  public pruneChildren(olderThan: BeTimePoint): boolean {
     const children = this.children as GraphicsTile[];
     assert(undefined !== children);
 
@@ -494,10 +672,12 @@ class ElementTile extends Tile {
       const expired = children.splice(partitionIndex);
       for (const child of expired)
         child[Symbol.dispose]();
+      // Restore ordering.
+      children.sort((x, y) => y.toleranceLog10 - x.toleranceLog10);
+      return true;
     }
 
-    // Restore ordering.
-    children.sort((x, y) => y.toleranceLog10 - x.toleranceLog10);
+    return false;
   }
 
   public override [Symbol.dispose](): void {
@@ -729,13 +909,14 @@ class GraphicsTile extends Tile {
       elementId: this.parent.contentId,
       toleranceLog10: this.toleranceLog10,
       formatVersion: idProvider.majorFormatVersion,
-      location: this.tree.iModelTransform.toJSON(),
+      location: (this.parent.parent as RootTile).iModelTransformJson,
       contentFlags: idProvider.contentFlags,
       omitEdges: !this.tree.edgeOptions,
       edgeType: this.tree.edgeOptions && "non-indexed" !== this.tree.edgeOptions.type ? 2 : 1,
       smoothPolyfaceEdges: this.tree.edgeOptions && this.tree.edgeOptions.smooth,
       clipToProjectExtents: this.tree.is3d,
       sectionCut: this.tree.stringifiedSectionClip,
+      quantizePositions: false,
       useAbsolutePositions,
     };
 
