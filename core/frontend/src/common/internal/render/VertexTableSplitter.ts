@@ -8,7 +8,7 @@
 
 import { assert, Uint32ArrayBuilder, Uint8ArrayBuilder } from "@itwin/core-bentley";
 import { ColorDef, RenderFeatureTable, RenderMaterial } from "@itwin/core-common";
-import { calculateEdgeTableParams, EdgeParams, EdgeTable, IndexedEdgeParams } from "./EdgeParams";
+import { allocateIndexedEdges, EdgeParams, IndexedEdgeParams } from "./EdgeParams";
 import { computeDimensions, VertexTable } from "./VertexTable";
 import { VertexIndices } from "./VertexIndices";
 import { createSurfaceMaterial, SurfaceMaterial } from "./SurfaceParams";
@@ -634,30 +634,14 @@ function splitEdges(source: EdgeParams, nodes: Map<number, Node>, maxDimension: 
     if (!remappedEdges.segments && !remappedEdges.silhouettes && !remappedEdges.indexed)
       continue;
 
-    let edgeTable = { } as unknown as EdgeTable;
-    let edgeIndices = { } as unknown as VertexIndices;
+    let indexed: IndexedEdgeParams | undefined;
     if (remappedEdges.indexed) {
-      const numSegmentEdges = remappedEdges.indexed.edges.length / 6;
-      const numSilhouettes = remappedEdges.indexed.silhouettes.length / 10;
-      const { width, height, silhouettePadding, silhouetteStartByteIndex } = calculateEdgeTableParams(numSegmentEdges, numSilhouettes, maxDimension);
-      const data = new Uint8Array(width * height * 4);
-      data.set(remappedEdges.indexed.edges.toTypedArray(), 0);
-      if (numSilhouettes > 0)
-        data.set(remappedEdges.indexed.silhouettes.toTypedArray(), silhouetteStartByteIndex + silhouettePadding);
-
-      const numTotalEdges = numSegmentEdges + numSilhouettes;
-      edgeIndices = new VertexIndices(new Uint8Array(numTotalEdges * 6 * 3));
-      for (let i = 0; i < numTotalEdges; i++)
-        for (let j = 0; j < 6; j++)
-          edgeIndices.setNthIndex(i * 6 + j, i);
-
-      edgeTable = {
-        data,
-        width,
-        height,
-        numSegments: numSegmentEdges,
-        silhouettePadding,
-      };
+      const { edges: segments, silhouettes } = remappedEdges.indexed;
+      indexed = allocateIndexedEdges(segments.length / 6, silhouettes.length / 10, maxDimension);
+      const { data, silhouettePadding } = indexed.edges;
+      data.set(segments.toTypedArray());
+      if (silhouettes.length > 0)
+        data.set(silhouettes.toTypedArray(), segments.length + silhouettePadding);
     }
 
     result.set(id, {
@@ -679,10 +663,7 @@ function splitEdges(source: EdgeParams, nodes: Map<number, Node>, maxDimension: 
           nextIndicesAndParams: remappedEdges.polylines.nextIndicesAndParams.toUint8Array(),
         },
       }] : undefined,
-      indexed: remappedEdges.indexed ? {
-        indices: edgeIndices,
-        edges: edgeTable,
-      } : undefined,
+      indexed,
     });
   }
 
