@@ -9,7 +9,7 @@ import { ClipMaskXYZRangePlanes, ClipShape, ClipVector, Range3d, Transform } fro
 import { BriefcaseConnection, GenericAbortSignal, LockService, LockServiceFactory } from "../BriefcaseConnection";
 import { IModelApp } from "../IModelApp";
 import { IpcApp } from "../IpcApp";
-import { type DynamicIModelTile, IModelTileTree, type TileDrawArgs, TileLoadPriority, TileRequest, TileRequestChannels } from "../tile/internal";
+import { type DynamicIModelTile, IModelTileTree, Tile, type TileDrawArgs, TileLoadPriority, TileRequest, TileRequestChannels } from "../tile/internal";
 import { openBlankViewport } from "./openBlankViewport";
 
 type AbortSignalListener = (this: GenericAbortSignal, ev: any) => any;
@@ -148,33 +148,52 @@ describe("BriefcaseConnection", () => {
       const branch = tree.rootTile.children![1] as DynamicIModelTile;
       const view = Range3d.createXYZXYZ(9, -1, -1, 12, 2, 2);
       const frustumPlanes = FrustumPlanes.fromFrustum(Frustum.fromRange(view));
-      const test = vi.spyOn(frustumPlanes, "computeFrustumContainment");
-      const insertMissing = vi.fn();
-      const select = (x: number, intersectionClip?: ClipVector) => {
+      using test = vi.spyOn(frustumPlanes, "computeFrustumContainment");
+      using cull = vi.spyOn(Tile.prototype as any, "isRegionCulled");
+      const select = (x: number, clips?: { intersectionClip?: ClipVector, viewClip?: ClipVector }) => {
         test.mockClear();
-        insertMissing.mockClear();
+        cull.mockClear();
+        const requested: string[] = [];
         branch.selectTiles([], {
-          location: Transform.createTranslationXYZ(x, 0, 0), frustumPlanes, intersectionClip,
-          markUsed: vi.fn(), insertMissing, getPixelSizeInMetersAtClosestPoint: () => 1,
+          location: Transform.createTranslationXYZ(x, 0, 0), frustumPlanes, ...clips,
+          markUsed: vi.fn(),
+          insertMissing: (tile: { parent: { contentId: string } }) => requested.push(tile.parent.contentId),
+          getPixelSizeInMetersAtClosestPoint: () => 1,
         } as unknown as TileDrawArgs);
-        return insertMissing.mock.calls.length;
+        return requested;
       };
-      expect(select(0)).toBe(0);
+      expect(select(0)).toEqual([]);
       expect(test).toHaveBeenCalledTimes(1);
-      expect(select(10)).toBe(16);
+      expect(cull).not.toHaveBeenCalled();
+      expect(select(10)).toHaveLength(16);
       expect(test).toHaveBeenCalledTimes(1);
+      expect(cull).not.toHaveBeenCalled();
+
+      const straddlingClip = ClipVector.create([ClipShape.createBlock(Range3d.createXYZXYZ(10.5, -1, -1, 12, 2, 2), ClipMaskXYZRangePlanes.All)]);
+      expect(select(10, { intersectionClip: straddlingClip })).toHaveLength(16);
+      expect(cull).toHaveBeenCalledTimes(16);
       const clip = ClipVector.create([ClipShape.createBlock(view, ClipMaskXYZRangePlanes.All)]);
-      expect(select(10, clip)).toBe(0);
+      expect(select(10, { intersectionClip: clip })).toEqual([]);
+      expect(cull.mock.calls.length).toBeGreaterThanOrEqual(16);
+      const outsideClip = ClipVector.create([ClipShape.createBlock(Range3d.fromJSON(range), ClipMaskXYZRangePlanes.All)]);
+      expect(select(10, { viewClip: outsideClip })).toEqual([]);
+      expect(cull).toHaveBeenCalledTimes(16);
 
       const update = (box: Range3d) => scope.notifyGeometryChanged([{ ...model, updated: { ...inserted(ids[0]), ranges: [box.toJSON()] } }]);
       update(Range3d.createXYZXYZ(10, 0, 0, 11, 1, 1));
-      expect(select(0)).toBe(1);
+      expect(select(0)).toEqual([ids[0]]);
+      expect(cull).toHaveBeenCalledTimes(16);
       update(Range3d.createNull());
-      select(0);
-      expect(test).toHaveBeenCalledTimes(16);
+      expect(select(0)).toEqual([ids[0]]);
+      expect(test.mock.calls.filter((call) => call.length === 1)).toHaveLength(0);
+      expect(cull).toHaveBeenCalledTimes(16);
+      expect(select(10)).toHaveLength(16);
+      expect(test.mock.calls.filter((call) => call.length === 1)).toHaveLength(0);
+      expect(cull).toHaveBeenCalledTimes(16);
       update(Range3d.fromJSON(range));
-      expect(select(0)).toBe(0);
+      expect(select(0)).toEqual([]);
       expect(test).toHaveBeenCalledTimes(1);
+      expect(cull).not.toHaveBeenCalled();
       await scope.exit();
     });
 
