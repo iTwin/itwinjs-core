@@ -126,7 +126,7 @@ export class PerTargetBatchData {
     if (!ovrs) {
       const cleanup = source ? source.onSourceDisposed.addOnce(() => this.onSourceDisposed(source)) : undefined;
       this._featureOverrides.set(source, ovrs = FeatureOverrides.createFromTarget(iModel, this.target, batch.options, cleanup));
-      ovrs.initFromMap(batch.featureTable, state);
+      ovrs.initFromMap(batch.featureTable, state, true);
     }
 
     ovrs.update(batch.featureTable, state);
