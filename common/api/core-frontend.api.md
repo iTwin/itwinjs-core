@@ -11294,6 +11294,8 @@ export abstract class Target extends RenderTarget implements RenderTargetDebugCo
     // (undocumented)
     invalidateHilites(): void;
     // (undocumented)
+    protected invalidatePickCache(): void;
+    // (undocumented)
     invalidateSymbologyOverrides(source: IModelDisplayReference): void;
     // (undocumented)
     get is2d(): boolean;

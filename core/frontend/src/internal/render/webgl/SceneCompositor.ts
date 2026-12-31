@@ -6,10 +6,10 @@
  * @module WebGL
  */
 
-import { assert, dispose, expectDefined, Id64String } from "@itwin/core-bentley";
-import { Transform, Vector2d, Vector3d } from "@itwin/core-geometry";
+import { assert, dispose, expectDefined } from "@itwin/core-bentley";
+import { Transform, Vector2d } from "@itwin/core-geometry";
 import {
-  PointCloudDisplaySettings, RenderFeatureTable, RenderMode, SpatialClassifierInsideDisplay, SpatialClassifierOutsideDisplay,
+  PointCloudDisplaySettings, RenderMode, SpatialClassifierInsideDisplay, SpatialClassifierOutsideDisplay,
 } from "@itwin/core-common";
 import { RenderType } from "@itwin/webgl-compatibility";
 import { SceneContext } from "../../../ViewContext";
@@ -18,7 +18,7 @@ import { Pixel } from "../../../render/Pixel";
 import { GraphicList } from "../../../render/RenderGraphic";
 import { RenderMemory } from "../../../render/RenderMemory";
 import { BranchState } from "./BranchState";
-import { BatchState } from "./BatchState";
+import { BatchLookup } from "./BatchState";
 import {
   AmbientOcclusionGeometry, BlurGeometry, BlurType, BoundaryType, CachedGeometry, CompositeGeometry, CopyPickBufferGeometry,
   SingleTexturedViewportQuadGeometry, ViewportQuadGeometry, VolumeClassifierGeometry,
@@ -247,6 +247,7 @@ class Textures implements WebGLDisposable, RenderMemory.Consumer {
 class FrameBuffers implements WebGLDisposable {
   public opaqueColor?: FrameBuffer;
   public opaqueAndCompositeColor?: FrameBuffer;
+  public featureId?: FrameBuffer;
   public depthAndOrder?: FrameBuffer;
   public hilite?: FrameBuffer;
   public hiliteUsingStencil?: FrameBuffer;
@@ -469,7 +470,7 @@ class FrameBuffers implements WebGLDisposable {
   }
 
   public get isDisposed(): boolean {
-    return undefined === this.opaqueColor && undefined === this.opaqueAndCompositeColor && undefined === this.depthAndOrder
+    return undefined === this.opaqueColor && undefined === this.opaqueAndCompositeColor && undefined === this.featureId && undefined === this.depthAndOrder
       && undefined === this.hilite && undefined === this.hiliteUsingStencil && undefined === this.occlusion
       && undefined === this.occlusionBlur && undefined === this.stencilSet && undefined === this.altZOnly
       && undefined === this.volClassCreateBlend && undefined === this.volClassCreateBlendAltZ && undefined === this.opaqueAll
@@ -482,6 +483,7 @@ class FrameBuffers implements WebGLDisposable {
   public [Symbol.dispose]() {
     this.opaqueColor = dispose(this.opaqueColor);
     this.opaqueAndCompositeColor = dispose(this.opaqueAndCompositeColor);
+    this.featureId = dispose(this.featureId);
     this.depthAndOrder = dispose(this.depthAndOrder);
     this.hilite = dispose(this.hilite);
     this.hiliteUsingStencil = dispose(this.hiliteUsingStencil);
@@ -612,94 +614,42 @@ class Geometry implements WebGLDisposable, RenderMemory.Consumer {
   }
 }
 
-interface BatchInfo {
-  featureTable: RenderFeatureTable;
-  iModelRef?: IModelDisplayReference;
-  tileId?: string;
-  viewAttachmentId?: Id64String;
-  inSectionDrawingAttachment?: boolean;
+interface PixelAttachment<T> {
+  rect: ViewRect;
+  data: T;
 }
 
-// Represents a view of data read from a region of the frame buffer.
-class PixelBuffer implements Pixel.Buffer {
-  private readonly _rect: ViewRect;
-  private readonly _selector: Pixel.Selector;
-  private readonly _featureId?: Uint32Array;
-  private readonly _depthAndOrder?: Uint32Array;
-  private readonly _batchState: BatchState;
+/** A view of two independently cached pick attachments.
+ * @internal
+ */
+export class PixelBuffer implements Pixel.Buffer {
   private readonly _scratchFeature: IModelDisplayFeature;
-
-  private get _numPixels(): number { return this._rect.width * this._rect.height; }
-
-  private getPixelIndex(x: number, y: number): number {
-    if (x < this._rect.left || y < this._rect.top)
-      return this._numPixels;
-
-    x -= this._rect.left;
-    y -= this._rect.top;
-    if (x >= this._rect.width || y >= this._rect.height)
-      return this._numPixels;
-
-    // NB: View coords have origin at top-left; GL at bottom-left. So our rows are upside-down.
-    y = this._rect.height - 1 - y;
-    return y * this._rect.width + x;
-  }
-
-  private getPixel32(data: Uint32Array, pixelIndex: number): number | undefined {
-    return pixelIndex < data.length ? data[pixelIndex] : undefined;
-  }
-
-  private getPixelFeatureInfo(pixelIndex: number, outFeature: IModelDisplayFeature): BatchInfo | undefined {
-    const featureId = undefined !== this._featureId ? this.getPixel32(this._featureId, pixelIndex) : undefined;
-    if (undefined === featureId || undefined === this._batchState.getFeature(featureId, outFeature))
-      return undefined;
-
-    const batch = this._batchState.find(featureId);
-    if (undefined === batch)
-      return undefined;
-
-    return {
-      featureTable: batch.featureTable,
-      tileId: batch.tileId,
-      viewAttachmentId: batch.viewAttachmentId,
-      inSectionDrawingAttachment: batch.inSectionDrawingAttachment,
-    };
-  }
-
-  private readonly _scratchUint32Array = new Uint32Array(1);
-  private readonly _scratchUint8Array = new Uint8Array(this._scratchUint32Array.buffer);
-  private readonly _scratchVector3d = new Vector3d();
-  private readonly _mult = new Vector3d(1.0, 1.0 / 255.0, 1.0 / 65025.0);
-  private decodeDepthRgba(depthAndOrder: number): number {
-    this._scratchUint32Array[0] = depthAndOrder;
-    const bytes = this._scratchUint8Array;
-    const fpt = Vector3d.create(bytes[1] / 255.0, bytes[2] / 255.0, bytes[3] / 255.0, this._scratchVector3d);
-    let depth = fpt.dotProduct(this._mult);
-
-    assert(0.0 <= depth);
-    assert(1.01 >= depth); // rounding error...
-
-    depth = Math.min(1.0, depth);
-    depth = Math.max(0.0, depth);
-
-    return depth;
-  }
-
-  private decodeRenderOrderRgba(depthAndOrder: number): RenderOrder { return this.decodeUint8(depthAndOrder, 16); }
-  private decodeUint8(rgba32: number, basis: number): number {
-    this._scratchUint32Array[0] = rgba32;
-    const encByte = this._scratchUint8Array[0];
-    const enc = encByte / 255.0;
-    const dec = Math.floor(basis * enc + 0.5);
-    return dec;
-  }
-
-
   private readonly _invalidPixelData = new Pixel.Data();
+
+  private constructor(
+    private readonly _rect: ViewRect,
+    private readonly _selector: Pixel.Selector,
+    private _batchLookup: BatchLookup,
+    iModelRef: IModelDisplayReference,
+    private readonly _featureId?: PixelAttachment<Uint32Array>,
+    private readonly _depthAndOrder?: PixelAttachment<Uint8Array>,
+  ) {
+    this._scratchFeature = IModelDisplayFeature.create(iModelRef);
+  }
+
+  private getPixelIndex(rect: ViewRect, x: number, y: number): number {
+    // View coordinates start at top-left, GL rows at bottom-left.
+    return (rect.bottom - 1 - y) * rect.width + (x - rect.left);
+  }
+
+  /** Replace the live BatchState reference with an immutable snapshot so this buffer stays valid after resetBatchState(). */
+  public detachBatchState(snapshot: BatchLookup): void {
+    this._batchLookup = snapshot;
+  }
+
   public getPixel(x: number, y: number): Pixel.Data {
     const px = this._invalidPixelData;
-    const index = this.getPixelIndex(x, y);
-    if (index >= this._numPixels)
+    if (x < this._rect.left || y < this._rect.top || x >= this._rect.right || y >= this._rect.bottom)
       return px;
 
     // Initialize to the defaults...
@@ -707,14 +657,22 @@ class PixelBuffer implements Pixel.Buffer {
     let geometryType = px.type;
     let planarity = px.planarity;
 
-    const haveFeatureIds = Pixel.Selector.None !== (this._selector & Pixel.Selector.Feature);
-    const batchInfo = haveFeatureIds ? this.getPixelFeatureInfo(index, this._scratchFeature) : undefined;
-    if (Pixel.Selector.None !== (this._selector & Pixel.Selector.GeometryAndDistance) && undefined !== this._depthAndOrder) {
-      const depthAndOrder = this.getPixel32(this._depthAndOrder, index);
-      if (undefined !== depthAndOrder) {
-        distanceFraction = this.decodeDepthRgba(depthAndOrder);
+    const featureId = this._featureId && (this._selector & Pixel.Selector.Feature)
+      ? this._featureId.data[this.getPixelIndex(this._featureId.rect, x, y)] : 0;
+    const batch = this._batchLookup.find(featureId);
+    const featureIndex = batch ? featureId - batch.batchId : 0;
+    const haveFeature = batch?.iModelRef && batch.featureTable.findFeature(featureIndex, this._scratchFeature);
+    if (haveFeature)
+      this._scratchFeature.iModelRef = batch.iModelRef;
 
-        const orderWithPlanarBit = this.decodeRenderOrderRgba(depthAndOrder);
+    if (this._depthAndOrder && (this._selector & Pixel.Selector.GeometryAndDistance)) {
+      const { rect, data } = this._depthAndOrder;
+      const offset = 4 * this.getPixelIndex(rect, x, y);
+      if (offset + 3 < data.length) {
+        // R stores render order; GBA store the three base-255 digits of depth.
+        const depth = data[offset + 1] / 255 + (data[offset + 2] / 255) * (1 / 255) + (data[offset + 3] / 255) * (1 / 65025);
+        distanceFraction = Math.min(1, depth);
+        const orderWithPlanarBit = Math.floor(16 * (data[offset] / 255) + 0.5);
         const order = orderWithPlanarBit & ~RenderOrder.PlanarBit;
         planarity = (orderWithPlanarBit === order) ? Pixel.Planarity.NonPlanar : Pixel.Planarity.Planar;
         switch (order) {
@@ -747,56 +705,44 @@ class PixelBuffer implements Pixel.Buffer {
       }
     }
 
-    let featureTable, tileId, viewAttachmentId, inSectionDrawingAttachment;
-    if (undefined !== batchInfo) {
-      featureTable = batchInfo.featureTable;
-      tileId = batchInfo.tileId;
-      viewAttachmentId = batchInfo.viewAttachmentId;
-      inSectionDrawingAttachment = batchInfo.inSectionDrawingAttachment;
-    }
-
     return new Pixel.Data({
-      feature: undefined !== batchInfo ? this._scratchFeature : undefined,
+      feature: haveFeature ? this._scratchFeature : undefined,
       distanceFraction,
       type: geometryType,
       planarity,
-      batchType: featureTable?.type,
-      tileId,
-      viewAttachmentId,
-      inSectionDrawingAttachment,
+      batchType: haveFeature ? batch.featureTable.type : undefined,
+      tileId: haveFeature ? batch.tileId : undefined,
+      viewAttachmentId: haveFeature ? batch.viewAttachmentId : undefined,
+      inSectionDrawingAttachment: haveFeature ? batch.inSectionDrawingAttachment : undefined,
     });
   }
 
-  private constructor(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor) {
+  public static create(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor, previous?: PixelBuffer): PixelBuffer | undefined {
     const iModelRef = compositor.target.currentBranch.iModelRef;
     assert(undefined !== iModelRef);
-    this._scratchFeature = IModelDisplayFeature.create(iModelRef);
-    this._rect = rect.clone();
-    this._selector = selector;
-    this._batchState = compositor.target.uniforms.batch.state;
-
-    if (Pixel.Selector.None !== (selector & Pixel.Selector.GeometryAndDistance)) {
-      const depthAndOrderBytes = compositor.readDepthAndOrder(rect);
-      if (undefined !== depthAndOrderBytes)
-        this._depthAndOrder = new Uint32Array(depthAndOrderBytes.buffer);
+    rect = rect.clone();
+    let depthAndOrder = previous?._depthAndOrder;
+    let featureId = previous?._featureId;
+    if ((selector & Pixel.Selector.GeometryAndDistance) && (!depthAndOrder || !rect.isContained(depthAndOrder.rect))) {
+      const data = compositor.readDepthAndOrder(rect);
+      if (data)
+        depthAndOrder = { rect, data };
       else
-        this._selector &= ~Pixel.Selector.GeometryAndDistance;
+        selector &= ~Pixel.Selector.GeometryAndDistance;
     }
 
-    if (Pixel.Selector.None !== (selector & Pixel.Selector.Feature)) {
-      const features = compositor.readFeatureIds(rect);
-      if (undefined !== features)
-        this._featureId = new Uint32Array(features.buffer);
+    if ((selector & Pixel.Selector.Feature) && (!featureId || !rect.isContained(featureId.rect))) {
+      const bytes = compositor.readFeatureIds(rect);
+      if (bytes)
+        featureId = { rect, data: new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4) };
       else
-        this._selector &= ~Pixel.Selector.Feature;
+        selector &= ~Pixel.Selector.Feature;
     }
-  }
 
-  public get isEmpty(): boolean { return Pixel.Selector.None === this._selector; }
+    if (Pixel.Selector.None === selector)
+      return undefined;
 
-  public static create(rect: ViewRect, selector: Pixel.Selector, compositor: SceneCompositor): Pixel.Buffer | undefined {
-    const pdb = new PixelBuffer(rect, selector, compositor);
-    return pdb.isEmpty ? undefined : pdb;
+    return new PixelBuffer(rect, selector, previous?._batchLookup ?? compositor.target.uniforms.batch.state, iModelRef, featureId, depthAndOrder);
   }
 }
 
@@ -816,7 +762,7 @@ export abstract class SceneCompositor implements WebGLDisposable, RenderMemory.C
   public abstract preDraw(): void;
   public abstract draw(_commands: RenderCommands): void;
   public abstract drawForReadPixels(_commands: RenderCommands, sceneOverlays: GraphicList, worldOverlayDecorations: GraphicList | undefined, viewOverlayDecorations: GraphicList | undefined): void;
-  public abstract readPixels(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined;
+  public abstract readPixels(rect: ViewRect, selector: Pixel.Selector, previous?: PixelBuffer): PixelBuffer | undefined;
   public abstract readDepthAndOrder(rect: ViewRect): Uint8Array | undefined;
   public abstract readFeatureIds(rect: ViewRect): Uint8Array | undefined;
   public abstract updateSolarShadows(context: SceneContext | undefined): void;
@@ -1587,8 +1533,8 @@ class Compositor extends SceneCompositor {
     decState.viewFlags = vf;
   }
 
-  public readPixels(rect: ViewRect, selector: Pixel.Selector): Pixel.Buffer | undefined {
-    return PixelBuffer.create(rect, selector, this);
+  public readPixels(rect: ViewRect, selector: Pixel.Selector, previous?: PixelBuffer): PixelBuffer | undefined {
+    return PixelBuffer.create(rect, selector, this, previous);
   }
 
   public readDepthAndOrder(rect: ViewRect): Uint8Array | undefined {
@@ -1600,12 +1546,9 @@ class Compositor extends SceneCompositor {
     if (undefined === tex)
       return undefined;
 
-    const fbo = FrameBuffer.create([tex]);
-    const result = this.readFrameBuffer(rect, fbo);
-
-    dispose(fbo);
-
-    return result;
+    // Cache the featureId FBO on FrameBuffers so picks avoid gl.createFramebuffer / checkFramebufferStatus / deleteFramebuffer churn.
+    const fbo = this._fbos.featureId ??= FrameBuffer.create([tex]);
+    return this.readFrameBuffer(rect, fbo);
   }
 
   public updateSolarShadows(context: SceneContext | undefined): void {
