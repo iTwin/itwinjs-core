@@ -256,6 +256,7 @@ public;type;Range3dProps
 public;class;RangeBase
 public;class;Ray2d
 public;class;Ray3d
+public;interface;RectangleCoverageOptions
 public;class;RecurseToCurvesGeometryHandler
 public;class;RecursiveCurveProcessor
 public;class;RecursiveCurveProcessorWithStack
