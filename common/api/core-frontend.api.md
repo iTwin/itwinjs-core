@@ -12191,6 +12191,8 @@ export class TileRequestChannel {
     // @internal
     protected dispatch(request: TileRequest): void;
     // @internal
+    dispatchAvailable(): void;
+    // @internal
     protected dropActiveRequest(request: TileRequest): void;
     readonly name: string;
     get numActive(): number;

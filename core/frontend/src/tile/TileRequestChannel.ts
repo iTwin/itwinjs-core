@@ -7,16 +7,12 @@
  */
 
 import { assert, NonFunctionPropertiesOf, PriorityQueue } from "@itwin/core-bentley";
+import { IModelApp } from "../IModelApp";
 import { IModelConnection } from "../IModelConnection";
-import { Tile, TileContent, TileRequest } from "./internal";
+import { Tile, TileContent, TileLoadPriority, TileRequest } from "./internal";
 
-class TileRequestQueue extends PriorityQueue<TileRequest> {
-  public constructor() {
-    super((lhs, rhs) => {
-      const diff = lhs.tile.tree.loadPriority - rhs.tile.tree.loadPriority;
-      return 0 !== diff ? diff : lhs.priority - rhs.priority;
-    });
-  }
+function compareRequests(lhs: TileRequest, rhs: TileRequest): number {
+  return lhs.tile.tree.loadPriority - rhs.tile.tree.loadPriority || lhs.priority - rhs.priority;
 }
 
 /** As part of a [[TileRequestChannelStatistics]], summarizes cumulative time spent decoding tile content.
@@ -130,8 +126,8 @@ export class TileRequestChannel {
   private _concurrency: number;
   /** Protected strictly for tests. @internal */
   protected readonly _active = new Set<TileRequest>();
-  private _pending = new TileRequestQueue();
-  private _previouslyPending = new TileRequestQueue();
+  private _pending = new PriorityQueue(compareRequests);
+  private _previouslyPending = new PriorityQueue(compareRequests);
   private _decodingBytes = 0;
   protected _statistics = new TileRequestChannelStatistics();
   /** Callback invoked by recordCompletion. See IModelTileMetadataCacheChannel.
@@ -233,12 +229,17 @@ export class TileRequestChannel {
   public process(): void {
     this._statistics.numCanceled = 0;
 
-    // Recompute priority of each request.
-    for (const pending of this._pending)
+    // Dynamic edits often arrive in priority order already.
+    let needsSort = false;
+    let previous: TileRequest | undefined;
+    for (const pending of this._pending) {
       pending.priority = pending.tile.computeLoadPriority(pending.viewports, pending.users);
+      needsSort ||= undefined !== previous && compareRequests(previous, pending) > 0;
+      previous = pending;
+    }
 
-    // Sort pending requests by priority.
-    this._pending.sort();
+    if (needsSort)
+      this._pending.sort();
 
     // Cancel any previously pending requests that are no longer needed.
     for (const queued of this._previouslyPending)
@@ -256,14 +257,14 @@ export class TileRequestChannel {
     // Batch-cancel running requests.
     this.processCancellations();
 
-    // Dispatch requests from the queue up to our maximum.
-    while (this._active.size < this._concurrency) {
-      const request = this._pending.pop();
-      if (!request)
-        break;
+    this.dispatchPending();
+  }
 
-      this.dispatch(request);
-    }
+  /** Dispatch pending requests up to concurrency without rebuilding or re-sorting the queue.
+   * @internal
+   */
+  public dispatchAvailable(): void {
+    this.dispatchPending();
   }
 
   /** The total raw payload bytes currently being decoded by active `readContent` calls on this channel.
@@ -287,6 +288,28 @@ export class TileRequestChannel {
       released = true;
       this._decodingBytes = Math.max(0, this._decodingBytes - bytes);
     };
+  }
+
+  private dispatchPending(dynamicOnly = false): void {
+    while (this._active.size < this._concurrency) {
+      if (dynamicOnly && this._pending.front?.tree.loadPriority !== TileLoadPriority.Dynamic)
+        return;
+
+      const request = this._pending.pop();
+      if (!request)
+        return;
+
+      // An edit, scope exit, disconnect, or prior completion can supersede a queued tile between frames.
+      if (!request.isQueued || request.tile.request !== request)
+        continue;
+
+      if (!request.tile.isQueued || request.isCanceled) {
+        this.cancel(request);
+        continue;
+      }
+
+      this.dispatch(request);
+    }
   }
 
   /** Cancel all active and queued requests and clear the active set and queue.
@@ -356,6 +379,8 @@ export class TileRequestChannel {
    */
   protected dropActiveRequest(request: TileRequest): void {
     assert(this._active.has(request) || request.isCanceled);
-    this._active.delete(request);
+    // Dynamic graphics have one request per element. Don't leave slots idle until the next frame.
+    if (this._active.delete(request) && !this._pending.isEmpty && this === IModelApp.tileAdmin.channels.elementGraphicsRpc)
+      this.dispatchPending(true);
   }
 }
