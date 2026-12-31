@@ -16,6 +16,7 @@ import { _attachToBriefcase } from "./common/internal/Symbols";
 import { GraphicalEditingScope } from "./GraphicalEditingScope";
 import { IModelApp } from "./IModelApp";
 import { IModelConnection } from "./IModelConnection";
+import { GeometryChangeEvent } from "./internal/GeometryChangeEvent";
 import { IpcApp } from "./IpcApp";
 import { disposeTileTreesForGeometricModels } from "./tile/internal";
 import { Viewport } from "./Viewport";
@@ -153,11 +154,7 @@ class ModelChangeMonitor {
     this._editingScope = await GraphicalEditingScope.enter(this._briefcase);
 
     const removeGeomListener = this._editingScope.onGeometryChanges.addListener((changes) => {
-      const modelIds = [];
-      for (const change of changes)
-        modelIds.push(change.id);
-
-      this.invalidateScenes(modelIds);
+      this.invalidateScenes(changes instanceof GeometryChangeEvent ? changes.modelIds : Array.from(changes, (change) => change.id));
     });
 
     this._editingScope.onExited.addOnce((scope) => {
