@@ -11,6 +11,7 @@ import {
 import { DtaConfiguration } from "../common/DtaConfiguration";
 import { DisplayTestApp } from "./App";
 import { createWebMcpBenchmarkTools } from "./WebMcpBenchmarks";
+import { createWebMcpEditingTools } from "./WebMcpEditing";
 import { createWebMcpNavigationTools } from "./WebMcpNavigation";
 
 export type WebMcpErrorCode =
@@ -445,7 +446,7 @@ function summarizeViewportTiles(vp: ScreenViewport) {
 }
 
 export function createWebMcpToolDefinitions(
-  _configuration: DtaConfiguration = {},
+  configuration: DtaConfiguration = {},
   lifecycleSignal?: AbortSignal,
 ): WebMcpToolDefinition[] {
   return [
@@ -717,6 +718,7 @@ export function createWebMcpToolDefinitions(
     },
     ...createWebMcpNavigationTools(lifecycleSignal),
     ...createWebMcpBenchmarkTools(lifecycleSignal),
+    ...createWebMcpEditingTools(configuration, lifecycleSignal),
   ];
 }
 

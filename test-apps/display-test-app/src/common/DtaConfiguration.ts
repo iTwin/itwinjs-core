@@ -37,6 +37,7 @@ export interface DtaBooleanConfiguration {
   googleMapsUi?: boolean; // if set, a Google Maps toolbar icon will be displayed in the UI
   disablePolyfaceDecimation?: boolean; // controls TileAdmin.Options.disablePolyfaceDecimation
   enableWebMcp?: boolean; // default false; opt in to registering DTA WebMCP tools on document.modelContext
+  enableWebMcpEditing?: boolean; // default false; opt in to controlled WebMCP editing tools on disposable read-write BIMs
 }
 
 export interface DtaStringConfiguration {
@@ -66,6 +67,7 @@ export interface DtaStringConfiguration {
   mapLayerAuthQueryParams?: string; // default is undefined; comma-separated "name=value" pairs injected for mapLayerAuthFormats at the layer's own origin or an additional mapLayerAuthOrigins destination. See README.md.
   mapLayerAuthFormats?: string; // default is undefined; comma-separated list of map-layer format ids the IMJS_MAP_LAYER_AUTH_HEADER/IMJS_MAP_LAYER_AUTH_QUERY_PARAMS fetch handler applies to. Required for the handler to be registered.
   mapLayerAuthOrigins?: string; // optional comma-separated exact HTTP(S) origins allowed in addition to the layer's own origin; independent of SSO trust.
+  webMcpEditingAllowModel?: string; // optional exact basename or absolute path allowlist for controlled WebMCP editing of non-disposable-named BIMs
 }
 
 export interface DtaNumberConfiguration {
@@ -159,6 +161,15 @@ export const getConfig = (): DtaConfiguration => {
   const enableWebMcpVar = process.env.IMJS_ENABLE_WEBMCP;
   if (undefined !== enableWebMcpVar && "" !== enableWebMcpVar && "0" !== enableWebMcpVar && "false" !== enableWebMcpVar.toLowerCase())
     configuration.enableWebMcp = true;
+
+  // Fail closed for mutation opt-in: accept only explicit affirmative values.
+  const enableWebMcpEditingVar = process.env.IMJS_ENABLE_WEBMCP_EDITING?.trim().toLowerCase();
+  if ("1" === enableWebMcpEditingVar || "true" === enableWebMcpEditingVar || "yes" === enableWebMcpEditingVar)
+    configuration.enableWebMcpEditing = true;
+
+  const allowModelVar = process.env.IMJS_WEBMCP_EDITING_ALLOW_MODEL?.trim();
+  if (allowModelVar)
+    configuration.webMcpEditingAllowModel = allowModelVar;
 
   if (undefined !== process.env.IMJS_DISABLE_UNIFORM_ERRORS)
     configuration.errorOnMissingUniform = false;
