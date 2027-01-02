@@ -177,7 +177,7 @@ export function addClipping(prog: ProgramBuilder) {
   });
 
   prog.frag.addUniform("u_colorizeIntersection", VariableType.Boolean, (program) => {
-    program.addProgramUniform("u_colorizeIntersection", (uniform, params) => {
+    program.addGraphicUniform("u_colorizeIntersection", (uniform, params) => {
       uniform.setUniform1i(params.target.uniforms.branch.clipStack.colorizeIntersection ? 1 : 0);
     });
   });

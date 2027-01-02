@@ -14,7 +14,7 @@ import {
   Cartographic, CodeProps, CodeScopeSpec, CodeSpec, CodeSpecProperties, DbQueryRequest, DbResponseKind, DbResponseStatus, EcefLocation, EcefLocationProps, ECSqlReader, ElementLoadOptions, ElementMeshRequestProps,
   ElementProps, EntityQueryParams, FontMap, GeoCoordStatus, GeographicCRSProps, GeometryContainmentRequestProps, GeometryContainmentResponseProps, GeometrySummaryRequestProps, IModel, IModelConnectionProps, IModelError,
   IModelReadRpcInterface, mapToGeoServiceStatus, MassPropertiesPerCandidateRequestProps, MassPropertiesPerCandidateResponseProps,
-  MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelIdAndGeometryGuid, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
+  MassPropertiesRequestProps, MassPropertiesResponseProps, ModelExtentsProps, ModelProps, ModelQueryParams, Persisted, Placement, Placement2d,
   Placement3d, QueryBinder, QueryOptions, QueryRowFormat, RpcManager, SnapRequestProps, SnapResponseProps,
   SnapshotIModelRpcInterface, SubCategoryAppearance, SubCategoryResultRow, TextureData, TextureLoadProps, ViewDefinitionProps,
   ViewIdString, ViewQueryParams, ViewStateLoadProps, ViewStateProps, ViewStoreRpc,
@@ -28,11 +28,12 @@ import { GeoServices } from "./GeoServices";
 import { IModelApp } from "./IModelApp";
 import { IModelRoutingContext } from "./IModelRoutingContext";
 import { ModelState } from "./ModelState";
+import { type ModelLoadHandle, type ModelLoadRequest, modelLoadRequests } from "./internal/ModelLoadRequests";
 import { HiliteSet, SelectionSet } from "./SelectionSet";
 import { SubCategoriesCache } from "./SubCategoriesCache";
 import { Tiles } from "./Tiles";
 import { ViewState } from "./ViewState";
-import { _requestSnap } from "./common/internal/Symbols";
+import { _attachToBriefcase, _loadModels, _requestSnap } from "./common/internal/Symbols";
 import { IpcApp } from "./IpcApp";
 import { type GetSchemaViewArgs, SchemaContext, SchemaManifest, type SchemaManifestReferenceRow, type SchemaManifestSchemaRow, SchemaView, type SchemaViewBlob, type SchemaViewDataProvider, schemaViewFormatVersion, SchemaViewManager } from "@itwin/ecschema-metadata";
 import { ECSchemaRpcLocater, RpcIncrementalSchemaLocater } from '@itwin/ecschema-rpcinterface-common';
@@ -231,7 +232,7 @@ export abstract class IModelConnection extends IModel {
     this.geoServices = GeoServices.createForIModel(this);
 
     this.hilited.onModelSubCategoryModeChanged.addListener(() => {
-      IModelApp.viewManager.onSelectionSetChanged(this);
+      IModelApp.viewManager.invalidateSelectionSetAllViews(this);
     });
   }
 
@@ -926,9 +927,9 @@ export namespace IModelConnection {
   /** The collection of loaded ModelState objects for an [[IModelConnection]]. */
   export class Models implements Iterable<ModelState> {
     private _loadedExtents = new Map<Id64String, ModelExtentsProps>();
-    private _geometryChangedListener?: (changes: readonly ModelIdAndGeometryGuid[]) => void;
 
     private _loaded = new Map<string, ModelState>();
+    private readonly _loadingIds = new Set<Id64Set>();
 
     /** @internal */
     public get loaded(): Map<string, ModelState> { return this._loaded; }
@@ -939,24 +940,21 @@ export namespace IModelConnection {
     }
 
     /** @internal */
-    constructor(private _iModel: IModelConnection) {
-      IModelConnection.onOpen.addListener(() => {
-        if (this._iModel.isBriefcaseConnection()) {
-          this._geometryChangedListener = (changes) => {
-            changes.forEach((change) => {
-              this._loadedExtents.delete(change.id);
-            });
-          };
+    constructor(private _iModel: IModelConnection) { }
 
-          this._iModel.txns.onModelGeometryChanged.addListener(this._geometryChangedListener);
-        }
-      });
-
-      IModelConnection.onClose.addListener(() => {
-        if (this._iModel.isBriefcaseConnection() && this._geometryChangedListener) {
-          this._iModel.txns.onModelGeometryChanged.removeListener(this._geometryChangedListener);
-          this._geometryChangedListener = undefined;
-        }
+    /** Discard the cached extents of a model when its geometry changes, which can only happen in a briefcase.
+     * [[BriefcaseConnection]] calls this as soon as its `txns` exist; they do not yet when this object is constructed.
+     * It must be the first listener for the event: listeners run in the order they were added, and one added by an
+     * application may call [[queryExtents]], which must not answer from the extents cached before the change.
+     * The listener is registered on the iModel's own `txns`, which remove it when the iModel is closed; nothing that
+     * outlives the iModel refers to it.
+     * @internal
+     */
+    public [_attachToBriefcase](briefcase: BriefcaseConnection): void {
+      assert(briefcase === this._iModel);
+      briefcase.txns.onModelGeometryChanged.addListener((changes) => {
+        for (const change of changes)
+          this._loadedExtents.delete(change.id);
       });
     }
 
@@ -1002,30 +1000,85 @@ export namespace IModelConnection {
 
     /** load a set of Models by Ids. After the returned Promise resolves, you may get the ModelState objects by calling getLoadedModel. */
     public async load(modelIds: Id64Arg): Promise<void> {
+      await this[_loadModels](modelIds).promise;
+    }
+
+    /** Joins any pending requests for the specified models and synchronously registers a new request for the rest, tagged with `owner`.
+     * @internal
+     */
+    public [_loadModels](modelIds: Id64Arg, owner?: string): ModelLoadHandle {
       const notLoaded = this.filterLoaded(modelIds);
       if (undefined === notLoaded)
-        return; // all requested models are already loaded
+        return { promise: Promise.resolve() }; // all requested models are already loaded
 
+      let active = modelLoadRequests.get(this);
+      if (!active)
+        modelLoadRequests.set(this, active = new Map());
+      const waits = new Set<Promise<void>>();
+      for (const id of notLoaded) {
+        const request = active.get(id);
+        if (request) {
+          waits.add(request.promise);
+          notLoaded.delete(id);
+        }
+      }
+
+      let batch: Promise<void> | undefined;
+      if (notLoaded.size) {
+        let finish!: () => void;
+        const request: ModelLoadRequest = { promise: batch = new Promise<void>((resolve) => { finish = resolve; }), owner };
+        for (const id of notLoaded)
+          active.set(id, request);
+        void this.fetchModels(notLoaded, request).finally(finish);
+        waits.add(batch);
+      }
+
+      return { promise: Promise.all(waits).then(() => undefined), batch };
+    }
+
+    private async fetchModels(ids: Id64Set, request: ModelLoadRequest): Promise<void> {
+      this._loadingIds.add(ids);
       try {
-        const propArray = await this.getProps(notLoaded);
-        await this.updateLoadedWithModelProps(propArray);
+        await this.updateLoaded(await this.getProps(ids), ids);
       } catch {
-        // ignore error, we had nothing to do.
+        // Unavailable models remain uncached and can be retried.
+      } finally {
+        this._loadingIds.delete(ids);
+        const active = modelLoadRequests.get(this);
+        for (const id of ids)
+          if (active?.get(id) === request)
+            active.delete(id);
       }
     }
 
     /** Given an array of modelProps, find the class for each model and construct it. save it in the iModelConnection's loaded set. */
     public async updateLoadedWithModelProps(modelProps: ModelProps[]): Promise<void> {
-      try {
-        for (const props of modelProps) {
-          const ctor = await this._iModel.findClassFor(props.classFullName, ModelState);
-          if (undefined !== ctor && undefined !== props.id && undefined === this.getLoaded(props.id)) { // do not overwrite if someone else loads it while we await
+      await this.updateLoaded(modelProps);
+    }
+
+    private async updateLoaded(modelProps: ModelProps[], requested?: Id64Set): Promise<void> {
+      let failedClasses: Set<string> | undefined;
+      for (const props of modelProps) {
+        const className = props?.classFullName;
+        if (typeof className !== "string" || failedClasses?.has(className.toLowerCase()))
+          continue;
+
+        let ctor: typeof ModelState | undefined;
+        try {
+          ctor = await this._iModel.findClassFor(className, ModelState);
+        } catch {
+          (failedClasses ??= new Set()).add(className.toLowerCase());
+          continue;
+        }
+
+        try {
+          if (undefined !== ctor && undefined !== props.id && (!requested || requested.has(props.id)) && undefined === this.getLoaded(props.id)) { // do not overwrite if someone else loads it while we await
             const modelState = new ctor(props, this._iModel); // create a new instance of the appropriate ModelState subclass
             this._loaded.set(modelState.id, modelState); // save it in loaded set
           }
+        } catch {
+          // A bad model's properties do not invalidate other rows of its class.
         }
-      } catch {
-        // ignore error, we had nothing to do.
       }
     }
 
@@ -1033,6 +1086,10 @@ export namespace IModelConnection {
      * @internal
      */
     public unload(modelId: Id64String): void {
+      // Ignore pre-deletion props even from a retired owner whose request is no longer joinable.
+      for (const ids of this._loadingIds)
+        ids.delete(modelId);
+      modelLoadRequests.get(this)?.delete(modelId);
       this._loaded.delete(modelId);
     }
 

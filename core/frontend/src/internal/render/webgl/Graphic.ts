@@ -9,7 +9,6 @@
 import { assert, dispose, Id64String } from "@itwin/core-bentley";
 import { ContourDisplay, ElementAlignedBox3d, FeatureAppearanceProvider, RenderFeatureTable, ThematicDisplayMode, ViewFlags } from "@itwin/core-common";
 import { Range3d, Transform } from "@itwin/core-geometry";
-import { IModelConnection } from "../../../IModelConnection";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { GraphicBranch, GraphicBranchOptions } from "../../../render/GraphicBranch";
 import { GraphicList, RenderGraphic } from "../../../render/RenderGraphic";
@@ -29,6 +28,8 @@ import { BranchState } from "./BranchState";
 import { BatchOptions } from "../../../common/render/BatchOptions";
 import { Contours } from "./Contours";
 import { GraphicBranchFrustum } from "../GraphicBranchFrustum";
+import { IModelDisplayReference } from "../../../IModelDisplayReference";
+import { IModelConnection } from "../../../IModelConnection";
 
 /** @internal */
 export abstract class Graphic extends RenderGraphic implements WebGLDisposable {
@@ -82,8 +83,7 @@ export class GraphicOwner extends Graphic {
  */
 export interface BatchContext {
   batchId: number;
-  iModel?: IModelConnection;
-  transformFromIModel?: Transform;
+  iModelRef?: IModelDisplayReference;
   viewAttachmentId?: Id64String;
   inSectionDrawingAttachment?: boolean;
 }
@@ -119,16 +119,17 @@ export class PerTargetBatchData {
     return this._thematicSensors;
   }
 
-  public getFeatureOverrides(batch: Batch, provider: FeatureAppearanceProvider): FeatureOverrides {
-    const source = this.target.currentFeatureSymbologyOverrides?.source;
+  /** Obtains the feature overrides for `batch` as drawn under `state`. See [[FeatureOverrides.initFromMap]]. */
+  public getFeatureOverrides(batch: Batch, state: BranchState, iModel: IModelConnection): FeatureOverrides {
+    const source = state.symbologyOverrides.source;
     let ovrs = this._featureOverrides.get(source);
     if (!ovrs) {
       const cleanup = source ? source.onSourceDisposed.addOnce(() => this.onSourceDisposed(source)) : undefined;
-      this._featureOverrides.set(source, ovrs = FeatureOverrides.createFromTarget(this.target, batch.options, cleanup));
-      ovrs.initFromMap(batch.featureTable, provider);
+      this._featureOverrides.set(source, ovrs = FeatureOverrides.createFromTarget(iModel, this.target, batch.options, cleanup));
+      ovrs.initFromMap(batch.featureTable, state);
     }
 
-    ovrs.update(batch.featureTable, provider);
+    ovrs.update(batch.featureTable, state);
     return ovrs;
   }
 
@@ -212,8 +213,8 @@ export class PerTargetData {
     return this.getBatchData(target).getThematicSensors(this._batch);
   }
 
-  public getFeatureOverrides(target: Target, provider: FeatureAppearanceProvider): FeatureOverrides {
-    return this.getBatchData(target).getFeatureOverrides(this._batch, provider);
+  public getFeatureOverrides(iModel: IModelConnection, target: Target, state: BranchState): FeatureOverrides {
+    return this.getBatchData(target).getFeatureOverrides(this._batch, state, iModel);
   }
 
   public getContours(target: Target): Contours {
@@ -252,23 +253,20 @@ export class Batch extends Graphic {
 
   /** The following are valid only during a draw and reset afterward. */
   public get batchId() { return this._context.batchId; }
-  public get batchIModel() { return this._context.iModel; }
-  public get transformFromBatchIModel() { return this._context.transformFromIModel; }
+  public get iModelRef() { return this._context.iModelRef; }
   public get viewAttachmentId() { return this._context.viewAttachmentId; }
   public get inSectionDrawingAttachment() { return this._context.inSectionDrawingAttachment; }
 
   public setContext(batchId: number, branch: BranchState) {
     this._context.batchId = batchId;
-    this._context.iModel = branch.iModel;
-    this._context.transformFromIModel = branch.transformFromIModel;
+    this._context.iModelRef = branch.iModelRef;
     this._context.viewAttachmentId = branch.viewAttachmentId;
     this._context.inSectionDrawingAttachment = branch.inSectionDrawingAttachment;
   }
 
   public resetContext() {
     this._context.batchId = 0;
-    this._context.iModel = undefined;
-    this._context.transformFromIModel = undefined;
+    this._context.iModelRef = undefined;
     this._context.viewAttachmentId = undefined;
     this._context.inSectionDrawingAttachment = undefined;
   }
@@ -320,8 +318,8 @@ export class Batch extends Graphic {
     return this.perTargetData.getThematicSensors(target);
   }
 
-  public getOverrides(target: Target, provider: FeatureAppearanceProvider): FeatureOverrides {
-    return this.perTargetData.getFeatureOverrides(target, provider);
+  public getOverrides(iModel: IModelConnection, target: Target, state: BranchState): FeatureOverrides {
+    return this.perTargetData.getFeatureOverrides(iModel, target, state);
   }
 
   public getContours(target: Target): Contours {
@@ -342,15 +340,19 @@ export class Branch extends Graphic {
   public readonly textureDrape?: TextureDrape;
   public readonly layerClassifiers?: Map<number, PlanarClassifier>;
   public readonly edgeSettings?: EdgeSettings;
-  public readonly iModel?: IModelConnection; // used chiefly for readPixels to identify context of picked Ids.
   public readonly frustum?: GraphicBranchFrustum;
   public readonly appearanceProvider?: FeatureAppearanceProvider;
   public readonly secondaryClassifiers?: PlanarClassifier[];
   public readonly viewAttachmentId?: Id64String;
   public readonly inSectionDrawingAttachment?: boolean;
   public disableClipStyle?: true;
-  public readonly transformFromExternalIModel?: Transform;
+  public iModelRef?: IModelDisplayReference;
   public contourLine?: ContourDisplay;
+  /** Deprecated GraphicBranchOptions.iModel / transformFromIModel passthrough; resolved to an IModelDisplayReference
+   * at draw time by BranchState.fromBranch, where the view's iModel references are accessible.
+   */
+  public readonly legacyIModel?: IModelConnection;
+  public readonly legacyTransformFromIModel?: Transform;
 
   public constructor(branch: GraphicBranch, localToWorld: Transform, viewFlags?: ViewFlags, opts?: GraphicBranchOptions) {
     super();
@@ -365,12 +367,15 @@ export class Branch extends Graphic {
 
     this.appearanceProvider = opts.appearanceProvider;
     this.clips = opts.clipVolume as ClipVolume | undefined;
-    this.iModel = opts.iModel;
+    this.iModelRef = opts.iModelRef;
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- supports legacy attribution via GraphicBranchOptions.iModel
+    this.legacyIModel = opts.iModel;
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- supports legacy attribution via GraphicBranchOptions.transformFromIModel
+    this.legacyTransformFromIModel = opts.transformFromIModel;
     this.frustum = opts.frustum;
     this.viewAttachmentId = opts.viewAttachmentId;
     this.inSectionDrawingAttachment = opts.inSectionDrawingAttachment;
     this.disableClipStyle = opts.disableClipStyle;
-    this.transformFromExternalIModel = opts.transformFromIModel;
     this.contourLine = opts.contours;
 
     if (opts.hline)
@@ -482,9 +487,10 @@ export class AnimationTransformBranch extends Graphic {
 
 /** @internal */
 export class WorldDecorations extends Branch {
-  public constructor(viewFlags: ViewFlags) {
+  public constructor(viewFlags: ViewFlags, iModelRef: IModelDisplayReference) {
     super(new GraphicBranch(), Transform.identity, viewFlags);
 
+    this.iModelRef = iModelRef;
     // World decorations ignore all the symbology overrides for the "scene" geometry...
     this.branch.symbologyOverrides = new FeatureSymbology.Overrides();
     // Make all subcategories visible.

@@ -152,6 +152,8 @@ export namespace WorkspaceError {
 export interface ITwinSettingsError extends ITwinError {
   /** The iTwin associated with this settings error, when available. */
   readonly iTwinId?: GuidString;
+  /** The iModel associated with this settings error, when available. */
+  readonly iModelId?: GuidString;
   /** The priority associated with this settings error, when available. */
   readonly priority?: number;
 }
@@ -163,6 +165,7 @@ export namespace ITwinSettingsError {
     "failed-to-obtain-container-token" |
     "missing-container-itwinid" |
     "multiple-itwin-settings-containers" |
+    "multiple-imodel-settings-containers" |
     "no-cloud-container" |
     "blob-service-unavailable" |
     "invalid-priority" |

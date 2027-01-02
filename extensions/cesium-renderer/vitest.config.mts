@@ -40,7 +40,7 @@ export default defineConfig({
     maxWorkers: 3,
   },
   optimizeDeps: {
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     esbuildOptions: {
       target: "es2022",
     },

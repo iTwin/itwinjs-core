@@ -45,7 +45,8 @@ export default defineConfig({
     setupFiles: "./src/test/setupTests.ts",
     // include: ["**/<insert-file-name-here>.test.ts"],
     browser: {
-      provider: playwright(),
+      // Some tests force garbage collection to verify that objects are not kept alive.
+      provider: playwright({ launchOptions: { args: ["--js-flags=--expose-gc"] } }),
       enabled: true,
       instances: [
         { browser: "chromium" }
@@ -82,7 +83,7 @@ export default defineConfig({
   },
   optimizeDeps: {
     include: includePackages,
-    force: true,
+    force: !(process.env.CI || process.env.TF_BUILD),
     esbuildOptions: {
       target: "es2022",
     },

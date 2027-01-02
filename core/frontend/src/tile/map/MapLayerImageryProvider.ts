@@ -12,7 +12,7 @@ import { Angle } from "@itwin/core-geometry";
 import { IModelApp } from "../../IModelApp";
 import { NotifyMessageDetails, OutputMessagePriority } from "../../NotificationManager";
 import { ScreenViewport } from "../../Viewport";
-import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, GeographicTilingScheme, ImageryMapTile, ImageryMapTileTree, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAccessClient, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerRequest, MapTilingScheme, QuadId, WebMercatorTilingScheme } from "../internal";
+import { appendQueryParams, credentialedFetchRedirect, fetchMapLayerRequest, GeographicTilingScheme, ImageryMapTile, ImageryMapTileTree, isLayerOrTrustedOrigin, MapCartoRectangle, MapFeatureInfoOptions, MapLayerAccessClient, MapLayerAuthenticationFailedError, MapLayerFeatureInfo, MapLayerRequest, MapTilingScheme, QuadId, WebMercatorTilingScheme } from "../internal";
 import { HitDetail } from "../../HitDetail";
 import { headersIncludeAuthMethod, setBasicAuthorization, setRequestTimeout } from "../../request/utils";
 import { DecorateContext } from "../../ViewContext";
@@ -23,13 +23,20 @@ const earthRadius = 6378137;
 const doDebugToolTips = false;
 const loggerCategory = "MapLayerImageryProvider";
 
-/** Escapes HTML metacharacters so the text renders literally when assigned to `innerHTML`.
- * Use for any server- or user-supplied string that ends up in the map tooltip, which is rendered
- * as HTML by [[MapLayerTileTreeReference.getToolTip]].
+/** Escapes HTML metacharacters so the text renders literally when passed through tooltip HTML sanitization.
+ * Use for server- or user-supplied text that should display as literal text rather than formatted markup in
+ * [[MapTileTreeReference.getToolTip]].
  * @internal
  */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function isHtmlContentType(contentType: string | null): boolean {
+  if (null === contentType)
+    return false;
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "text/html" || mediaType === "application/xhtml+xml";
 }
 
 /** Returns the origin (scheme + host + port) of the given URL, or undefined if it cannot be parsed or does
@@ -420,7 +427,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected isCredentialsSharingAllowed(url: string): boolean {
-    return IModelApp.mapLayerFormatRegistry.isCredentialsSharingAllowed(url, this._settings.url);
+    return IModelApp.mapLayerFormatRegistry?.isCredentialsSharingAllowed(url, this._settings.url) ?? true;
   }
 
   /** Returns true if a request to the given URL may be retried with browser credentials included
@@ -429,7 +436,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected isSsoAllowed(url: string): boolean {
-    return IModelApp.mapLayerFormatRegistry.isSsoAllowed(url);
+    return IModelApp.mapLayerFormatRegistry?.isSsoAllowed(url) ?? true;
   }
 
   /** @internal */
@@ -479,7 +486,7 @@ export abstract class MapLayerImageryProvider {
    * @internal
    */
   protected logUntrustedOriginUse(url: string): void {
-    IModelApp.mapLayerFormatRegistry.logUntrustedOriginUse(url);
+    IModelApp.mapLayerFormatRegistry?.logUntrustedOriginUse(url);
   }
 
   /** Detects that a request carrying browser credentials (see [[includeUserCredentials]]) was transparently
@@ -697,10 +704,9 @@ export abstract class MapLayerImageryProvider {
     try {
       let text = await response.text();
       if (text) {
-        // Tooltip content (e.g. WMS GetFeatureInfo responses) is rendered as HTML downstream and may
-        // deliberately contain markup; text from origins not trusted for credentials is escaped.
-        // fetch follows redirects transparently, so the text may come from a different origin than requested.
-        if (!this.isCredentialsSharingAllowed(response.url || url))
+        // Non-HTML responses (e.g. text/plain or XML/GML) and responses whose final origin is disallowed by
+        // the credential policy are escaped as literal text; MapTileTreeReference.getToolTip sanitizes any remaining HTML.
+        if (!isHtmlContentType(response.headers.get("Content-Type")) || !this.isCredentialsSharingAllowed(response.url || url))
           text = escapeHtml(text);
         strings.push(text);
       }
@@ -828,10 +834,13 @@ export abstract class MapLayerImageryProvider {
     }
   }
 
-  /** Append custom parameters for settings to provided URL object.
+  /** Append custom parameters for settings to provided URL object when targeting the layer's origin or a trusted origin.
    * @internal
    */
   protected appendCustomParams(url: string) {
+    if (!isLayerOrTrustedOrigin(url, this._settings.url))
+      return url;
+
     return appendQueryParams(url, this._settings.collectQueryParams());
   }
 }

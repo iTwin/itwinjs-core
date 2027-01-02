@@ -14,8 +14,9 @@ import { IModelConnection } from "./IModelConnection";
  * Elements belonging to categories not specified in the category selector will not be drawn in the view.
  * By default, geometry belonging to any [[SubCategory]] of a visible Category is also visible in the view,
  * unless the [[SubCategoryAppearance]] or [[SubCategoryOverride]] specifies that it should be invisible.
- * @note To change the set of categories visible in a [[ViewState]] currently associated with a [[Viewport]],
- * use [[ViewState.changeCategoryDisplay]] to ensure the view updates appropriately on screen.
+ * @note Any change to the set of categories in a [[ViewState]] currently associated with a [[Viewport]] updates the view on screen
+ * and loads the categories' subcategories. Use [[IModelDisplayReference.changeCategoryDisplay]] via [[Viewport.primaryIModelRef]]
+ * if you also need to make all of the categories' subcategories visible.
  * @see [[Category]]
  * @public
  * @extensions

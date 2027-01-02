@@ -10,6 +10,7 @@ import { assert, BeTimePoint } from "@itwin/core-bentley";
 import { Matrix4d, Range1d, Range3d, Transform } from "@itwin/core-geometry";
 import { ElementAlignedBox3d, FeatureAppearanceProvider, FrustumPlanes, HiddenLine, PlanarClipMaskPriority, ViewFlagOverrides } from "@itwin/core-common";
 import { HitDetail } from "../HitDetail";
+import { IModelDisplayReference } from "../IModelDisplayReference";
 import { FeatureSymbology } from "../render/FeatureSymbology";
 import { RenderClipVolume } from "../render/RenderClipVolume";
 import { RenderMemory } from "../render/RenderMemory";
@@ -166,17 +167,14 @@ export abstract class TileTreeReference /* implements RenderMemory.Consumer */ {
       viewFlagOverrides: this.getViewFlagOverrides(tree),
       clipVolume: this.getClipVolume(tree),
       parentsAndChildrenExclusive: tree.parentsAndChildrenExclusive,
-      symbologyOverrides: this.getSymbologyOverrides(tree),
+      symbologyOverrides: this.getSymbologyOverrides(tree, context),
+      symbologyOverridesSource: this.getSymbologyOverridesSource(tree, context),
       appearanceProvider: this.getAppearanceProvider(tree),
       hiddenLineSettings: this.getHiddenLineSettings(tree),
       animationTransformNodeId: this.getAnimationTransformNodeId(tree),
       groupNodeId: this.getGroupNodeId(tree),
-      transformFromIModel: this.getTransformFromIModel(),
     });
   }
-
-  /** @beta */
-  public getTransformFromIModel(): Transform | undefined { return undefined; }
 
   /** @internal */
   protected getAnimationTransformNodeId(_tree: TileTree): number | undefined {
@@ -223,7 +221,15 @@ export abstract class TileTreeReference /* implements RenderMemory.Consumer */ {
   }
 
   /** Return overrides that *replace* any defined for the view. */
-  protected getSymbologyOverrides(_tree: TileTree): FeatureSymbology.Overrides | undefined {
+  protected getSymbologyOverrides(_tree: TileTree, _context?: SceneContext): FeatureSymbology.Overrides | undefined {
+    return undefined;
+  }
+
+  /** Return the iModel reference whose symbology overrides the renderer should apply when drawing this reference's tiles, or
+   * undefined to inherit the view's. Ignored if [[getSymbologyOverrides]] returns overrides.
+   * @internal
+   */
+  protected getSymbologyOverridesSource(_tree: TileTree, _context: SceneContext): IModelDisplayReference | undefined {
     return undefined;
   }
 

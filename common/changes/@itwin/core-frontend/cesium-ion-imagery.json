@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-frontend",
+      "comment": "Add CesiumIonImagery map layer format and provider for Cesium ion-hosted TMS raster imagery.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-frontend"
+}

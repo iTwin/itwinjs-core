@@ -2,16 +2,25 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { executeBackendCallback } from "@itwin/certa/lib/utils/CallbackUtils";
 import { ProcessDetector } from "@itwin/core-bentley";
 import { assert } from "chai";
 import { MobileRpcProtocol } from "@itwin/core-mobile/lib/cjs/MobileFrontend";
 import { BackendTestCallbacks } from "../common/SideChannels";
 import { MobileTestInterface } from "../common/TestRpcInterface";
-import { currentEnvironment } from "./_Setup.test";
+import { invokeBackendCallback } from "@itwin/vitest-browser-bridge/callbacks/browser";
+import { currentEnvironment } from "./testSetup";
 
 if (!ProcessDetector.isElectronAppFrontend) {
   describe("Mobile", () => {
+    // The backend can only send to this page once this page's socket has connected, so setup waits for that.
+    it("is connected to the backend before tests run", () => {
+      if (currentEnvironment !== "http")
+        return;
+
+      const protocol = MobileTestInterface.getClient().configuration.protocol as MobileRpcProtocol;
+      assert.equal(protocol.socket.readyState, WebSocket.OPEN);
+    });
+
     it("reject unauthenticated WebSocket upgrades", async () => {
       if (currentEnvironment !== "http")
         return;
@@ -42,7 +51,7 @@ if (!ProcessDetector.isElectronAppFrontend) {
       if (currentEnvironment !== "http")
         return;
 
-      const { port, rpcToken } = JSON.parse(await executeBackendCallback(BackendTestCallbacks.restartMockMobileTest));
+      const { port, rpcToken } = JSON.parse(await invokeBackendCallback(BackendTestCallbacks.restartMockMobileTest) as string);
       (window as any)._imodeljs_rpc_reconnect(port, rpcToken);
       const protocol = MobileTestInterface.getClient().configuration.protocol as MobileRpcProtocol;
       await new Promise<void>((resolve, reject) => {

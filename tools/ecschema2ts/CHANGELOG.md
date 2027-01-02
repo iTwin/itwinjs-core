@@ -1,6 +1,23 @@
 # Change Log - @itwin/ecschema2ts
 
-This log was last generated on Thu, 05 Nov 2026 17:48:51 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:42 GMT
+
+### Updates
+
+- Encode schema descriptions, enumerator labels and string values when generating TypeScript. Deprecate @itwin/ecschema2ts; it will be removed from iTwin.js in a future release.
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+_Version update only_
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
 
 ## 5.15.0
 Thu, 05 Nov 2026 17:47:37 GMT

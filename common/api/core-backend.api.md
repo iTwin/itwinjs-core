@@ -257,12 +257,14 @@ import { SectionDrawingProps } from '@itwin/core-common';
 import { SectionType } from '@itwin/core-common';
 import type { ServerStorage } from '@itwin/object-storage-core';
 import { SessionProps } from '@itwin/core-common';
+import { SheetBorderPrototypeProps } from '@itwin/core-common';
 import { SheetBorderTemplateProps } from '@itwin/core-common';
 import { SheetIndexEntryProps } from '@itwin/core-common';
 import { SheetIndexReferenceProps } from '@itwin/core-common';
 import { SheetInformation } from '@itwin/core-common';
 import { SheetInformationAspectProps } from '@itwin/core-common';
 import { SheetProps } from '@itwin/core-common';
+import { SheetPrototypeProps } from '@itwin/core-common';
 import { SheetReferenceProps } from '@itwin/core-common';
 import { SheetTemplateProps } from '@itwin/core-common';
 import { SnapRequestProps } from '@itwin/core-common';
@@ -813,6 +815,8 @@ export abstract class Callout extends DetailingSymbol {
     constructor(props: CalloutProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
 }
 
 // @beta
@@ -1199,6 +1203,8 @@ export namespace ChangeUnifierCache {
 export interface ChannelControl {
     // @internal (undocumented)
     readonly [_implementationProhibited]: unknown;
+    // @internal
+    [_invalidateChannelCache]: () => void;
     // @internal (undocumented)
     [_verifyChannel]: (modelId: Id64String) => void;
     addAllowedChannel(channelKey: ChannelKey): void;
@@ -1246,6 +1252,12 @@ export class ChannelRootAspect extends ElementUniqueAspect {
     static get className(): string;
     // @deprecated
     static insert(iModel: IModelDb, ownerId: Id64String, channelName: string): void;
+    // @internal (undocumented)
+    protected static onDeleted(arg: OnAspectIdArg): void;
+    // @internal (undocumented)
+    protected static onInserted(arg: OnAspectPropsArg): void;
+    // @internal (undocumented)
+    protected static onUpdated(arg: OnAspectPropsArg): void;
 }
 
 // @beta
@@ -1876,6 +1888,8 @@ export namespace CodeService {
 
 // @public @preview
 export class CodeSpecs {
+    // @internal (undocumented)
+    [_invalidateCodeSpecCache](): void;
     constructor(imodel: IModelDb);
     getById(codeSpecId: Id64String): CodeSpec;
     getByName(name: string): CodeSpec;
@@ -2209,6 +2223,12 @@ export interface DeleteElementTreeArgs {
 }
 
 // @beta
+export interface DeleteSettingDictionaryArgs extends SettingsScope {
+    readonly name: string;
+    readonly versionType?: "patch" | "minor" | "major";
+}
+
+// @beta
 export interface DeserializeEntityArgs {
     iModel: IModelDb;
     options?: {
@@ -2474,6 +2494,13 @@ export class DrawingModel extends GraphicalModel2d {
     static get className(): string;
 }
 
+// @beta
+export class DrawingModelBreaksDownSheetBorderPrototype extends RelatedElement {
+    constructor(sheetBorderPrototypeId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
+}
+
 // @public @preview
 export class DrawingViewDefinition extends ViewDefinition2d {
     protected constructor(props: ViewDefinition2dProps, iModel: IModelDb);
@@ -2718,6 +2745,8 @@ export class ECSqlSyncReader extends ECSqlReaderBase implements IterableIterator
     // @internal
     constructor(_executor: ECSqlRowExecutor, query: string, param?: QueryBinder, options?: SynchronousQueryOptions);
     getMetaData(): QueryPropertyMetaData[];
+    // @internal
+    protected getMetaDataInternal(): QueryPropertyMetaData[];
     // @internal (undocumented)
     protected getRowInternal(): any[];
     next(): IteratorResult<QueryRowProxy, any>;
@@ -2864,6 +2893,7 @@ export class EditTxn {
     changeElementModel(props: ChangeElementModelProps): void;
     changeElementParent(props: ChangeElementParentProps): void;
     deleteAspect(aspectInstanceIds: Id64Arg): void;
+    deleteAspects(ids: Id64Array): void;
     deleteDefinitionElements(definitionElementIds: Id64Array): Id64Set;
     deleteElement(ids: Id64Arg): void;
     deleteElements(ids: Id64Array, _deleteOptions?: BulkDeleteElementsArgs): BulkDeleteElementsResult;
@@ -2879,6 +2909,7 @@ export class EditTxn {
     readonly iModel: IModelDb;
     static implicitWriteEnforcement: ImplicitWriteEnforcement;
     insertAspect(aspectProps: ElementAspectProps): Id64String;
+    insertAspects(aspectProps: ReadonlyArray<ElementAspectProps>): Id64String[];
     insertElement(elProps: ElementProps, options?: InsertElementOptions): Id64String;
     insertModel(props: ModelProps): Id64String;
     insertRelationship(props: RelationshipProps): Id64String;
@@ -2890,6 +2921,9 @@ export class EditTxn {
     saveSettingDictionary(name: string, dict: SettingsContainer): void;
     start(): void;
     updateAspect(aspectProps: ElementAspectProps): void;
+    updateAspects(aspectProps: ReadonlyArray<ElementAspectProps>, options?: {
+        incremental?: boolean;
+    }): void;
     updateEcefLocation(ecef: EcefLocationProps): void;
     updateElement<T extends ElementProps>(elProps: Partial<T>): void;
     updateGeometryGuid(modelId: Id64String): void;
@@ -3195,9 +3229,11 @@ export class ElementTreeDeleter extends ElementTreeBottomUp {
     deleteNormalElements(topElement: Id64String, scope?: ElementTreeWalkerScope): void;
     deleteSpecialElements(): void;
     // (undocumented)
-    protected shouldExploreModel(_model: Model): boolean;
+    protected shouldExploreModel(model: Model): boolean;
     // (undocumented)
     protected shouldVisitElement(_elementId: Id64String): boolean;
+    // (undocumented)
+    protected shouldVisitModel(model: Model): boolean;
     // (undocumented)
     protected _special: SpecialElements;
     // (undocumented)
@@ -3574,6 +3610,8 @@ export class ExternalSourceAttachment extends InformationReferenceElement {
     attaches?: ExternalSourceAttachmentAttachesSource;
     // @internal (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static createCode(iModelDb: IModelDb, scopeElementId: Id64String, codeValue: string): Code;
     static ensureCodeSpec(txn: EditTxn): Id64String;
     // @deprecated (undocumented)
@@ -4001,6 +4039,9 @@ export interface GetAvailableVerticalCoordinateReferenceSystemsArgs {
     point?: XAndY;
     unit?: string;
 }
+
+// @beta
+export type GetITwinWorkspaceArgs = SettingsScope;
 
 // @beta
 export interface GetResolvedSettingDefOptions {
@@ -4605,14 +4646,16 @@ export class IModelHost {
     // (undocumented)
     static configuration?: Omit<IModelHostOptions, "hubAccess">;
     static createNewIModel(arg: CreateNewIModelProps): Promise<GuidString>;
-    // @beta
+    // @beta @deprecated
     static deleteSettingDictionary(iTwinId: GuidString, name: string): Promise<void>;
     static getAccessToken(): Promise<AccessToken>;
     // @internal
     static getCrashReportProperties(): CrashReportingConfigNameValuePair[];
     // @beta
-    static getITwinWorkspace(iTwinId: GuidString): Promise<OwnedWorkspace>;
+    static getITwinWorkspace(args: GetITwinWorkspaceArgs): Promise<OwnedWorkspace>;
     // @beta
+    static getITwinWorkspace(iTwinId: GuidString): Promise<OwnedWorkspace>;
+    // @beta @deprecated
     static getITwinWorkspace(props: WorkspaceDbSettingsProps | WorkspaceDbSettingsProps[]): Promise<OwnedWorkspace>;
     static get isValid(): boolean;
     static get logTileLoadTimeThreshold(): number;
@@ -4628,7 +4671,7 @@ export class IModelHost {
     static removeCrashReportProperty(name: string): void;
     // @internal
     static get restrictTileUrlsByClientIp(): boolean;
-    // @beta
+    // @beta @deprecated
     static saveSettingDictionary(iTwinId: GuidString, name: string, settings: SettingsContainer): Promise<void>;
     // @internal (undocumented)
     static readonly session: Mutable<SessionProps>;
@@ -4662,6 +4705,8 @@ export class IModelHostConfiguration implements IModelHostOptions {
     authorizationClient?: AuthorizationClient;
     // (undocumented)
     cacheDir?: LocalDirName;
+    // (undocumented)
+    collectCloudSqliteStats?: boolean;
     // (undocumented)
     compressCachedTiles?: boolean;
     // @internal (undocumented)
@@ -4708,6 +4753,7 @@ export interface IModelHostOptions {
     appAssetsDir?: LocalDirName;
     authorizationClient?: AuthorizationClient;
     cacheDir?: LocalDirName;
+    collectCloudSqliteStats?: boolean;
     compressCachedTiles?: boolean;
     // @internal
     crashReportingConfig?: CrashReportingConfig;
@@ -5654,6 +5700,7 @@ export interface OnAspectArg {
 // @beta
 export interface OnAspectIdArg extends OnAspectArg {
     aspectId: Id64String;
+    elementId?: Id64String;
 }
 
 // @beta
@@ -5796,6 +5843,12 @@ export class OrthographicViewDefinition extends SpatialViewDefinition {
     setRange(range: Range3d): void;
 }
 
+// @beta
+export interface OwnedWorkspace extends Workspace {
+    [Symbol.dispose](): void;
+    close(): void;
+}
+
 // @internal
 export function parseTextAnnotationData(json: string | undefined): VersionedJSON<TextAnnotationProps> | undefined;
 
@@ -5822,6 +5875,8 @@ export abstract class PhysicalElement extends SpatialElement {
     protected constructor(props: PhysicalElementProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     physicalMaterial?: RelatedElement;
     // (undocumented)
     toJSON(): PhysicalElementProps;
@@ -5858,6 +5913,8 @@ export class PhysicalElementIsOfType extends GeometricElement3dHasTypeDefinition
 export abstract class PhysicalMaterial extends DefinitionElement {
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static create<T extends PhysicalMaterial>(iModelDb: IModelDb, definitionModelId: CodeScopeProps, name: string): T;
     static createCode(iModel: IModelDb, definitionModelId: CodeScopeProps, name: string): Code;
 }
@@ -5890,6 +5947,8 @@ export abstract class PhysicalType extends TypeDefinitionElement {
     protected constructor(props: PhysicalTypeProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     static createCode(iModel: IModelDb, scopeModelId: CodeScopeProps, codeValue: string): Code;
     physicalMaterial?: RelatedElement;
     // (undocumented)
@@ -6444,6 +6503,13 @@ export class RunLayout {
     toResult(): RunLayoutResult;
 }
 
+// @beta
+export interface SaveSettingDictionaryArgs extends SettingsScope {
+    readonly name: string;
+    readonly settings: SettingsContainer;
+    readonly versionType?: "patch" | "minor" | "major";
+}
+
 // @public
 export class Schema {
     // @internal
@@ -6624,6 +6690,8 @@ export class SectionDrawing extends Drawing {
     protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     displaySpatialView: boolean;
     drawingBoundaryClip?: ClipVector;
     // (undocumented)
@@ -6641,6 +6709,8 @@ export class SectionDrawingLocation extends SpatialLocationElement {
     constructor(props: SectionDrawingLocationProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
     sectionView: RelatedElement;
     // (undocumented)
     toJSON(): SectionDrawingLocationProps;
@@ -6736,6 +6806,8 @@ export interface SettingsContainer {
 
 // @internal
 export namespace SettingsContainers {
+    export function getIModelContainerId(iTwinId: GuidString, iModelId: GuidString): Promise<WorkspaceContainerId | undefined>;
+    export function getIModelSettingsSource(iTwinId: GuidString, iModelId: GuidString): Promise<WorkspaceDbSettingsProps | undefined>;
     export function getITwinContainerId(iTwinId: GuidString): Promise<WorkspaceContainerId | undefined>;
     export function getITwinSettingsSources(iTwinId: GuidString): Promise<WorkspaceDbSettingsProps[] | undefined>;
 }
@@ -6771,14 +6843,23 @@ export interface SettingsDictionarySource {
 // @internal (undocumented)
 export namespace SettingsEditor {
     const containerType = "settings";
+    export function constructForIModel(iTwinId: GuidString, iModelId: GuidString): Promise<{
+        editor: WorkspaceEditor;
+        container: EditableWorkspaceContainer;
+    }>;
     export function constructForITwin(iTwinId: GuidString): Promise<{
         editor: WorkspaceEditor;
         container: EditableWorkspaceContainer;
     }>;
+    export function getForIModel(iTwinId: GuidString, iModelId: GuidString): Promise<{
+        editor: WorkspaceEditor;
+        container: EditableWorkspaceContainer;
+    } | undefined>;
     export function getForITwin(iTwinId: GuidString): Promise<{
         editor: WorkspaceEditor;
         container: EditableWorkspaceContainer;
     } | undefined>;
+    export function publishChange(container: EditableWorkspaceContainer, user: string, operation: (db: EditableWorkspaceDb) => boolean, versionType?: "patch" | "minor" | "major"): Promise<boolean>;
 }
 
 // @beta
@@ -6814,6 +6895,12 @@ export interface SettingsSchemas {
     validateSetting<T>(value: T, settingName: SettingName): T;
 }
 
+// @beta
+export interface SettingsScope {
+    readonly iModelId?: GuidString;
+    readonly iTwinId: GuidString;
+}
+
 // @internal
 export const settingsWorkspaceDbName: WorkspaceDbName;
 
@@ -6831,13 +6918,37 @@ export class Sheet extends Document_2 {
     height: number;
     // (undocumented)
     scale?: number;
-    // (undocumented)
+    // @beta
+    sheetPrototype?: RelatedElement;
+    // @deprecated
     sheetTemplate?: Id64String;
     // (undocumented)
     width: number;
 }
 
-// @public @preview
+// @beta
+export class SheetBorderPrototype extends DefinitionElement {
+    protected constructor(props: SheetBorderPrototypeProps, iModel: IModelDb);
+    protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
+    // (undocumented)
+    static get className(): string;
+    static create(args: SheetBorderPrototypeCreateArgs): SheetBorderPrototype;
+    height?: number;
+    static insert(txn: EditTxn, args: Omit<SheetBorderPrototypeCreateArgs, "iModel">): Id64String;
+    width?: number;
+}
+
+// @beta
+export interface SheetBorderPrototypeCreateArgs {
+    code?: Code;
+    definitionModelId: Id64String;
+    height?: number;
+    iModel: IModelDb;
+    isPrivate?: boolean;
+    width?: number;
+}
+
+// @public @deprecated
 export class SheetBorderTemplate extends Document_2 {
     protected constructor(props: SheetBorderTemplateProps, iModel: IModelDb);
     // (undocumented)
@@ -6846,6 +6957,13 @@ export class SheetBorderTemplate extends Document_2 {
     height?: number;
     // (undocumented)
     width?: number;
+}
+
+// @beta
+export class SheetHasSheetPrototype extends RelatedElement {
+    constructor(sheetPrototypeId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
 }
 
 // @beta
@@ -6974,8 +7092,50 @@ export class SheetModel extends GraphicalModel2d {
 }
 
 // @beta
+export class SheetModelBreaksDownSheetPrototype extends RelatedElement {
+    constructor(sheetPrototypeId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
+}
+
+// @beta
 export class SheetOwnsSheetInformationAspect extends ElementOwnsUniqueAspect {
     constructor(sheetId: Id64String, relClassName?: string);
+    // (undocumented)
+    static classFullName: string;
+}
+
+// @beta
+export class SheetPrototype extends DefinitionElement {
+    protected constructor(props: SheetPrototypeProps, iModel: IModelDb);
+    protected static get allowedSubModelClasses(): Array<EntityClassType<Model>>;
+    border?: RelatedElement;
+    // (undocumented)
+    static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
+    static create(args: SheetPrototypeCreateArgs): SheetPrototype;
+    height?: number;
+    static insert(txn: EditTxn, args: Omit<SheetPrototypeCreateArgs, "iModel">): Id64String;
+    scale?: number;
+    width?: number;
+}
+
+// @beta
+export interface SheetPrototypeCreateArgs {
+    borderId?: Id64String;
+    code?: Code;
+    definitionModelId: Id64String;
+    height?: number;
+    iModel: IModelDb;
+    isPrivate?: boolean;
+    scale?: number;
+    width?: number;
+}
+
+// @beta
+export class SheetPrototypeHasSheetBorderPrototype extends RelatedElement {
+    constructor(sheetBorderPrototypeId: Id64String, relClassName?: string);
     // (undocumented)
     static classFullName: string;
 }
@@ -7010,7 +7170,7 @@ export class SheetReferenceRefersToSheet extends RelatedElement {
     static classFullName: string;
 }
 
-// @public @preview
+// @public @deprecated
 export class SheetTemplate extends Document_2 {
     protected constructor(props: SheetTemplateProps, iModel: IModelDb);
     // (undocumented)
@@ -8002,6 +8162,10 @@ export class TxnManager {
     readonly onChangesApplied: BeEvent<() => void>;
     // @internal (undocumented)
     protected _onChangesApplied(): void;
+    // @beta
+    readonly onChangesDiscarded: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
+    // @internal (undocumented)
+    _onChangesDiscarded(changeset: ChangesetIndexAndId): void;
     readonly onChangesPulled: BeEvent<(parentChangeset: ChangesetIndexAndId) => void>;
     // @internal (undocumented)
     _onChangesPulled(changeset: ChangesetIndexAndId): void;
@@ -8195,6 +8359,8 @@ export class ViewAttachmentLabel extends DetailingSymbol {
     constructor(props: ViewAttachmentLabelProps, iModel: IModelDb);
     // (undocumented)
     static get className(): string;
+    // (undocumented)
+    protected collectReferenceIds(referenceIds: EntityReferenceSet): void;
 }
 
 // @public @preview
@@ -8938,6 +9104,7 @@ export namespace WorkspaceEditor {
         localFileName: LocalFileName;
         manifest: WorkspaceDbManifest;
     }): void;
+    export function deleteSettingDictionary(args: DeleteSettingDictionaryArgs): Promise<void>;
     export function queryContainers(args: QueryWorkspaceContainersArgs): Promise<BlobContainer.MetadataResponse[]>;
     export interface QueryWorkspaceContainersArgs {
         containerType?: "workspace" | "settings";
@@ -8945,6 +9112,7 @@ export namespace WorkspaceEditor {
         iTwinId: GuidString;
         label?: string;
     }
+    export function saveSettingDictionary(args: SaveSettingDictionaryArgs): Promise<void>;
 }
 
 // @beta

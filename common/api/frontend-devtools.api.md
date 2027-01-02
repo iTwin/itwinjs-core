@@ -431,7 +431,7 @@ export class ClearEffectsTool extends Tool {
     static toolId: string;
 }
 
-// @beta
+// @beta @deprecated
 export class ClearEmphasizedElementsTool extends EmphasizeElementsTool {
     // (undocumented)
     execute(emph: EmphasizeElements, vp: ScreenViewport): void;
@@ -444,6 +444,14 @@ export class ClearEmphasizedElementsTool extends EmphasizeElementsTool {
 }
 
 // @beta
+export class ClearEmphasizedIModelElementsTool extends EmphasizeIModelElementsTool {
+    // (undocumented)
+    protected execute(vp: ScreenViewport): void;
+    // (undocumented)
+    static toolId: string;
+}
+
+// @beta @deprecated
 export class ClearIsolatedElementsTool extends EmphasizeElementsTool {
     // (undocumented)
     execute(emph: EmphasizeElements, vp: ScreenViewport): void;
@@ -451,6 +459,14 @@ export class ClearIsolatedElementsTool extends EmphasizeElementsTool {
     static toolId: string;
     // (undocumented)
     protected get _wantCreate(): boolean;
+}
+
+// @beta
+export class ClearIsolatedIModelElementsTool extends EmphasizeIModelElementsTool {
+    // (undocumented)
+    protected execute(vp: ScreenViewport): void;
+    // (undocumented)
+    static toolId: string;
 }
 
 // @beta
@@ -814,7 +830,7 @@ export class EmbossEffect extends ConvolutionEffect {
     static toolId: string;
 }
 
-// @beta
+// @beta @deprecated
 export abstract class EmphasizeElementsTool extends Tool {
     // (undocumented)
     protected abstract execute(emph: EmphasizeElements, vp: ScreenViewport): void;
@@ -827,6 +843,14 @@ export abstract class EmphasizeElementsTool extends Tool {
 }
 
 // @beta
+export abstract class EmphasizeIModelElementsTool extends Tool {
+    // (undocumented)
+    protected abstract execute(vp: ScreenViewport): void;
+    // (undocumented)
+    run(..._args: any[]): Promise<boolean>;
+}
+
+// @beta @deprecated
 export class EmphasizeSelectedElementsTool extends EmphasizeElementsTool {
     // (undocumented)
     execute(emph: EmphasizeElements, vp: ScreenViewport): void;
@@ -841,6 +865,22 @@ export class EmphasizeSelectedElementsTool extends EmphasizeElementsTool {
 }
 
 // @beta
+export class EmphasizeSelectedIModelElementsTool extends EmphasizeIModelElementsTool {
+    // (undocumented)
+    protected execute(vp: ScreenViewport): void;
+    // (undocumented)
+    static get maxArgs(): number;
+    // (undocumented)
+    static get minArgs(): number;
+    // (undocumented)
+    parseAndRun(...args: string[]): Promise<boolean>;
+    // (undocumented)
+    run(emphasize?: boolean, colorize?: boolean): Promise<boolean>;
+    // (undocumented)
+    static toolId: string;
+}
+
+// @beta @deprecated
 export class EmphasizeVisibleElementsTool extends EmphasizeElementsTool {
     // (undocumented)
     execute(emph: EmphasizeElements, vp: ScreenViewport): void;
@@ -854,6 +894,20 @@ export class EmphasizeVisibleElementsTool extends EmphasizeElementsTool {
     static toolId: string;
     // (undocumented)
     protected get _wantClear(): boolean;
+}
+
+// @beta
+export class EmphasizeVisibleIModelElementsTool extends EmphasizeIModelElementsTool {
+    // (undocumented)
+    protected execute(vp: ScreenViewport): void;
+    // (undocumented)
+    static get maxArgs(): number;
+    // (undocumented)
+    static get minArgs(): number;
+    // (undocumented)
+    parseAndRun(...input: string[]): Promise<boolean>;
+    // (undocumented)
+    static toolId: string;
 }
 
 // @beta
@@ -985,10 +1039,18 @@ export class InspectElementTool extends PrimitiveTool {
     static toolId: string;
 }
 
-// @beta
+// @beta @deprecated
 export class IsolateSelectedElementsTool extends EmphasizeElementsTool {
     // (undocumented)
     execute(emph: EmphasizeElements, vp: ScreenViewport): void;
+    // (undocumented)
+    static toolId: string;
+}
+
+// @beta
+export class IsolateSelectedIModelElementsTool extends EmphasizeIModelElementsTool {
+    // (undocumented)
+    protected execute(vp: ScreenViewport): void;
     // (undocumented)
     static toolId: string;
 }

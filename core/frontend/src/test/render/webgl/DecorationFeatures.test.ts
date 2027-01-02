@@ -35,6 +35,7 @@ describe("Decorations containing Features", () => {
       const bgAndDec = [...bg, ColorDef.red];
       expectColors(vp, expectIgnoreSubCategory ? bgAndDec : bg);
 
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.addFeatureOverrideProvider({
         addFeatureOverrides: (ovrs) => {
           ovrs.setVisibleSubCategory("0x456");

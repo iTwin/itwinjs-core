@@ -35,7 +35,11 @@ alpha;type;CheckBoxHandler
 alpha;interface;CheckBoxProps
 beta;class;ClearEffectsTool
 beta;class;ClearEmphasizedElementsTool
+deprecated;class;ClearEmphasizedElementsTool
+beta;class;ClearEmphasizedIModelElementsTool
 beta;class;ClearIsolatedElementsTool
+deprecated;class;ClearIsolatedElementsTool
+beta;class;ClearIsolatedIModelElementsTool
 beta;class;ClearModelAppearanceOverrides
 beta;class;ClearRealityModelAppearanceOverrides
 beta;class;ClipColorTool
@@ -79,8 +83,14 @@ beta;class;EdgeDetectionEffect
 beta;class;ElementIdFromSourceAspectIdTool
 beta;class;EmbossEffect
 beta;class;EmphasizeElementsTool
+deprecated;class;EmphasizeElementsTool
+beta;class;EmphasizeIModelElementsTool
 beta;class;EmphasizeSelectedElementsTool
+deprecated;class;EmphasizeSelectedElementsTool
+beta;class;EmphasizeSelectedIModelElementsTool
 beta;class;EmphasizeVisibleElementsTool
+deprecated;class;EmphasizeVisibleElementsTool
+beta;class;EmphasizeVisibleIModelElementsTool
 beta;class;ExplosionEffect
 beta;class;FadeOutTool
 beta;class;FlipImageConfig
@@ -94,6 +104,8 @@ beta;class;GaussianBlurEffect
 alpha;class;GpuProfiler
 beta;class;InspectElementTool
 beta;class;IsolateSelectedElementsTool
+deprecated;class;IsolateSelectedElementsTool
+beta;class;IsolateSelectedIModelElementsTool
 beta;class;KeyinField
 beta;enum;KeyinFieldLocalization
 beta;interface;KeyinFieldProps

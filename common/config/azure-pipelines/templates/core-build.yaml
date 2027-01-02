@@ -7,12 +7,21 @@ parameters:
   - name: workingDir
     type: string
     default: $(System.DefaultWorkingDirectory)
+  # Shared caller input: 0 takes precedence over cacheMode.
   - name: rushBuildCacheEnabled
     type: number
     default: 1
+  - name: cacheMode
+    type: string
+    default: "read"
+    values:
+      - "off"
+      - "read"
+      - "write"
   - name: buildMobile
     type: boolean
     default: false
+  # Shared input for native-validation pipelines outside this repository.
   - name: nativePrVal
     type: boolean
     default: false
@@ -42,23 +51,28 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Windows_NT'), eq(variables['System.JobAttempt'], '1'))
 
-  - script: node common/scripts/set-rush-write-cache-variables.js
-    displayName: "Set Rush Write Cache Variables"
-    workingDirectory: ${{ parameters.workingDir }}
-
   - script: node common/scripts/install-run-rush.js install
     displayName: rush install
     workingDirectory: ${{ parameters.workingDir }}
     timeoutInMinutes: 5
     retryCountOnTaskFailure: 1
 
-  - script: node common/scripts/install-run-rush.js build -v -p max
-    displayName: rush build
-    workingDirectory: ${{ parameters.workingDir }}
-    env:
-      RUSH_BUILD_CACHE_CREDENTIAL: $(RushBuildCacheSAS)
-      RUSH_BUILD_CACHE_ENABLED: ${{parameters.rushBuildCacheEnabled}}
-      VITE_CI: true
+  # Electron 42+ installs lazily; prepare it before concurrent consumers can race extraction.
+  - script: node node_modules/electron/install.js
+    displayName: "Ensure Electron binary is downloaded"
+    workingDirectory: ${{ parameters.workingDir }}/tools/vitest-browser-bridge
+    timeoutInMinutes: 5
+    retryCountOnTaskFailure: 1
+
+  - template: rush-build-step.yaml
+    parameters:
+      cacheMode: ${{ iif(or(eq(parameters.rushBuildCacheEnabled, 0), eq(parameters.cacheMode, 'off')), 'off', iif(parameters.nativePrVal, 'read', parameters.cacheMode)) }}
+      args: -v -p max
+      workingDir: ${{ parameters.workingDir }}
+      env:
+        ${{ if parameters.nativePrVal }}:
+          ITWIN_NATIVE_PR_VALIDATION: "true"
+        VITE_CI: true
 
   - script: npm run android:all
     workingDirectory: test-apps/display-test-app
@@ -93,6 +107,7 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     env:
       NODE_ENV: development
+      ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
     condition: and(succeeded(), eq(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
 
@@ -102,9 +117,23 @@ steps:
     workingDirectory: ${{ parameters.workingDir }}
     env:
       NODE_ENV: development
+      ITWINJS_CORE_FULL_STACK_BACKEND_CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
     condition: and(succeeded(), ne(variables['Agent.OS'], 'Linux'))
     retryCountOnTaskFailure: 1
 
-  - script: node common/scripts/install-run-rush.js docs
-    displayName: rush docs
-    workingDirectory: ${{ parameters.workingDir }}
+  # The full-stack test backend writes a dump here when it dies in native code. A retried "rush cover" can
+  # still pass, so publish whenever dumps exist rather than only when the job fails. The crash handlers create
+  # their database files in the folder as soon as they start, so look for dumps and Node reports specifically.
+  - script: node -e "const fs=require('fs'),path=require('path');const d=process.env.CRASH_DIR;const isDump=(f)=>{const n=path.basename(String(f)).toLowerCase();return n.endsWith('.dmp')||(n.startsWith('report.')&&n.endsWith('.json'));};if(fs.existsSync(d)&&fs.readdirSync(d,{recursive:true}).some(isDump))console.log('##vso[task.setvariable variable=fullStackCrashDumpsFound]true')"
+    displayName: Check for full-stack backend crash dumps
+    env:
+      CRASH_DIR: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
+    condition: succeededOrFailed()
+
+  - task: PublishPipelineArtifact@1
+    displayName: Publish full-stack backend crash dumps
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/full-stack-crash-dumps
+      # Several jobs can share an OS and architecture, for example the Node version matrix, so identify the job too.
+      artifact: full-stack-crash-dumps-$(Agent.OS)-$(Agent.OSArchitecture)-$(System.JobId)-attempt$(System.JobAttempt)
+    condition: and(succeededOrFailed(), eq(variables['fullStackCrashDumpsFound'], 'true'))

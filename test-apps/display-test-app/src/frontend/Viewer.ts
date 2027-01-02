@@ -8,7 +8,7 @@ import { ClipPlane, ClipPrimitive, ClipVector, ConvexClipPlaneSet, Vector3d } fr
 import { ModelClipGroup, ModelClipGroups } from "@itwin/core-common";
 import {
   IModelApp, IModelConnection, MarginOptions, MarginPercent, NotifyMessageDetails, openImageDataUrlInNewWindow, OutputMessagePriority,
-  PaddingPercent, ScreenViewport, Tool, Viewport, ViewState,
+  PaddingPercent, ScreenViewport, SelectionTool, Tool, Viewport, ViewState,
 } from "@itwin/core-frontend";
 import { parseArgs } from "@itwin/frontend-devtools";
 import { MarkupApp, MarkupData } from "@itwin/core-markup";
@@ -314,7 +314,7 @@ export class Viewer extends Window {
 
     this.toolBar.addItem(createImageButton({
       src: "zoom.svg",
-      click: async () => IModelApp.tools.run("SVTSelect"),
+      click: async () => IModelApp.tools.run(SelectionTool.toolId),
       tooltip: "Element selection",
     }));
 

@@ -125,6 +125,17 @@ export async function makeModelCode(iModel: IModelConnection, scope: Id64String,
 
 export const coreFullStackTestIpc = IpcApp.makeIpcProxy<FullStackTestIpc>(fullstackIpcChannel);
 
+/** Copy an unedited backend test asset (from `core/backend/src/test/assets`) into the backend's cache directory.
+ * Suites that open an asset read-write must use a copy so that they neither edit the shared asset nor contend
+ * for its SQLite lock with another runtime running concurrently. Delete the copy with `coreFullStackTestIpc.deleteTempBimCopy`.
+ */
+export async function copyBackendTestAsset(fileName: string): Promise<string> {
+  const coreDir = process.env.IMODELJS_CORE_DIRNAME;
+  if (coreDir === undefined)
+    throw new Error("IMODELJS_CORE_DIRNAME is not defined");
+  return coreFullStackTestIpc.createTempBimCopy(`${coreDir}/core/backend/src/test/assets/${fileName}`);
+}
+
 export const coreFullStackTestCommandIpc: FullStackTestCommandIpc = {
   ping: async () => fullStackTestIpc.ping(),
   createAndInsertPhysicalModel: async (key, newModelCode) => {

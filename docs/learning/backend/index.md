@@ -44,6 +44,7 @@ These packages provide the following functions to support backend operations:
   - [Delete Elements in Bulk](./BulkElementDeletion.md)
   - [Access ElementAspects](./AccessElementAspects.md)
   - [Create ElementAspects](./CreateElementAspects.md)
+  - [Write ElementAspects in Bulk](./BulkElementAspects.md)
   - [Access Models](./AccessModels.md)
   - [Create Models](./CreateModels.md)
 
@@ -62,10 +63,7 @@ These packages provide the following functions to support backend operations:
   - [Change Summary Overview](../ChangeSummaries)
   - [ChangesetReader — low-level changeset reading API](./ChangesetReader.md)
 
-- Workspaces and Settings
-  - [Workspaces and Settings overview](./WorkspacesAndSettings.md)
-  - [Settings](./Settings.md)
-  - [Workspace resources](./Workspace.md)
+- [Workspaces and Settings](./Workspace.md)
 
 For services and app backends:
 

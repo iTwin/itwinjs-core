@@ -11,13 +11,16 @@ import { IModelApp } from "../../../IModelApp";
 import { FeatureSymbology } from "../../../render/FeatureSymbology";
 import { GraphicBranch } from "../../../render/GraphicBranch";
 import { Target } from "../../../internal/render/webgl/Target";
+import { BranchState } from "../../../internal/render/webgl/BranchState";
+import { DrawCommands, extractHilitedVolumeClassifierCommands } from "../../../internal/render/webgl/DrawCommand";
 import { Texture2DDataUpdater } from "../../../internal/render/webgl/Texture";
 import { Batch, Branch } from "../../../internal/render/webgl/Graphic";
-import { readUniqueColors, testBlankViewport } from "../../openBlankViewport";
+import { openBlankViewport, readUniqueColors, testBlankViewport } from "../../openBlankViewport";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
 import { Decorator } from "../../../ViewManager";
 import { DecorateContext } from "../../../ViewContext";
 import { GraphicType } from "../../../common/render/GraphicType";
+import { createBlankConnection } from "../../createBlankConnection";
 
 describe("FeatureOverrides", () => {
   beforeAll(async () => IModelApp.startup({ localization: new EmptyLocalization() }));
@@ -27,6 +30,8 @@ describe("FeatureOverrides", () => {
     const rect = new ViewRect(0, 0, 100, 50);
     const target = IModelApp.renderSystem.createOffscreenTarget(rect);
     expect(target).toBeInstanceOf(Target);
+    const vp = openBlankViewport();
+    target.reset(undefined, vp.primaryIModelRef);
     return target as Target;
   }
 
@@ -50,6 +55,43 @@ describe("FeatureOverrides", () => {
     featureTable.insertWithIndex(new Feature("0x456", "0x789"), 0);
     return createBatch(featureTable);
   }
+
+  it("filters volume classifier hilites using each batch's iModel", () => {
+    const linkedIModel = createBlankConnection();
+    try {
+      testBlankViewport((vp) => {
+        const refs = vp.iModelRefs;
+        if (!refs.isSpatial)
+          throw new Error("Expected a spatial viewport");
+
+        const linkedRef = refs.link({ iModel: linkedIModel });
+        const primaryBatch = makeBatch();
+        const linkedBatch = makeBatch();
+        primaryBatch.setContext(1, { iModelRef: refs.primary } as unknown as BranchState);
+        linkedBatch.setContext(2, { iModelRef: linkedRef } as unknown as BranchState);
+        linkedIModel.hilited.add({ elements: "0x456" });
+
+        const makeDrawCommand = () => ({
+          opcode: "drawPrimitive",
+          primitive: { cachedGeometry: { asSurface: { mesh: { uniformFeatureId: 0 } } } },
+        });
+        const primaryDraw = makeDrawCommand();
+        const linkedDraw = makeDrawCommand();
+        const commands = [
+          { opcode: "pushBatch", batch: primaryBatch }, primaryDraw, { opcode: "popBatch" },
+          { opcode: "pushBatch", batch: linkedBatch }, linkedDraw, { opcode: "popBatch" },
+        ] as unknown as DrawCommands;
+
+        const filtered = extractHilitedVolumeClassifierCommands(commands);
+        expect(filtered).not.toContain(primaryDraw);
+        expect(filtered).toContain(linkedDraw);
+
+        refs.unlink(linkedRef);
+      });
+    } finally {
+      linkedIModel.closeSync();
+    }
+  });
 
   function makeOverrides(source?: FeatureSymbology.Source): FeatureSymbology.Overrides {
     return source ? FeatureSymbology.Overrides.withSource(source) : new FeatureSymbology.Overrides();
@@ -296,6 +338,7 @@ describe("FeatureOverrides", () => {
     testBlankViewport((vp) => {
       function runTest(withSymbOvrs: boolean): void {
         // Make the viewport consider our subcategories visible, otherwise we can't hilite them...
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         vp.addFeatureOverrideProvider({
           addFeatureOverrides: (ovrs) => {
             ovrs.ignoreSubCategory = true;
@@ -340,7 +383,6 @@ describe("FeatureOverrides", () => {
           setup();
           vp.renderFrame();
 
-          expect(target.hilites).toEqual(vp.iModel.hilited);
           expect(b1.perTargetData.data.length).toEqual(1);
 
           const expected = new Set<string>(expectedHilitedElements ? (typeof expectedHilitedElements === "string" ? [expectedHilitedElements] : expectedHilitedElements) : []);
@@ -363,6 +405,7 @@ describe("FeatureOverrides", () => {
           });
 
           if (withSymbOvrs)
+            // eslint-disable-next-line @typescript-eslint/no-deprecated
             vp.setFeatureOverrideProviderChanged();
         }
 
@@ -419,6 +462,69 @@ describe("FeatureOverrides", () => {
     });
   });
 
+  it("updates when flashed elements change", () => {
+    const [e1, e2, e3, e4] = ["0xe1", "0xe2", "0xe3", "0xe4"];
+    function createFeatureTable(elem1: string, elem2: string): FeatureTable {
+      const featureTable = new FeatureTable(100, "0xa1");
+      featureTable.insertWithIndex(new Feature(elem1, "0xc1"), 0);
+      featureTable.insertWithIndex(new Feature(elem2, "0xc1"), 1);
+      return featureTable;
+    }
+
+    const batches: Array<[Batch, string[]]> = [
+      [createBatch(createFeatureTable(e1, e2)), [e1, e2]],
+      [createBatch(createFeatureTable(e3, e4)), [e3, e4]],
+    ];
+
+    testBlankViewport((vp) => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      vp.addFeatureOverrideProvider({ addFeatureOverrides: (ovrs) => ovrs.ignoreSubCategory = true });
+      vp.view.createScene = (context) => context.scene.foreground.push(...batches.map((x) => x[0]));
+      const iModel = vp.iModel;
+
+      function expectFlashed(expected: string[], setup: () => void): void {
+        setup();
+        vp.renderFrame();
+        for (const [batch, ids] of batches) {
+          const data = batch.perTargetData.data[0]?.featureOverrides.get(undefined)?.lutData;
+          expect(data).toBeDefined();
+          const tex = new Texture2DDataUpdater(data!);
+          ids.forEach((id, index) => {
+            const isFlashed = 0 !== (tex.getOvrFlagsAtIndex(index * 12) & OvrFlags.Flashed);
+            expect(isFlashed, id).toEqual(expected.includes(id));
+          });
+        }
+      }
+
+      expectFlashed([e1], () => vp.flashedElement = { iModel, id: e1 });
+      expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e1 }, [e2, e4, "0", "not an id"])).toBe(true));
+      expect([...vp.additionalFlashedElements!]).toEqual([e2, e4]);
+
+      // Ignored if computed for an element that is no longer flashed.
+      expectFlashed([e1, e2, e4], () => expect(vp.setAdditionalFlashedElements({ iModel, id: e3 }, [e3])).toBe(false));
+
+      // Updated along with hilites.
+      expectFlashed([e1, e3], () => {
+        vp.setAdditionalFlashedElements({ iModel, id: e1 }, e3);
+        iModel.hilited.elements.addId(e4);
+      });
+      iModel.hilited.clear();
+
+      // Cleared explicitly.
+      expectFlashed([e1], () => vp.setAdditionalFlashedElements({ iModel, id: e1 }, undefined));
+
+      // Cleared when the flashed element changes, and can be set from within the change event.
+      vp.onFlashedElementChanged.addOnce(() => vp.setAdditionalFlashedElements({ iModel, id: e2 }, [e4]));
+      expectFlashed([e2, e4], () => vp.flashedElement = { iModel, id: e2 });
+      expectFlashed([e3], () => vp.flashedElement = { iModel, id: e3 });
+      expect(vp.additionalFlashedElements).toBeUndefined();
+
+      expectFlashed([], () => vp.flashedElement = undefined);
+    });
+
+    batches.forEach((x) => x[0][Symbol.dispose]());
+  });
+
   describe("line color and transparency", () => {
     const lineId = "0xa";
     const pointId = "0xb";
@@ -466,6 +572,7 @@ describe("FeatureOverrides", () => {
     function expectColors(defaultAppearance: FeatureAppearance | undefined, expectedColors: ColorDef[]): void {
       testBlankViewport((vp) => {
         if (defaultAppearance) {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated
           vp.addFeatureOverrideProvider({
             addFeatureOverrides: (ovrs) => {
               ovrs.setDefaultOverrides(defaultAppearance);

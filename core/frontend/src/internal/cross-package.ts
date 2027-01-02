@@ -42,6 +42,7 @@ export {
  ImageryMapTileTree,
  type ImdlDecoder,
  ImdlReader,
+ isLayerOrTrustedOrigin,
  type MapLayerInfoFromTileTree,
  MapTileTreeReference,
  RealityModelTileUtils,
@@ -56,6 +57,8 @@ export {
  LayerTileTreeHandler, type MapLayerTreeSetting, LayerTileTreeReferenceHandler
 } from "../tile/internal";
 export { GoogleMapsDecorator, LogoDecoration } from "./GoogleMapsDecorator";
+export { _backingView, _getModelClip } from "../common/internal/Symbols";
+export { getTileSymbologyOverridesSource } from "./TileSymbologyOverridesSource";
 
 // Used by display-test-app which currently builds using both ESModules and CommonJS.
 // Remove once CommonJS is dropped.
@@ -67,3 +70,6 @@ export { type RenderPlan } from "./render/RenderPlan";
 export { type RenderAreaPattern } from "./render/RenderAreaPattern";
 export { type RenderGeometry } from "./render/RenderGeometry";
 export { _implementationProhibited } from "../common/internal/Symbols";
+
+// Used by hypermodeling-frontend
+export { createIModelDisplayReferences2d } from "./IModelDisplayReferencesImpl";

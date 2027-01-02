@@ -1,6 +1,25 @@
 # Change Log - @itwin/map-layers-formats
 
-This log was last generated on Thu, 05 Nov 2026 17:48:51 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:42 GMT
+
+### Updates
+
+- Upgrade google-protobuf to 4.0.3 to fix CVE-2026-89418 (unbounded recursion when decoding PBF responses).
+- OGC API Features validation and ArcGIS Feature requests now honor the map-layer fetch handlers registered via MapLayerFormatRegistry.addMapLayerFetchHandler (custom authentication headers/query parameters, transparent retries); ArcGIS Feature extent requests bypass their URL-keyed cache while a handler is registered.
+- MapFeatureInfoTool identifies features inside polygons with a transparent fill.
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+_Version update only_
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
 
 ## 5.15.0
 Thu, 05 Nov 2026 17:47:37 GMT

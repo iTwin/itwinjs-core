@@ -16,8 +16,9 @@ import { FeatureMode } from "./TechniqueFlags";
 import { ThematicSensors } from "./ThematicSensors";
 import { Contours } from "./Contours";
 import { OvrFlags } from "../../../common/internal/render/OvrFlags";
-import { FeatureAppearanceProvider } from "@itwin/core-common";
 import { assert } from "@itwin/core-bentley";
+import { IModelConnection } from "../../../IModelConnection";
+import type { BranchState } from "./BranchState";
 
 const scratchRgb = new Float32Array(3);
 const noOverrideRgb = new Float32Array([-1.0, -1.0, -1.0]);
@@ -45,20 +46,20 @@ export class BatchUniforms {
   }
 
   public clearCurrentBatch(): void {
-    this._setCurrentBatch(undefined, undefined);
+    this._setCurrentBatch(undefined, undefined, undefined);
   }
 
-  public setCurrentBatch(batch: Batch, provider: FeatureAppearanceProvider): void {
-    this._setCurrentBatch(batch, provider);
+  public setCurrentBatch(batch: Batch, state: BranchState, iModel: IModelConnection): void {
+    this._setCurrentBatch(batch, state, iModel);
   }
 
-  private _setCurrentBatch(batch: Batch | undefined, provider: FeatureAppearanceProvider | undefined): void {
+  private _setCurrentBatch(batch: Batch | undefined, state: BranchState | undefined, iModel: IModelConnection | undefined): void {
     desync(this);
 
     let overrides;
     if (undefined !== batch) {
-      assert(undefined !== provider);
-      overrides = batch.getOverrides(this._target, provider);
+      assert(undefined !== state && undefined !== iModel);
+      overrides = batch.getOverrides(iModel, this._target, state);
       this.state.push(batch, false);
     } else {
       this.state.pop();

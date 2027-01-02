@@ -14,7 +14,7 @@ import { ElementAspectProps, GeometricElement3dProps, RelatedElementProps } from
 export interface ILinearElementProps extends GeometricElement3dProps {
   startValue: number;
   lengthValue: number;
-  source: RelatedElementProps;
+  linearElementSource: RelatedElementProps;
 }
 
 /** Properties of an ILinearlyLocatedAttribution

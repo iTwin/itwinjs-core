@@ -1,6 +1,28 @@
 # Change Log - @itwin/core-bentley
 
-This log was last generated on Thu, 05 Nov 2026 17:48:51 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- Add CompressedId64Set.count to count the Ids in a compressed set without decompressing it, and limit decompression to CompressedId64Set.maxIdCount (1,000,000) Ids.
+- Fix CompressedId64Set decompression of 8- and 9-digit hex increments.
+- Accept arbitrary iterables in Id64.iterable and Id64.toIdSet.
+- add helpers for owned properties
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+### Updates
+
+- Add CompressedId64Set.count to count the Ids in a compressed set without decompressing it, and limit decompression to CompressedId64Set.maxIdCount (1,000,000) Ids.
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
 
 ## 5.15.0
 Thu, 05 Nov 2026 17:47:36 GMT

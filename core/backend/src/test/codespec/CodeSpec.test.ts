@@ -25,6 +25,35 @@ describe("CodeSpec", () => {
     imodel.close();
   });
 
+  it("forgets an abandoned CodeSpec before its id is reused", () => {
+    const specs = imodel.codeSpecs;
+    const txn = new EditTxn(imodel, "Insert a temporary CodeSpec");
+    txn.start();
+    const id = specs.insert(txn, "Temporary", CodeScopeSpec.Type.Model);
+    expect(specs.getByName("Temporary").id).to.equal(id);
+    txn.end("abandon");
+
+    expect(specs.hasName("Temporary")).to.be.false;
+    expect(specs.hasId(id)).to.be.false;
+    const savedId = withEditTxn(imodel, (edit) => specs.insert(edit, "Replacement", CodeScopeSpec.Type.Repository));
+    expect(savedId).to.equal(id);
+    expect(specs.getById(savedId).name).to.equal("Replacement");
+  });
+
+  it("reloads saved CodeSpec properties after abandoning changes within an active edit", () => {
+    const specs = imodel.codeSpecs;
+    const id = withEditTxn(imodel, (edit) => specs.insert(edit, "Saved", CodeScopeSpec.Type.Model));
+    const txn = new EditTxn(imodel, "Change CodeSpec scope");
+    txn.start();
+    const spec = specs.getById(id);
+    spec.scopeType = CodeScopeSpec.Type.Repository;
+    specs.updateProperties(txn, spec);
+    txn.abandonChanges();
+    txn.end();
+
+    expect(specs.getByName("Saved").scopeType).to.equal(CodeScopeSpec.Type.Model);
+  });
+
   it("should insert with default properties and update them later", () => {
     let codeSpec = CodeSpec.create(imodel, "PumpTag", CodeScopeSpec.Type.Model);
     const codeSpecId = withEditTxn(imodel, (txn) => imodel.codeSpecs.insert(txn, codeSpec));

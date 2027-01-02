@@ -1,6 +1,27 @@
 # Change Log - @itwin/certa
 
-This log was last generated on Thu, 05 Nov 2026 17:48:51 GMT and should not be manually modified.
+This log was last generated on Thu, 03 Dec 2026 13:56:27 GMT and should not be manually modified.
+
+## 5.16.0
+Thu, 03 Dec 2026 12:54:41 GMT
+
+### Updates
+
+- Bump playwright to ~1.64.1
+- On Linux (outside debug mode), start Electron tests on SwiftShader directly instead of relying on Chromium's GPU-process fallback, which intermittently lost the WebGL context under xvfb. Log when the Electron GPU process exits.
+- Chrome test web server now listens only on the loopback interface and no longer sends wildcard CORS headers.
+
+## 5.15.2
+Tue, 24 Nov 2026 18:00:26 GMT
+
+### Updates
+
+- Bump playwright to ~1.64.1
+
+## 5.15.1
+Mon, 09 Nov 2026 16:52:11 GMT
+
+_Version update only_
 
 ## 5.15.0
 Thu, 05 Nov 2026 17:47:36 GMT

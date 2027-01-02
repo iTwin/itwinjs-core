@@ -223,7 +223,8 @@ export class MapLayerFormatRegistry {
   /** Origins (e.g. "https://tiles.example.com") to which map layer providers may send credentials —
    * both the basic-auth credentials stored in the layer settings and browser credentials for
    * SSO (i.e. Windows Authentication) retries after an NTLM or Negotiate http 401 challenge.
-   * Only enforced when [[restrictCredentialsToTrustedOrigins]] is enabled.
+   * For basic-auth and SSO, only enforced when [[restrictCredentialsToTrustedOrigins]] is enabled.
+   * ArcGIS access-client tokens are always limited to the layer's settings URL origin and the origins listed here.
    * For basic-auth, the origin of each map layer's settings URL is always implicitly trusted; for SSO,
    * origins must be explicitly listed here.
    * Entries are normalized to their origin (scheme + host + port); only `http:` and `https:` URLs are accepted,

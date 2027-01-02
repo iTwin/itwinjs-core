@@ -167,8 +167,6 @@ You can use these environment variables to alter the default behavior of various
   * If defined, account for the device DPI when computing level of detail for tiles and decoration graphics.
 * IMJS_DISABLE_EDGE_DISPLAY
   * If defined, do not allow visible or hidden edges to be displayed, and also do not create any UI related to them.
-* IMJS_USE_WEBGL2
-  * Unless set to "0" or "false", the system will attempt to create a WebGL2 context before possibly falling back to WebGL1.
 * IMJS_USE_CESIUM
   * If defined, display-test-app will use a prototype CesiumJS-based renderer from the cesium-renderer package for rendering graphics on the screen.
 * IMJS_DISABLE_UNIFORM_ERRORS
@@ -357,6 +355,7 @@ display-test-app has access to all key-ins defined in the `@itwin/core-frontend`
 * `dta exit` - Shuts down the backend server and exits the app.
 * `dta shutdown` - Closes all open viewports and iModels, invokes IModelApp.shutdown(), and finally breaks in the debugger (if debugger is open). Useful for diagnosing memory leaks.
 * `dta shadow tiles` - Display in all but the selected viewport the tiles that are selected for generating the shadow map for the selected viewport. Updates each time the shadow map is regenerated. Argument: "toggle", "on", or "off"; defaults to "toggle" if not supplied.
+* `dta flash assemblies` - When an element is flashed, also flash the other members of its assembly (its parent and siblings, or its children) in all viewports, using `Viewport.setAdditionalFlashedElements`. Assembly members are queried asynchronously and cached. Argument: "toggle", "on", or "off"; defaults to "toggle" if not supplied.
 * `dta detach views` - If the selected viewport is displaying a sheet view, remove all view attachments from it.
 * `dta attach view` - If the selected viewport is displaying a sheet view, add the specified view as a view attachment. Arguments:
   * `view=` (required): The Id of the persistent view, in hexadecimal format (e.g. `0x1ac`).
@@ -398,7 +397,8 @@ display-test-app has access to all key-ins defined in the `@itwin/core-frontend`
 * `dta reality model settings` - Open a dialog in which settings controlling the display of reality models within the currently-selected viewport can be edited. Currently, it always edits the settings for the first reality model it can find. It produces an error if no reality models are found.
 * `dta clip element geometry` - Starts a tool that clips the view based on the geometry of the selected element(s).
 * `dta record tilesize [on|off|toggle]` - When turned on, begins recording the encoded size of every subsequently requested iMdl tile's content. When turned off, copies the tile sizes in CSV format to the clipboard. See TileSizeRecorder.ts for details. If no argument is supplied, it defaults to `toggle`.
-* `dta imodel attach` - Toggles a secondary IModelConnection to be displayed in the active viewport. The first time it is invoked, it opens a file open dialog from which you can select the iModel. All of the 3d models in the secondary iModel will be displayed in the viewport. Invoke it again to remove the secondary iModel from the view.
+* `dta link imodel` - Adds a linked IModelConnection to be displayed in the active viewport. It opens a file open dialog from which you can select the iModel. All of the 3d models in the secondary iModel will be displayed in the viewport.
+* `dta unlink imodels` - Remove any iModels linked by `dta link imodel` from the view.
 
 ## Editing
 

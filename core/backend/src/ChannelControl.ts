@@ -7,7 +7,7 @@
  */
 
 import { Id64String } from "@itwin/core-bentley";
-import { _implementationProhibited, _verifyChannel } from "./internal/Symbols";
+import { _implementationProhibited, _invalidateChannelCache, _verifyChannel } from "./internal/Symbols";
 import { IModelDb } from "./IModelDb";
 import type { EditTxn } from "./EditTxn";
 
@@ -120,6 +120,11 @@ export interface ChannelControl {
 
   /** @internal */
   [_verifyChannel]: (modelId: Id64String) => void;
+
+  /** Discard the per-model decisions cached by channel verification. Must be called whenever the channel a model belongs to may have changed.
+   * @internal
+   */
+  [_invalidateChannelCache]: () => void;
 
   /**
    * Upgrade a channel to a new version.

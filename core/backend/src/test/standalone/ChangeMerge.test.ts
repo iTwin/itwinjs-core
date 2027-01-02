@@ -172,6 +172,7 @@ describe("Change merge method", () => {
 
     events.set(b2.briefcaseId, []);
     // fast-forward has no effect its a deprecated flag
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     await b2.pushChanges({ description: `inserted physical object [id=${e3},${e4}]`, noFastForward: true });
     assert.equal(events.get(b2.briefcaseId)?.length, 4);
     assert.equal(events.get(b2.briefcaseId)?.[0].event, "onRebaseTxnBegin");
@@ -242,6 +243,7 @@ describe("Change merge method", () => {
     await updatePhysicalObject(b2Txn, e6, Guid.createValue());
     b2Txn.saveChanges(`update physical object [id=${e6}]`);
     events.set(b2.briefcaseId, []);
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     await b2.pushChanges({ description: `update physical object [id=${e1},${e2},${e5}]`, noFastForward: true });
     assert.equal(events.get(b2.briefcaseId)?.length, 8);
     assert.equal(events.get(b2.briefcaseId)?.[0].event, "onRebaseTxnBegin");

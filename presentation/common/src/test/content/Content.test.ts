@@ -37,6 +37,7 @@ describe("Content", () => {
           {
             classInfo: createTestECClassInfo(),
             primaryKeys: [createTestECInstanceKey()],
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- required by ItemJSON until removal
             labelDefinition: createTestLabelDefinition(),
             mergedFieldNames: [],
             values: {

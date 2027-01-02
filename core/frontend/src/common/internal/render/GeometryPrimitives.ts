@@ -6,9 +6,8 @@
  * @module Rendering
  */
 
-import { assert } from "@itwin/core-bentley";
 import {
-  CurveChain, IndexedPolyface, Loop, Path, Point3d, PolyfaceBuilder, PolyfaceQuery, Range3d, SolidPrimitive, StrokeOptions, SweepContour, Transform,
+  AnyRegion, CurveChain, IndexedPolyface, Loop, Path, Point3d, PolyfaceBuilder, PolyfaceQuery, Range3d, SolidPrimitive, StrokeOptions, SweepContour, Transform,
 } from "@itwin/core-geometry";
 import { Feature } from "@itwin/core-common";
 import { DisplayParams } from "./DisplayParams";
@@ -16,7 +15,7 @@ import { PolyfacePrimitive, PolyfacePrimitiveList } from "./Polyface";
 import { StrokesPrimitive, StrokesPrimitiveList, StrokesPrimitivePointList, StrokesPrimitivePointLists } from "./Strokes";
 
 /** @internal */
-export type PrimitiveGeometryType = Loop | Path | IndexedPolyface | SolidPrimitive;
+export type PrimitiveGeometryType = AnyRegion | Path | IndexedPolyface | SolidPrimitive;
 
 /** @internal */
 export abstract class Geometry {
@@ -40,8 +39,8 @@ export abstract class Geometry {
     return new PrimitiveLineStringGeometry(pts, tf, tileRange, params, feature);
   }
 
-  public static createFromLoop(loop: Loop, tf: Transform, tileRange: Range3d, params: DisplayParams, disjoint: boolean, feature: Feature | undefined): Geometry {
-    return new PrimitiveLoopGeometry(loop, tf, tileRange, params, disjoint, feature);
+  public static createFromRegion(region: AnyRegion, tf: Transform, tileRange: Range3d, params: DisplayParams, disjoint: boolean, feature: Feature | undefined): Geometry {
+    return new PrimitiveRegionGeometry(region, tf, tileRange, params, disjoint, feature);
   }
 
   public static createFromSolidPrimitive(primitive: SolidPrimitive, tf: Transform, tileRange: Range3d, params: DisplayParams, feature: Feature | undefined): Geometry {
@@ -97,35 +96,37 @@ export class PrimitivePathGeometry extends Geometry {
   protected _getPolyfaces(_facetOptions: StrokeOptions): PolyfacePrimitiveList | undefined { return undefined; }
 
   protected _getStrokes(facetOptions: StrokeOptions): StrokesPrimitiveList | undefined {
-    return PrimitivePathGeometry.getStrokesForLoopOrPath(this.path, facetOptions, this.displayParams, this.isDisjoint, this.transform);
+    return strokeCurveChains([this.path], false, facetOptions, this.displayParams, this.isDisjoint, this.transform);
   }
+}
 
-  public static getStrokesForLoopOrPath(loopOrPath: Loop | Path, facetOptions: StrokeOptions, params: DisplayParams, isDisjoint: boolean, transform: Transform): StrokesPrimitiveList | undefined {
-    const strksList = new StrokesPrimitiveList();
-
-    if (!loopOrPath.isAnyRegionType || params.wantRegionOutline) {
-      const strksPts: StrokesPrimitivePointLists = new StrokesPrimitivePointLists();
-      PrimitivePathGeometry.collectCurveStrokes(strksPts, loopOrPath, facetOptions, transform);
-
-      if (strksPts.length > 0) {
-        const isPlanar = loopOrPath.isAnyRegionType;
-        assert(isPlanar === params.wantRegionOutline);
-        const strksPrim: StrokesPrimitive = StrokesPrimitive.create(params, isDisjoint, isPlanar);
-        strksPrim.strokes = strksPts;
-        strksList.push(strksPrim);
-      }
-    }
-
-    return strksList;
-  }
-
-  private static collectCurveStrokes(strksPts: StrokesPrimitivePointLists, loopOrPath: CurveChain, facetOptions: StrokeOptions, trans: Transform) {
-    const strokes = loopOrPath.getPackedStrokes(facetOptions);
+function strokeCurveChains(chains: Iterable<CurveChain>, isPlanar: boolean, facetOptions: StrokeOptions, params: DisplayParams, isDisjoint: boolean, transform: Transform): StrokesPrimitiveList {
+  const strksPts = new StrokesPrimitivePointLists();
+  for (const chain of chains) {
+    const strokes = chain.getPackedStrokes(facetOptions);
     if (undefined !== strokes) {
       const pts = strokes.getPoint3dArray();
-      trans.multiplyPoint3dArrayInPlace(pts);
+      transform.multiplyPoint3dArrayInPlace(pts);
       strksPts.push(new StrokesPrimitivePointList(pts));
     }
+  }
+
+  const strksList = new StrokesPrimitiveList();
+  if (strksPts.length > 0) {
+    const strksPrim = StrokesPrimitive.create(params, isDisjoint, isPlanar);
+    strksPrim.strokes = strksPts;
+    strksList.push(strksPrim);
+  }
+
+  return strksList;
+}
+
+function* regionLoops(region: AnyRegion): Iterable<Loop> {
+  if (region instanceof Loop) {
+    yield region;
+  } else {
+    for (const child of region.children)
+      yield* regionLoops(child);
   }
 }
 
@@ -182,23 +183,18 @@ export class PrimitiveLineStringGeometry extends Geometry {
 }
 
 /** @internal */
-export class PrimitiveLoopGeometry extends Geometry {
-  public readonly loop: Loop;
+export class PrimitiveRegionGeometry extends Geometry {
+  public readonly region: AnyRegion;
   public readonly isDisjoint: boolean;
 
-  public constructor(loop: Loop, tf: Transform, range: Range3d, params: DisplayParams, isDisjoint: boolean, feature: Feature | undefined) {
+  public constructor(region: AnyRegion, tf: Transform, range: Range3d, params: DisplayParams, isDisjoint: boolean, feature: Feature | undefined) {
     super(tf, range, params, feature);
-    this.loop = loop;
+    this.region = region;
     this.isDisjoint = isDisjoint;
   }
 
   protected _getPolyfaces(facetOptions: StrokeOptions): PolyfacePrimitiveList | undefined {
-    if (!this.loop.isAnyRegionType) {
-      return undefined;
-    }
-
-    // The following is good for single loop things according to Earlin.
-    const contour = SweepContour.createForLinearSweep(this.loop);
+    const contour = SweepContour.createForLinearSweep(this.region);
     if (contour !== undefined) {
       const pfBuilder: PolyfaceBuilder = PolyfaceBuilder.create(facetOptions);
       contour.emitFacets(pfBuilder, false, this.transform); // build facets and emit them to the builder
@@ -206,13 +202,16 @@ export class PrimitiveLoopGeometry extends Geometry {
       const wantEdges = DisplayParams.RegionEdgeType.Default === this.displayParams.regionEdgeType;
       const isPlanar = true;
       return new PolyfacePrimitiveList(PolyfacePrimitive.create(this.displayParams, polyface, wantEdges, isPlanar));
-    } // ###TODO: this approach might not work with holes
+    }
 
     return undefined;
   }
 
   protected _getStrokes(facetOptions: StrokeOptions): StrokesPrimitiveList | undefined {
-    return PrimitivePathGeometry.getStrokesForLoopOrPath(this.loop, facetOptions, this.displayParams, this.isDisjoint, this.transform);
+    if (!this.displayParams.wantRegionOutline)
+      return new StrokesPrimitiveList();
+
+    return strokeCurveChains(regionLoops(this.region), true, facetOptions, this.displayParams, this.isDisjoint, this.transform);
   }
 }
 

@@ -2,8 +2,8 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { assert, expect } from "chai";
-import { CompressedId64Set, Guid, Id64, Id64String } from "@itwin/core-bentley";
+import { assert, expect } from "vitest";
+import { CompressedId64Set, Guid, Id64, Id64String, ProcessDetector } from "@itwin/core-bentley";
 import { BackgroundMapSettings, ColorDef, PlanarClipMaskMode, PlanarClipMaskPriority, PlanarClipMaskProps } from "@itwin/core-common";
 import { GraphicType, IModelApp, IModelConnection, Pixel, readElementGraphics, TileTreeReference, Viewport } from "@itwin/core-frontend";
 import { TestUtility } from "../TestUtility";
@@ -15,12 +15,33 @@ import { TestSnapshotConnection } from "../TestSnapshotConnection";
 // Map initially off. Map is coplanar with top of rectangle.
 // #graphics: tags this suite as graphics-heavy (shader compilation + pixel readback can take
 // minutes per test on software renderers). Node-compatibility CI lanes exclude #graphics suites.
-describe("Planar clip mask (#integration #graphics)", () => {
+const describeChrome = ProcessDetector.isElectronAppFrontend ? describe.skip : describe;
+
+/** Per-test timeout for the #graphics tests below. */
+const maskTestTimeout = 480000;
+
+describeChrome("Planar clip mask (#integration #graphics)", () => {
   let imodel: IModelConnection;
   let viewport: ScreenTestViewport;
   let originalModelIds: Id64String[];
+  let restoreMaxTexSizeAllow: (() => void) | undefined;
 
-  before(async () => {
+  /** The planar clip mask texture is always allocated at the render system's maxTexSizeAllow (4096x4096) and rasterized every
+   * frame regardless of viewport size. On software renderers (SwiftShader in CI) that makes a single masked frame take long
+   * enough to trip Electron's ~15s GPU watchdog. The 100x100 viewport needs nowhere near that resolution, so cap it for this
+   * suite only. maxTexSizeAllow also limits other textures, so the original value is restored in `after`.
+   * The WebGL System and its Capabilities are internal to core-frontend, so this reaches them structurally.
+   */
+  function capMaxTexSizeAllow(size: number): () => void {
+    // eslint-disable-next-line @typescript-eslint/naming-convention -- Mirrors private field names in core-frontend/webgl-compatibility.
+    const capabilities = (IModelApp.renderSystem as unknown as { _capabilities?: { _maxTexSizeAllow?: number } })._capabilities;
+    const original = capabilities?._maxTexSizeAllow;
+    assert(capabilities !== undefined && typeof original === "number", "Unable to locate the render system's maxTexSizeAllow");
+    capabilities._maxTexSizeAllow = Math.min(original, size);
+    return () => { capabilities._maxTexSizeAllow = original; };
+  }
+
+  beforeAll(async () => {
     await TestUtility.startFrontend({
       ...TestUtility.iModelAppOptions,
       renderSys: {
@@ -49,6 +70,8 @@ describe("Planar clip mask (#integration #graphics)", () => {
       userAgent: text(navigator.userAgent),
     })}`);
 
+    restoreMaxTexSizeAllow = capMaxTexSizeAllow(512);
+
     imodel = await TestSnapshotConnection.openFile("mirukuru.ibim");
     const view = await imodel.views.load("0x24");
     assert(view.isSpatialView());
@@ -63,7 +86,7 @@ describe("Planar clip mask (#integration #graphics)", () => {
     console.log(`PlanarClipMask imagery: ${JSON.stringify({ backgroundLayers: backgroundLayers.length, overlayLayers: overlayLayers.length })}`);
   });
 
-  after(async () => {
+  afterAll(async () => {
     try {
       if (viewport) {
         viewport.continuousRendering = false;
@@ -74,6 +97,9 @@ describe("Planar clip mask (#integration #graphics)", () => {
         }
       }
     } finally {
+      restoreMaxTexSizeAllow?.();
+      restoreMaxTexSizeAllow = undefined;
+
       if (imodel)
         await imodel.close();
 
@@ -94,6 +120,7 @@ describe("Planar clip mask (#integration #graphics)", () => {
     try {
       let phaseStart = performance.now();
       requestedTiles.start = vp.numRequestedTiles;
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.changeViewedModels(originalModelIds);
       vp.viewFlags = vp.viewFlags.copy({ backgroundMap: true, lighting: false });
       vp.backgroundMapSettings = BackgroundMapSettings.fromJSON({
@@ -140,8 +167,8 @@ describe("Planar clip mask (#integration #graphics)", () => {
         ];
 
         const match = lookup.find((entry) => color.equalsColorDef(entry[1]))!;
-        expect(match).not.to.be.undefined;
-        expect(match[0]).to.equal(expectedPixel);
+        expect(match).not.toBeUndefined();
+        expect(match[0]).toBe(expectedPixel);
       };
 
       expectColor(cx, cy, expectedCenter);
@@ -154,15 +181,15 @@ describe("Planar clip mask (#integration #graphics)", () => {
       const expectFeature = (x: number, y: number, expectedFeature: PixelType) => {
         const px = vp.readPixel(x, y, true);
         if ("bg" === expectedFeature) {
-          expect(px.type).to.equal(Pixel.GeometryType.None);
-          expect(px.modelId).to.be.undefined;
+          expect(px.type).toBe(Pixel.GeometryType.None);
+          expect(px.modelId).toBeUndefined();
           return;
         }
 
-        expect(px.type).to.equal(Pixel.GeometryType.Surface);
-        expect(px.modelId).not.to.be.undefined;
-        expect(Id64.isValidId64(px.modelId!)).to.be.true;
-        expect(!Id64.isTransient(px.modelId!)).to.equal(expectedFeature === "model");
+        expect(px.type).toBe(Pixel.GeometryType.Surface);
+        expect(px.modelId).not.toBeUndefined();
+        expect(Id64.isValidId64(px.modelId!)).toBe(true);
+        expect(!Id64.isTransient(px.modelId!)).toBe(expectedFeature === "model");
       };
 
       expectFeature(cx, cy, expectedCenter);
@@ -185,25 +212,25 @@ describe("Planar clip mask (#integration #graphics)", () => {
     await expectPixels("default", undefined, "map");
   });
 
-  it("is masked by specific model", async function () {
+  it("is masked by specific model", { timeout: maskTestTimeout }, async () => {
     // These tests can exceed the default timeout due to shader compilation for draping.
-    this.timeout(480000);
     const mask: PlanarClipMaskProps = { mode: PlanarClipMaskMode.Models, modelIds: CompressedId64Set.compressArray(["0x1c"]) };
 
     // If the model is visible, it fills the masked region of the mask.
     await expectPixels("models visible", mask, "model");
 
     // If the model is not visible, it makes a hole in the map revealing the background color.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     await expectPixels("models invisible", mask, "bg", (vp) => vp.changeViewedModels([]));
   });
 
-  it("is masked by DesignModel priority",  async function () {
+  it("is masked by DesignModel priority", { timeout: maskTestTimeout }, async () => {
     // These tests can exceed the default timeout due to shader compilation for draping.
-    this.timeout(480000);
     const mask: PlanarClipMaskProps = { mode: PlanarClipMaskMode.Priority, priority: PlanarClipMaskPriority.BackgroundMap };
 
     // Models only contribute to the mask in priority mode if they are visible.
     await expectPixels("priority visible", mask, "model");
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     await expectPixels("priority invisible", mask, "map", (vp) => vp.changeViewedModels([]));
   });
 
@@ -244,6 +271,7 @@ describe("Planar clip mask (#integration #graphics)", () => {
       getReferences: () => [treeRef],
     });
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     vp.changeViewedModels([]);
   }
 
@@ -251,9 +279,8 @@ describe("Planar clip mask (#integration #graphics)", () => {
     await expectPixels("dynamic default", undefined, "map", addDynamicGeometry);
   });
 
-  it("is masked by dynamic element geometry",  async function () {
+  it("is masked by dynamic element geometry", { timeout: maskTestTimeout }, async () => {
     // These tests can exceed the default timeout due to shader compilation for draping.
-    this.timeout(480000);
     const bytes = (await IModelApp.tileAdmin.requestElementGraphics(imodel, {
       elementId: "0x29",
       id: Guid.createValue(),
@@ -271,6 +298,7 @@ describe("Planar clip mask (#integration #graphics)", () => {
       mode: PlanarClipMaskMode.Priority,
       priority: PlanarClipMaskPriority.BackgroundMap,
     }, "model", (vp) => {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       vp.changeViewedModels([]);
       vp.addTiledGraphicsProvider({
         forEachTileTreeRef: (_, func) => func(treeRef),
@@ -279,9 +307,8 @@ describe("Planar clip mask (#integration #graphics)", () => {
     });
   });
 
-  it("is masked by priority by dynamic geometry", async function () {
+  it("is masked by priority by dynamic geometry", { timeout: maskTestTimeout }, async () => {
     // These tests can exceed the default timeout due to shader compilation for draping.
-    this.timeout(480000);
     await expectPixels("dynamic priority", {
       mode: PlanarClipMaskMode.Priority,
       priority: PlanarClipMaskPriority.BackgroundMap,

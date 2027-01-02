@@ -8,6 +8,15 @@
 
 import { GuidString } from "@itwin/core-bentley";
 
+/** An attribution entry returned by Cesium Ion for an asset endpoint.
+ * @see [[CesiumAssetEndpoint.attributions]]
+ * @alpha
+ */
+export interface CesiumAssetAttribution {
+  /** Attribution text or HTML markup (may include links). */
+  html: string;
+}
+
 /** Describes the endpoint for accessing a Cesium Ion asset.
  * @see [[CesiumAccessClient.getAssetEndpoint]]
  * @beta
@@ -21,12 +30,21 @@ export interface CesiumAssetEndpoint {
    *   a trailing `/` is added automatically if not already present.
    * - For 3D Tiles assets, this is the URL of the tileset's root document (e.g. `tileset.json`), requested
    *   directly, with child resources resolved relative to it.
+   * - For imagery assets, this is the base URL containing `tilemapresource.xml` and the tile tree.
    */
   url: string;
   /** The time at which [[accessToken]] expires, if known.
    * Used by callers to schedule proactive token refresh before expiry.
    */
   expiresAt?: Date;
+  /** The asset type reported by Cesium Ion (e.g. `"IMAGERY"`, `"TERRAIN"`, `"3DTILES"`), if known.
+   * @alpha
+   */
+  type?: string;
+  /** Attributions required for the asset, as returned by Cesium Ion, if any.
+   * @alpha
+   */
+  attributions?: CesiumAssetAttribution[];
 }
 
 /** Provides access tokens and endpoint URLs for [Cesium Ion](https://cesium.com/platform/cesium-ion/) assets.

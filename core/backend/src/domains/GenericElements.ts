@@ -6,10 +6,10 @@
  * @module Elements
  */
 
-import { Id64String } from "@itwin/core-bentley";
+import { Id64, Id64String } from "@itwin/core-bentley";
 import {
-  CalloutProps, DefinitionElementProps, ElementProps, GeometricElement2dProps, GeometricElement3dProps, GeometricModel3dProps, IModel,
-  InformationPartitionElementProps, ModelProps, PhysicalElementProps, PhysicalTypeProps, TypeDefinitionElementProps, ViewAttachmentLabelProps,
+  CalloutProps, DefinitionElementProps, ElementProps, EntityReferenceSet, GeometricElement2dProps, GeometricElement3dProps, GeometricModel3dProps, IModel,
+  InformationPartitionElementProps, ModelProps, PhysicalElementProps, PhysicalTypeProps, RelatedElement, TypeDefinitionElementProps, ViewAttachmentLabelProps,
 } from "@itwin/core-common";
 import {
   Document, GraphicalElement2d, GraphicalElement3d, GraphicalPartition3d, GraphicalType2d, GroupInformationElement, GroupInformationPartition,
@@ -50,6 +50,17 @@ export class ViewAttachmentLabel extends DetailingSymbol {
   public constructor(props: ViewAttachmentLabelProps, iModel: IModelDb) {
     super(props, iModel);
   }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    // ViewAttachment is a navigation property with no typed member on this class. It may hold a RelatedElement or a bare id.
+    const viewAttachment = this.asAny.viewAttachment;
+    if (viewAttachment) {
+      const viewAttachmentId = RelatedElement.idFromJson(viewAttachment);
+      if (Id64.isValidId64(viewAttachmentId))
+        referenceIds.addElement(viewAttachmentId);
+    }
+  }
 }
 
 /** A graphical DetailingSymbol that calls out a reference to another drawing.
@@ -59,6 +70,17 @@ export abstract class Callout extends DetailingSymbol {
   public static override get className(): string { return "Callout"; }
   public constructor(props: CalloutProps, iModel: IModelDb) {
     super(props, iModel);
+  }
+
+  protected override collectReferenceIds(referenceIds: EntityReferenceSet): void {
+    super.collectReferenceIds(referenceIds);
+    // DrawingModel is a navigation property with no typed member on this class. It may hold a RelatedElement or a bare id.
+    const drawingModel = this.asAny.drawingModel;
+    if (drawingModel) {
+      const drawingModelId = RelatedElement.idFromJson(drawingModel);
+      if (Id64.isValidId64(drawingModelId))
+        referenceIds.addModel(drawingModelId);
+    }
   }
 }
 

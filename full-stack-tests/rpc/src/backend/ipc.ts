@@ -2,7 +2,7 @@
 * Copyright (c) Bentley Systems, Incorporated. All rights reserved.
 * See LICENSE.md in the project root for license terms and full copyright notice.
 *--------------------------------------------------------------------------------------------*/
-import { registerBackendCallback } from "@itwin/certa/lib/utils/CallbackUtils";
+import { registerBackendCallback } from "@itwin/vitest-browser-bridge/callbacks/backend";
 import { IpcHost } from "@itwin/core-backend";
 import { BentleyError, ITwinError } from "@itwin/core-bentley";
 import { IpcWebSocketBackend, iTwinChannel } from "@itwin/core-common";
@@ -25,18 +25,18 @@ function describeRebuiltError(error: any) {
 }
 
 function orderTest(socket: { handle(channel: string, listener: (event: any, ...args: any[]) => Promise<any>): void }) {
-  socket.handle("a", async (_event: Event, methodName: string, ..._args: any[]) => {
-    return [methodName, "a"];
+  socket.handle("itwin.rpc-test-immediate-first", async (_event: Event, methodName: string, ..._args: any[]) => {
+    return [methodName];
   });
 
-  socket.handle("b", async (_event: Event, methodName: string, ..._args: any[]) => {
+  socket.handle("itwin.rpc-test-delayed", async (_event: Event, methodName: string, ..._args: any[]) => {
     return new Promise((resolve) => {
-      setTimeout(() => resolve([methodName, "b"]), 1000);
+      setTimeout(() => resolve([methodName]), 1000);
     });
   });
 
-  socket.handle("c", async (_event: Event, methodName: string, ..._args: any[]) => {
-    return [methodName, "c"];
+  socket.handle("itwin.rpc-test-immediate-second", async (_event: Event, methodName: string, ..._args: any[]) => {
+    return [methodName];
   });
 }
 
@@ -61,7 +61,10 @@ export function setupIpcTestElectron() {
   });
 }
 
-export async function setupIpcTest(before = async () => { }, socketOverride?: IpcWebSocketBackend) {
+export async function setupIpcTest(
+  before = async () => { },
+  socketOverride: IpcWebSocketBackend | undefined,
+) {
   let socket: IpcWebSocketBackend;
   let ready: () => void;
   const started = new Promise<void>((resolve) => ready = resolve);
@@ -103,12 +106,12 @@ export async function setupIpcTest(before = async () => { }, socketOverride?: Ip
     return true;
   });
 
-  // WebSocket Certa callbacks use HTTP, so we can await IpcHost.invoke directly.
+  // Browser callbacks use HTTP, so we can await IpcHost.invoke directly.
   registerBackendCallback(BackendTestCallbacks.invokeIpcApp, async (channel: string, ...args: any[]) => {
     return IpcHost.invoke(channel, ...args);
   });
 
-  // WebSocket Certa callbacks use HTTP and can only return primitives, so JSON-stringify the result.
+  // Browser callback responses use JSON, so JSON-stringify the result.
   registerBackendCallback(BackendTestCallbacks.invokeIpcAppProxy, async (channel: string, methodName: string, ...args: any[]) => {
     const proxy = IpcHost.makeIpcProxy<any>(channel);
     try {

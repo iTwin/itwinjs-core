@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-backend",
+      "comment": "getReferenceIds now reports navigation properties that handwritten classes previously omitted: ViewAttachmentLabel.viewAttachment, Callout.drawingModel, PhysicalElement and PhysicalType physicalMaterial, PhysicalMaterial.renderMaterial, SectionDrawing.spatialView, SectionDrawingLocation.sectionView, and ExternalSourceAttachment.attaches.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-backend"
+}

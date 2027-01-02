@@ -27,9 +27,14 @@ The Schema full name contains the name of the schema in addition to the 3-part v
 
 ### Full Name
 
-A full name is comprised of the schema name, or [schema full name](#ecschema-full-name), and the name of the schema item, an [ECName](#ecname). It can either be separated by a `:` or `.`.
+A full name is comprised of the schema name, or [schema full name](#ecschema-full-name), and the name of the schema item, an [ECName](#ecname). It can be separated by a `:` or a `.`.
 
-The `:` separator is the most common and has long been the preferred separator. However, the `.` has been used by WSG and more recently introduced into the ECSchemaJSON format and may continue to become more widely spread and supported.
+The preferred separator depends on the context in which the name is used:
+
+- In the TypeScript packages (`@itwin/ecschema-metadata`, `@itwin/ecschema-editing`, `@itwin/core-backend` and related APIs), the preferred separator is `.`, for example `BisCore.Element`. The `:` separator is still accepted when parsing names in these APIs, for compatibility with existing code and data.
+- In the ECSchemaJSON format, the `.` separator is the preferred and standard form.
+- In the ECSchemaXML format, the `:` separator is used for references to schema items, for example in `baseClass` and `typeName` attributes, where the schema name or alias is followed by `:`.
+- Where the schema full name is used, the `:` separator must be used.
 
 Note: If the schema full name is used then the `:` separator must be used.
 

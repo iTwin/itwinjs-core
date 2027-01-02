@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Validate ArcGIS generateToken destination origin and HTTPS scheme before posting credentials",
+      "type": "none",
+      "packageName": "@itwin/map-layers-auth"
+    }
+  ],
+  "packageName": "@itwin/map-layers-auth",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}

@@ -211,7 +211,7 @@ export class SheetViewAttachments implements Disposable {
   private _impl: Attachments;
   private _reload?: Promise<Attachments>;
   private _maxDepth = Frustum2d.minimumZDistance;
-  private _rendererArgs?: { sheetModelId: Id64String, backgroundColor: ColorDef };
+  private _rendererArgs?: { sheetModelId: Id64String, backgroundColor: ColorDef, parent: Viewport };
   private _renderers?: ViewAttachmentRenderer[];
 
   public get maxDepth(): number {
@@ -287,6 +287,7 @@ export class SheetViewAttachments implements Disposable {
   public attachToViewport(args: {
     backgroundColor: ColorDef,
     sheetModelId: Id64String,
+    parent: Viewport,
   }): void {
     assert(undefined === this._renderers);
     assert(undefined === this._rendererArgs);
@@ -344,19 +345,22 @@ export class SheetViewAttachments implements Disposable {
   }
 
   public computeDisplayTransform(args: ComputeDisplayTransformArgs): Transform | undefined {
-    const renderer = undefined !== args.viewAttachmentId ? this.findRendererById(args.viewAttachmentId) : undefined;
+    if (undefined === args.viewAttachmentId)
+      return undefined;
+
+    const renderer = this.findRendererById(args.viewAttachmentId);
     const ortho = renderer?.ortho;
     const sheetTransform = ortho?.toSheet;
     if (!sheetTransform) {
       return undefined;
     }
 
-    const sectionTransform = args.inSectionDrawingAttachment ? ortho.view.computeDisplayTransform(args) : undefined;
-    if (!sectionTransform) {
+    const viewTransform = ortho.view.computeDisplayTransform({ ...args, output: undefined });
+    if (!viewTransform) {
       return sheetTransform.clone(args.output);
     }
 
-    return sheetTransform.multiplyTransformTransform(sectionTransform, args.output);
+    return sheetTransform.multiplyTransformTransform(viewTransform, args.output);
   }
 
   /** Strictly for tests. */

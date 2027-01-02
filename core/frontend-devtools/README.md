@@ -290,6 +290,12 @@ These keysins control the planar masking of reality models.
 * `fdt clear emphasized` - Undo the effects of `fdt emphasize selection` or `fdt emphasize visible`.
 * `fdt isolate selection` - Causes all elements except those currently in the selection set to stop drawing.
 * `fdt clear isolate` - Reverse the effects of `fdt isolate selection`.
+* `fdt emphasize imodel selection` - Emphasize selections in all displayed iModels. Accepts the same arguments as `fdt emphasize selection`.
+* `fdt emphasize imodel visible` - Emphasize visible elements in all displayed iModels. Accepts the same arguments as `fdt emphasize visible`. Visibility is grouped by iModel connection, so multiple references to the same iModel share the resulting element IDs.
+* `fdt clear imodel emphasized` - Clear reference-scoped emphasis in all displayed iModels.
+* `fdt isolate imodel selection` - Isolate selections across all displayed iModels; iModels with no selected elements are hidden.
+* `fdt clear imodel isolate` - Clear reference-scoped isolation across all displayed iModels.
+  The older `fdt emphasize selection`, `fdt emphasize visible`, `fdt clear emphasized`, `fdt isolate selection`, and `fdt clear isolate` key-ins operate on the legacy viewport provider and are deprecated.
 * `fdt test clip style ON|OFF` - Toggles a ClipStyle for the active viewport with hard-coded symbology overrides
   * if using ON, can also optionally specify a CutStyleProps to use instead of the hard-coded default
   * for example, to produce cut plane geometry which is unlit solid orange you can specify the following command:

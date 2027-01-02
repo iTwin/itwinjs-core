@@ -1,0 +1,11 @@
+{
+  "changes": [
+    {
+      "comment": "Restrict map-layer queryParams and unsavedQueryParams to authorized origins",
+      "type": "none",
+      "packageName": "@itwin/map-layers-formats"
+    }
+  ],
+  "packageName": "@itwin/map-layers-formats",
+  "email": "mdastous-bentley@users.noreply.github.com"
+}

@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "packageName": "@itwin/core-common",
+      "comment": "Log expected RPC rejections (NotFound, NoContent) at warning level and include errorNumber and statusCategory in the log metadata.",
+      "type": "none"
+    }
+  ],
+  "packageName": "@itwin/core-common"
+}

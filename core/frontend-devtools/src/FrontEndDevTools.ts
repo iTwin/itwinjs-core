@@ -36,6 +36,10 @@ import { QueryScheduleScriptTool, ReverseScheduleScriptTool, SetScheduleScriptTo
 import {
   ClearEmphasizedElementsTool, ClearIsolatedElementsTool, EmphasizeSelectedElementsTool, EmphasizeVisibleElementsTool, IsolateSelectedElementsTool,
 } from "./tools/EmphasizeElementsTool";
+import {
+  ClearEmphasizedIModelElementsTool, ClearIsolatedIModelElementsTool, EmphasizeSelectedIModelElementsTool, EmphasizeVisibleIModelElementsTool,
+  IsolateSelectedIModelElementsTool,
+} from "./tools/EmphasizeIModelElementsTool";
 import { ToggleFrustumSnapshotTool, ToggleSelectedViewFrustumTool, ToggleShadowFrustumTool } from "./tools/FrustumDecoration";
 import { InspectElementTool } from "./tools/InspectElementTool";
 import {
@@ -120,8 +124,12 @@ export class FrontendDevTools {
       ChangeUnitsTool,
       ChangeViewFlagsTool,
       ClearEffectsTool,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       ClearEmphasizedElementsTool,
+      ClearEmphasizedIModelElementsTool,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       ClearIsolatedElementsTool,
+      ClearIsolatedIModelElementsTool,
       ClipColorTool,
       ClipIntersectionTool,
       CompileShadersTool,
@@ -132,8 +140,12 @@ export class FrontendDevTools {
       EdgeDetectionEffect,
       EmbossEffect,
       ElementIdFromSourceAspectIdTool,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeSelectedElementsTool,
+      EmphasizeSelectedIModelElementsTool,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeVisibleElementsTool,
+      EmphasizeVisibleIModelElementsTool,
       ExplosionEffect,
       FadeOutTool,
       FlipImageConfig,
@@ -141,7 +153,9 @@ export class FrontendDevTools {
       FreezeSceneTool,
       GaussianBlurEffect,
       InspectElementTool,
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       IsolateSelectedElementsTool,
+      IsolateSelectedIModelElementsTool,
       LensDistortionConfig,
       LensDistortionEffect,
       LoseWebGLContextTool,

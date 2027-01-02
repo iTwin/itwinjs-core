@@ -175,28 +175,91 @@ describe("WmtsMapLayerImageryProvider", () => {
     const text = await response.text();
     fakeTextFetch(text);
 
-    const settings = ImageMapLayerSettings.fromJSON({formatId:"WMS", name: "", url: "https://sub.service.com/service"});
-    let provider = new WmtsMapLayerImageryProvider(settings);
+    // Same-origin WMTS service: custom parameters are appended to ResourceURL templates.
+    const sameOriginSettings = ImageMapLayerSettings.fromJSON({formatId:"WMTS", name: "", url: "https://xyz.com/wmts/service"});
+    let provider = new WmtsMapLayerImageryProvider(sameOriginSettings);
     await provider.initialize();
     const level = 2;
-    const tileMatrixSet = "PropellerAeroTileMatrix"
+    const tileMatrixSet = "PropellerAeroTileMatrix";
     const row = 1;
     const column = 0;
     let url = await provider.constructUrl(row, column, level);
     const refUrl = `https://xyz.com/z4Q8VO7RRaAd9Lcao7Aa_9BrezD2tYwqkOVGHSX96Sc/${tileMatrixSet}/${level}/${column}/${row}.png`;
     expect(url).toEqual(refUrl);
 
-    // Now test with custom parameters
     const param1 = new URLSearchParams([["key1_1", "value1_1"], ["key1_2", "value1_2"]]);
     const param2 = new URLSearchParams([["key2_1", "value2_2"], ["key2_2", "value2_2"]]);
-    settings.queryParams = {};
-    settings.unsavedQueryParams = {};
-    param1.forEach((value: string, key: string) =>  settings.queryParams![key] = value);
-    param2.forEach((value: string, key: string) =>  settings.unsavedQueryParams![key] = value);
+    sameOriginSettings.queryParams = {};
+    sameOriginSettings.unsavedQueryParams = {};
+    param1.forEach((value: string, key: string) =>  sameOriginSettings.queryParams![key] = value);
+    param2.forEach((value: string, key: string) =>  sameOriginSettings.unsavedQueryParams![key] = value);
 
-    provider = new WmtsMapLayerImageryProvider(settings);
+    provider = new WmtsMapLayerImageryProvider(sameOriginSettings);
     await provider.initialize();
-    url = url = await provider.constructUrl(row, column, level);
+    url = await provider.constructUrl(row, column, level);
     expect(url).toEqual(`${refUrl}?${param1.toString()}&${param2.toString()}`);
+
+    // Cross-origin ResourceURL template: saved and unsaved query parameters are withheld by default,
+    // unless the ResourceURL's origin is listed in trustedCredentialsOrigins.
+    fakeTextFetch(text);
+    const crossOriginSettings = ImageMapLayerSettings.fromJSON({formatId:"WMTS", name: "", url: "https://sub.service.com/service"});
+    crossOriginSettings.queryParams = { ...sameOriginSettings.queryParams };
+    crossOriginSettings.unsavedQueryParams = { ...sameOriginSettings.unsavedQueryParams };
+    provider = new WmtsMapLayerImageryProvider(crossOriginSettings);
+    await provider.initialize();
+    url = await provider.constructUrl(row, column, level);
+    expect(url).toEqual(refUrl);
+
+    IModelApp.mapLayerFormatRegistry.trustedCredentialsOrigins = ["https://xyz.com"];
+    url = await provider.constructUrl(row, column, level);
+    expect(url).toEqual(`${refUrl}?${param1.toString()}&${param2.toString()}`);
+  });
+
+  it("preserves cross-origin ResourceURL template query params while withholding layer queryParams and resolves relative templates", async () => {
+    const response = await fetch(`/assets/wmts_capabilities/wmts_resource_url.xml`);
+    const baseXml = await response.text();
+
+    // Foreign template with its own query parameter (?tpl=1) keeps ?tpl=1 without receiving layer params.
+    const foreignTemplateXml = baseXml.replaceAll(
+      "https://xyz.com/z4Q8VO7RRaAd9Lcao7Aa_9BrezD2tYwqkOVGHSX96Sc/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.png",
+      "https://foreign.example/tiles/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.png?tpl=1",
+    );
+    fakeTextFetch(foreignTemplateXml);
+
+    const settings1 = ImageMapLayerSettings.fromJSON({ formatId: "WMTS", name: "", url: "https://origin-a1.example/wmts" });
+    settings1.queryParams = { savedProbe: "SAVED" };
+    settings1.unsavedQueryParams = { unsavedProbe: "UNSAVED" };
+
+    let provider = new WmtsMapLayerImageryProvider(settings1);
+    await provider.initialize();
+    expect(await provider.constructUrl(1, 0, 2)).toEqual("https://foreign.example/tiles/PropellerAeroTileMatrix/2/0/1.png?tpl=1");
+
+    // Scheme-relative foreign template (//foreign.example/...) is also treated as cross-origin.
+    const schemeRelativeXml = baseXml.replaceAll(
+      "https://xyz.com/z4Q8VO7RRaAd9Lcao7Aa_9BrezD2tYwqkOVGHSX96Sc/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.png",
+      "//foreign.example/tiles/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.png",
+    );
+    fakeTextFetch(schemeRelativeXml);
+    const settings2 = ImageMapLayerSettings.fromJSON({ formatId: "WMTS", name: "", url: "https://origin-a2.example/wmts" });
+    settings2.queryParams = { savedProbe: "SAVED" };
+    settings2.unsavedQueryParams = { unsavedProbe: "UNSAVED" };
+    provider = new WmtsMapLayerImageryProvider(settings2);
+    await provider.initialize();
+    expect(await provider.constructUrl(1, 0, 2)).toEqual("https://foreign.example/tiles/PropellerAeroTileMatrix/2/0/1.png");
+
+    // Relative template resolves against settings.url and receives layer params.
+    const relativeXml = baseXml.replaceAll(
+      "https://xyz.com/z4Q8VO7RRaAd9Lcao7Aa_9BrezD2tYwqkOVGHSX96Sc/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.png",
+      "/tiles/{TileMatrixSet}/{TileMatrix}/{TileCol}/{TileRow}.png",
+    );
+    fakeTextFetch(relativeXml);
+    const settings3 = ImageMapLayerSettings.fromJSON({ formatId: "WMTS", name: "", url: "https://origin-a3.example/wmts" });
+    settings3.queryParams = { savedProbe: "SAVED" };
+    settings3.unsavedQueryParams = { unsavedProbe: "UNSAVED" };
+    provider = new WmtsMapLayerImageryProvider(settings3);
+    await provider.initialize();
+    expect(await provider.constructUrl(1, 0, 2)).toEqual(
+      "https://origin-a3.example/tiles/PropellerAeroTileMatrix/2/0/1.png?savedProbe=SAVED&unsavedProbe=UNSAVED",
+    );
   });
 });

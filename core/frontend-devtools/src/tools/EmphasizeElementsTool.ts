@@ -13,10 +13,12 @@ import { parseArgs } from "./parseArgs";
 
 /** Applies the `EmphasizeElements` API in some way to the selected Viewport.
  * @beta
+ * @deprecated Use [[EmphasizeIModelElementsTool]] instead.
  */
 export abstract class EmphasizeElementsTool extends Tool {
   protected get _wantCreate(): boolean { return true; }
   protected get _wantClear(): boolean { return false; }
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   protected abstract execute(emph: EmphasizeElements, vp: ScreenViewport): void;
 
   public override async run(_args: any[]): Promise<boolean> {
@@ -25,8 +27,10 @@ export abstract class EmphasizeElementsTool extends Tool {
       return true;
 
     if (this._wantClear)
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
       EmphasizeElements.clear(vp);
 
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     const emph = this._wantCreate ? EmphasizeElements.getOrCreate(vp) : EmphasizeElements.get(vp);
     if (undefined !== emph)
       this.execute(emph, vp);
@@ -44,13 +48,16 @@ const enum OverrideType { // eslint-disable-line no-restricted-syntax
 
 /** If any elements are selected, emphasize them all by overriding their color to be orange; and de-emphasize all other elements by drawing them transparent grey.
  * @beta
+ * @deprecated Use [[EmphasizeSelectedIModelElementsTool]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export class EmphasizeSelectedElementsTool extends EmphasizeElementsTool {
   public static override toolId = "EmphasizeSelectedElements";
   public static override get minArgs() { return 0; }
   public static override get maxArgs() { return 1; }
   private _type = OverrideType.None;
 
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public execute(emph: EmphasizeElements, vp: ScreenViewport): void {
     if (OverrideType.None === (this._type & OverrideType.Color) || emph.overrideSelectedElements(vp, ColorDef.white, undefined, true, false)) {
       emph.wantEmphasis = OverrideType.None !== (this._type & OverrideType.Emphasis);
@@ -61,6 +68,7 @@ export class EmphasizeSelectedElementsTool extends EmphasizeElementsTool {
     }
 
     // Empty selection set - clear any previous overrides.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
     EmphasizeElements.clear(vp);
     emph.wantEmphasis = false;
     vp.isFadeOutActive = false;
@@ -89,9 +97,12 @@ export class EmphasizeSelectedElementsTool extends EmphasizeElementsTool {
 
 /** Isolate all selected elements so that *only* those elements will be drawn.
  * @beta
+ * @deprecated Use [[IsolateSelectedIModelElementsTool]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export class IsolateSelectedElementsTool extends EmphasizeElementsTool {
   public static override toolId = "IsolateSelectedElements";
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public execute(emph: EmphasizeElements, vp: ScreenViewport): void {
     emph.isolateSelectedElements(vp, true, true);
   }
@@ -99,10 +110,13 @@ export class IsolateSelectedElementsTool extends EmphasizeElementsTool {
 
 /** Clear the set of isolated elements.
  * @beta
+ * @deprecated Use [[ClearIsolatedIModelElementsTool]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export class ClearIsolatedElementsTool extends EmphasizeElementsTool {
   public static override toolId = "ClearIsolatedElements";
   protected override get _wantCreate() { return false; }
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public execute(emph: EmphasizeElements, vp: ScreenViewport): void {
     emph.clearIsolatedElements(vp);
   }
@@ -110,12 +124,15 @@ export class ClearIsolatedElementsTool extends EmphasizeElementsTool {
 
 /** Reset [EmphasizeElements]($frontend) for the active [Viewport]($frontend).
  * @beta
+ * @deprecated Use [[ClearEmphasizedIModelElementsTool]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export class ClearEmphasizedElementsTool extends EmphasizeElementsTool {
   public static override toolId = "ClearEmphasizedElements";
   protected override get _wantCreate() { return false; }
   protected override get _wantClear() { return true; }
 
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public execute(emph: EmphasizeElements, vp: ScreenViewport): void {
     emph.clearEmphasizedElements(vp);
     vp.isFadeOutActive = false;
@@ -124,7 +141,9 @@ export class ClearEmphasizedElementsTool extends EmphasizeElementsTool {
 
 /** Emphasize the set of elements currently visible in the view based on [Viewport.queryVisibleFeatures]($frontend).
  * @beta
+ * @deprecated Use [[EmphasizeVisibleIModelElementsTool]] instead.
  */
+// eslint-disable-next-line @typescript-eslint/no-deprecated
 export class EmphasizeVisibleElementsTool extends EmphasizeElementsTool {
   public static override toolId = "EmphasizeVisibleElements";
   public static override get minArgs() { return 1; }
@@ -151,6 +170,7 @@ export class EmphasizeVisibleElementsTool extends EmphasizeElementsTool {
     return this.run(input);
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   public execute(emph: EmphasizeElements, vp: ScreenViewport): void {
     const elementIds = new Set<string>();
     vp.queryVisibleFeatures(this._options, (features) => {

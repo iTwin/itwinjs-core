@@ -33,6 +33,12 @@ export interface TileTreeSupplier {
    */
   readonly isEcefDependent?: true;
 
+  /** `true` if a tree that failed to load while the browser was offline should be loaded again once it is back online.
+   * Otherwise the tree stays [[TileTreeLoadStatus.NotFound]].
+   * @internal
+   */
+  readonly retriesLoadWhenOnline?: true;
+
   /** Given the set of trees belonging to this supplier, add the modelIds associated with any trees that are animated by
    * the schedule script hosted by the specified RenderTimeline or DisplayStyle element.
    * @see [[Tiles.updateForScheduleScript]].
